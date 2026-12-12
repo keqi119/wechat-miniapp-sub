@@ -1,6 +1,7 @@
 import {assertMaterialsCurrent,materialsChanged,identityMaterials,frozenMaterials} from './identity-materials';
 import {ownerVerificationDisplay} from '../owner-h5/verification-display';
 import {createHash,randomUUID} from 'node:crypto';
+import {HttpException} from '@nestjs/common';
 import {z} from 'zod';
 import {Prisma} from '@prisma/client';
 import {Db} from '../common/db';
@@ -16,8 +17,9 @@ import {assertNewEsignAllowed,runBoundElectronicOperation} from '../offline-docu
 import {requireVirtualEnterpriseOrDefault} from '../virtual-acceptance/actors';
 import {CustomerESignOnboardingService} from '../esign/customer-esign-onboarding.service';
 import {NativeAwareFadadaClient,NativeAwareFadadaHttp} from '../esign/native-fadada-adapter';
-import {bindIndividualOwnerIdentity} from '../electronic-documents/identities';
+import {bindIndividualOwnerIdentity,requireLegalCooperationActiveSeal} from '../electronic-documents/identities';
 import {ownerH5ReturnUrl} from '../common/platform-origins';
+import {sealRaster} from './provider-evidence';
 
 const startInput=z.object({accepted:z.literal(true),consents:consentInput}).strict();
 const personalInput=z.object({accepted:z.literal(true),consents:consentInput,identity:z.object({name:z.string().trim().min(2).max(50),idCardNo:z.string().regex(/^\d{17}[\dXx]$/)}).strict().optional()}).strict();
@@ -238,5 +240,19 @@ export class OwnerIdentityService {
   });return this.owners.memberDetail(customerId,ownerId);
  }
  async sealImage(customerId:string,ownerId:string,sealId:string){await this.owners.requireSigningMember(customerId,ownerId);const seal=await this.db.ownerSeal.findFirst({where:{id:sealId,ownerId}});ensure(seal,404,'NOT_FOUND','印章不存在');return this.decrypt(seal.imageCiphertext,ownerId,'seal:'+seal.providerSignatureId);}
+ async activeSealImage(customerId:string,ownerId:string){
+  return this.db.serial(async tx=>{
+   const legal=await requireOwnerLegalRepresentative(tx,customerId,ownerId);
+   let seal;
+   try{seal=await requireLegalCooperationActiveSeal(tx,legal);}
+   catch(error){if(!(error instanceof HttpException)||![404,409].includes(error.getStatus()))throw error;ensure(false,404,'OWNER_SEAL_IMAGE_UNAVAILABLE','当前没有可查看的启用印章');}
+   try{
+    const image=this.decrypt(seal.imageCiphertext,ownerId,'seal:'+seal.providerSignatureId);
+    const checked=sealRaster(image?.imageBase64);
+    ensure(image.imageType===checked.imageType&&seal.imageHash===checked.imageHash,404,'OWNER_SEAL_IMAGE_UNAVAILABLE','当前印章图片未通过核验');
+    return{imageType:checked.imageType,imageBase64:checked.imageBase64};
+   }catch{ensure(false,404,'OWNER_SEAL_IMAGE_UNAVAILABLE','当前印章图片未通过核验');}
+  });
+ }
  async callback(raw:unknown){this.available();const event=verifiedCallback(raw,this.config);const account=await this.db.ownerESignAccount.findUnique({where:{verificationTransactionNo:event.transactionId}});ensure(account?.managerCustomerId&&account.providerCustomerId,404,'NOT_FOUND','企业认证任务不存在');ensure(!event.record.customer_id||event.record.customer_id===account.providerCustomerId,409,'OWNER_CALLBACK_BINDING','企业认证回调身份不匹配');await this.refresh(account.managerCustomerId,account.ownerId,event.transactionId);return{accepted:true};}
 }

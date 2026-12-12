@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,randomInt} from 'node:crypto';
 import {JourneyHarness,command,approval} from './seven-module-journey-fixtures';
 import {lessorIdentityHash} from '../src/owner-signing/lessor';
 import {deliveryReady} from '../src/orders/readiness';
@@ -29,6 +29,8 @@ test('R6 real HTTP and local database: simple cooperation, net rental revenue an
    await h.reject('/admin/partners',{...ownerInput,profile:{...profile,name:'同键不同资料'}},h.maker,'IDEMPOTENCY_CONFLICT');
    const model=await h.db.modelDefinition.create({data:{brand:'合成宁达',name:`N11-${subjectType}-${randomUUID()}`}});
    const vehicle=await h.post('/admin/vehicles',{modelDefinitionId:model.id,brand:'合成宁达',model:'本地EV',title:`N11 ${subjectType}合成车辆`,vin:'L'+randomUUID().replaceAll('-','').slice(0,16).toUpperCase(),year:2026,city:'上海',mileageKm:100,description:'全程合成车辆',conditionDisclosure:'合成车况：已检查，无待整备事项',mediaFileIds:[],...command()});
+   await h.db.vehicleAssetProfile.create({data:{vehicleId:vehicle.id,registeredOwnerName:owner.name,batteryOwnership:'OWNED',createdBy:h.maker.id,updatedBy:h.maker.id}});
+   await h.db.vehicleConditionAssessment.create({data:{vehicleId:vehicle.id,fireDamage:false,floodDamage:false,structuralDamage:false,assessedBy:h.maker.id,createdBy:h.maker.id}});
    const simpleInput={...command(),status:'ACTIVE',title:'合成分润协议',fileIds:[evidence.id],partnerRateBps:8000,vehicleIds:[vehicle.id]};
    const agreement=await h.post(`/admin/partners/${owner.id}/agreements`,simpleInput),rule=agreement.currentVersion;
    assert.deepEqual(await h.post(`/admin/partners/${owner.id}/agreements`,simpleInput),agreement);
@@ -36,10 +38,11 @@ test('R6 real HTTP and local database: simple cooperation, net rental revenue an
    assert.equal(await h.db.customer.count(),customerCount);assert.equal(await h.db.partnerIdentityBinding.count({where:{ownerId:owner.id}}),0);
    assert.equal(await applicationCooperationEligible(h.db,vehicle.id,12),true,'No admin invitation or optional fields required for cooperation');
    const customer=await h.customer(`${subjectType}承租人`),outsider=await h.customer(`${subjectType}无关客户`),customerProof=await h.proof(customer,'identity'),foreignProof=await h.proof(outsider,'identity');
+   await h.db.customer.update({where:{id:customer.id},data:{mobile:`199${randomInt(10000000,99999999)}`}});
    const customerDocuments=await h.completeProfile(customer,customerProof);
    const benefit=await h.post('/admin/benefit-definitions',{...command(),benefit:{kind:'COUNT',name:'合成洗车服务',description:'整单一次预约洗车',provider:'合成履约方',conditions:'预约后核对履约',validity:'ORDER',unit:'次',totalQuantity:1}});
    const modules=modular?{configurationVersion:2,baseFeeAmount:8000,mileageMonthlyFeeAmount:2000,swapPolicy:{version:2,period:'TERM',includedCount:2,extraFeeAmount:50000}}:{monthlyFeeAmount:10000,energyDescription:'自理用电'};
-   const product=await h.post('/admin/products',{...command(),name:'N11合成12个月组合',months:12,...modules,mileagePerMonthKm:allowanceKm,excessMileagePriceAmount:excessPriceAmount,conditions:'仅本地合成条件',vehicleIds:[vehicle.id],modelDefinitionIds:[],items:[{kind:'BASE_SUBSCRIPTION'},{kind:'BENEFIT',benefitVersionId:benefit.id}]});
+   const product=await h.post('/admin/products',{...command(),name:'N11合成12个月组合',months:12,minimumTermMonths:3,...modules,mileagePerMonthKm:allowanceKm,excessMileagePriceAmount:excessPriceAmount,conditions:'仅本地合成条件',vehicleIds:[vehicle.id],modelDefinitionIds:[],items:[{kind:'BASE_SUBSCRIPTION'},{kind:'BENEFIT',benefitVersionId:benefit.id}]});
    assert.equal(product.monthlyFeeAmount,10000);assert.equal(product.configurationVersion,modular?2:1);
    if(modular)assert.equal(product.energyDescription,'充换电费用由客户自付');
    const published=await h.post(`/admin/products/${product.productId}/publish`,{...command(product.revision),versionId:product.id});
@@ -47,7 +50,10 @@ test('R6 real HTTP and local database: simple cooperation, net rental revenue an
    const publishedVehicle=await h.post(`/admin/vehicles/${vehicle.id}/publish`,command(vehicle.revision));
    await h.reject(`/admin/vehicles/${vehicle.id}`,{title:'过期编辑不得覆盖',...command(vehicle.revision)},h.maker,'REVISION_CONFLICT','PATCH');
    assert.ok(publishedVehicle.revision>vehicle.revision);
-   const policyInput={...command(),insurer:'合成保险机构',policyNumber:`N11-${randomUUID()}`,policyholder:owner.name,insuredParty:owner.name,vehicleIds:[vehicle.id],coverageItems:[{code:'SYNTHETIC_COVER',label:'合成约定保障',amount:10000,deductible:'合成免赔',terms:'合成保障条款'}],terms:'仅本地测试，不构成保单',startAt:'2026-01-01',endAt:'2035-12-31',effectiveAt:'2026-01-01',fileIds:[],requirementVersionIds:[]};
+   // Catalog publication has its own evidence journey; this seven-module fixture
+   // supplies an already-listed synthetic vehicle before exercising applications.
+   await h.db.vehicle.update({where:{id:vehicle.id},data:{catalogPublished:true}});
+   const policyInput={...command(),insurer:'合成保险机构',policyNumber:`N11-${randomUUID()}`,policyholder:owner.name,insuredParty:owner.name,vehicleIds:[vehicle.id],coverageItems:['SYNTHETIC_COVER','COMPULSORY_TRAFFIC','COMMERCIAL'].map(code=>({code,label:'合成约定保障 '+code,amount:10000,deductible:'合成免赔',terms:'合成保障条款'})),terms:'仅本地测试，不构成保单',startAt:'2026-01-01',endAt:'2035-12-31',effectiveAt:'2026-01-01',fileIds:[],requirementVersionIds:[]};
    let policy=await h.post('/admin/insurance-policies',policyInput);
    const policyProof=await h.post(`/admin/insurance-policies/${policy.id}/files`,h.form({revision:policy.revision,idempotencyKey:randomUUID(),vehicleIds:[vehicle.id]},'insurance'));
    policy=await h.post(`/admin/insurance-policies/${policy.id}/versions/${policy.versions[0].id}`,{...policyInput,...command(policy.versions[0].revision),fileIds:[policyProof.id]},h.maker,'PATCH');
@@ -144,7 +150,10 @@ test('R6 real HTTP and local database: simple cooperation, net rental revenue an
      assert.equal((await h.db.payment.findUniqueOrThrow({where:{id:result.id}})).reconciliationRequired,false);
     }
    }
-   assert.equal(paid.length,2);assert.equal((await h.db.order.findUniqueOrThrow({where:{id:order.id}})).status,'AWAITING_HANDOVER');
+   assert.equal(paid.length,2);
+   const fundedOrder=await h.db.order.findUniqueOrThrow({where:{id:order.id}});
+   const gates=fundedOrder.status==='AWAITING_HANDOVER'?null:await h.db.serial(async tx=>({contract:await(await import('../src/offline-documents/readiness')).contractReady(tx,order.id,'DELIVERY'),business:await(await import('../src/orders/business-gates')).deliveryBusinessReady(tx,order.id),fundingReady:(await(await import('../src/orders/readiness')).readDeliveryFunding(tx,fundedOrder)).ready}));
+   assert.equal(fundedOrder.status,'AWAITING_HANDOVER',JSON.stringify(gates));
    await h.post(`/admin/products/${product.productId}/versions/${product.id}/retire`,{...command(published.revision),reason:'合成验证停用商品不改变已成立订单权益'});
    const afterRetirement=(await h.db.order.findUniqueOrThrow({where:{id:order.id}})).finalPlanSnapshot as any;assert.deepEqual(afterRetirement.productSnapshot,frozenProduct);assert.deepEqual(afterRetirement.usagePolicy,frozenPolicy);
    assert.equal((await h.db.entitlement.findFirstOrThrow({where:{orderId:order.id}})).totalQuantity,1);
@@ -152,19 +161,16 @@ test('R6 real HTTP and local database: simple cooperation, net rental revenue an
    const deliveryAt=new Date(Date.now()-60000).toISOString(),returnAt=new Date(Date.now()-10000).toISOString(),handoverProof=await h.proof(h.maker,'handover',true);
    const inspect=async(type:'DELIVERY'|'RETURN',actualAt:string,readingKm:number)=>{
     if(subjectType==='ENTERPRISE'&&type==='DELIVERY'){
-     const task=await h.fieldInspection(order.id,actualAt,readingKm),visible=await h.get(`/customer/handovers/${task.handover.id}`,customer);
-     await h.post(`/customer/handovers/${task.handover.id}/confirm`,{manifestHash:visible.manifestHash,readFileIds:visible.fileIds,fileIds:[],idempotencyKey:randomUUID()},customer);
-     await h.archive('DELIVERY_RECEIPT','HANDOVER',task.handover.id,undefined,task);
+     const task=await h.fieldInspection(order.id,actualAt,readingKm);
+     await h.confirmOnlineHandover(task.handover.id,customer);
      return h.db.handover.findUniqueOrThrow({where:{id:task.handover.id}});
     }
     const current=await h.db.order.findUniqueOrThrow({where:{id:order.id}});
     const created=await h.post('/admin/handovers',{orderId:order.id,type,actualAt,readingKm,fileIds:[handoverProof.id],checklist:[{label:'车况',value:'合成完好'},{label:'电量',value:'合成80%'},{label:'物品',value:'合成齐全'}],...command(current.revision)});
     await h.post(`/admin/handovers/${created.id}/publish`,command(created.revision));
     await h.reject(`/admin/handovers/${created.id}/publish`,command(created.revision-1),h.maker,'REVISION_CONFLICT');
-    const visible=await h.get(`/customer/handovers/${created.id}`,customer);
     if(type==='DELIVERY'){
-     await h.post(`/customer/handovers/${created.id}/confirm`,{manifestHash:visible.manifestHash,readFileIds:visible.fileIds,fileIds:[],idempotencyKey:randomUUID()},customer);
-     await h.archive('DELIVERY_RECEIPT','HANDOVER',created.id);
+     await h.confirmOnlineHandover(created.id,customer);
     }
     return h.db.handover.findUniqueOrThrow({where:{id:created.id}});
    };
@@ -181,7 +187,7 @@ test('R6 real HTTP and local database: simple cooperation, net rental revenue an
    const usageView=await h.get(`/customer/orders/${order.id}/usage-account`,customer);assert.equal(usageView.baseAllowanceKm,allowanceKm);assert.equal(usageView.excessPriceAmount,excessPriceAmount);assert.ok(usageView.periods.every((period:any)=>period.baseAllowanceKm===allowanceKm&&period.excessPriceAmount===excessPriceAmount));
    const entitlement=await h.db.entitlement.findFirstOrThrow({where:{orderId:order.id}});assert.equal(entitlement.status,'ACTIVE');
    const serviceInput={type:'benefit',orderId:order.id,entitlementId:entitlement.id,location:'合成服务点',description:'预约一次合成洗车',mobile:'13800000000',fileIds:[],idempotencyKey:randomUUID()};
-   await h.reject('/customer/services',serviceInput,outsider,'ACTIVE_ORDER_REQUIRED');
+   await h.reject('/customer/services',serviceInput,outsider,'NOT_FOUND');
    const service=await h.post('/customer/services',serviceInput,customer),second=await h.post('/customer/services',{...serviceInput,idempotencyKey:randomUUID()},customer);
    const competing=await Promise.all([service,second].map(s=>h.raw(`/admin/services/${s.id}/status`,{...command(s.revision),status:'ACCEPTED',note:'合成运营受理'})));
    assert.equal(competing.filter(r=>r.status===201).length,1,JSON.stringify(competing));assert.equal(competing.find(r=>r.status!==201)?.data.error.code,'ENTITLEMENT_EXHAUSTED',JSON.stringify({responses:competing,databaseErrors:h.databaseErrors}));
@@ -200,8 +206,7 @@ test('R6 real HTTP and local database: simple cooperation, net rental revenue an
    await assert.rejects(publishBillAutomatically(h.db,future.id,new Date(future.dueDate)),(error:any)=>error.getResponse?.().error?.code==='PHYSICAL_RETURN_BILL_PAUSED');
    assert.equal((await h.db.order.findUniqueOrThrow({where:{id:order.id}})).status,'ACTIVE');
    await h.reject(`/admin/handovers/${returned.id}/complete`,command(returned.revision),h.maker,'HANDOVER_NOT_READY');
-   await h.post(`/customer/handovers/${returned.id}/confirm`,{manifestHash:returned.manifestHash,readFileIds:returned.fileIds,fileIds:[],idempotencyKey:randomUUID()},customer);
-   await h.archive('RETURN_RECEIPT','HANDOVER',returned.id);
+   await h.confirmOnlineHandover(returned.id,customer);
    await h.post(`/admin/handovers/${returned.id}/complete`,command(returned.revision));
    assert.equal((await h.db.order.findUniqueOrThrow({where:{id:order.id}})).status,'SETTLING');
    assert.equal((await h.db.vehicle.findUniqueOrThrow({where:{id:vehicle.id}})).reservedOrderId,order.id);
@@ -237,13 +242,15 @@ test('R6 real HTTP and local database: simple cooperation, net rental revenue an
    await h.reject(`/owner-h5/owners/${owner.id}/refresh`,{},ownerLogin,'PARTNER_READ_ONLY');
    const adminAccess=await h.get(`/admin/partners/${owner.id}/company-admin`);await h.post(`/admin/partners/${owner.id}/company-admin/disable`,command(adminAccess.revision));
    await h.reject(`/owner-h5/owners/${owner.id}/revenue`,undefined,ownerLogin);
-   assert.equal(await h.db.documentArchive.count({where:{orderId:order.id,currentApprovedVersionId:{not:null}}}),4);
+   assert.equal(await h.db.documentArchive.count({where:{orderId:order.id,currentApprovedVersionId:{not:null}}}),2);
+   assert.equal(await h.db.documentArchive.count({where:{orderId:order.id,kind:{in:['DELIVERY_RECEIPT','RETURN_RECEIPT']}}}),0);
+   assert.equal(await h.db.auditLog.count({where:{resourceType:'handovers',resourceId:{in:[delivery.id,returned.id]},action:'ONLINE_HANDOVER_RECORDED'}}),2);
    assert.equal(await h.db.entitlementLedger.count({where:{entitlementId:entitlement.id,type:'GRANT'}}),1);
    assert.equal(await h.db.entitlementLedger.count({where:{entitlementId:entitlement.id,type:'EXPIRE'}}),1);
    assert.equal(await h.db.fadadaTask.count({where:{customerId:customer.id}}),0);
-   t.diagnostic(`${subjectType}: direct minimal agreement, invitation confirmed, actual local payment/refund, customer paper rental and handovers, frozen net revenue, read-only scope; real external calls=0`);
+   t.diagnostic(`${subjectType}: direct minimal agreement, invitation confirmed, actual local payment/refund, paper rental and termination, customer online handovers with opened evidence, frozen net revenue, read-only scope; real external calls=0`);
   });
-  assert.equal(h.preparedPdfs,8);
+  assert.equal(h.preparedPdfs,4);
   assert.equal(h.syntheticSmsSends,2);assert.equal(h.realSmsSends,0);assert.equal(h.externalCalls,0);assert.equal(h.esignCalls,0);assert.equal(h.identityCalls,0);
  }finally{await h.close();}
 });

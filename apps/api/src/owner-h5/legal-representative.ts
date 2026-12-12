@@ -7,6 +7,7 @@ import {audit,mobile} from '../common/data';
 import {ensure} from '../common/errors';
 import {tokenHash} from '../auth/auth.service';
 import {ownerInvitationToken} from '../owner-signing/invitation-token';
+import {archiveCommand} from '../offline-documents/command';
 import {newOrderContractMode} from '../offline-documents/mode';
 import {partnerLoginEligibility} from './offline-access';
 import {assertNotAssetFiles} from '../files/asset-files';
@@ -81,34 +82,41 @@ export async function claimEligibleOwnerInvitation(db:Database,customerId:string
 
 const profileInput=z.object({
  name:z.string().trim().min(2).max(100),mobile,evidenceFileId:z.string().min(1),
- revision:z.number().int().min(0),accepted:z.literal(true)
+ revision:z.number().int().min(0),accepted:z.literal(true),idempotencyKey:z.string().min(8).max(128).optional(),
 }).strict();
 export async function setOwnerLegalRepresentative(db:Db,actorId:string,ownerId:string,raw:unknown){
  const input=profileInput.parse(raw);
  return db.serial(async tx=>{
+  if(input.idempotencyKey){
+   const lock=`owner-legal-representative:${ownerId}:${actorId}:${input.idempotencyKey}`;
+   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lock}))`;
+  }
   const actor=await tx.adminUser.findUnique({where:{id:actorId}});
   ensure(actor?.active&&['ADMIN','OPERATIONS'].includes(actor.role),403,'FORBIDDEN','仅运营或管理员可核验法人资料');
   const owner=await tx.vehicleOwner.findUnique({where:{id:ownerId},include:{legalRepresentative:true,esignAccount:true}});
   ensure(owner&&owner.status!=='SUSPENDED',404,'NOT_FOUND','企业档案不可用');
   ensure((owner as any).subjectType!=='INDIVIDUAL',409,'PARTNER_SUBJECT_INDIVIDUAL','个人合作商请使用本人身份核验，不登记企业法人');
-  await assertNotAssetFiles(tx,[input.evidenceFileId]);
-  const file=await tx.storedFile.findUnique({where:{id:input.evidenceFileId}});
-  ensure(file&&file.adminId&&!file.customerId&&file.purpose==='evidence'&&['application/pdf','image/jpeg','image/png'].includes(file.mimeType)&&/^[a-f0-9]{64}$/.test(file.sha256),
-   409,'OWNER_LEGAL_EVIDENCE_REQUIRED','请上传并核验企业营业执照凭据');
-  const previous=owner.legalRepresentative;
-  ensure((previous?.revision||0)===input.revision,409,'REVISION_CONFLICT','法人档案已变化，请重新读取');
-  const data={name:input.name,mobileHash:ownerMobileHash(input.mobile),maskedMobile:masked(input.mobile),evidenceHash:file.sha256,updatedBy:actorId};
-  if(previous&&previous.name===data.name&&previous.mobileHash===data.mobileHash&&previous.evidenceHash===data.evidenceHash)return{ownerId,name:previous.name,maskedMobile:previous.maskedMobile,evidenceHash:previous.evidenceHash,revision:previous.revision};
-  await changeIdentityMaterials(tx,actorId,ownerId,{}, {...previous,...data,revision:(previous?.revision||0)+1});
-  const changed=await tx.vehicleOwner.updateMany({where:{id:ownerId,revision:owner.revision,status:{not:'SUSPENDED'}},data:{revision:{increment:1}}});
-  ensure(changed.count===1,409,'REVISION_CONFLICT','企业资料已变化，请重新读取');
-  if(previous){
-   const updated=await tx.ownerLegalRepresentative.updateMany({where:{ownerId,revision:input.revision},data:{...data,revision:{increment:1}}});
-   ensure(updated.count===1,409,'REVISION_CONFLICT','法人档案已变化，请重新读取');
-  }else await tx.ownerLegalRepresentative.create({data:{...data,ownerId,createdBy:actorId}});
-  await tx.ownerESignAccount.updateMany({where:{ownerId},data:{checkedAt:null,leaseUntil:null,leaseToken:null}});
-  await tx.ownerAutoAuthority.updateMany({where:{ownerId,enabled:true},data:{enabled:false,disabledAt:new Date(),revision:{increment:1}}});
-  await audit(tx,actorId,'OWNER_LEGAL_REPRESENTATIVE_UPDATED','vehicle-owners',ownerId,{revision:input.revision+1,evidenceFileId:file.id,evidenceHash:file.sha256,previousRevision:previous?.revision||0});
-  return{ownerId,name:data.name,maskedMobile:data.maskedMobile,evidenceHash:data.evidenceHash,revision:input.revision+1};
+  const save=async()=>{
+   await assertNotAssetFiles(tx,[input.evidenceFileId]);
+   const file=await tx.storedFile.findUnique({where:{id:input.evidenceFileId}});
+   ensure(file&&file.adminId&&!file.customerId&&file.purpose==='evidence'&&['application/pdf','image/jpeg','image/png'].includes(file.mimeType)&&/^[a-f0-9]{64}$/.test(file.sha256),
+    409,'OWNER_LEGAL_EVIDENCE_REQUIRED','请上传并核验企业营业执照凭据');
+   const previous=owner.legalRepresentative;
+   ensure((previous?.revision||0)===input.revision,409,'REVISION_CONFLICT','法人档案已变化，请重新读取');
+   const data={name:input.name,mobileHash:ownerMobileHash(input.mobile),maskedMobile:masked(input.mobile),evidenceHash:file.sha256,updatedBy:actorId};
+   if(previous&&previous.name===data.name&&previous.mobileHash===data.mobileHash&&previous.evidenceHash===data.evidenceHash)return{ownerId,name:previous.name,maskedMobile:previous.maskedMobile,evidenceHash:previous.evidenceHash,revision:previous.revision};
+   await changeIdentityMaterials(tx,actorId,ownerId,{}, {...previous,...data,revision:(previous?.revision||0)+1});
+   const changed=await tx.vehicleOwner.updateMany({where:{id:ownerId,revision:owner.revision,status:{not:'SUSPENDED'}},data:{revision:{increment:1}}});
+   ensure(changed.count===1,409,'REVISION_CONFLICT','企业资料已变化，请重新读取');
+   if(previous){
+    const updated=await tx.ownerLegalRepresentative.updateMany({where:{ownerId,revision:input.revision},data:{...data,revision:{increment:1}}});
+    ensure(updated.count===1,409,'REVISION_CONFLICT','法人档案已变化，请重新读取');
+   }else await tx.ownerLegalRepresentative.create({data:{...data,ownerId,createdBy:actorId}});
+   await tx.ownerESignAccount.updateMany({where:{ownerId},data:{checkedAt:null,leaseUntil:null,leaseToken:null}});
+   await tx.ownerAutoAuthority.updateMany({where:{ownerId,enabled:true},data:{enabled:false,disabledAt:new Date(),revision:{increment:1}}});
+   await audit(tx,actorId,'OWNER_LEGAL_REPRESENTATIVE_UPDATED','vehicle-owners',ownerId,{revision:input.revision+1,evidenceFileId:file.id,evidenceHash:file.sha256,previousRevision:previous?.revision||0});
+   return{ownerId,name:data.name,maskedMobile:data.maskedMobile,evidenceHash:file.sha256,revision:input.revision+1};
+  };
+  return input.idempotencyKey?archiveCommand(tx,actor,ownerId,'OWNER_LEGAL_REPRESENTATIVE_UPDATED',input,save):save();
  });
 }

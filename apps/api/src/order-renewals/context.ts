@@ -24,8 +24,10 @@ const cents=(v:any)=>Number.isSafeInteger(v)&&v>=0&&v<=2147483647;
 const clean=(v:any)=>JSON.parse(JSON.stringify(v));
 
 /** Shared domain reads only; caller is responsible for current actor authorization. */
+import {mainCarOrder} from '../luxury-maincar/electronic-source';
 export async function renewalFacts(tx:any,orderId:string,now:Date,changeId?:string){
  renewalId.parse(orderId);const order=await tx.order.findUnique({where:{id:orderId}});ensure(order,404,'NOT_FOUND','订单不存在');
+ ensure(!mainCarOrder(order),409,'MAINCAR_RENEWAL_UNAVAILABLE','主驾订单尚未开放续期');
  const facts=await requireOfflineSwapFacts(tx,order,undefined,now),{assignment,account,terms,chain}=facts,vehicle=await tx.vehicle.findUnique({where:{id:order.vehicleId}});
  ensure(vehicle?.id===assignment.vehicleId&&vehicle.status==='IN_USE'&&vehicle.reservedOrderId===order.id&&!vehicle.holdId&&assignment.status==='ACTIVE'&&!assignment.returnHandoverId&&!assignment.endAt,409,'RENEWAL_VEHICLE_SOURCE','续期须为本单仍在用的同一辆实际车辆');
  ensure(!await tx.handover.count({where:{orderId,type:'RETURN',status:{not:'SUPERSEDED'}}}),409,'RENEWAL_RETURN_PENDING','已有最终归还事实或办理，请先核对');

@@ -1,3 +1,6 @@
+import {luxuryFinanceRoute} from './luxury-finance-route';
+import {resolveCustomerBusinessScope} from '../business-scope/policy';
+import {assertBusinessRoute} from '../business-scope/routes';
 import { CanActivate, ExecutionContext, Inject, Injectable } from '@nestjs/common';
 import { Db } from '../common/db';
 import { ensure, fail } from '../common/errors';
@@ -10,6 +13,7 @@ import { allowed } from './role-policy';
 import {partnerRouteAllowed} from './partner-route-access';
 import {residualPreviewAllowed} from './residual-preview-access';
 import {assertCustomerRecordVisible} from '../customers/record-visibility';
+import {miniappRegistry,resolveMiniappAppId} from '../integrations/miniapp-config';
 export { allowed, permissions, resources } from './role-policy';
 export function adminOrigin(request: any) {
   const allowedOrigins = (process.env.ADMIN_ORIGIN || 'http://localhost:3100').split(',').map(v => v.trim());
@@ -39,7 +43,9 @@ export class Access implements CanActivate {
       const write = !['GET','HEAD','OPTIONS'].includes(request.method);
       if (write) { adminOrigin(request); ensure(request.headers['x-csrf-token'] === session.csrfToken, 403, 'CSRF_DENIED', '请求校验失败'); }
       const routeResource = path.split('/')[2];
-      const resource = routeResource === 'order-renewals' ? 'order-changes' : ['cancellations04','terminations'].includes(routeResource) ? 'orders' : routeResource;
+      const operationalClaim = request.method==='POST'&&session.admin.role==='OPERATIONS'&&/^\/admin\/luxury\/subscriptions\/[^/]+\/customer-charges\/?$/.test(path);
+      const recoveryWrite = request.method==='POST'&&/^\/admin\/luxury\/subscriptions\/[^/]+\/recoveries(?:\/[^/]+\/complete)?\/?$/.test(path);
+      const resource = operationalClaim?'luxury':recoveryWrite?'handovers':luxuryFinanceRoute(path,request.method)?'luxury-settlements':routeResource === 'order-renewals' ? 'order-changes' : ['cancellations04','terminations'].includes(routeResource) ? 'orders' : routeResource;
       // POST carries a quotation input but preview is read-only. Session, origin
       // and CSRF above still apply; nearby creation/action paths keep write RBAC.
       const renewalPreview = request.method === 'POST' && /^\/admin\/orders\/[^/]+\/renewals\/preview\/?$/.test(path);
@@ -56,6 +62,12 @@ export class Access implements CanActivate {
       ensure(raw, 401, 'UNAUTHENTICATED', '请先登录');
       const session = await this.db.customerSession.findUnique({ where: { id: tokenHash(raw) }, include: { customer: true } });
       ensure(session && session.expiresAt > new Date(), 401, 'SESSION_EXPIRED', '登录已过期');
+      const appId=resolveMiniappAppId(request),legacyAppId=miniappRegistry().legacyAppId;
+      ensure((session.appId||legacyAppId)===appId,403,'MINIAPP_SESSION_MISMATCH','请在当前小程序重新登录');
+      if(/^\/customer\/payment-verifications(?:\/|$)/i.test(path))ensure(appId===legacyAppId,409,'PAYMENT_VERIFICATION_APP_UNSUPPORTED','当前支付验收仅支持原小程序');
+      const identity=appId?await this.db.wechatIdentity.findUnique({where:{customerId_appId:{customerId:session.customer.id,appId}}}):null;
+      request.session=session;request.miniappAppId=appId;
+      await assertBusinessRoute(this.db,resolveCustomerBusinessScope(request),path,request);
       await assertCustomerRecordVisible(this.db,session.customer.id,path);
       if(!['GET','HEAD','OPTIONS'].includes(request.method)&&/^\/customer\/owners(?:\/|$)/i.test(path)){
         const rawOwnerId=/^\/customer\/owners\/([^/]+)/i.exec(path)?.[1];
@@ -65,7 +77,7 @@ export class Access implements CanActivate {
         ensure(process.env.OWNER_LEGAL_H5_ONLY!=='true'&&(account?.consentSnapshot as any)?.channel!=='OWNER_LEGAL_H5',409,'OWNER_H5_REQUIRED','企业认证与用印已迁至宁达汽车订阅服务号，请由法人本人进入车主中心办理');
       }
       if(request.method==='POST'&&/^\/customer\/(?:esign\/(?:register|verify|refresh)|(?:contracts|handovers|order-changes|technical-acceptances)\/[^/]+\/sign)$/i.test(path.replace(/\/+$/,''))){requireNativeSigning();await requireCurrentConsents(this.db,session.customer.id,['terms','privacy']);}
-      request.customer = session.customer; request.session = session;
+      request.customer = {...session.customer,appId,openId:identity?.openId||(appId===legacyAppId?session.customer.openId:null)};
       return true;
     }
     return false;

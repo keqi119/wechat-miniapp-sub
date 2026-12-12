@@ -34,7 +34,10 @@ export function electronicTaskFacts(task:any):ElectronicTaskFacts{
     parties:task.parties.map((p:any)=>({...p.identitySnapshot,...frozenParty(p),certificate:{...p.identitySnapshot?.certificate,serialNo:p.certSerialNo},mode:p.mode,status:p.status,requiresEvidenceEnrichment:p.status==='SIGNED'&&!hasActualSigningEvidence(p),documentAccepted:hasElectronicDocumentConsent(task,p)}))};
 }
 export async function lockElectronicTask(tx:any,id:string){
-  const binding=await tx.electronicSigningTask.findUnique({where:{id},select:{kind:true,orderId:true}});
+  const binding=await tx.electronicSigningTask.findUnique({where:{id},select:{kind:true,orderId:true,snapshot:true}});
+  if(binding?.kind==='SUBSCRIPTION'&&binding.orderId&&binding.snapshot?.context?.blindBoxSubscription===true){
+    await tx.$queryRaw`SELECT id FROM "Order" WHERE id=${binding.orderId} FOR UPDATE`;
+  }
   if(binding&&['PRE_DELIVERY_CANCELLATION','EARLY_TERMINATION'].includes(binding.kind)&&binding.orderId){
     await tx.$queryRaw`SELECT id FROM "Order" WHERE id=${binding.orderId} FOR UPDATE`;
     if(binding.kind==='PRE_DELIVERY_CANCELLATION')await tx.$queryRaw`SELECT id FROM "OrderPreDeliveryCancellation" WHERE "orderId"=${binding.orderId} ORDER BY id FOR UPDATE`;

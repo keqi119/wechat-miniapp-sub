@@ -5,6 +5,10 @@ import {hasActualSigningEvidence} from '../electronic-documents/signing-evidence
 import {loadElectronicArchiveProof} from '../electronic-documents/archive';
 import {readElectronicSubscriptionOrigin} from '../electronic-documents/subscription';
 import {assertNotAssetFiles} from '../files/asset-files';
+import {isSegmentedOrder} from '../luxury-subscription/rules';
+
+export const segmentedCancellation04Blocker={code:'SEGMENTED_CANCELLATION_ROUTE',message:'分段主驾的单次预约请从用车段取消；已成立合同的整体退出须办理正式解除与年度结算，不免除最低承诺或已确认解除责任'};
+export function assertCancellation04Family(order:any){ensure(!isSegmentedOrder(order),409,segmentedCancellation04Blocker.code,segmentedCancellation04Blocker.message);}
 
 export async function lockCancellation04(tx:any,orderId:string){
  await tx.$queryRaw`SELECT id FROM "Order" WHERE id=${orderId} FOR UPDATE`;
@@ -24,6 +28,7 @@ export async function assertNeverDelivered04(tx:any,order:any){
 }
 export async function cancellation04Source(tx:any,orderId:string){
  const order=await tx.order.findUnique({where:{id:orderId}});ensure(order?.contractMode==='ELECTRONIC',404,'NOT_FOUND');
+ assertCancellation04Family(order);
  await assertNeverDelivered04(tx,order);
  const b=order.finalPlanSnapshot,contract=await tx.contract.findFirst({where:{orderId,kind:'SUBSCRIPTION'},orderBy:{createdAt:'desc'},include:{electronicTask:{include:{parties:true,archiveVersion:{include:{archive:true}}}}}}),task=contract?.electronicTask,v=task?.archiveVersion;
  ensure(task&&v&&task.kind==='SUBSCRIPTION'&&task.orderId===orderId&&task.customerId===order.customerId&&task.ownerId===b?.lessorSnapshot?.ownerId&&contract.customerId===order.customerId&&contract.documentHash===b.commercialHash&&task.businessHash===b.commercialHash&&v.businessSnapshotHash===b.commercialHash&&v.archive.orderId===orderId&&v.archive.ownerId===task.ownerId&&v.scopeSnapshot?.vehicleId===order.vehicleId&&v.scopeSnapshot?.lessorHash===canonicalHash(b.lessorSnapshot),409,'CANCELLATION_ORIGINAL_REQUIRED','须绑定原01真实签署与业务来源');

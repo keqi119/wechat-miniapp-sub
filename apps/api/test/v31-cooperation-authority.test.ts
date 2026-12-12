@@ -53,7 +53,7 @@ test('actual authority reader cannot use a legacy broad checkbox without V31 com
 import {OwnerAuthorizationService} from '../src/owner-signing/authorization';
 test('ELECTRONIC onboarding cannot issue or resume the legacy unilateral-letter signing workflow',async()=>{
  const saved={...process.env};try{Object.assign(process.env,{NEW_ORDER_CONTRACT_MODE:'ELECTRONIC',ESIGN_NEW_REQUESTS_ENABLED:'true',OWNER_AUTHORIZATION_ENABLED:'true',OWNER_AUTHORIZATION_METHOD:'UNILATERAL_LETTER'});
- const service=new OwnerAuthorizationService({} as any,{} as any,{} as any);
+ const service=new OwnerAuthorizationService({ownerAutoAuthority:{findFirst:async()=>({ownerId:'owner',scope:{version:2},method:'UNILATERAL_LETTER'})}} as any,{member:async()=>({}),requireLegalSigningMember:async()=>({})} as any,{} as any);
  for(const run of [()=>service.request('person','owner',{}),()=>service.resume('person','owner','old-letter')])await assert.rejects(run,(e:any)=>e.getResponse?.().error?.code==='V31_INDEPENDENT_GRANT_REQUIRED');
  }finally{for(const k of Object.keys(process.env))if(!(k in saved))delete process.env[k];Object.assign(process.env,saved);}
 });

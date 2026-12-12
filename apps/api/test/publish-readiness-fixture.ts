@@ -10,7 +10,7 @@ export function syntheticPublicationFile(id:string,purpose='vehicle',mimeType='i
 
 /** Genuine synthetic byte manifests; never a production mock fallback. */
 export function addPublicationFacts(tx:any,vehicle:any){
- Object.assign(vehicle,{revision:vehicle.revision??0,title:vehicle.title??'合成车辆',brand:vehicle.brand??'合成',model:vehicle.model??'合成车型',modelDefinitionId:vehicle.modelDefinitionId??'model',year:vehicle.year??2026,city:vehicle.city??'上海',mileageKm:vehicle.mileageKm??100,coverFileId:vehicle.coverFileId??'public-image',mediaFileIds:vehicle.mediaFileIds??['public-image']});
+ Object.assign(vehicle,{powertrainType:Object.hasOwn(vehicle,'powertrainType')?vehicle.powertrainType:'PURE_ELECTRIC',revision:vehicle.revision??0,title:vehicle.title??'合成车辆',brand:vehicle.brand??'合成',model:vehicle.model??'合成车型',modelDefinitionId:vehicle.modelDefinitionId??'model',year:vehicle.year??2026,city:vehicle.city??'上海',mileageKm:vehicle.mileageKm??100,coverFileId:vehicle.coverFileId??'public-image',mediaFileIds:vehicle.mediaFileIds??['public-image']});
  const publicFile=syntheticPublicationFile('public-image'),files:any[]=[publicFile],bindings:any[]=[],policies:any[]=[];
  const at=new Date('2026-01-01T00:00:00Z'),startAt=new Date('2025-12-31T16:00:00Z'),endAt=new Date('2040-12-31T16:00:00Z');
  for(const policyType of ['COMPULSORY_TRAFFIC','COMMERCIAL']){
@@ -27,6 +27,6 @@ export function addPublicationFacts(tx:any,vehicle:any){
  tx.vehicleOwner={findMany:async()=>[owner],findUnique:async()=>owner};tx.ownerVehicle={...tx.ownerVehicle,findUnique:async()=>null};tx.partnerVehicleBindingProposal={...tx.partnerVehicleBindingProposal,findMany:async()=>[]};
  tx.insurancePolicy={findMany:async()=>policies};tx.insurancePolicyFile={findMany:async({where}:any)=>bindings.filter(b=>b.policyId===where.policyId&&(!where.fileId?.in||where.fileId.in.includes(b.fileId))),count:async({where}:any)=>bindings.filter(b=>b.fileId===where.fileId).length};
  tx.storedFile={findMany:async({where}:any)=>files.filter(f=>where.id.in.includes(f.id)),findUnique:async({where}:any)=>files.find(f=>f.id===where.id)??null};
- tx.modelDefinition={...tx.modelDefinition,findUnique:async()=>({id:vehicle.modelDefinitionId,brand:vehicle.brand,name:vehicle.model})};
+ tx.modelDefinition={...tx.modelDefinition,findUnique:async()=>({id:vehicle.modelDefinitionId,brand:vehicle.brand,name:vehicle.model,powertrainType:vehicle.powertrainType})};
  return{asset,owner,condition,baas,files,policies,bindings,publicFile};
 }

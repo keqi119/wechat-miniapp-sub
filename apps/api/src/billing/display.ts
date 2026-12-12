@@ -1,3 +1,18 @@
+import {HttpException} from '@nestjs/common';
+import {balanceFromBill,billBalanceInclude} from './bill-balance';
+export function displayBalance(b:any){
+ try{
+  const balance=balanceFromBill(b);
+  return {...balance,balanceReview:false,balanceCanPay:b.status==='PENDING'&&balance.payableAmount>0&&b.paidAmount===balance.netCashAppliedAmount&&b.payments.every((p:any)=>p.refunds.every((r:any)=>!['PENDING_APPROVAL','PROCESSING'].includes(r.status)))};
+ }
+ catch(e){if(!(e instanceof HttpException))throw e;return {payableAmount:null,balanceReview:true};}
+}
+export async function withBillBalances(tx:any,bills:any[]){
+ if(!bills.length)return [];
+ const full=await tx.bill.findMany({where:{id:{in:bills.map(b=>b.id)}},include:billBalanceInclude});
+ const facts=new Map(full.map((b:any)=>[b.id,displayBalance(b)] as const));
+ return bills.map(b=>({...b,...(facts.get(b.id) as any??{payableAmount:null,balanceReview:true})}));
+}
 /** Read-only bill labels. Payment eligibility and money calculations remain elsewhere. */
 type Period={sequence:number;startDate:string|null;endDate:string|null;basis:'ACTUAL'|'AGREED'|'PENDING_HANDOVER'|'UNVERIFIED'};
 const day=(value:any)=>{const d=value instanceof Date?value:new Date(value);return value&&Number.isFinite(d.getTime())?d.toISOString().slice(0,10):null;};
@@ -14,7 +29,7 @@ export async function withBillPeriods(tx:any,bills:any[],knownOrder?:any){
   tx.usagePeriod.findMany({where:{orderId:{in:orderIds}},select:{orderId:true,sequence:true,startDate:true,endDate:true,billId:true,serviceStageId:true}}),
   tx.serviceObligation.findMany({where:{chargeBillId:{in:ids}},select:{orderId:true,sequence:true,startDate:true,endDate:true,chargeBillId:true,serviceStageId:true}}),
  ]);
- return bills.map(b=>{
+ return (await withBillBalances(tx,bills)).map(b=>{
   const order=orders.find((o:any)=>o.id===b.orderId&&o.customerId===b.customerId);
   if(!order)return {...b,period:null};
   const actual=periods.filter((p:any)=>p.orderId===b.orderId&&(b.type==='SUBSCRIPTION'?p.sequence===b.sequence&&(!b.serviceStageId||p.serviceStageId===b.serviceStageId):p.billId===b.id));
@@ -27,5 +42,5 @@ export async function withBillPeriods(tx:any,bills:any[],knownOrder?:any){
 }
 export function billReason(b:any):string{
  if(b.type==='SUBSCRIPTION')return b.period?.sequence===1?'首期租金':sequence(b.period?.sequence)?`第${b.period.sequence}期租金`:'租金';
- return ({DEPOSIT:'押金',DEPOSIT_ADJUSTMENT:'押金调整',SWAP_ADJUSTMENT:'换车补差',DELAY_ADJUSTMENT:'延期费用',RETURN_SETTLEMENT:'还车结算费用',MILEAGE_EXCESS:'超里程费用',EXTRA_FEE:'附加费用',MILEAGE_PACK:'里程包费用',SWAP_CREDIT:'换车次数费用',PAYMENT_TEST:'测试支付'} as Record<string,string>)[b.type]||'其他费用';
+ return ({LUXURY_SCENE:'场景用车费用',LUXURY_SETTLEMENT:'场景履约结算',LUXURY_EXTENSION:'场景延期升级差额',DEPOSIT:'押金',DEPOSIT_ADJUSTMENT:'押金调整',SWAP_ADJUSTMENT:'换车补差',DELAY_ADJUSTMENT:'延期费用',RETURN_SETTLEMENT:'还车结算费用',MILEAGE_EXCESS:'超里程费用',EXTRA_FEE:'附加费用',MILEAGE_PACK:'里程包费用',SWAP_CREDIT:'换车次数费用',PAYMENT_TEST:'测试支付'} as Record<string,string>)[b.type]||'其他费用';
 }

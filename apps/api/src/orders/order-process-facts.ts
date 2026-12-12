@@ -6,6 +6,8 @@ import {terminationReady} from '../offline-documents/cancellation';
 import {readDeliveryFunding} from './readiness';
 import {readDeliveryBusinessReady} from './business-gates';
 import {readReturnView} from '../usage/returns';
+import {displayBalance} from '../billing/display';
+import {billBalanceInclude} from '../billing/bill-balance';
 import {receiptState,billFundsReady} from '../billing/receipt-state';
 import {archiveSummary} from '../offline-documents/projection';
 import {HttpException} from '@nestjs/common';
@@ -18,7 +20,7 @@ export async function loadOrderProcessFacts(tx:any,order:any,actor:any,now=new D
  const [application,archives,bills,tasks,handovers,receipts,settlements,changes,usage,vehicle,terms,cancellation]=await Promise.all([
   tx.application.findUnique({where:{id:order.applicationId},select:{id:true,status:true}}),
   tx.documentArchive.findMany({where:{orderId:id},include:{versions:{orderBy:{version:'desc'},include:{feedback:{where:{status:'OPEN'}},files:{select:{uploadedBy:true}}}}}}),
-  tx.bill.findMany({where:{orderId:id},include:{payments:{include:{refunds:true}}},orderBy:[{sequence:'asc'},{id:'asc'}]}),
+  tx.bill.findMany({where:{orderId:id},include:billBalanceInclude,orderBy:[{sequence:'asc'},{id:'asc'}]}),
   tx.fieldHandoverTask.findMany({where:{orderId:id},include:{assignee:{select:{id:true,name:true}}},orderBy:{updatedAt:'desc'}}),
   tx.handover.findMany({where:{orderId:id},orderBy:{createdAt:'desc'}}),
   tx.vehicleReceiptEvent.findMany({where:{orderId:id,isCurrent:true},select:{id:true,receivedAt:true,readingKm:true,handoverId:true}}),
@@ -47,7 +49,7 @@ export async function loadOrderProcessFacts(tx:any,order:any,actor:any,now=new D
  const publicationById=new Map(publishedViews.map((b:any)=>[b.id,b.publication]));
  const billRows=fundsVisible?bills.map((b:any)=>{
   const payments=b.payments.map((p:any)=>{const cash=receiptState(p);return{id:p.id,billId:b.id,orderId:id,status:p.status,amount:p.amount,reconciliationRequired:p.reconciliationRequired,netReceivedAmount:p.status==='SUCCEEDED'&&cash.valid?cash.retained:0,refundedAmount:cash.returned,succeededAt:p.succeededAt,refunds:p.refunds.map((r:any)=>({id:r.id,paymentId:p.id,orderId:id,status:r.status,amount:r.amount,requestedBy:r.requestedBy,approvedBy:r.approvedBy,succeededAt:r.succeededAt}))};});
-  return{id:b.id,orderId:id,type:b.type,sequence:b.sequence,status:b.status,amount:b.amount,paidAmount:b.paidAmount,description:b.description,dueDate:b.dueDate,publication:publicationById.get(b.id),receivedAmount:payments.filter((p:any)=>p.status==='SUCCEEDED').reduce((n:number,p:any)=>n+p.amount,0),netReceivedAmount:payments.reduce((n:number,p:any)=>n+p.netReceivedAmount,0),refundedAmount:payments.reduce((n:number,p:any)=>n+p.refundedAmount,0),fundsReady:billFundsReady(b),payments};
+  return{id:b.id,orderId:id,type:b.type,sequence:b.sequence,status:b.status,amount:b.amount,paidAmount:b.paidAmount,description:b.description,dueDate:b.dueDate,publication:publicationById.get(b.id),receivedAmount:payments.filter((p:any)=>p.status==='SUCCEEDED').reduce((n:number,p:any)=>n+p.amount,0),netReceivedAmount:payments.reduce((n:number,p:any)=>n+p.netReceivedAmount,0),refundedAmount:payments.reduce((n:number,p:any)=>n+p.refundedAmount,0),...displayBalance(b),fundsReady:billFundsReady(b),payments};
  }):[];
  const archiveRows=archivesVisible?archives.map((a:any)=>({...archiveSummary({...a,customerId:order.customerId},a.handoverId?handovers.find((h:any)=>h.id===a.handoverId)?.manifestHash||'':hash,actor),orderId:id,handoverId:a.handoverId})):[];
  const taskRows=allowed(actor.role,'handover-tasks',false)?tasks.map((t:any)=>({id:t.id,orderId:id,type:t.type,status:t.status,version:t.version,assigneeId:t.assigneeId,assigneeName:t.assignee?.name||'',handoverId:t.currentHandoverId})):[];

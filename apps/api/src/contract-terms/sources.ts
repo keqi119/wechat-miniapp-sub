@@ -17,6 +17,8 @@ import {validateV31Template} from './template-map';
 import {cooperationSourcesInput,enterpriseContractProfileInput,V31_COOPERATION_CALENDAR,V31_DEPOSIT_CREDIT_POLICY,type V31Context,type V31SourceIds,type MissingField} from './types';
 import {requireCurrentVirtualScope} from '../virtual-acceptance/scope';
 import {VIRTUAL_FACTS} from '../virtual-acceptance/configuration';
+import {isSimpleElectronicCooperation} from '../electronic-documents/simple-cooperation-files';
+import {simpleCooperationOrderSources} from './simple-cooperation-sources';
 
 /** JSON contains explicit public source fields and private evidence references only. */
 export function freezeV31Sources(input:unknown):{snapshot:unknown;hash:string}{const snapshot=JSON.parse(JSON.stringify(input));return{snapshot,hash:canonicalHash(snapshot)};}
@@ -61,6 +63,7 @@ export async function resolveV31SourceIds(tx:any,context:V31SourceIds):Promise<{
  }
  const foundAgreement=context.cooperationVersionId?await tx.partnerAgreementVersion.findUnique({where:{id:context.cooperationVersionId}}):null,path=`#partners/${context.ownerId}/cooperation`;
  need(foundAgreement?.ownerId===context.ownerId,'cooperation.version',path);
+ if(foundAgreement?.ownerId===context.ownerId&&isSimpleElectronicCooperation(foundAgreement))return{snapshot:freezeV31Sources(await simpleCooperationOrderSources(tx,context,foundAgreement,parties,need,now)).snapshot,missing};
  need(foundAgreement?.ownerId===context.ownerId&&foundAgreement?.validFrom&&foundAgreement?.validUntil&&Number.isInteger(foundAgreement.partnerRateBps),'cooperation.periodAndRate',path);
  const agreement=foundAgreement?.ownerId===context.ownerId?foundAgreement:null;
  const parsed=cooperationSourcesInput.safeParse(agreement?.electronicTerms?.v31Sources),terms=parsed.success?parsed.data:null;
@@ -142,7 +145,7 @@ export async function resolveV31Sources(tx:any,context:V31Context):Promise<{snap
  }else if(context.kind==='VEHICLE_SWAP'){
   const {change,order,q,s}=await electronicSwapBusiness(tx,context.resourceId);
   ensure(q.revision===context.revision&&q.commercialHash===context.businessHash,409,'REVISION_CONFLICT','当前换车报价版本已变化');
-  ids={ownerId:s.targetLessorSnapshot.ownerId,cooperationVersionId:s.targetLessorSnapshot.agreementVersionId,customerId:order.customerId,vehicleId:change.targetVehicleId,productVersionId:s.targetSource.product.productVersionId};
+  ids={ownerId:s.targetLessorSnapshot.ownerId,cooperationVersionId:s.targetLessorSnapshot.agreementVersionId,customerId:order.customerId,vehicleId:change.targetVehicleId,additionalVehicleIds:[s.electronicTerms.snapshot.originalVehicleId],productVersionId:s.targetSource.product.productVersionId};
  }else{
   ensure(context.kind==='SUBSCRIPTION',409,'V31_CONTEXT_UNSUPPORTED','此类文书须先接入对应的业务来源绑定');
   const order=await tx.order.findUnique({where:{id:context.resourceId}}),terms=order?.finalPlanSnapshot;

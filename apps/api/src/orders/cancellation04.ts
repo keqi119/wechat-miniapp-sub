@@ -12,7 +12,7 @@ import {assertElectronicTaskSnapshot} from '../electronic-documents/repository';
 import {hasActualSigningEvidence} from '../electronic-documents/signing-evidence';
 import {loadElectronicArchiveProof} from '../electronic-documents/archive';
 import {approvedElectronicBody} from '../electronic-documents/print';
-import {cancellation04Source,cancellation04Money,cancellation04Execution,historicalCancellation04Source,lockCancellation04,evidence04,verifyEvidence04,assertNeverDelivered04} from './cancellation04-source';
+import {cancellation04Source,cancellation04Money,cancellation04Execution,historicalCancellation04Source,lockCancellation04,evidence04,verifyEvidence04,assertNeverDelivered04,assertCancellation04Family} from './cancellation04-source';
 
 const id=z.string().min(1).max(200),note=z.string().trim().min(1).max(2000),files=z.array(id).min(1).max(20).refine(v=>new Set(v).size===v.length),instant=z.string().datetime({offset:true});
 const command={revision:z.number().int().nonnegative(),idempotencyKey:z.string().min(8).max(128)};
@@ -90,7 +90,7 @@ export class Cancellation04Service{
  return archiveCommand(tx,{id:customerId,role:'CUSTOMER'},id,'CANCELLATION04_CONFIRM',input,async()=>{const s=await readCase04(tx,id);ensure(s.record.revision===input.revision,409,'REVISION_CONFLICT');ensure(['VERIFIED','EFFECTIVE'].includes(s.record.state),409,'CANCELLATION_REVIEW_REQUIRED');ensure(row.proposalHash===input.proposalHash,409,'CANCELLATION_SOURCE_CHANGED');await assertCurrentCase04(tx,s);return caseView04(await append04(tx,s,'CONFIRMED',{customerId,proposalHash:row.proposalHash,netRefundAmount:row.proposal.netRefundAmount},customerId));});});}
 }
 export async function applyCancellation04(tx:any,s:any){
- const order=await tx.order.findUniqueOrThrow({where:{id:s.record.orderId}});await assertNeverDelivered04(tx,order);ensure(s.facts.some((f:any)=>f.kind==='EFFECTIVE'),409,'CANCELLATION_04_REQUIRED');
+ const order=await tx.order.findUniqueOrThrow({where:{id:s.record.orderId}});assertCancellation04Family(order);await assertNeverDelivered04(tx,order);ensure(s.facts.some((f:any)=>f.kind==='EFFECTIVE'),409,'CANCELLATION_04_REQUIRED');
  if(order.status==='CANCELLED')return;
  await tx.bill.updateMany({where:{orderId:order.id,paidAmount:0,status:{in:['DRAFT','REVIEWED','PENDING']}},data:{status:'VOID'}});
  await tx.entitlement.updateMany({where:{orderId:order.id,status:'PENDING'},data:{status:'EXPIRED'}});

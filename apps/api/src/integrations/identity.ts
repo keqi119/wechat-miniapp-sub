@@ -5,13 +5,22 @@ import { ensure, fail } from '../common/errors';
 import { mobile as mobileSchema } from '../common/data';
 import { sendAliyunCode } from './aliyun-sms';
 import type { Fetch } from './wechat-payment';
+import {miniappRegistry, type MiniappCredentials} from './miniapp-config';
 
-export interface IdentitySettings { appId: string; secret: string; smsEnabled: boolean; smsHashSecret: string }
-export function identitySettings(env = process.env): IdentitySettings { return { appId: env.WECHAT_MINIPROGRAM_APP_ID || '', secret: env.WECHAT_MINIPROGRAM_APP_SECRET || '', smsEnabled: env.PORTAL_SMS_ENABLED === 'true', smsHashSecret: env.SESSION_SECRET || '' }; }
+export interface IdentitySettings { appId: string; secret: string; smsEnabled: boolean; smsHashSecret: string; additionalApps?:MiniappCredentials[] }
+export function identitySettings(env = process.env): IdentitySettings { return { appId: env.WECHAT_MINIPROGRAM_APP_ID || '', secret: env.WECHAT_MINIPROGRAM_APP_SECRET || '', smsEnabled: env.PORTAL_SMS_ENABLED === 'true', smsHashSecret: env.SESSION_SECRET || '',additionalApps:miniappRegistry(env).additionalApps }; }
 export class RealIdentityGateway extends IdentityGateway {
   private cachedToken?: { value: string; expires: number };
   private tokenRequest?: Promise<string>;
+  private apps=new Map<string,RealIdentityGateway>();
   constructor(private db: Db, private settings: IdentitySettings, private transport: Fetch = fetch, private sendCode = sendAliyunCode, private clock = Date.now) { super(); }
+  private forApp(appId?:string):RealIdentityGateway {
+    if(!appId || appId===this.settings.appId)return this;
+    const selected=this.settings.additionalApps?.find(app=>app.appId===appId);
+    ensure(selected,403,'MINIAPP_NOT_ALLOWED','小程序应用未授权');
+    if(!this.apps.has(appId))this.apps.set(appId,new RealIdentityGateway(this.db,{...this.settings,...selected,additionalApps:[]},this.transport,this.sendCode,this.clock));
+    return this.apps.get(appId)!;
+  }
   private async call(url: string, data?: unknown): Promise<any> {
     let response: Response;
     try { response = await this.transport(url, { ...(data ? { method: 'POST', body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } } : {}), signal: AbortSignal.timeout(10000), redirect: 'error' }); }
@@ -31,7 +40,8 @@ export class RealIdentityGateway extends IdentityGateway {
     if (!this.tokenRequest) this.tokenRequest = (async () => { const data = await this.call('https://api.weixin.qq.com/cgi-bin/stable_token', { grant_type: 'client_credential', appid: this.settings.appId, secret: this.settings.secret }); ensure(typeof data.access_token === 'string' && Number.isFinite(data.expires_in) && data.expires_in > 120, 502, 'WECHAT_TOKEN_INVALID', '微信授权服务响应无效'); this.cachedToken = { value: data.access_token, expires: this.clock() + (data.expires_in - 120) * 1000 }; return this.cachedToken.value; })().finally(() => { this.tokenRequest = undefined; });
     return this.tokenRequest;
   }
-  async wechat(input: { loginCode: string; phoneCode: string }) {
+  async wechat(input: { loginCode: string; phoneCode: string; appId?:string }):Promise<{openId:string;mobile:string}> {
+    const gateway=this.forApp(input.appId);if(gateway!==this)return gateway.wechat(input);
     ensure(input.phoneCode.length > 0 && input.phoneCode.length <= 256, 400, 'WECHAT_CODE_INVALID', '微信手机号凭证无效');
     const openId = await this.openId(input.loginCode), accessToken = await this.accessToken();
     const result = await this.call(`https://api.weixin.qq.com/wxa/business/getuserphonenumber?access_token=${encodeURIComponent(accessToken)}`, { code: input.phoneCode });
@@ -59,9 +69,10 @@ export class RealIdentityGateway extends IdentityGateway {
     catch { await this.db.smsChallenge.update({ where: { id }, data: { status: 'FAILED' } }); fail(503, 'SMS_SEND_FAILED', '短信未发送成功，请稍后再试'); }
     return{challengeId:id};
   }
-  async verifySms(input: { mobile: string; code: string; loginCode?: string }) {
+  async verifySms(input: { mobile: string; code: string; loginCode?: string; appId?:string }) {
+    const gateway=this.forApp(input.appId);
     await this.verifySmsCode(input);
-    return { mobile: input.mobile, ...(input.loginCode ? { openId: await this.openId(input.loginCode) } : {}) };
+    return { mobile: input.mobile, ...(input.loginCode ? { openId: await gateway.openId(input.loginCode) } : {}) };
   }
   async verifySmsChallenge(input:{challengeId:string;mobile:string;code:string}):Promise<{mobile:string}>{
     ensure(typeof input.challengeId==='string'&&input.challengeId.length>0&&input.challengeId.length<=128,400,'SMS_CODE_INVALID','验证码无效或已过期');

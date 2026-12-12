@@ -4,9 +4,14 @@ import {ensure} from '../common/errors';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {assertIndependentStaffReview} from '../partners/capabilities';
 import {caseView04,readCase04,applyCancellation04} from './cancellation04';
-import {assertNeverDelivered04,cancellation04Money,lockCancellation04} from './cancellation04-source';
+import {assertNeverDelivered04,cancellation04Money,lockCancellation04,segmentedCancellation04Blocker} from './cancellation04-source';
+import {isSegmentedOrder} from '../luxury-subscription/rules';
 
 export async function cancellation04Status(tx:any,order:any){
+ if(isSegmentedOrder(order)){
+  const unsigned=await unsignedCancellationStatus(tx,order);
+  return {s:null,case:null,unsigned:unsigned.eligible,blockers:unsigned.eligible?[]:[segmentedCancellation04Blocker]};
+ }
  const unilateral=await tx.orderTermination.findFirst({where:{orderId:order.id,kind:'UNILATERAL'},orderBy:{version:'desc'}});
  if(unilateral&&unilateral.sourceSnapshot.scope==='NEVER_DELIVERED'){const u=await readTermination(tx,unilateral.id);if(u.facts.some((f:any)=>f.kind==='EFFECTIVE'))return{s:null,case:terminationCaseView(u),unilateral:u,blockers:[],unsigned:false};}
  const row=await tx.orderPreDeliveryCancellation.findFirst({where:{orderId:order.id},orderBy:{version:'desc'}}),s=row?await readCase04(tx,row.id):null;
@@ -60,5 +65,5 @@ export async function guardCancellation04Refund(tx:any,payment:any,amount:number
 }
 export async function cancellation04Readiness(tx:any,order:any,actor:any){
  const status=await cancellation04Status(tx,order),money=await cancellation04Money(tx,order.id),operator=['ADMIN','OPERATIONS'].includes(actor.role);
- return{version:2,executionMode:'ELECTRONIC',orderId:order.id,orderRevision:order.revision,orderStatus:order.status,mode:order.status==='CANCELLED'?'TERMINAL':status.blockers.some(b=>b.code==='CANCELLATION_ALREADY_DELIVERED')?'POST_DELIVERY_RETURN':'PRE_DELIVERY_CANCEL',cancellationKind:'unilateral' in status&&status.unilateral?'UNILATERAL':status.unsigned?'UNFORMED_WITHDRAWAL':'AGREED04',canCancel:operator&&!status.blockers.length&&order.status!=='CANCELLED',case:status.case,blockers:status.blockers,actions:[{key:status.unsigned?'CANCEL_UNSIGNED':'OPEN_CANCELLATION04',target:{resource:'orders',id:order.id,section:'cancellation04'},expectedRevision:order.revision,enabled:operator}],attention:status.unsigned?[{code:'UNFORMED_SUBSCRIPTION',description:'尚未成立且无未核清外部签署、资金，可撤回业务申请；不记录04解除合意。'}]:[{code:'CANCELLATION04_FACTS_AND_FUNDS_SEPARATE',description:'04办理中暂停初次交付；真实解除与无争议金额确认分别留痕，资金发起、受理和到账独立跟踪。'}],payments:money.payments,financialSourceHash:money.hash,unilateralPath:'VERIFIED_GROUND_AND_NOTICE_TASK8D'};
+ return{version:2,executionMode:'ELECTRONIC',orderId:order.id,orderRevision:order.revision,orderStatus:order.status,mode:order.status==='CANCELLED'?'TERMINAL':status.blockers.some(b=>b.code==='CANCELLATION_ALREADY_DELIVERED')?'POST_DELIVERY_RETURN':'PRE_DELIVERY_CANCEL',cancellationKind:'unilateral' in status&&status.unilateral?'UNILATERAL':status.unsigned?'UNFORMED_WITHDRAWAL':'AGREED04',canCancel:operator&&!status.blockers.length&&order.status!=='CANCELLED',case:status.case,blockers:status.blockers,actions:[{key:status.unsigned?'CANCEL_UNSIGNED':'OPEN_CANCELLATION04',target:{resource:'orders',id:order.id,section:'cancellation04'},expectedRevision:order.revision,enabled:operator&&!status.blockers.some(b=>b.code==='SEGMENTED_CANCELLATION_ROUTE')}],attention:status.unsigned?[{code:'UNFORMED_SUBSCRIPTION',description:'尚未成立且无未核清外部签署、资金，可撤回业务申请；不记录04解除合意。'}]:[{code:'CANCELLATION04_FACTS_AND_FUNDS_SEPARATE',description:'04办理中暂停初次交付；真实解除与无争议金额确认分别留痕，资金发起、受理和到账独立跟踪。'}],payments:money.payments,financialSourceHash:money.hash,unilateralPath:'VERIFIED_GROUND_AND_NOTICE_TASK8D'};
 }

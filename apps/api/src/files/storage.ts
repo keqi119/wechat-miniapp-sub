@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {promises as fs} from 'node:fs';
-import {resolve,sep} from 'node:path';
+import {relative,resolve,sep} from 'node:path';
 import {projectRoot} from '../common/config';
 import {ensure} from '../common/errors';
 import {readableFileName,uploadedFileName} from './filename';
@@ -16,7 +16,10 @@ export async function saveFile(file:Express.Multer.File){
  await fs.mkdir(resolve(root,sha256.slice(0,2)),{recursive:true});await fs.writeFile(storagePath,file.buffer,{flag:'w',mode:0o600});
  return{name:uploadedFileName(file.originalname),mimeType:file.mimetype,size:file.size,sha256,storagePath};
 }
-export function streamFile(file:any,response:any){
- ensure(resolve(file.storagePath).startsWith(root+sep),500,'STORAGE_PATH','文件存储异常');
- response.setHeader('Content-Type',file.mimeType);response.setHeader('X-Content-Type-Options','nosniff');response.setHeader('Cache-Control','private, no-store');response.setHeader('Content-Disposition',`inline; filename*=UTF-8''${encodeURIComponent(readableFileName(file.name))}`);return response.sendFile(file.storagePath);
+export function streamFile(file:any,response:any,options:{relativeToStorageRoot?:boolean}={}){
+ const path=resolve(file.storagePath);
+ ensure(path.startsWith(root+sep),500,'STORAGE_PATH','文件存储异常');
+ response.setHeader('Content-Type',file.mimeType);response.setHeader('X-Content-Type-Options','nosniff');response.setHeader('Cache-Control','private, no-store');response.setHeader('Content-Disposition',`inline; filename*=UTF-8''${encodeURIComponent(readableFileName(file.name))}`);
+ // Express still checks relative dotfiles. The configured root can itself be inside a worktree's .runtime directory.
+ return options.relativeToStorageRoot?response.sendFile(relative(root,path),{root}):response.sendFile(file.storagePath);
 }

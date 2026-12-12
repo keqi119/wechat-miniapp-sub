@@ -24,6 +24,7 @@ import {completeElectronicSwapHandover} from './electronic-completion';
 export type SwapReservationFacts={orderId:string;customerId:string;changeId:string;type:'SWAP_RETURN'|'SWAP_DELIVERY';vehicleId:string;assignmentId:string|null};
 /** A task reservation is not a physical handover. No locks, writes or invented actualAt. */
 export async function guardSwapHandoverReservation(tx:any,h:SwapReservationFacts){
+ if((await tx.orderChange.findUnique({where:{id:h.changeId},select:{kind:true}}))?.kind==='LUXURY_SCENE')return (await import('../luxury-scenarios/fulfillment-guard')).guardScenarioHandover(tx,h);
  if(h.type==='SWAP_DELIVERY'&&(await tx.order.findUniqueOrThrow({where:{id:h.orderId}})).contractMode==='ELECTRONIC')return guardElectronicSwapDelivery(tx,h);
  if(h.type==='SWAP_RETURN'&&(await tx.order.findUniqueOrThrow({where:{id:h.orderId}})).contractMode==='ELECTRONIC')return guardElectronicSwapReturn(tx,h);
  const change=await tx.orderChange.findUnique({where:{id:h.changeId}});ensure(change?.kind==='VEHICLE_CHANGE'&&change.orderId===h.orderId&&change.customerId===h.customerId,409,'SWAP_OWNERSHIP','换车交接归属不一致');
@@ -47,6 +48,10 @@ export async function guardSwapHandoverReservation(tx:any,h:SwapReservationFacts
 }
 export async function guardSwapHandover(tx:any,h:any){
  await assertNotAssetFiles(tx,[...(h.fileIds||[]),...(h.responseFileIds||[]),...(h.signedFileId?[h.signedFileId]:[])]);
+ if((await tx.orderChange.findUnique({where:{id:h.changeId},select:{kind:true}}))?.kind==='LUXURY_SCENE'){
+  await lockOrder(tx,h.orderId);await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id=${h.vehicleId} FOR UPDATE`;
+  return (await import('../luxury-scenarios/fulfillment-guard')).guardScenarioHandover(tx,h);
+ }
  if(h.type==='SWAP_DELIVERY'&&(await tx.order.findUniqueOrThrow({where:{id:h.orderId}})).contractMode==='ELECTRONIC'){await lockOrder(tx,h.orderId);await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id=${h.vehicleId} FOR UPDATE`;return guardElectronicSwapDelivery(tx,h);}
  if(h.type==='SWAP_RETURN'&&(await tx.order.findUniqueOrThrow({where:{id:h.orderId}})).contractMode==='ELECTRONIC'){await assertNotAssetFiles(tx,[...(h.fileIds||[]),...(h.responseFileIds||[])]);await lockOrder(tx,h.orderId);return guardElectronicSwapReturn(tx,h);}
  const change=await tx.orderChange.findUnique({where:{id:h.changeId}});ensure(change?.kind==='VEHICLE_CHANGE'&&change.orderId===h.orderId&&change.customerId===h.customerId,409,'SWAP_OWNERSHIP','换车交接归属不一致');await assertNotAssetFiles(tx,[...(h.fileIds||[]),...(h.responseFileIds||[]),...(h.signedFileId?[h.signedFileId]:[])]);await lockOrder(tx,h.orderId);
@@ -73,12 +78,24 @@ export async function guardSwapHandover(tx:any,h:any){
  }
  ensure(await tx.usagePeriod.count({where:{orderId:order.id,status:'SETTLED',effectiveEndDate:{gt:new Date(shanghaiDay(h.actualAt))}}})===0,409,'SETTLED_USAGE_IMMUTABLE','不能改变已经结算的月份');return{change,order,q,coverageEvidence};
 }
-export async function createSwapHandover(tx:any,change:any,input:any,actor:any,fieldContext?:SwapFieldContext){const q=await tx.delayQuote.findUniqueOrThrow({where:{id:change.activeQuoteId}}),old=await tx.vehicleAssignment.findUniqueOrThrow({where:{id:(q.snapshot as any).originalAssignmentId}});const type=input.side==='RETURN'?'SWAP_RETURN':'SWAP_DELIVERY',field=input.side==='RETURN'?'returnHandoverId':'deliveryHandoverId';ensure(!change[field],409,'HANDOVER_EXISTS','该侧已有交接事实，请从原记录处理');const data={orderId:change.orderId,customerId:change.customerId,changeId:change.id,type,vehicleId:input.side==='RETURN'?old.vehicleId:change.targetVehicleId,assignmentId:input.side==='RETURN'?old.id:null,actualAt:new Date(input.actualAt),readingKm:input.readingKm,fileIds:input.fileIds,checklist:[...input.checklist.filter((x:any)=>x.label!=='车辆身份'),{label:'车辆身份',value:input.side==='RETURN'?(q.snapshot as any).oldVehicleIdentification:(q.snapshot as any).targetVehicleIdentification}]};const {order}=await guardSwapHandover(tx,data);const fieldBinding=fieldContext?await bindSwapFieldTask(tx,fieldContext,change,q,data,actor):{};ensure(await tx.storedFile.count({where:{id:{in:input.fileIds},OR:[{customerId:change.customerId},{customerId:null}]}})===new Set(input.fileIds).size,403,'FILE_OWNERSHIP','交接证据归属无效');await assertNotAssetFiles(tx,input.fileIds);const h=await tx.handover.create({data:{...data,...fieldBinding,...await newHandoverMode(tx,order.contractMode),executionMode:order.contractMode,manifestHash:hash({...data,quoteId:q.id,commercialHash:q.commercialHash})}});await tx.orderChange.update({where:{id:change.id},data:{[field]:h.id}});await audit(tx,actor.id,'CREATE_SWAP_HANDOVER','handovers',h.id,{changeId:change.id,vehicleId:h.vehicleId,side:input.side});return h;}
+export async function createSwapHandover(tx:any,change:any,input:any,actor:any,fieldContext?:SwapFieldContext){const q=await tx.delayQuote.findUniqueOrThrow({where:{id:change.activeQuoteId}}),old=await tx.vehicleAssignment.findUniqueOrThrow({where:{id:(q.snapshot as any).originalAssignmentId}});const type=input.side==='RETURN'?'SWAP_RETURN':'SWAP_DELIVERY',field=input.side==='RETURN'?'returnHandoverId':'deliveryHandoverId';ensure(!change[field],409,'HANDOVER_EXISTS','该侧已有交接事实，请从原记录处理');const data={...(change.kind==='LUXURY_SCENE'&&q.snapshot.serviceScope==='SEGMENT'?{luxurySegmentId:q.snapshot.termsSourceId}:{}),orderId:change.orderId,customerId:change.customerId,changeId:change.id,type,vehicleId:input.side==='RETURN'?old.vehicleId:change.targetVehicleId,assignmentId:input.side==='RETURN'?old.id:null,actualAt:new Date(input.actualAt),readingKm:input.readingKm,fileIds:input.fileIds,checklist:[...input.checklist.filter((x:any)=>x.label!=='车辆身份'),{label:'车辆身份',value:input.side==='RETURN'?(q.snapshot as any).oldVehicleIdentification:(q.snapshot as any).targetVehicleIdentification}]};const {order}=await guardSwapHandover(tx,data);const fieldBinding=fieldContext?await bindSwapFieldTask(tx,fieldContext,change,q,data,actor):{};ensure(await tx.storedFile.count({where:{id:{in:input.fileIds},OR:[{customerId:change.customerId},{customerId:null}]}})===new Set(input.fileIds).size,403,'FILE_OWNERSHIP','交接证据归属无效');await assertNotAssetFiles(tx,input.fileIds);const h=await tx.handover.create({data:{...data,...fieldBinding,...await newHandoverMode(tx,order.contractMode),executionMode:order.contractMode,manifestHash:hash({...data,quoteId:q.id,commercialHash:q.commercialHash})}});await tx.orderChange.update({where:{id:change.id},data:{[field]:h.id}});await audit(tx,actor.id,'CREATE_SWAP_HANDOVER','handovers',h.id,{changeId:change.id,vehicleId:h.vehicleId,side:input.side});return h;}
 /** Revise only a real current OFFLINE fact; the old hash is checked before evaluating new facts. */
 export async function offlineSwapRevisionFacts(tx:any,old:any,input:any,requiredFieldTaskId?:string){
  ensure(old.executionMode==='OFFLINE'&&old.status==='OBJECTION_SUBMITTED',409,'HANDOVER_NOT_READY','须先由客户提出当前版本事实异议');
  const {change,q}=await guardSwapHandover(tx,old);
  if(requiredFieldTaskId)ensure(old.fieldTaskId===requiredFieldTaskId,409,'FIELD_SWAP_SOURCE_CHANGED','只能修订本任务当前换车事实');
+ await requireSwapFieldCompletion(tx,old,change,q);
+ const checklist=[...input.checklist.filter((x:any)=>x.label!=='车辆身份'),{label:'车辆身份',value:old.type==='SWAP_RETURN'?q.snapshot.oldVehicleIdentification:q.snapshot.targetVehicleIdentification}];
+ const candidate={...old,onlineRecordSnapshot:null,actualAt:new Date(input.actualAt),readingKm:input.readingKm,fileIds:input.fileIds,checklist};
+ candidate.manifestHash=offlineSwapHandoverHash(candidate,q);await guardSwapHandover(tx,candidate);
+ return{checklist,manifestHash:candidate.manifestHash};
+}
+/** Correct an objected scene inspection before physical completion, preserving its exact signed leg. */
+export async function electronicSceneRevisionFacts(tx:any,old:any,input:any,requiredFieldTaskId?:string){
+ ensure(old.executionMode==='ELECTRONIC'&&old.status==='OBJECTION_SUBMITTED',409,'HANDOVER_NOT_READY','须先由客户提出当前版本事实异议');
+ ensure((await tx.orderChange.findUnique({where:{id:old.changeId},select:{kind:true}}))?.kind==='LUXURY_SCENE',409,'SCENE_LEG_REQUIRED');
+ const {change,q}=await guardSwapHandover(tx,old);
+ if(requiredFieldTaskId)ensure(old.fieldTaskId===requiredFieldTaskId,409,'FIELD_SWAP_SOURCE_CHANGED','只能修订本任务当前场景交接事实');
  await requireSwapFieldCompletion(tx,old,change,q);
  const checklist=[...input.checklist.filter((x:any)=>x.label!=='车辆身份'),{label:'车辆身份',value:old.type==='SWAP_RETURN'?q.snapshot.oldVehicleIdentification:q.snapshot.targetVehicleIdentification}];
  const candidate={...old,onlineRecordSnapshot:null,actualAt:new Date(input.actualAt),readingKm:input.readingKm,fileIds:input.fileIds,checklist};
@@ -94,6 +111,10 @@ export async function completeSwapHandover(tx:any,h:any,actorId:string){
  await lockOrder(tx,h.orderId);const current=await tx.handover.findUniqueOrThrow({where:{id:h.id}});ensure(current.orderId===h.orderId&&current.customerId===h.customerId&&current.changeId===h.changeId,409,'SWAP_OWNERSHIP','实际交接归属已变化');h=current;
  await assertNotAssetFiles(tx,[...(h.fileIds||[]),...(h.responseFileIds||[]),...(h.signedFileId?[h.signedFileId]:[])]);if(h.status==='COMPLETED')return h;
  const mode=(await tx.order.findUniqueOrThrow({where:{id:h.orderId}})).contractMode;
+ if(mode==='ELECTRONIC'&&(await tx.orderChange.findUnique({where:{id:h.changeId},select:{kind:true}}))?.kind==='LUXURY_SCENE'){
+  await (await import('../luxury-scenarios/handovers')).applyScenarioHandover(tx,{id:actorId},h.id);
+  return tx.handover.findUniqueOrThrow({where:{id:h.id}});
+ }
  if(mode==='ELECTRONIC')return completeElectronicSwapHandover(tx,h,actorId);
  if(mode==='OFFLINE'){ensure(h.executionMode==='OFFLINE',409,'HANDOVER_NOT_READY','交接执行方式不一致');await requireOfflineHandoverReady(tx,h);}
  else ensure(mode==='ESIGN'&&h.status==='CUSTOMER_CONFIRMED'&&h.signatureStatus==='SIGNED'&&h.signedFileId,409,'HANDOVER_NOT_READY','须双方确认本车事实并完成独立签署归档');

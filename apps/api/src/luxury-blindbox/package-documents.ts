@@ -1,0 +1,12 @@
+export const blindBoxDocumentTypes={
+ subscription:'ELECTRONIC_LUXURY_BLIND_BOX_SUBSCRIPTION_V1',
+ allocation:'ELECTRONIC_LUXURY_BLIND_BOX_ALLOCATION_V1',
+ crossLessor:'ELECTRONIC_LUXURY_BLIND_BOX_CROSS_LESSOR_V1',
+ designated:'ELECTRONIC_LUXURY_BLIND_BOX_DESIGNATED_V1',
+ return:'ELECTRONIC_LUXURY_BLIND_BOX_RETURN_V1',
+ drawRules:'LUXURY_BLIND_BOX_DRAW_RULES_R4',
+ settlement:'ELECTRONIC_LUXURY_BLIND_BOX_SETTLEMENT_R4',
+ handoverRules:'LUXURY_BLIND_BOX_HANDOVER_RULES_R4',
+} as const;
+
+export const blindBoxTemplateTypes=Object.values(blindBoxDocumentTypes);

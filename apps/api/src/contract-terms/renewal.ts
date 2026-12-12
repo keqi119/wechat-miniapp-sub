@@ -17,7 +17,7 @@ export async function renewalRenderValues(tx:any,frozen:any,parties:ArchiveParty
   'renewal.newTerms':`${format.product(s.product)}；续期${s.startDate}至${s.endDate}（止日不含），共${s.months}个月，沿用原日号${anchor.anchorDay}。各期：${s.periods.map((p:any)=>`第${p.stageSequence}期${p.startDate}至${p.endDate}（止日不含），金额${format.money(p.amount)}，到期${p.dueDate}`).join('；')}。已确认付款安排：${s.input.settlementExplanation}。原押金继续沿用且不重复收取。新阶段服务和赠送换车${s.swapPolicy.includedCount}次仅在真实阶段起日激活，原未用赠送不结转；另购里程和换车次数保持购买时有效期，不延长、重置或恢复。`,
   'product.minimumTermMonths':String(s.product.minimumTermMonths),
  };
- const exceptions=frozen.snapshot.cooperation.terms.exceptions;
+ const exceptions=frozen.snapshot.cooperation.terms?.exceptions;
  if(exceptions?.length)values['renewal.exceptions']=exceptions.map((e:any)=>e.description).join('；');
  return values;
 }

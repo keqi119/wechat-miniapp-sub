@@ -1,3 +1,4 @@
+import {effectiveVehiclePowertrain,requireElectricBattery} from '../vehicles/powertrain';
 import type {StaffActor} from '../auth/staff.types';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {audit} from '../common/data';
@@ -7,8 +8,8 @@ import {dateOnly,storedDate} from '../asset-costs/types';
 import {mileageCorrectionInput,profilePatchInput} from './types';
 import {normalizeBatteryCapacity} from '../residual-market/dimensions';
 
-export const assetVehicleSelect={id:true,title:true,brand:true,model:true,vin:true,plateNumber:true,revision:true};
-export function assetVehicleView(vehicle:any){return Object.fromEntries(['id','title','brand','model','vin','plateNumber'].map(field=>[field,vehicle[field]??null]));}
+export const assetVehicleSelect={id:true,title:true,brand:true,model:true,vin:true,plateNumber:true,revision:true,powertrainType:true,modelDefinitionId:true,modelDefinition:{select:{powertrainType:true}}};
+export function assetVehicleView(vehicle:any){return {...Object.fromEntries(['id','title','brand','model','vin','plateNumber'].map(field=>[field,vehicle[field]??null])),powertrainType:effectiveVehiclePowertrain(vehicle)};}
 function inventoryFactsView(profile:any){
  return{engineNumber:profile?.engineNumber??null,bodyColor:profile?.bodyColor??null,initialMileageKm:profile?.initialMileageKm??null,purchaseAmount:profile?.purchaseAmount??null,purchaseDate:profile?.purchaseDate?dateOnly(profile.purchaseDate):null,nextInspectionDate:profile?.nextInspectionDate?dateOnly(profile.nextInspectionDate):null};
 }
@@ -49,6 +50,7 @@ export class VehicleAssetsService{
    const vehicle=await tx.vehicle.findUnique({where:{id:vehicleId},select:assetVehicleSelect});ensure(vehicle,404,'NOT_FOUND','车辆不存在');
    const profile=await tx.vehicleAssetProfile.findUnique({where:{vehicleId}});
    ensure(vehicle.revision===input.vehicleRevision&&(profile?.revision??0)===input.revision,409,'REVISION_CONFLICT','车辆或资产资料已变化，请刷新核对');
+   if(Object.hasOwn(input,'batteryOwnership')||Object.hasOwn(input,'batteryCapacityKwh'))await requireElectricBattery(tx,vehicle);
    if(input.batteryOwnership!==undefined&&input.batteryOwnership!=='BAAS')ensure(!await tx.vehicleBaasContract.count({where:{vehicleId,status:'ACTIVE'}}),409,'ACTIVE_BAAS_CONTRACT','有效 BAAS 合同存在时不能改为非 BAAS 电池');
    const data:any={updatedBy:actor.id};
    if(Object.hasOwn(input,'batteryOwnership'))data.batteryOwnership=input.batteryOwnership;

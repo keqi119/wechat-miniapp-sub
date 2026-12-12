@@ -5,6 +5,7 @@ import {ensure} from '../common/errors';
 import {hash} from '../common/data';
 import {canonicalHash} from '../customers/types';
 import {usagePolicyAppendix} from '../usage/policy';
+import {freezeUsagePricing} from '../usage/pricing';
 import {freezeSwapPolicy} from '../swap-purchases/policy';
 import {benefitInput,SELF_PAID_ENERGY} from '../products/types';
 import {revenueTermsInput} from '../partners/revenue-types';
@@ -19,7 +20,7 @@ const schema=z.object({
  identity:z.object({serviceStageId:id,orderId:id,customerId:id,sequence:positive,previousStageId:id.nullable(),vehicleId:id,assignmentId:id,ownerId:id.nullable()}).strict(),
  period:z.object({startDate:date,endDate:date,months:positive.max(120),firstPeriodSequence:positive,lastPeriodSequence:positive}).strict(),
  termsSnapshot:z.record(z.string(),z.unknown()),
- usagePricing:z.object({policyVersion:z.enum(['USAGE_V1','USAGE_V2']),baseAllowanceKm:integer,excessPriceAmount:integer,sourceHash:digest}).strict(),
+ usagePricing:z.union([z.object({policyVersion:z.enum(['USAGE_V1','USAGE_V2']),baseAllowanceKm:integer,excessPriceAmount:integer,sourceHash:digest}).strict(),z.object({policyVersion:z.enum(['LUXURY_QUARTER_V1','LUXURY_MAINCAR_QUARTER_V1']),baseAllowanceKm:z.literal(4500),excessPriceAmount:integer,sourceHash:digest,settlementMonths:z.literal(3),quarterAllowanceKm:z.literal(4500)}).strict()]),
  swapPolicy:z.object({policyVersion:z.literal('SWAP_TERM_V2'),includedCount:integer,extraFeeAmount:positive,sourceHash:digest}).strict().nullable(),
  billingSchedule:z.array(z.object({sequence:positive,stageSequence:positive,startDate:date,endDate:date,dueDate:date,amount:positive}).strict()).min(1).max(120),
  source:z.object({originalTermsHash:digest,product:z.object({listingId:id,listingRevision:integer,productVersionId:id,subscriptionPlanId:id,sourceHash:digest}).strict().nullable(),agreement:z.object({originalContractId:id.nullable(),originalArchiveVersionId:id.nullable(),originalArchiveHash:digest.nullable(),priorTermsVersionId:id.nullable(),priorTermsHash:digest,changeId:id.nullable(),quoteId:id.nullable(),quoteRevision:positive.nullable(),commercialHash:digest,approvedArchiveVersionId:id.nullable(),approvedArchiveHash:digest.nullable(),document:document.nullable()}).strict()}).strict(),
@@ -64,8 +65,8 @@ export function parseStageSnapshot(raw:unknown,order:any):StageSnapshotV1{
  stageFact(same(s.serviceAnchor??null,order.serviceAnchor??null),'服务阶段必须引用订单原始日历');
  const dates=stagePeriods(p.startDate,p.months,p.firstPeriodSequence,t.monthlyFeeAmount,s.serviceAnchor);stageFact(dates.at(-1)!.endDate===p.endDate);
  s.billingSchedule.forEach((r,n)=>stageFact(r.sequence===dates[n].sequence&&r.stageSequence===n+1&&r.startDate===dates[n].startDate&&r.endDate===dates[n].endDate&&r.amount===t.monthlyFeeAmount));
- usagePolicyAppendix(t.usagePolicy);const pricing={policyVersion:t.usagePolicy.policyVersion,baseAllowanceKm:t.usagePolicy.baseAllowanceKm,excessPriceAmount:t.usagePolicy.excessPriceAmount,sourceHash:canonicalHash(t.usagePolicy)};
- stageFact(t.usagePolicyVersion===pricing.policyVersion&&t.mileagePerMonthKm===pricing.baseAllowanceKm&&t.excessMileagePriceAmount===pricing.excessPriceAmount&&same(s.usagePricing,pricing));
+ usagePolicyAppendix(t.usagePolicy);const pricing=freezeUsagePricing(t);
+ stageFact(same(s.usagePricing,pricing));
  stageFact(same(s.swapPolicy,freezeSwapPolicy({finalPlanSnapshot:t}))&&integer.safeParse(t.depositAmount).success&&t.depositAmount===order.finalPlanSnapshot.depositAmount);
  const product=t.productSnapshot;if(product)checkProduct(product);
  if(s.source.product){const source=s.source.product;stageFact(product&&source.productVersionId===product.productVersionId&&source.listingId===product.listingId&&source.listingRevision===product.listingRevision&&source.sourceHash===product.sourceHash);const{listingId,listingRevision,sourceHash,...configuration}=product;stageFact(sourceHash===canonicalHash({listingId,listingRevision,vehicleId:i.vehicleId,subscriptionPlanId:source.subscriptionPlanId,product:configuration}));}

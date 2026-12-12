@@ -1,11 +1,21 @@
+import {r4MileageType,r4SegmentType,r4ConfirmationType} from '../luxury-maincar/r4-documents';
+import {sceneTemplateType,segmentedSceneTemplateType,currentSegmentedSceneTemplateType,dailyRentSceneTemplateType,isSceneTemplateType,validateSceneTemplateContent} from '../luxury-scenarios/scene-template';
+import {blindBoxTemplateTypes} from '../luxury-blindbox/package-documents';
+import {schedulingType,validateSchedulingContent,validateSchedulingDraftContent} from '../luxury-scenarios/scheduling-policy';
+import {segmentedMainCarTemplateType,monthlyMainCarDocumentType,currentSegmentedMainCarTemplateType,currentMonthlyMainCarDocumentType,currentSceneDocumentType,dailyRentMainCarTemplateType,dailyRentSceneDocumentType} from '../luxury-maincar/segmented-policy';
+import {mainCarTemplateType,isMainCarTemplateType,validateMainCarTemplateContent} from '../luxury-maincar/contracts';
+import {quarterDocumentType,sceneDocumentType} from '../luxury-maincar/policy';
 import {safeRefund} from '../billing/refund-proof';
 import {readAdminOrders} from '../orders/admin-query';
 import {activateLegalTemplate,legalContentHash} from './legal-template';
+import {simpleCooperationDocumentType,validateSimpleCooperationTemplateBody} from './simple-cooperation-template';
+import {legalDocumentProductTypeFilter,withLegalDocumentProductType} from './legal-document-product-type';
 import {v31TemplateTypes,validateV31Template,v31TemplateType} from '../contract-terms/template-map';
 import {customerSourceFilter} from '../customers/source';
 import {withAdminCustomerIdentity} from '../customers/admin-identity';
 import {vehicleCommand,normalizeVin,guardedVehicles,validateVehicleIdentity} from '../vehicles/commands';
 import {modelCommand} from '../vehicles/model-command';
+import {normalizeVehicleDetails,vehiclePowertrainType} from '../vehicles/powertrain';
 import {readAdminVehicles,readAdminVehicle,readVehicleFilterOptions} from '../vehicles/admin-query';
 import {readRecordCustomerProfile,readRecordCustomerProfileFile} from '../customers/profile-review';
 import {streamFile} from '../files/storage';
@@ -23,16 +33,17 @@ import { allowed } from '../auth/access';
 import { passwordHash } from '../auth/auth.service';
 import { applicationInclude, applicationView } from '../applications/applications';
 import {billPublicationView,withBillPublication} from '../billing/publication-view';
+import {withBillBalances} from '../billing/display';
 import {readVehiclePublicationReadiness,readVehicleActivationReadiness,requireVehicleActivationReady} from '../vehicles/publish-readiness';
 import {readVehicleCatalogReadiness,setVehicleCatalogPublished} from '../vehicles/catalog-publication';
 export const delegates: Record<string, string> = { 'model-definitions': 'modelDefinition', vehicles: 'vehicle', plans: 'subscriptionPlan', customers: 'customer', applications: 'application', orders: 'order', contracts: 'contract', bills: 'bill', payments: 'payment', deposits: 'depositEntry', refunds: 'refund', handovers: 'handover', mileages: 'mileage', entitlements: 'entitlement', services: 'serviceRequest', notifications: 'notification', users: 'adminUser', 'audit-logs': 'auditLog', 'legal-documents': 'legalDocument' };
-const vehicleDto = z.object({ modelDefinitionId: z.string().nullable().optional(), brand: text, model: text, title: text, vin:z.string().trim().min(1).max(100).nullable().optional(),plateNumber:z.string().trim().min(1).max(50).nullable().optional(), year: z.number().int().min(1990).max(2100), city: text, mileageKm: z.number().int().nonnegative(), batteryHealthPercent: z.number().int().min(0).max(100).nullable().optional(), description: z.string().max(5000).default(''), conditionDisclosure: z.string().max(10000).default(''), coverFileId: z.string().nullable().optional(), mediaFileIds: fileIds });
+const vehicleDto = z.object({ modelDefinitionId: z.string().nullable().optional(), brand: text.optional(), model: text.optional(), title: text, vin:z.string().trim().min(1).max(100).nullable().optional(),plateNumber:z.string().trim().min(1).max(50).nullable().optional(), year: z.number().int().min(1990).max(2100), city: text, mileageKm: z.number().int().nonnegative(), powertrainType:vehiclePowertrainType.nullable().optional(), batteryHealthPercent: z.number().int().min(0).max(100).nullable().optional(), description: z.string().max(5000).default(''), conditionDisclosure: z.string().max(10000).default(''), coverFileId: z.string().nullable().optional(), mediaFileIds: fileIds });
 const planDto = z.object({ vehicleId: text, name: text, months: z.number().int().min(1).max(120), monthlyFeeAmount: money.positive(), mileagePerMonthKm: z.number().int().nonnegative(), excessMileagePriceAmount: money, energyDescription: text, benefits: z.array(text).max(50), conditions: text });
 const schemas: Record<string, z.ZodObject<any>> = {
-  'model-definitions': z.object({ brand: text, name: text, modelYear:z.number().int().min(1900).max(2100).nullable().optional(), bodyType: z.string().max(100).default(''), description: z.string().max(5000).default('') }),
+  'model-definitions': z.object({ brand: text, name: text, powertrainType:vehiclePowertrainType, modelYear:z.number().int().min(1900).max(2100).nullable().optional(), bodyType: z.string().max(100).default(''), description: z.string().max(5000).default('') }),
   vehicles: vehicleDto, plans: planDto,
   users: z.object({ username: z.string().min(3).max(100), password: staffPassword, name: text, role: z.enum(['ADMIN','OPERATIONS','FINANCE','SUPPORT','FIELD']), active: z.boolean().default(true) }),
-  'legal-documents': z.object({ type: z.enum([...v31TemplateTypes,'application','privacy','terms','subscription','handover','credit-verification','mileage-pack','swap-credit-v2','usage-policy','usage-policy-v2','vehicle-change','delivery-delay-amendment','vehicle-change-amendment','technical-signing-verification','handover-location','owner-identity','owner-authorization-letter','owner-auto-sign','owner-data-sharing','owner-rental-contract','owner-delivery-delay','owner-vehicle-change','owner-handover','OFFLINE_OWNER_COOPERATION','OFFLINE_RENTAL','OFFLINE_DELIVERY_RECEIPT','OFFLINE_RETURN_RECEIPT','OFFLINE_TERMINATION','OFFLINE_ORDER_AMENDMENT','OFFLINE_RENEWAL_CANCELLATION','ONLINE_HANDOVER_TERMS']), version: z.number().int().positive(), title: text, content: z.string().min(1).max(100000), confirmedBy: z.string().min(1).optional(), confirmedAt: z.string().datetime().optional() }),
+  'legal-documents': z.object({ type: z.enum([...blindBoxTemplateTypes,r4MileageType,r4SegmentType,r4ConfirmationType,dailyRentMainCarTemplateType,dailyRentSceneDocumentType,dailyRentSceneTemplateType,currentSegmentedMainCarTemplateType,currentMonthlyMainCarDocumentType,currentSceneDocumentType,currentSegmentedSceneTemplateType,segmentedMainCarTemplateType,monthlyMainCarDocumentType,mainCarTemplateType,quarterDocumentType,sceneDocumentType,schedulingType,sceneTemplateType,segmentedSceneTemplateType,simpleCooperationDocumentType,...v31TemplateTypes,'application','privacy','terms','subscription','handover','credit-verification','mileage-pack','swap-credit-v2','usage-policy','usage-policy-v2','vehicle-change','delivery-delay-amendment','vehicle-change-amendment','technical-signing-verification','handover-location','owner-identity','owner-authorization-letter','owner-auto-sign','owner-data-sharing','owner-rental-contract','owner-delivery-delay','owner-vehicle-change','owner-handover','OFFLINE_OWNER_COOPERATION','OFFLINE_RENTAL','OFFLINE_DELIVERY_RECEIPT','OFFLINE_RETURN_RECEIPT','OFFLINE_TERMINATION','OFFLINE_ORDER_AMENDMENT','OFFLINE_RENEWAL_CANCELLATION','ONLINE_HANDOVER_TERMS']), version: z.number().int().positive(), title: text, content: z.string().min(1).max(100000), confirmedBy: z.string().min(1).optional(), confirmedAt: z.string().datetime().optional() }),
   entitlements: z.object({ orderId: text, title: text, description: text, status: z.enum(['PENDING','ACTIVE','EXPIRED']).default('PENDING') }),
   notifications: z.object({ customerId: text, title: text, content: z.string().min(1).max(5000), resourceType: text.optional(), resourceId: text.optional() }),
 };
@@ -51,7 +62,7 @@ function contractSigningView(value:any){
   const confirmedPlan=validSnapshot&&typeof snapshot.commercialHash==='string'&&/^[a-f0-9]{64}$/.test(snapshot.commercialHash)&&[snapshot.monthlyFeeAmount,snapshot.depositAmount].every(amount=>Number.isSafeInteger(amount)&&amount>=0&&amount<=2147483647)&&Number.isInteger(snapshot.months)&&snapshot.months>0&&snapshot.months<=120;
   return{...contract,signingFlow:validSnapshot?(hasLessor?(validLessor?'OWNER':'UNKNOWN'):(confirmedPlan?'PLATFORM':'UNKNOWN')):'UNKNOWN',ownerId:validLessor?lessor.ownerId:null,ownerName:validLessor?lessor.name:null};
 }
-function safe(resource: string, value: any, role?:string) { if (!value) return value; if(resource==='refunds')return safeRefund(value); if(resource==='legal-documents')return {...value,contentHash:legalContentHash(value)}; if(resource==='handovers'&&!['ADMIN','OPERATIONS'].includes(role||''))return Object.fromEntries(['id','orderId','customerId','type','status','revision','customerResponse','completedAt','createdAt','updatedAt'].filter(key=>value[key]!==undefined).map(key=>[key,value[key]])); if(resource==='contracts'){value=contractSigningView(value);if(!['ADMIN','OPERATIONS'].includes(role||'')){const{body,sourceFileId,signedFileId,...summary}=value;return summary;}} if (resource === 'users') { const { passwordHash: _, ...rest } = value; return rest; } if (resource === 'customers'&&!['ADMIN','OPERATIONS'].includes(role||'')) return {id:value.id,name:value.name,mobile:typeof value.mobile==='string'?value.mobile.replace(/^(\d{3})\d+(\d{4})$/,'$1****$2'):'',createdAt:value.createdAt,updatedAt:value.updatedAt}; if (resource === 'customers') { const { openId: _, providerCustomerId: __, ...rest } = value; return rest; } if(['applications','orders'].includes(resource)&&!['ADMIN','OPERATIONS'].includes(role||''))return withoutCredit(value); return value; }
+function safe(resource: string, value: any, role?:string) { if (!value) return value; if(resource==='refunds')return safeRefund(value); if(resource==='legal-documents')return {...withLegalDocumentProductType(value),contentHash:legalContentHash(value)}; if(resource==='handovers'&&!['ADMIN','OPERATIONS'].includes(role||''))return Object.fromEntries(['id','orderId','customerId','type','status','revision','customerResponse','completedAt','createdAt','updatedAt'].filter(key=>value[key]!==undefined).map(key=>[key,value[key]])); if(resource==='contracts'){value=contractSigningView(value);if(!['ADMIN','OPERATIONS'].includes(role||'')){const{body,sourceFileId,signedFileId,...summary}=value;return summary;}} if (resource === 'users') { const { passwordHash: _, ...rest } = value; return rest; } if (resource === 'customers'&&!['ADMIN','OPERATIONS'].includes(role||'')) return {id:value.id,name:value.name,mobile:typeof value.mobile==='string'?value.mobile.replace(/^(\d{3})\d+(\d{4})$/,'$1****$2'):'',createdAt:value.createdAt,updatedAt:value.updatedAt}; if (resource === 'customers') { const { openId: _, providerCustomerId: __, ...rest } = value; return rest; } if(['applications','orders'].includes(resource)&&!['ADMIN','OPERATIONS'].includes(role||''))return withoutCredit(value); return value; }
 @Controller('admin')
 export class AdminController {
   constructor(@Inject(Db) private db: Db) {}
@@ -78,12 +89,14 @@ export class AdminController {
     if(resource==='users') return new StaffService(this.db).list(query,request.admin);
     const delegate = delegates[resource]; ensure(delegate, 404, 'NOT_FOUND', '资源不存在'); const p = pagination(query); const where: any = resource==='customers'?await customerSourceFilter(this.db,request.admin,query):{};
     if(resource==='legal-documents'&&query.type)where.type=String(query.type);
+    if(resource==='legal-documents'&&query.productType!==undefined)where.AND=[legalDocumentProductTypeFilter(query.productType)];
+    if(resource==='handovers'&&query.orderId!==undefined)where.orderId=z.string().trim().min(1).max(200).parse(query.orderId);
     if(resource==='payments'&&query.reconciliationRequired!==undefined){ensure(['true','false'].includes(String(query.reconciliationRequired)),400,'VALIDATION','请提供有效对账筛选');where.reconciliationRequired=String(query.reconciliationRequired)==='true';}
     if (query.status && !['customers','users','audit-logs','model-definitions','notifications','deposits'].includes(resource)) where.status = query.status;
     const searchFields: Record<string,string[]> = { vehicles: ['title','brand','model','vin','plateNumber'], 'model-definitions': ['name','brand'], plans: ['name'], customers: ['name','mobile'], users: ['name','username'], 'legal-documents': ['title'], services: ['description','mobile'], notifications: ['title','content'] };
     if (query.keyword) where.OR = (searchFields[resource] || ['id']).map(field => ({ [field]: { contains: String(query.keyword), mode: 'insensitive' } }));
     const model = (this.db as any)[delegate]; const [items, total] = await Promise.all([model.findMany({ where, skip: p.skip, take: p.take, orderBy: { createdAt: 'desc' }, ...(['applications','orders'].includes(resource) ? { include: { customer: { select: { id:true,name:true,mobile:true } },vehicle: { select: { id:true,title:true } } } } : resource==='contracts'?{include:{order:{select:{finalPlanSnapshot:true}}}}:{}) }), model.count({ where })]);
-    const projected=resource==='bills'?await withBillPublication(this.db,items):resource==='customers'?await withAdminCustomerIdentity(this.db,items,request.admin.role):items;
+    const projected=resource==='bills'?await withBillPublication(this.db,await withBillBalances(this.db,items)):resource==='customers'?await withAdminCustomerIdentity(this.db,items,request.admin.role):items;
     return { items: projected.map((i: any) => safe(resource, i, request.admin.role)), total, page: p.page, pageSize: p.pageSize };
   }
   @Get(':resource/:id') async detail(@Param('resource') resource: string, @Param('id') id: string, @Req() request:any) {
@@ -94,7 +107,7 @@ export class AdminController {
     const value = await (this.db as any)[delegates[resource]].findUnique({ where: { id }, ...(resource === 'applications' ? { include: {...applicationInclude,customer:{select:customerSelect}} } :resource==='orders'?{include:{customer:{select:customerSelect}}}: resource==='contracts'?{include:{order:{select:{finalPlanSnapshot:true}}}}:{}) });
     ensure(value, 404, 'NOT_FOUND', '记录不存在');const staff=['ADMIN','OPERATIONS'].includes(request.admin.role),result=resource==='applications'?{...applicationView(value,staff),customer:value.customer,...(staff?{note:value.note||''}:{})}:value;
     if(['applications','orders'].includes(resource)&&staff)result.customerProfileUrl=`/api/admin/${resource}/${encodeURIComponent(id)}/customer-profile`;
-    if(resource==='bills')result.publication=await billPublicationView(this.db,result);
+    if(resource==='bills')return safe(resource,{...(await withBillBalances(this.db,[result]))[0],publication:await billPublicationView(this.db,result)},request.admin.role);
     if(resource==='customers')return safe(resource,(await withAdminCustomerIdentity(this.db,[result],request.admin.role))[0],request.admin.role);
     return safe(resource,result,request.admin.role);
   }
@@ -111,10 +124,20 @@ export class AdminController {
     if(resource==='vehicles'&&data.vin)data.vin=normalizeVin(data.vin);
     if (resource === 'users' && data.password) { data.passwordHash = passwordHash(data.password); delete data.password; }
     if (data.confirmedAt) data.confirmedAt = new Date(data.confirmedAt);
+    const initialData={...data};
     const operation=()=>this.db.serial(async tx => {
+      const data={...initialData};
       await requireCurrentStaff(tx,request.admin,resource);const mutate=async()=>{
       const model = (tx as any)[delegates[resource]];
       const previous=id?await model.findUnique({where:{id}}):null;
+      if(resource==='vehicles'){
+        if(id)ensure(previous,404,'NOT_FOUND','记录不存在');
+        Object.assign(data,await normalizeVehicleDetails(tx,previous,data));
+      }
+      if(resource==='legal-documents'&&isSceneTemplateType(data.type||previous?.type))validateSceneTemplateContent(data.content??previous?.content,data.type||previous?.type);
+      if(resource==='legal-documents'&&(data.type||previous?.type)===schedulingType)(!id||previous?.status==='DRAFT'?validateSchedulingDraftContent:validateSchedulingContent)(data.content??previous?.content);
+      if(resource==='legal-documents'&&isMainCarTemplateType(data.type||previous?.type))validateMainCarTemplateContent(data.content??previous?.content);
+      if(resource==='legal-documents'&&(data.type||previous?.type)===simpleCooperationDocumentType)validateSimpleCooperationTemplateBody(data.content??previous?.content);
       if(resource==='legal-documents'&&(data.type||previous?.type)?.startsWith('ELECTRONIC_V31_')){const body=validateV31Template(JSON.parse(data.content??previous?.content));ensure((data.type||previous?.type)===v31TemplateType(body.kind),409,'V31_TEMPLATE_INVALID','正文类型不匹配');}
       if (id) { ensure(previous, 404, 'NOT_FOUND', '记录不存在'); if (resource === 'legal-documents') ensure(previous.status === 'DRAFT', 409, 'IMMUTABLE_DOCUMENT', '已发布协议不可修改，请新建版本'); if (resource === 'vehicles') {if(guardedVehicles())validateVehicleIdentity(previous,data);else ensure(!previous.reservedOrderId&&!previous.holdId, 409, 'VEHICLE_RESERVED', '订单占用中的车辆不可修改商业资料');} if (resource === 'users' && request.admin.id === id) ensure(data.active !== false && (!data.role || data.role === 'ADMIN'), 409, 'SELF_LOCKOUT', '不可停用或降级当前管理员'); }
       if(resource==='vehicles'&&!id&&guardedVehicles())validateVehicleIdentity(null,data);

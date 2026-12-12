@@ -4,12 +4,14 @@ import {terminal} from '../order-changes/context';
 import {ensureAssignments,currentAssignment,assignmentView} from './assignments';
 import {creditView} from './credits';
 import {day} from '../usage/rules';
+import {mainCarOrder} from '../luxury-maincar/electronic-source';
 import {orderChangeScopeEnabled} from '../offline-documents/change-mode';
 import {offlineSwapEligibility} from './offline-facts';
 import {readOfflineSwapPurchases} from './offline-account';
 import {refreshLegacySwapExpiry} from '../swap-purchases/ledger';
 export async function swapAccountView(tx:any,orderId:string,now:Date,customerId?:string){
  const order=await tx.order.findFirst({where:{id:orderId,...(customerId?{customerId}:{})}});ensure(order,404,'NOT_FOUND','用车订单不存在');
+ if(mainCarOrder(order))return {orderId,contractMode:order.contractMode,startedOn:null,endDate:null,currentAssignment:null,assignments:[],paidAvailable:0,canRequest:false,canPurchase:false,blockers:['MAINCAR_SCENE_REQUIRED'],purchaseBlockers:['MAINCAR_SCENE_REQUIRED']};
  const account=await tx.usageAccount.findUnique({where:{orderId}});ensure(account,409,'USAGE_NOT_ACTIVE','尚未实际交车');
  await refreshLegacySwapExpiry(tx,order,now);
  if(order.contractMode!=='OFFLINE')await ensureAssignments(tx,order);

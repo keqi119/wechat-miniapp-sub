@@ -14,6 +14,10 @@ export class OwnerH5OwnersController {
  @Post(':id/refresh') refresh(@Req() req:any,@Param('id') id:string){return this.service.refresh(req.ownerH5Customer.id,id);}
  @Get(':id/internal-evidence/:fileId')async internal(@Req()req:any,@Param('id')id:string,@Param('fileId')fileId:string,@Res()res:any){const {file,bytes}=await readInternalEvidence(this.db,req.ownerH5Customer.id,id,fileId);res.set({'Content-Type':file.mimeType,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});return res.send(bytes);}
  @Get(':id/seals/:sealId/image') image(@Req() req:any,@Param('id') id:string,@Param('sealId') sealId:string){return this.service.sealImage(req.ownerH5Customer.id,id,sealId);}
+ @Get(':id/active-seal/image') activeSealImage(@Req()req:any,@Param('id')id:string){
+  ensure(req.ownerH5Customer?.id,403,'OWNER_LEGAL_REQUIRED','请由当前登记本人登录法人办理页');
+  return this.service.activeSealImage(req.ownerH5Customer.id,id);
+ }
  @Post(':id/seal') seal(@Req() req:any,@Param('id') id:string,@Body() body:unknown){return this.service.selectSeal(req.ownerH5Customer.id,id,body);}
  @Get(':id/authority-options') options(@Req() req:any,@Param('id') id:string){return this.service.options(req.ownerH5Customer.id,id);}
  @Get(':id/authorities') authorities(@Req() req:any,@Param('id') id:string){return this.service.authorities(req.ownerH5Customer.id,id);}

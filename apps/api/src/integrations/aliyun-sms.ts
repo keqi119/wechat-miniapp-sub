@@ -25,3 +25,30 @@ export async function sendAliyunCode(mobile: string, code: string, env = process
     ensure(response.ok && data.Code === 'OK', 503, 'SMS_SEND_FAILED', '短信发送未成功，请稍后重试');
   } catch { fail(503, 'SMS_SEND_FAILED', '短信发送未成功，请稍后重试'); }
 }
+
+export function aliyunCooperationNoticeConfigured(env = process.env) {
+  const code = env.ALIYUN_SMS_COOPERATION_NOTICE_TEMPLATE_CODE?.trim();
+  return !!code && /^SMS_\d+$/.test(code) && code !== env.ALIYUN_SMS_LOGIN_TEMPLATE_CODE?.trim() &&
+    ['ALIYUN_SMS_ACCESS_KEY_ID', 'ALIYUN_SMS_ACCESS_KEY_SECRET', 'ALIYUN_SMS_SIGN_NAME'].every(key => !!env[key]?.trim());
+}
+
+export type CooperationSmsResult = 'SENT' | 'REJECTED' | 'UNKNOWN' | 'UNCONFIGURED';
+
+export async function sendAliyunCooperationNotice(mobile: string, env = process.env, transport: Fetch = fetch): Promise<CooperationSmsResult> {
+  if (!aliyunCooperationNoticeConfigured(env)) return 'UNCONFIGURED';
+  if (!/^1\d{10}$/.test(mobile)) return 'REJECTED';
+  const request = signAliyunRequest({
+    host: 'dysmsapi.aliyuncs.com', action: 'SendSms', version: '2017-05-25',
+    keyId: env.ALIYUN_SMS_ACCESS_KEY_ID!, keySecret: env.ALIYUN_SMS_ACCESS_KEY_SECRET!,
+    parameters: { PhoneNumbers: mobile, SignName: env.ALIYUN_SMS_SIGN_NAME!, TemplateCode: env.ALIYUN_SMS_COOPERATION_NOTICE_TEMPLATE_CODE!.trim() },
+  });
+  try {
+    const response = await transport(request.url, { method: 'POST', headers: request.headers, signal: AbortSignal.timeout(10000), redirect: 'error' });
+    const result = await response.json() as {Code?: unknown;RequestId?: unknown};
+    if (response.ok && result.Code === 'OK') return 'SENT';
+    if (response.ok && typeof result.Code === 'string' && result.Code) return 'REJECTED';
+    return 'UNKNOWN';
+  } catch {
+    return 'UNKNOWN';
+  }
+}

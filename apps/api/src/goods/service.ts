@@ -18,7 +18,7 @@ export function goodsView(value:any){
  return{...pick(value,['id','vehicleId','productVersionId','subscriptionPlanId','revision','status','visible','recommended','sortOrder','source','productSourceHash','createdAt','updatedAt','publishedAt','withdrawnAt']),
   basicCondition:publicBasicCondition(value.basicConditionSnapshot,value.vehicleId),inspectionSelections:snapshots.map(s=>({id:s.sourceId,revision:s.sourceRevision})),inspectionSnapshots:snapshots.map(s=>({...s,images:s.images.map(f=>({...f,url:`/api/admin/vehicles/${encodeURIComponent(value.vehicleId)}/inspection-files/${encodeURIComponent(f.fileId)}`}))})),
   vehicle:pick(value.vehicle,['id','title','brand','model','year','vin','plateNumber','status','catalogPublished','modelDefinitionId']),
-  productVersion:pick(value.productVersion,['id','productId','version','name','status']),
+  productVersion:pick(value.productVersion,['id','productId','version','name','status','businessKind']),
   plan:pick(value.subscriptionPlan,['id','name','months','monthlyFeeAmount','mileagePerMonthKm','excessMileagePriceAmount','energyDescription','conditions','benefits'])};
 }
 async function appGoodsView(tx:any,value:any,at=new Date()){

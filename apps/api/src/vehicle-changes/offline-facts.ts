@@ -1,3 +1,4 @@
+import {requireOrdinaryChangeOrder} from '../offline-documents/change-mode';
 import {HttpException} from '@nestjs/common';
 import {ensure} from '../common/errors';
 import {hash} from '../common/data';
@@ -10,6 +11,7 @@ import {currentSwapReceipt} from './swap-receipt';
 
 /** Pure reads; mutation callers must already hold Order before any Vehicle lock. */
 export async function requireOfflineSwapFacts(tx:any,order:any,change?:any,at=new Date(),allowReturned=false){
+ requireOrdinaryChangeOrder(order);
  ensure(['OFFLINE','ELECTRONIC'].includes(order.contractMode)&&order.status==='ACTIVE',409,'SWAP_STATE','须为有当前合同依据的实际用车订单');
  const chain=order.contractMode==='ELECTRONIC'?await requireElectronicSwapChain(tx,order):await requireEffectiveContractChain(tx,order.id),terms=await effectiveTerms(tx,order);
  if(change)ensure(change.kind==='VEHICLE_CHANGE'&&change.orderId===order.id&&change.customerId===order.customerId&&change.originalContractId===chain.original.contractId&&change.originalArchiveVersionId===chain.original.archiveVersionId&&(change.priorTermsVersionId??null)===chain.termsVersionId&&change.priorTermsHash===hash(terms)&&hash(change.priorTerms)===hash(terms),409,'AGREEMENT_PRIOR_TERMS_MISMATCH','原合同或当前有效条款已变化，请重新核对');

@@ -13,13 +13,19 @@ import {preparationSigningParties} from './identities';
 import {approvedElectronicBody} from './print';
 import {selectSigningModes} from './policy';
 import type {ElectronicActor} from './access';
+import {isSimpleElectronicCooperation} from './simple-cooperation-files';
+import {mainCarOrder,currentMainCarSource} from '../luxury-maincar/electronic-source';
+import {blindBoxInitialOrder} from '../luxury-blindbox/initial-signing-source';
+import {luxuryAppId} from '../business-scope/policy';
 
 export async function readContractWorkspace(tx:any,actor:ElectronicActor,orderId:string,channel:{configured:boolean;signingEnabled:boolean}){
  let staff:any=null;
  if(actor.kind==='ADMIN'){staff=await tx.adminUser.findUnique({where:{id:actor.id}});await requireCurrentStaff(tx,{id:actor.id,role:actor.role??staff?.role,authVersion:actor.authVersion},'electronic-documents',false);}
  const order=await tx.order.findUnique({where:{id:orderId}});ensure(order,404,'NOT_FOUND');
+ const blindBox=blindBoxInitialOrder(order);
  const terms=order.finalPlanSnapshot as any,ownerId=terms?.lessorSnapshot?.ownerId,platformId=terms?.partiesSnapshot?.find((p:any)=>p.role==='PLATFORM')?.partyId;
- if(actor.kind==='CUSTOMER')ensure(order.customerId===actor.id,404,'NOT_FOUND');
+ const simpleMainCar=order.businessKind==='LUXURY_MAINCAR'&&isSimpleElectronicCooperation(terms?.lessorSnapshot?.agreementVersionId?await tx.partnerAgreementVersion.findUnique({where:{id:terms.lessorSnapshot.agreementVersionId}}):null)&&mainCarOrder(order);
+ if(actor.kind==='CUSTOMER')ensure(order.customerId===actor.id&&(!blindBox||actor.appId===luxuryAppId&&order.originAppId===luxuryAppId),404,'NOT_FOUND');
  if(actor.kind==='OWNER'){ensure(actor.ownerId&&(actor.ownerId===ownerId||actor.ownerId===platformId),404,'NOT_FOUND');await requireOwnerLegalRepresentative(tx,actor.id,actor.ownerId!);}
  ensure(order.contractMode==='ELECTRONIC',409,'EXECUTION_MODE_MISMATCH');
  const operator=!!staff&&['ADMIN','OPERATIONS'].includes(staff.role),finance=!!staff&&['ADMIN','FINANCE'].includes(staff.role);
@@ -37,7 +43,7 @@ export async function readContractWorkspace(tx:any,actor:ElectronicActor,orderId
  if(['AWAITING_CONTRACT_REVIEW','AWAITING_SIGNATURE','AWAITING_PAYMENT'].includes(order.status))candidates.push({kind:'SUBSCRIPTION',resourceId:order.id,revision:order.revision,businessHash:terms?.commercialHash});
  for(const c of await tx.orderChange.findMany({where:{orderId,customerId:order.customerId,status:{in:['DRAFT','REVIEW_PENDING','REVIEWED','AWAITING_CONFIRMATION','AWAITING_SIGNATURE']}},orderBy:[{createdAt:'asc'},{id:'asc'}]})){
   const q=c.activeQuoteId?await tx.delayQuote.findUnique({where:{id:c.activeQuoteId}}):null;
-  if(q)candidates.push({kind:c.kind==='VEHICLE_CHANGE'?'VEHICLE_SWAP':c.kind==='SUBSCRIPTION_EXTENSION'?'RENEWAL':null,resourceId:c.id,revision:c.revision,sourceRevision:q.revision,businessHash:q.commercialHash});
+  if(q&&(!['LUXURY_SCENE','LUXURY_SCENE_AMENDMENT'].includes(c.kind)||q.snapshot.agreementMode==='OWN_SIGNED'&&q.status==='CONFIRMED'))candidates.push({kind:['VEHICLE_CHANGE','LUXURY_SCENE','LUXURY_SCENE_AMENDMENT'].includes(c.kind)?'VEHICLE_SWAP':c.kind==='SUBSCRIPTION_EXTENSION'?'RENEWAL':null,resourceId:c.id,revision:c.revision,sourceRevision:q.revision,businessHash:q.commercialHash});
  }
  for(const c of await tx.orderPreDeliveryCancellation.findMany({where:{orderId,customerId:order.customerId},orderBy:{version:'asc'}}))if(['PROPOSED','VERIFIED','CONFIRMED'].includes(c.state))candidates.push({kind:'PRE_DELIVERY_CANCELLATION',resourceId:c.id,revision:c.revision,businessHash:c.proposalHash});
  for(const c of await tx.orderTermination.findMany({where:{orderId,customerId:order.customerId,kind:'AGREED06',state:{in:['PROPOSED','VERIFIED','CONFIRMED']}},orderBy:{version:'asc'}}))candidates.push({kind:'EARLY_TERMINATION',resourceId:c.id,revision:c.revision,businessHash:c.proposalHash});
@@ -45,7 +51,8 @@ export async function readContractWorkspace(tx:any,actor:ElectronicActor,orderId
  for(const c of candidates.filter(c=>c.kind)){
   const gates:any[]=[];let signing:any=null;
   try{
-   if(c.kind==='SUBSCRIPTION'){
+   if(c.kind==='SUBSCRIPTION'&&simpleMainCar)await currentMainCarSource(tx,order);
+   if(c.kind==='SUBSCRIPTION'&&!simpleMainCar&&!blindBox){
     ensure(ownerId,409,'V31_BUSINESS_MISMATCH','缺少本单冻结出租方，请核对客户确认方案');
     const current=await resolveV31SourceIds(tx,{ownerId,cooperationVersionId:terms?.lessorSnapshot?.agreementVersionId,customerId:order.customerId,vehicleId:order.vehicleId,productVersionId:terms?.productSnapshot?.productVersionId});
     for(const m of current.missing)gates.push(await sourceGate(m));
@@ -54,9 +61,9 @@ export async function readContractWorkspace(tx:any,actor:ElectronicActor,orderId
     const source=await resolveElectronicPreparation(tx,c.kind,c.resourceId);
     c.revision=source.revision;c.businessHash=source.businessHash;c.sourceRevision=source.scope.quoteRevision??source.scope.confirmedRevision??source.revision;
     const context={kind:source.kind,resourceId:c.resourceId,revision:c.sourceRevision,businessHash:source.businessHash};
-    await freezeV31Preparation(tx,context);
+    if(!source.scope.sceneAgreement&&!source.scope.blindBoxSubscription&&!(simpleMainCar&&source.scope.mainCarSource))await freezeV31Preparation(tx,context);
     const template=source.templateId?await tx.legalDocument.findUnique({where:{id:source.templateId}}):await tx.legalDocument.findFirst({where:{type:v31TemplateType(c.kind),status:'PUBLISHED'},orderBy:{version:'desc'}});
-    approvedElectronicBody(template,c.kind);ensure(!source.templateHash||source.templateHash===hash(template.content),409,'ELECTRONIC_TEMPLATE_CHANGED');
+    approvedElectronicBody(template,c.kind,simpleMainCar?source.scope.mainCarSource?.template:undefined,source.scope.sceneAgreement?.template,source.scope.blindBoxSubscription?.template);ensure(!source.templateHash||source.templateHash===hash(template.content),409,'ELECTRONIC_TEMPLATE_CHANGED');
     signing=selectSigningModes(await preparationSigningParties(tx,source),new Date(),source.context);
     // Manual pages require genuine channel-subject acceptance; local configuration is not proof.
 

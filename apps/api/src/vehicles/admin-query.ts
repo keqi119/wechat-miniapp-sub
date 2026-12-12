@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {effectiveVehiclePowertrain} from './powertrain';
 import type {StaffActor} from '../auth/staff.types';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {ensure} from '../common/errors';
@@ -21,8 +22,8 @@ const queryInput=z.object({
 }).strict().refine(q=>q.ageMonthsMin===undefined||q.ageMonthsMax===undefined||q.ageMonthsMin<=q.ageMonthsMax,'车龄范围无效')
  .refine(q=>q.mileageKmMin===undefined||q.mileageKmMax===undefined||q.mileageKmMin<=q.mileageKmMax,'里程范围无效');
 const advanced=new Set(['view','brand','model','modelDefinitionId','modelYear','registeredOwnerName','cooperationOwnerId','batteryOwnership','batteryCapacityKwh','ageMonthsMin','ageMonthsMax','mileageKmMin','mileageKmMax','plateNumber','vin']);
-const relations={modelDefinition:{select:{modelYear:true}},assetProfile:{select:{registeredOwnerName:true,firstRegistrationDate:true,batteryCapacityKwh:true,batteryOwnership:true}}};
-const selection={id:true,revision:true,title:true,brand:true,model:true,modelDefinitionId:true,year:true,mileageKm:true,vin:true,plateNumber:true,status:true,catalogPublished:true,city:true,...relations};
+const relations={modelDefinition:{select:{modelYear:true,powertrainType:true}},assetProfile:{select:{registeredOwnerName:true,firstRegistrationDate:true,batteryCapacityKwh:true,batteryOwnership:true}}};
+const selection={id:true,revision:true,title:true,brand:true,model:true,modelDefinitionId:true,powertrainType:true,year:true,mileageKm:true,vin:true,plateNumber:true,status:true,catalogPublished:true,city:true,...relations};
 type CooperationOwner={id:string;name:string;source:'SIMPLE_AGREEMENT'|'LEGACY_OWNER_BINDING'};
 const shanghaiDay=(now:Date)=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(now);
 function dateValue(value:unknown):string|null{
@@ -69,6 +70,7 @@ async function ownerVehicleIds(tx:any,ownerId:string,asOf:string){
 }
 async function projection(tx:any,row:any,asOf:string,full:boolean,registeredPartners:RegisteredPartner[]=[]){
  const {modelDefinition,assetProfile,ownerBinding,...vehicle}=row;
+ vehicle.powertrainType=effectiveVehiclePowertrain(row);
  if(!full)return vehicle;
  const firstRegistrationDate=dateValue(assetProfile?.firstRegistrationDate);
  const cooperationOwner=await cooperation(tx,row.id,asOf);
@@ -94,8 +96,8 @@ export async function readAdminVehicles(tx:any,actor:StaffActor,raw:unknown,now=
  }
  if(and.length)where.AND=and;
  if(q.cooperationOwnerId)where.id={in:await ownerVehicleIds(tx,q.cooperationOwnerId,asOf)};
- const [rows,total]=await Promise.all([tx.vehicle.findMany({where,skip:(q.page-1)*q.pageSize,take:q.pageSize,orderBy:[{createdAt:'desc'},{id:'desc'}],...(q.view?{select:selection}:full?{include:relations}:{})}),tx.vehicle.count({where})]);
- if(q.view==='pricing-selection')return{items:rows.map((row:any)=>({id:row.id,title:row.title,modelDefinitionId:row.modelDefinitionId,brand:row.brand,model:row.model,
+ const [rows,total]=await Promise.all([tx.vehicle.findMany({where,skip:(q.page-1)*q.pageSize,take:q.pageSize,orderBy:[{createdAt:'desc'},{id:'desc'}],...(q.view?{select:selection}:full?{include:relations}:{include:{modelDefinition:relations.modelDefinition}})}),tx.vehicle.count({where})]);
+ if(q.view==='pricing-selection')return{items:rows.map((row:any)=>({id:row.id,title:row.title,modelDefinitionId:row.modelDefinitionId,powertrainType:effectiveVehiclePowertrain(row),brand:row.brand,model:row.model,
   modelYear:row.modelDefinition?.modelYear??null,mileageKm:row.mileageKm,plateNumber:row.plateNumber,vin:row.vin,
   registeredOwnerName:row.assetProfile?.registeredOwnerName??null,batteryOwnership:row.assetProfile?.batteryOwnership??'UNKNOWN',
   batteryCapacityKwh:row.assetProfile?.batteryCapacityKwh?.toString()??null,ageMonths:vehicleAgeMonths(dateValue(row.assetProfile?.firstRegistrationDate),asOf)})),total,page:q.page,pageSize:q.pageSize,ageAsOf:asOf};
@@ -113,7 +115,7 @@ export async function readVehicleFilterOptions(tx:any,actor:StaffActor,raw:unkno
  return{items:all.slice((q.page-1)*q.pageSize,q.page*q.pageSize),total:all.length,page:q.page,pageSize:q.pageSize,ageAsOf};
 }
 export async function readAdminVehicle(tx:any,actor:StaffActor,id:string,now=new Date()){
- const full=await operator(tx,actor),vehicle=await tx.vehicle.findUnique({where:{id},...(full?{include:relations}:{})});
+ const full=await operator(tx,actor),vehicle=await tx.vehicle.findUnique({where:{id},...(full?{include:relations}:{include:{modelDefinition:relations.modelDefinition}})});
  ensure(vehicle,404,'NOT_FOUND','车辆不存在');const registrations=full?await readPartnerRegistrationCandidates(tx,[id]):new Map<string,RegisteredPartner[]>();
  return projection(tx,vehicle,shanghaiDay(now),full,registrations.get(id));
 }

@@ -8,12 +8,12 @@ import {receivableCash,ordinaryReceivableScope,remainingBillPayment} from '../sr
 
 function fixture(refundAmount=369900,orderStatus='AWAITING_PAYMENT'){
  const order:any={id:'order-1',customerId:'customer-1',status:orderStatus,revision:1,contractMode:'ONLINE',finalPlanSnapshot:{},effectiveTermsVersionId:null};
- const bill:any={id:'bill-1',orderId:order.id,customerId:order.customerId,type:'SUBSCRIPTION',sequence:1,amount:369900,paidAmount:369900,status:'PAID',dueDate:new Date('2026-11-05T00:00:00Z'),serviceStageId:null};
+ const bill:any={credits:[],adjustments:[],id:'bill-1',orderId:order.id,customerId:order.customerId,type:'SUBSCRIPTION',sequence:1,amount:369900,paidAmount:369900,status:'PAID',dueDate:new Date('2026-11-05T00:00:00Z'),serviceStageId:null};
  const payment:any={id:'pay-1',billId:bill.id,customerId:order.customerId,amount:369900,status:'SUCCEEDED',revision:1,reconciliationRequired:false,providerTransactionId:'synthetic-receipt',succeededAt:null};
  const refund:any={id:'refund-1',paymentId:payment.id,customerId:order.customerId,amount:refundAmount,status:'PROCESSING',approvedBy:'reviewer',requestedBy:'maker',providerRefundId:null};
  const audits:any[]=[];const viewBill=()=>({...bill,order,payments:[{...payment,refunds:[{...refund}]}]});
  const tx:any={
-  $queryRaw:async()=>[],
+  $queryRaw:async()=>[],vehicle:{findUnique:async()=>({id:'ordinary-vehicle',virtualAcceptanceScopeId:null})},
   refund:{findUnique:async()=>({...refund,payment:{...payment,bill:{...bill,order}}}),update:async({data}:any)=>Object.assign(refund,data),findMany:async()=>[{...refund}]},
   bill:{findUnique:async()=>viewBill(),findUniqueOrThrow:async()=>viewBill(),findMany:async()=>[viewBill()],update:async({data}:any)=>Object.assign(bill,data),updateMany:async({data}:any)=>{Object.assign(bill,data);return{count:1};}},
   payment:{findMany:async()=>viewBill().payments,findUnique:async()=>({...payment,bill:{...bill,order},refunds:[{...refund}]})},

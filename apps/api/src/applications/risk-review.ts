@@ -1,3 +1,4 @@
+import {releaseLuxuryFirstVehicle} from '../luxury/holds';
 import {audit,notify} from '../common/data';
 import {ensure} from '../common/errors';
 import {archiveCommand} from '../offline-documents/command';
@@ -54,8 +55,9 @@ export class RiskReviewService {
    const latest=await tx.applicationRiskReview.findFirst({where:{applicationId},orderBy:{revision:'desc'}});
    const record=await tx.applicationRiskReview.create({data:{applicationId,customerId:app.customerId,revision:(latest?.revision||0)+1,applicationRevision:app.revision,profileHash:customerProfileHash(customer),applicationProfileHash:canonicalHash(app.profile),qualificationId:q.id,qualificationRevision:q.revision,finalPlanId:plan.id,planRevision:plan.revision,commercialHash:plan.commercialHash,planInputHash:riskPlanInputHash(plan),vehicleId:app.vehicleId,vehicleInputHash:riskVehicleInputHash(vehicle),creditConsentId:consent.id,creditConsentRevision:consent.revision,creditConsentVersion:consent.version,creditVerificationId:verification.id,creditVerificationRevision:verification.revision,creditRevision:app.creditRevision,decision:input.decision,reasonCodes:input.reasonCodes,supplementaryInstructions:input.supplementaryInstructions,identityChecked:input.identityChecked,drivingQualificationChecked:input.drivingQualificationChecked,reviewedBy:ctx.id,idempotencyKey:input.idempotencyKey,requestHash:canonicalHash(input)}});
    await tx.finalPlan.update({where:{id:plan.id},data:{reviewStatus:input.decision}});
+   if(input.decision==='REJECTED')await releaseLuxuryFirstVehicle(tx,app);
    await tx.application.update({where:{id:applicationId},data:{status:input.decision==='APPROVED'?'AWAITING_CONFIRMATION':input.decision,note:input.decision==='NEEDS_INFO'?input.supplementaryInstructions:input.decision==='REJECTED'?'本次申请未通过审核，请联系运营了解处理结果。':''}});
-   if(plan.contractMode==='ELECTRONIC'&&input.decision==='APPROVED')await notify(tx,app.customerId,'最终方案待确认','请核对已批准的车辆、价费组成、期限和计划交付事实。','applications',applicationId);
+   if(app.businessKind!=='LUXURY_BLIND_BOX'&&plan.contractMode==='ELECTRONIC'&&input.decision==='APPROVED')await notify(tx,app.customerId,'最终方案待确认','请核对已批准的车辆、价费组成、期限和计划交付事实。','applications',applicationId);
    await audit(tx,ctx.id,'APPLICATION_RISK_REVIEWED','applications',applicationId,{reviewId:record.id,revision:record.revision,planRevision:plan.revision,decision:input.decision,reasonCodes:input.reasonCodes});return riskView(record);
   });
  }

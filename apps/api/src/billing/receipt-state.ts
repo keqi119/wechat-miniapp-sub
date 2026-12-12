@@ -1,3 +1,5 @@
+import {balanceFromBill} from './bill-balance';
+import {HttpException} from '@nestjs/common';
 import {refundCashState} from './refund-proof';
 /** Amounts are integer cents; pending refunds never count as settled cash. */
 export function receiptState(payment:any){
@@ -16,6 +18,10 @@ export function fullyReturnedReceipt(payment:any){
 }
 
 export function billFundsReady(bill:any){
+ if(bill.credits?.length||bill.adjustments?.length||bill.depositApplications?.length||bill.segmentReductions?.length){
+  try{const balance=balanceFromBill(bill);return bill.status==='PAID'&&balance.payableAmount===0&&balance.cashRefundDueAmount===0&&bill.paidAmount===balance.netCashAppliedAmount&&bill.payments.every((p:any)=>!receiptState(p).pending);}
+  catch(e){if(!(e instanceof HttpException))throw e;return false;}
+ }
  if(bill.status!=='PAID'||bill.paidAmount!==bill.amount)return false;
  const payments=bill.payments||[];
  if(payments.some((payment:any)=>payment.reconciliationRequired||receiptState(payment).pending))return false;

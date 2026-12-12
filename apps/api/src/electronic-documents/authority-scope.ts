@@ -32,7 +32,7 @@ export async function v31BusinessAuthorityReady(tx:any,row:any,subject:any,conte
  const order=await tx.order.findUnique({where:{id:context.orderId}}),b=order?.finalPlanSnapshot,p=b?.productSnapshot,l=b?.lessorSnapshot;
  if(order&&await isVirtualVehicle(tx,order.vehicleId))return false;
  if(order?.contractMode!=='ELECTRONIC'||!p||l?.ownerId!==g.ownerId||l?.agreementVersionId!==g.cooperationVersionId||l?.agreementHash!==version.contentHash||context.cooperationVersionId!==g.cooperationVersionId||context.vehicleIds.length!==1||context.vehicleIds[0]!==order.vehicleId||b.acceptancePricing)return false;
- const binding=await tx.partnerAgreementVehicle.findUnique({where:{vehicleId:order.vehicleId}});if(binding?.ownerId!==g.ownerId||binding.agreementVersionId!==g.cooperationVersionId)return false;
+ const binding=await tx.partnerAgreementVehicle.findUnique({where:{vehicleId:order.vehicleId}});if(binding?.releasedAt||binding?.ownerId!==g.ownerId||binding.agreementVersionId!==g.cooperationVersionId)return false;
  const published=await tx.productVersion.findUnique({where:{id:p.productVersionId},include:productVersionInclude});if(published?.status!=='PUBLISHED')return false;
  try{assertV31ConfirmedProduct(b,versionSnapshot(published));}catch{return false;}
  const frozenVehicle=g.sourceSnapshot.snapshot.vehicles.find((v:any)=>v.id===order.vehicleId),currentScope=version.electronicTerms?.v31Sources?.vehicleScopes?.find((v:any)=>v.vehicleId===order.vehicleId);

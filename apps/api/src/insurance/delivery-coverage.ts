@@ -6,6 +6,7 @@ import {validMime} from '../files/storage';
 import {evaluateCoverage} from './coverage';
 import {effectivePolicyVersion} from './registration-facts';
 import type {CoverageResult,InsuranceTx} from './types';
+import type {InsurancePolicy,InsurancePolicyVersion} from '@prisma/client';
 
 const requiredTypes=[['COMPULSORY_TRAFFIC','交强险'],['COMMERCIAL','商业险']] as const;
 const uploadRoot=resolve(process.env.UPLOAD_DIR||resolve(projectRoot,'var/uploads'));
@@ -24,10 +25,60 @@ export async function deliveryCoverageAt(tx:InsuranceTx,vehicleId:string,product
  if(!Number.isFinite(at.getTime()))return{ready:false,blockers:[{code:'INSURANCE_TIME_INVALID',label:'请核对实际交付时间',resourceType:'vehicles',resourceId:vehicleId}],policyVersionIds,requirementIds};
  const [vehicle,product]=await Promise.all([tx.vehicle.findUnique({where:{id:vehicleId},select:{modelDefinitionId:true}}),tx.productVersion.findUnique({where:{id:productVersionId},select:{id:true}})]);
  if(!vehicle||!product)return{ready:false,blockers:[{code:!vehicle?'INSURANCE_VEHICLE_MISSING':'INSURANCE_PRODUCT_MISSING',label:!vehicle?'被保车辆不存在':'对应产品版本不存在',resourceType:!vehicle?'vehicles':'products',resourceId:!vehicle?vehicleId:productVersionId}],policyVersionIds,requirementIds};
- const policies=await tx.insurancePolicy.findMany({where:{versions:{some:{vehicleIds:{has:vehicleId}}}},include:{versions:true}}),types=new Set<string>();
+ const policies=await policiesForVehicle(tx,vehicleId);
+ return verifiedCoverageAt(tx,vehicleId,vehicle.modelDefinitionId,productVersionId,at,policies);
+}
+
+const policiesForVehicle=(tx:InsuranceTx,vehicleId:string)=>tx.insurancePolicy.findMany({
+ where:{versions:{some:{vehicleIds:{has:vehicleId}}}},include:{versions:true},
+});
+type PolicyVersions=Array<InsurancePolicy&{versions:InsurancePolicyVersion[]}>;
+
+/** Coverage can change at an endorsement, policy start or expiry anywhere inside the interval. */
+export async function vehicleInsuredForWindow(tx:InsuranceTx,vehicleId:string,startsAt:Date,endsAt:Date){
+ return !!await insuredWindowVersions(tx,vehicleId,startsAt,endsAt);
+}
+
+/** Only an attachment restricted to this vehicle can be offered to its customer. */
+export function singleVehicleDisclosureFiles(files:{fileId:string;vehicleIds:string[]}[],vehicleId:string){
+ return files.filter(f=>f.vehicleIds.length===1&&f.vehicleIds[0]===vehicleId).map(f=>f.fileId);
+}
+
+export async function customerInsuredWindow(tx:InsuranceTx,vehicleId:string,startsAt:Date,endsAt:Date){
+ const ids=await insuredWindowVersions(tx,vehicleId,startsAt,endsAt);
+ if(!ids?.length)return false;
+ const versions=await tx.insurancePolicyVersion.findMany({where:{id:{in:ids}},select:{policyId:true,fileIds:true}});
+ for(const v of versions){
+  const bindings=await tx.insurancePolicyFile.findMany({where:{policyId:v.policyId,fileId:{in:v.fileIds},vehicleIds:{has:vehicleId}}});
+  if(!singleVehicleDisclosureFiles(bindings,vehicleId).length)return false;
+ }
+ return versions.length===ids.length;
+}
+
+export async function insuredWindowVersions(tx:InsuranceTx,vehicleId:string,startsAt:Date,endsAt:Date){
+ if(!(startsAt<endsAt))return null;
+ const [vehicle,policies]=await Promise.all([
+  tx.vehicle.findUnique({where:{id:vehicleId},select:{modelDefinitionId:true}}),policiesForVehicle(tx,vehicleId),
+ ]);
+ if(!vehicle)return null;
+ const versions=new Set<string>();
+ const boundaries=new Set([+startsAt]);
+ for(const policy of policies)for(const v of policy.versions){
+  for(const at of [v.effectiveAt,v.startAt,v.endAt])if(startsAt<at&&at<endsAt)boundaries.add(+at);
+ }
+ for(const at of boundaries){
+  const result=await verifiedCoverageAt(tx,vehicleId,vehicle.modelDefinitionId,'',new Date(at),policies);
+  if(!result.ready)return null;
+  for(const id of result.policyVersionIds)versions.add(id);
+ }
+ return [...versions].sort();
+}
+
+async function verifiedCoverageAt(tx:InsuranceTx,vehicleId:string,modelDefinitionId:string|null,productVersionId:string,at:Date,policies:PolicyVersions):Promise<CoverageResult>{
+ const blockers:CoverageResult['blockers']=[],policyVersionIds:string[]=[],requirementIds:string[]=[],types=new Set<string>();
  for(const policy of policies){
   const v:any=effectivePolicyVersion(policy.versions,at);if(!v||!v.vehicleIds?.includes(vehicleId)||v.changeKind==='CANCELLATION'||new Date(v.startAt)>at||new Date(v.endAt)<=at)continue;
-  if(!evaluateCoverage({vehicleId,modelDefinitionId:vehicle.modelDefinitionId,productVersionId,requirements:[],versions:policy.versions},at).ready)continue;
+  if(!evaluateCoverage({vehicleId,modelDefinitionId,productVersionId,requirements:[],versions:policy.versions},at).ready)continue;
   const explicit=requiredTypes.some(([type])=>type===v.policyType);
   const classified:string[]=v.status==='REGISTERED'||explicit?[v.policyType]:v.coverageItems.map((item:any)=>item.code).filter((code:string)=>requiredTypes.some(([type])=>type===code));
   if(!classified.some(type=>requiredTypes.some(([required])=>required===type)))continue;

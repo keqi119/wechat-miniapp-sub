@@ -10,6 +10,9 @@ import type {PartnerActor} from './types';
 import {readableFileName} from '../files/filename';
 import {assertNotAssetFiles} from '../files/asset-files';
 import {electronicCooperationMode,electronicCooperationMissingFields,saveElectronicCooperationDraft,requireElectronicCooperationProof} from '../electronic-documents/cooperation';
+import {agreementFileIds,simpleCooperationFileWhere} from '../electronic-documents/simple-cooperation-files';
+import {endPartnerCooperation} from './cooperation-exit';
+import {assertCooperationVehicleRelease} from './cooperation-binding';
 
 export type SimpleAgreementRange={startDate:string;endDate:string};
 export type SimpleAgreementSnapshot={mode:'SIMPLE_AGREEMENT';ownerId:string;agreementId:string;agreementVersionId:string;versionId:string;contentHash:string;title:string;partnerRateBps:number;vehicleId:string;modelId:string|null;modelName:string;plateNumber:string;validFrom:string|null;validUntil:string|null};
@@ -33,18 +36,35 @@ async function ownerRecord(tx:any,ownerId:string,lock=false){
 }
 async function agreementDto(tx:any,agreement:any){
  // displayTitle is presentation only; title/contentHash retain the exact immutable version facts.
- const versions=(await tx.partnerAgreementVersion.findMany({where:{agreementId:agreement.id,ownerId:agreement.ownerId},orderBy:{version:'desc'}})).map((version:any)=>({...version,displayTitle:readableFileName(version.title)})),currentVersion=versions.find((row:any)=>row.id===agreement.currentVersionId)||null,latestVersion=versions[0]||null;
+ const storedVersions=await tx.partnerAgreementVersion.findMany({
+  where:{agreementId:agreement.id,ownerId:agreement.ownerId},orderBy:{version:'desc'},
+  include:{electronicTask:{select:{status:true}},sealGrants:{select:{id:true},take:1}},
+ });
+ const versions=storedVersions.map(({electronicTask,sealGrants,...version}:any)=>({
+  ...version,fileIds:agreementFileIds(version),displayTitle:readableFileName(version.title),signingTaskStatus:electronicTask?.status??null,
+  allowedActions:{discard:isDiscardableDraft(agreement,version)&&!electronicTask&&!sealGrants?.length},
+ }));
+ const currentVersion=versions.find((version:any)=>version.status!=='VOID'&&version.id===agreement.currentVersionId)||null;
+ // Discarding the latest draft cannot restore a superseded draft or its proposed vehicles.
+ const latestVersion=versions[0]?.status==='VOID'?currentVersion:versions[0]??null;
  const ids=[...new Set(versions.flatMap((row:any)=>row.fileIds))];
  await assertNotAssetFiles(tx,ids as string[]);
  const files=await tx.storedFile.findMany({where:{id:{in:ids}},select:{id:true,name:true,mimeType:true,size:true}});
- return{...agreement,currentVersion,latestVersion,versions,files:files.map((file:any)=>({...file,name:readableFileName(file.name)})),missingFields:simpleAgreementMissingFields(latestVersion)};
+ const discarded=agreement.status==='DRAFT'&&versions[0]?.status==='VOID'&&!latestVersion&&storedVersions.every((version:any)=>
+  ['DRAFT','VOID'].includes(version.status)&&!version.electronicTask&&!version.sealGrants?.length,
+ );
+ return{...agreement,currentVersion,latestVersion,versions,discarded,files:files.map((file:any)=>({...file,name:readableFileName(file.name)})),missingFields:latestVersion?simpleAgreementMissingFields(latestVersion):[]};
+}
+function isDiscardableDraft(agreement:{status:string;currentVersionId:string|null},version:{id:string;executionMode:string;status:string}){
+ return ['ELECTRONIC','OFFLINE'].includes(version.executionMode)&&version.status==='DRAFT'&&
+  (agreement.status==='DRAFT'||agreement.currentVersionId!==version.id);
 }
 async function registrationFiles(tx:any,actor:PartnerActor,ownerId:string,ids:string[]){
  if(!ids.length)return[];
  const files=await tx.storedFile.findMany({where:{id:{in:ids}}});
  ensure(files.length===ids.length&&files.every(validFile),409,'SIMPLE_AGREEMENT_FILES','协议文件缺失或格式不受支持');
  for(const file of files){
-  const references=await tx.partnerAgreementVersion.findMany({where:{fileIds:{has:file.id}},select:{ownerId:true}});
+  const references=await tx.partnerAgreementVersion.findMany({where:simpleCooperationFileWhere(file.id),select:{ownerId:true}});
   ensure(references.every((row:any)=>row.ownerId===ownerId)&&((file.adminId===actor.id)||references.some((row:any)=>row.ownerId===ownerId)),403,'SIMPLE_AGREEMENT_FILE_SCOPE','请使用本人上传或本合作商已有的协议文件');
   if(file.purpose==='offline-archive')ensure(await tx.archiveFile.count({where:{fileId:file.id,version:{archive:{ownerId,kind:'OWNER_COOPERATION'}}}}),403,'SIMPLE_AGREEMENT_FILE_SCOPE','历史协议文件须属于本合作商');
  }
@@ -55,7 +75,7 @@ async function registrationFiles(tx:any,actor:PartnerActor,ownerId:string,ids:st
 /** Call only after the caller has established its admin role or portal company scope. */
 export async function readSimpleAgreementFile(tx:any,ownerId:string,agreementId:string,fileId:string){
  const agreement=await tx.partnerAgreement.findFirst({where:{id:agreementId,ownerId}});
- ensure(agreement&&await tx.partnerAgreementVersion.count({where:{agreementId,ownerId,fileIds:{has:fileId}}}),404,'NOT_FOUND','协议文件不存在');
+ ensure(agreement&&await tx.partnerAgreementVersion.count({where:{agreementId,ownerId,...simpleCooperationFileWhere(fileId)}}),404,'NOT_FOUND','协议文件不存在');
  const file=await tx.storedFile.findUnique({where:{id:fileId}});ensure(file&&validFile(file),404,'NOT_FOUND','协议文件不存在');await assertNotAssetFiles(tx,[fileId]);return file;
 }
 
@@ -81,18 +101,29 @@ export class SimpleAgreementService{
  async list(tx:any,actor:PartnerActor){
   await requireSimplePartnerOperator(tx,actor);const owners=await tx.vehicleOwner.findMany({orderBy:{createdAt:'desc'},take:500});
   const verifications=await readPartnerEnterpriseVerifications(tx,owners);
-  return Promise.all(owners.map(async(owner:any)=>{const bindings=await tx.partnerAgreementVehicle.findMany({where:{ownerId:owner.id}}),effective=await Promise.all(bindings.map((binding:any)=>readSimpleAgreementSnapshot(tx,binding.vehicleId))),pending=await pendingPartnerVehicles(tx,owner,new Set(effective.filter(Boolean).map((row:any)=>row.vehicleId)));return{...owner,enterpriseVerification:verifications.get(owner.id),agreementCount:await tx.partnerAgreement.count({where:{ownerId:owner.id,status:'ACTIVE'}}),vehicleCount:effective.filter(Boolean).length,pendingVehicleCount:pending.length};}));
+  return Promise.all(owners.map(async(owner:any)=>{
+   const bindings=await tx.partnerAgreementVehicle.findMany({where:{ownerId:owner.id}});
+   const snapshots=await Promise.all(bindings.map((binding:any)=>readSimpleAgreementSnapshot(tx,binding.vehicleId)));
+   const effective=snapshots.filter((row):row is SimpleAgreementSnapshot=>row?.ownerId===owner.id);
+   const pending=await pendingPartnerVehicles(tx,owner,new Set(effective.map(row=>row.vehicleId)));
+   return{...owner,enterpriseVerification:verifications.get(owner.id),agreementCount:new Set(effective.map(row=>row.agreementId)).size,vehicleCount:effective.length,pendingVehicleCount:pending.length};
+  }));
  }
  async detail(tx:any,actor:PartnerActor,ownerId:string){
   await requireSimplePartnerOperator(tx,actor);const owner=await ownerRecord(tx,ownerId),agreements=await this.agreements(tx,actor,ownerId),bindings=await tx.partnerAgreementVehicle.findMany({where:{ownerId}});
-  const vehicles=await Promise.all(bindings.map(async(binding:any)=>({...binding,vehicle:await tx.vehicle.findUnique({where:{id:binding.vehicleId},include:{modelDefinition:true}}),active:!!await readSimpleAgreementSnapshot(tx,binding.vehicleId)})));
+  const vehicles=await Promise.all(bindings.map(async(binding:any)=>{
+   const [vehicle,snapshot]=await Promise.all([tx.vehicle.findUnique({where:{id:binding.vehicleId},include:{modelDefinition:true}}),readSimpleAgreementSnapshot(tx,binding.vehicleId)]);
+   const active=snapshot?.ownerId===ownerId&&snapshot.agreementId===binding.agreementId&&snapshot.agreementVersionId===binding.agreementVersionId;
+   return{...binding,vehicle,active};
+  }));
   const assignments=await tx.partnerAgreementVehicle.findMany();
-  const vehicleAssignments=await Promise.all(assignments.map(async(binding:any)=>{const [current,version,assignedOwner]=await Promise.all([tx.partnerAgreement.findUnique({where:{id:binding.agreementId}}),tx.partnerAgreementVersion.findUnique({where:{id:binding.agreementVersionId}}),tx.vehicleOwner.findUnique({where:{id:binding.ownerId}})]);return{vehicleId:binding.vehicleId,ownerId:binding.ownerId,ownerName:assignedOwner?.name||'',agreementId:binding.agreementId,agreementTitle:readableFileName(version?.title||''),revision:binding.revision,active:current?.status==='ACTIVE'&&current.currentVersionId===version?.id&&version?.status==='ACTIVE'&&version.vehicleIds.includes(binding.vehicleId)};}));
+  const vehicleAssignments=await Promise.all(assignments.map(async(binding:any)=>{const [current,version,assignedOwner]=await Promise.all([tx.partnerAgreement.findUnique({where:{id:binding.agreementId}}),tx.partnerAgreementVersion.findUnique({where:{id:binding.agreementVersionId}}),tx.vehicleOwner.findUnique({where:{id:binding.ownerId}})]);return{vehicleId:binding.vehicleId,ownerId:binding.ownerId,ownerName:assignedOwner?.name||'',agreementId:binding.agreementId,agreementTitle:readableFileName(version?.title||''),revision:binding.revision,active:!binding.releasedAt&&current?.status==='ACTIVE'&&current.currentVersionId===version?.id&&version?.status==='ACTIVE'&&version.vehicleIds.includes(binding.vehicleId)};}));
   const simpleVehicles=new Set(assignments.map((binding:any)=>binding.vehicleId)),legacy=await tx.ownerVehicle.findMany({where:{status:'APPROVED',reviewedBy:{not:null},reviewedAt:{not:null}},include:{owner:true}});
   for(const binding of legacy)if(!simpleVehicles.has(binding.vehicleId)&&binding.owner?.status!=='SUSPENDED')vehicleAssignments.push({vehicleId:binding.vehicleId,ownerId:binding.ownerId,ownerName:binding.owner?.name||'',agreementId:`legacy:${binding.id}`,agreementTitle:'历史有效合作关系',revision:binding.revision,active:true});
-  const pendingVehicles=await pendingPartnerVehicles(tx,owner,new Set<string>(vehicles.filter((vehicle:any)=>vehicle.active).map((vehicle:any)=>vehicle.vehicleId)));
+  const effective=vehicles.filter(vehicle=>vehicle.active);
+  const pendingVehicles=await pendingPartnerVehicles(tx,owner,new Set<string>(effective.map(vehicle=>vehicle.vehicleId)));
   const verifications=await readPartnerEnterpriseVerifications(tx,[owner]);
-  return{...owner,authorizationScopeVersion:Number(process.env.OWNER_AUTHORIZATION_SCOPE_VERSION||1),enterpriseVerification:verifications.get(owner.id),agreements,vehicles,vehicleAssignments,pendingVehicles,pendingVehicleCount:pendingVehicles.length,agreementCount:agreements.filter((agreement:any)=>agreement.status==='ACTIVE').length,vehicleCount:vehicles.filter((vehicle:any)=>vehicle.active).length,allowedActions:{electronicCooperation:electronicCooperationMode(),editProfile:true,saveAgreement:owner.status!=='SUSPENDED',manageCompanyAdmin:true}};
+  return{...owner,authorizationScopeVersion:Number(process.env.OWNER_AUTHORIZATION_SCOPE_VERSION||1),enterpriseVerification:verifications.get(owner.id),agreements,vehicles,vehicleAssignments,pendingVehicles,pendingVehicleCount:pendingVehicles.length,agreementCount:new Set(effective.map(vehicle=>vehicle.agreementId)).size,vehicleCount:effective.length,allowedActions:{electronicCooperation:electronicCooperationMode(),editProfile:true,saveAgreement:owner.status!=='SUSPENDED',manageCompanyAdmin:true}};
  }
  async create(tx:any,actor:PartnerActor,raw:unknown){
   const input=z.object({profile:simplePartnerProfileInput,idempotencyKey:command.idempotencyKey}).strict().parse(raw);
@@ -102,7 +133,12 @@ export class SimpleAgreementService{
   const input=z.object({...command,profile:simplePartnerProfileInput}).strict().parse(raw);
   return commandRun(tx,actor,ownerId,'PROFILE',input,async()=>{const owner=await ownerRecord(tx,ownerId,true);ensure(owner.revision===input.revision,409,'REVISION_CONFLICT','合作商资料已变化');ensure(owner.subjectType===input.profile.subjectType,409,'PARTNER_SUBJECT_IMMUTABLE','主体类型不能原位修改');await changeIdentityMaterials(tx,actor.id,ownerId,input.profile);const result=await tx.vehicleOwner.update({where:{id:ownerId},data:{...input.profile,revision:{increment:1}}});await audit(tx,actor.id,'PARTNER_SIMPLE_PROFILE','partners',ownerId,{revision:result.revision});return result;});
  }
- async agreements(tx:any,actor:PartnerActor,ownerId:string){await requireSimplePartnerOperator(tx,actor);await ownerRecord(tx,ownerId);const rows=await tx.partnerAgreement.findMany({where:{ownerId},orderBy:{createdAt:'desc'}});return Promise.all(rows.map((row:any)=>agreementDto(tx,row)));}
+ async agreements(tx:any,actor:PartnerActor,ownerId:string){
+  await requireSimplePartnerOperator(tx,actor);await ownerRecord(tx,ownerId);
+  const rows=await tx.partnerAgreement.findMany({where:{ownerId},orderBy:{createdAt:'desc'}});
+  const agreements=await Promise.all(rows.map((row:any)=>agreementDto(tx,row)));
+  return agreements.filter(row=>!row.discarded);
+ }
  async save(tx:any,actor:PartnerActor,ownerId:string,raw:unknown){
   if(electronicCooperationMode()){const result=await saveElectronicCooperationDraft(tx,actor,ownerId,raw);return agreementDto(tx,result.agreement);}
   const input=simpleAgreementInput.parse(raw);
@@ -121,11 +157,12 @@ export class SimpleAgreementService{
     if(input.status!=='ACTIVE')continue;
     const binding=await tx.partnerAgreementVehicle.findUnique({where:{vehicleId}}),replacement=input.replacements.find(row=>row.vehicleId===vehicleId);
     const legacy=!binding?await tx.ownerVehicle.findUnique({where:{vehicleId},include:{owner:true}}):null;
+    if(agreement)await assertCooperationVehicleRelease(tx,agreement.id,vehicleId,binding,replacement||(binding?.releasedAt?binding:undefined));
     if(replacement)ensure(binding?binding.agreementId===replacement.agreementId&&binding.revision===replacement.revision:legacy&&`legacy:${legacy.id}`===replacement.agreementId&&legacy.revision===replacement.revision,409,'REVISION_CONFLICT','车辆协议关系已变化，请重新确认替换');
     if(legacy?.status==='APPROVED'&&legacy.reviewedBy&&legacy.reviewedAt&&legacy.owner?.status!=='SUSPENDED')ensure(replacement,409,'SIMPLE_VEHICLE_CONFLICT','车辆已有历史有效合作归属，请明确确认替换');
     if(binding&&binding.agreementId!==agreement?.id){
      const existing=await tx.partnerAgreement.findUnique({where:{id:binding.agreementId}}),version=await tx.partnerAgreementVersion.findUnique({where:{id:binding.agreementVersionId}});
-     const effective=existing?.status==='ACTIVE'&&existing.currentVersionId===version?.id&&version?.status==='ACTIVE'&&version.vehicleIds.includes(vehicleId)&&(!version.validUntil||version.validUntil>=today);
+     const effective=!binding.releasedAt&&existing?.status==='ACTIVE'&&existing.currentVersionId===version?.id&&version?.status==='ACTIVE'&&version.vehicleIds.includes(vehicleId)&&(!version.validUntil||version.validUntil>=today);
      ensure(!effective||replacement,409,'SIMPLE_VEHICLE_CONFLICT','车辆已关联其他有效协议，请确认当前关系后明确替换');
     }
    }
@@ -137,15 +174,48 @@ export class SimpleAgreementService{
    const result=await tx.partnerAgreement.update({where:{id:agreement.id},data:{revision:{increment:1},...(!preserveActive?{status:input.status,currentVersionId:version.id}:{})}});
    if(input.status==='ACTIVE'){
     await tx.vehicleOwner.update({where:{id:ownerId},data:{cooperationMode:'SIMPLE'}});
-    for(const vehicleId of input.vehicleIds)await tx.partnerAgreementVehicle.upsert({where:{vehicleId},create:{vehicleId,ownerId,agreementId:agreement.id,agreementVersionId:version.id,assignedBy:actor.id},update:{ownerId,agreementId:agreement.id,agreementVersionId:version.id,assignedBy:actor.id,assignedAt:new Date(),revision:{increment:1}}});
+    for(const vehicleId of input.vehicleIds)await tx.partnerAgreementVehicle.upsert({where:{vehicleId},create:{vehicleId,ownerId,agreementId:agreement.id,agreementVersionId:version.id,assignedBy:actor.id},update:{ownerId,agreementId:agreement.id,agreementVersionId:version.id,assignedBy:actor.id,assignedAt:new Date(),releasedAt:null,revision:{increment:1}}});
     // Removed rows retain their last version as an invalid assignment and an ABA-safe revision.
    }
    await audit(tx,actor.id,'PARTNER_SIMPLE_AGREEMENT_SAVE','partner-agreements',agreement.id,{ownerId,versionId:version.id,status:input.status,replacements:input.replacements});return agreementDto(tx,result);
   });
  }
+ async discardDraft(tx:any,actor:PartnerActor,ownerId:string,agreementId:string,versionId:string,raw:unknown){
+  const input=z.object(command).strict().parse(raw);
+  return commandRun(tx,actor,ownerId,`DISCARD_DRAFT:${agreementId}:${versionId}`,input,async()=>{
+   const version=await tx.partnerAgreementVersion.findFirst({where:{id:versionId,ownerId,agreementId}});
+   ensure(version,404,'NOT_FOUND','合作协议版本不存在');
+   // Serialize with both preparation entry points before taking the existing owner/agreement locks.
+   const kind=version.electronicTerms?.kind;
+   if(['COOPERATION','COOPERATION_AMENDMENT','COOPERATION_TERMINATION'].includes(kind)){
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`electronic-prepare:${kind}:${versionId}`}))`;
+   }
+   await ownerRecord(tx,ownerId,true);
+   await tx.$queryRaw`SELECT id FROM "PartnerAgreement" WHERE id=${agreementId} AND "ownerId"=${ownerId} FOR UPDATE`;
+   const agreement=await tx.partnerAgreement.findUnique({where:{id:agreementId}});
+   ensure(agreement?.ownerId===ownerId,404,'NOT_FOUND','合作协议不存在');
+   ensure(agreement.revision===input.revision,409,'REVISION_CONFLICT','合作协议已变化，请刷新');
+   ensure(isDiscardableDraft(agreement,version),409,'PARTNER_AGREEMENT_DRAFT_NOT_DISCARDABLE','仅可删除尚未签署或生效的合作草稿');
+   const [task,grants,bindings]=await Promise.all([
+    tx.electronicSigningTask.findUnique({where:{cooperationVersionId:versionId},select:{id:true}}),
+    tx.electronicSealGrant.count({where:{cooperationVersionId:versionId,ownerId}}),
+    tx.partnerAgreementVehicle.count({where:{agreementVersionId:versionId,agreementId,ownerId}}),
+   ]);
+   ensure(!task&&!grants,409,'PARTNER_AGREEMENT_DRAFT_HAS_SIGNING_TASK','该草稿已有签署任务，请在签署工作台处理');
+   ensure(!bindings,409,'PARTNER_AGREEMENT_DRAFT_NOT_DISCARDABLE','该协议版本已有车辆关联');
+   await tx.partnerAgreementVersion.update({where:{id:versionId,status:'DRAFT'},data:{status:'VOID'}});
+   const result=await tx.partnerAgreement.update({where:{id:agreementId},data:{revision:{increment:1},
+    ...(agreement.currentVersionId===versionId?{currentVersionId:null}:{}),
+   }});
+   await audit(tx,actor.id,'PARTNER_AGREEMENT_DRAFT_DISCARDED','partner-agreements',agreementId,{ownerId,versionId,version:version.version,revision:result.revision});
+   return agreementDto(tx,result);
+  });
+ }
  async stop(tx:any,actor:PartnerActor,ownerId:string,agreementId:string,raw:unknown){
   ensure(!electronicCooperationMode(),409,'ELECTRONIC_COOPERATION_REQUIRED','合作终止请先准备双方电子终止协议');
-  const input=z.object(command).strict().parse(raw);return commandRun(tx,actor,ownerId,`STOP:${agreementId}`,input,async()=>{await ownerRecord(tx,ownerId,true);const agreement=await tx.partnerAgreement.findUnique({where:{id:agreementId}});ensure(agreement?.ownerId===ownerId,404,'NOT_FOUND','合作协议不存在');ensure(agreement.revision===input.revision,409,'REVISION_CONFLICT','合作协议已变化');const result=await tx.partnerAgreement.update({where:{id:agreementId},data:{status:'STOPPED',revision:{increment:1}}});await audit(tx,actor.id,'PARTNER_SIMPLE_AGREEMENT_STOP','partner-agreements',agreementId,{ownerId});return agreementDto(tx,result);});
+  const input=z.object(command).strict().parse(raw);
+  await endPartnerCooperation(tx,actor,ownerId,agreementId,{...input,reason:'后台停用合作协议'});
+  return agreementDto(tx,await tx.partnerAgreement.findUnique({where:{id:agreementId}}));
  }
  readFile(tx:any,ownerId:string,agreementId:string,fileId:string){return readSimpleAgreementFile(tx,ownerId,agreementId,fileId);}
 }
@@ -172,7 +242,7 @@ export async function requireFrozenSimpleAgreement(tx:any,vehicleId:string,lesso
 }
 
 export async function readSimpleAgreementSnapshot(tx:any,vehicleId:string,range?:SimpleAgreementRange):Promise<SimpleAgreementSnapshot|null>{
- const binding=await tx.partnerAgreementVehicle?.findUnique({where:{vehicleId}});if(!binding)return null;
+ const binding=await tx.partnerAgreementVehicle?.findUnique({where:{vehicleId}});if(!binding||binding.releasedAt)return null;
  const [agreement,version,owner,vehicle]=await Promise.all([
   tx.partnerAgreement.findUnique({where:{id:binding.agreementId}}),tx.partnerAgreementVersion.findUnique({where:{id:binding.agreementVersionId}}),
   tx.vehicleOwner.findUnique({where:{id:binding.ownerId}}),tx.vehicle.findUnique({where:{id:vehicleId},include:{modelDefinition:true}})

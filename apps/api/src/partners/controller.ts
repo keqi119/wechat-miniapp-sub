@@ -7,6 +7,7 @@ import {VehicleBindingService} from './vehicle-binding';
 import {requirePartnerOperator} from './types';
 import {ensure} from '../common/errors';
 import {SimpleAgreementService} from './simple-agreements';
+import {endPartnerCooperation,unbindPartnerVehicle} from './cooperation-exit';
 import {requireSimplePartnerOperator} from './simple-access';
 import {resolve,sep} from 'node:path';
 import {projectRoot} from '../common/config';
@@ -20,7 +21,12 @@ export class PartnerAdminController{
  @Get(':id/agreements/:versionId/contract-readiness')contractReadiness(@Req()req:any,@Param('id')id:string,@Param('versionId')versionId:string){return this.db.serial(tx=>readV31Readiness(tx,req.admin,id,versionId));}
  @Get(':id/agreements')agreements(@Req()req:any,@Param('id')id:string){return this.db.serial(tx=>this.simple.agreements(tx,req.admin,id));}
  @Post(':id/agreements')saveAgreement(@Req()req:any,@Param('id')id:string,@Body()body:unknown){return this.db.serial(tx=>this.simple.save(tx,req.admin,id,body));}
+ @Post(':id/agreements/:agreementId/drafts/:versionId/discard')discardAgreementDraft(@Req()req:any,@Param('id')id:string,@Param('agreementId')agreementId:string,@Param('versionId')versionId:string,@Body()body:unknown){
+  return this.db.serial(tx=>this.simple.discardDraft(tx,req.admin,id,agreementId,versionId,body));
+ }
  @Post(':id/agreements/:agreementId/stop')stopAgreement(@Req()req:any,@Param('id')id:string,@Param('agreementId')agreementId:string,@Body()body:unknown){return this.db.serial(tx=>this.simple.stop(tx,req.admin,id,agreementId,body));}
+ @Post(':id/agreements/:agreementId/end')endAgreement(@Req()req:any,@Param('id')id:string,@Param('agreementId')agreementId:string,@Body()body:unknown){return this.db.serial(tx=>endPartnerCooperation(tx,req.admin,id,agreementId,body));}
+ @Post(':id/agreements/:agreementId/vehicles/:vehicleId/unbind')unbindAgreementVehicle(@Req()req:any,@Param('id')id:string,@Param('agreementId')agreementId:string,@Param('vehicleId')vehicleId:string,@Body()body:unknown){return this.db.serial(tx=>unbindPartnerVehicle(tx,req.admin,id,agreementId,vehicleId,body));}
  @Get(':id/agreements/:agreementId/files/:fileId')async agreementFile(@Req()req:any,@Param('id')id:string,@Param('agreementId')agreementId:string,@Param('fileId')fileId:string,@Res()response:any){
   const file=await this.db.serial(async tx=>{await requireSimplePartnerOperator(tx,req.admin);return this.simple.readFile(tx,id,agreementId,fileId);});
   const root=resolve(process.env.UPLOAD_DIR||resolve(projectRoot,'var/uploads'));ensure(resolve(file.storagePath).startsWith(root+sep),500,'STORAGE_PATH','文件存储异常');response.setHeader('Content-Type',file.mimeType);response.setHeader('Cache-Control','private, no-store');response.setHeader('X-Content-Type-Options','nosniff');response.setHeader('Content-Disposition',`inline; filename*=UTF-8''${encodeURIComponent(file.name)}`);return response.sendFile(file.storagePath);

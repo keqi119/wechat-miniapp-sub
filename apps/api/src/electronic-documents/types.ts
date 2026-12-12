@@ -1,10 +1,11 @@
 export const electronicDocumentKinds = [
   'SUBSCRIPTION','DELIVERY_DELAY','VEHICLE_SWAP','RENEWAL','PRE_DELIVERY_CANCELLATION',
   'EARLY_TERMINATION','RETURN_SETTLEMENT','RENEWAL_CANCELLATION',
-  'COOPERATION','COOPERATION_GRANT','COOPERATION_AMENDMENT','COOPERATION_TERMINATION'
+  'COOPERATION','COOPERATION_GRANT','COOPERATION_AMENDMENT','COOPERATION_TERMINATION',
+  'BLIND_BOX_ALLOCATION','BLIND_BOX_CROSS_ALLOCATION','BLIND_BOX_CROSS_LESSOR'
 ] as const;
 export type ElectronicDocumentKind = typeof electronicDocumentKinds[number];
-export type SignerRole = 'CUSTOMER'|'OWNER'|'PLATFORM';
+export type SignerRole = 'CUSTOMER'|'OWNER'|'ACTUAL_OWNER'|'PLATFORM';
 export type SigningMode = 'MANUAL'|'AUTO';
 export type SignerStatus = 'PENDING'|'ISSUED'|'UNKNOWN'|'SIGNED'|'DECLINED'|'EXPIRED';
 export type ElectronicTaskStatus = 'PREPARED'|'SIGNING'|'SIGNED'|'FILING'|'ARCHIVING'|'ARCHIVED'|'WITHDRAWN'|'DECLINED'|'EXPIRED'|'RETIRED';
@@ -13,6 +14,8 @@ export interface SigningContext {
   autoSigningPolicyVersion?: 3;
   authorityCreatedBefore?: string;
   signaturePolicy?: 'MANUAL_ONLY';
+  blindBoxSubscription?: true;
+  blindBoxRetention?: true;
   orderId?: string;
   kind: ElectronicDocumentKind;
   platformSubjectId: string;

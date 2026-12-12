@@ -137,12 +137,50 @@ test('company projections expose current shared agreement and assigned vehicle f
  const detail=await portal.portalDetail(viewer,invite.company.id);assert.equal(detail.companyAdmin.status,'BOUND');assert.equal(detail.cooperationMode,'SIMPLE');assert.equal(detail.vehicleCount,1);
  const shared=await portal.portalAgreements(viewer,invite.company.id);assert.equal(shared.items.length,1);assert.equal(shared.items[0].title,'当前协议');assert.equal(shared.items[0].partnerRateBps,0);assert.deepEqual(shared.items[0].files.map((f:any)=>f.id),[file.id]);
  const vehicles=await portal.portalVehicles(viewer,invite.company.id,{});assert.equal(vehicles.items.length,1);assert.equal(vehicles.items[0].status,'IN_USE');assert.equal(vehicles.items[0].agreementId,saved.id);assert.equal(vehicles.items[0].partnerRateBps,0);
+ assert.equal(vehicles.items[0].agreementVersionId,saved.currentVersion.id);
+ assert.equal(vehicles.items[0].agreementVersion,saved.currentVersion.version);
+ assert.equal(vehicles.items[0].agreementValidFrom,null);assert.equal(vehicles.items[0].agreementValidUntil,null);
+ for(const privateKey of ['contentHash','electronicTerms','fileIds','notes','createdBy'])assert.equal(privateKey in vehicles.items[0],false);
  const safe=JSON.stringify([detail,shared,vehicles]);for(const secret of ['INTERNAL','private-test-path','未生效标题','customerId','reviewedBy'])assert.equal(safe.includes(secret),false);
  assert.equal((await portal.portalAgreementFile(viewer,invite.company.id,saved.id,file.id)).id,file.id);
  await assert.rejects(portal.portalAgreementFile(viewer,invite.company.id,saved.id,draftFile.id),err('NOT_FOUND'));
  const foreign=await owner();await assert.rejects(portal.portalVehicles(viewer,foreign.id,{}),err('PARTNER_ACCESS_DENIED'));
  await assert.rejects(portal.portalVehicles(viewer,invite.company.id,{agreementId:'foreign-agreement'}),err('NOT_FOUND'));
  assert.equal((await portal.portalVehicles(viewer,invite.company.id,{status:'PUBLISHED'})).total,0);
+});
+
+test('the current cooperation vehicle view excludes expired, future and transferred assignments before facets and pagination',async()=>{
+ const invite=await invitation(),bound=await confirm((await preview(invite)).previewToken),viewer=await session(bound.rawToken);
+ const portal=new OwnerH5Service(db,{} as any,{} as any,{} as any,{} as any),agreements=new SimpleAgreementService();
+ const date=(days:number)=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date(Date.now()+days*86400000));
+ const firstDay=date(-30),lastDay=date(30),today=date(0);
+ const file=await db.storedFile.create({data:{adminId:operator.id,name:'合成协议.pdf',mimeType:'application/pdf',size:10,sha256:'e'.repeat(64),storagePath:'not-read-test-path',purpose:'contract'}});
+ async function assigned(ownerId:string,title:string,rate:number,validFrom=firstDay,validUntil=lastDay){
+  const vehicle=await db.vehicle.create({data:{brand:'合成',model:'测试车型',title,year:2026,city:'上海',mileageKm:0,plateNumber:'合成'+randomUUID().slice(0,6)}});
+  const agreement=await db.serial(tx=>agreements.save(tx,operator,ownerId,command(0,{status:'ACTIVE',title,fileIds:[file.id],vehicleIds:[vehicle.id],partnerRateBps:rate,validFrom,validUntil})));
+  return{vehicle,agreement};
+ }
+ const current=await assigned(invite.company.id,'当前合作协议',9100,today,today);
+ const vin=`SYN${randomUUID().replaceAll('-','').slice(0,14).toUpperCase()}`;
+ await db.vehicle.update({where:{id:current.vehicle.id},data:{vin,plateNumber:null}});
+ const expired=await assigned(invite.company.id,'已过期协议',2000);
+ await db.partnerAgreementVersion.update({where:{id:expired.agreement.currentVersion.id},data:{validUntil:date(-1)}});
+ await assigned(invite.company.id,'未来启用协议',3000,date(1));
+ const foreign=await owner(),transferred=await assigned(invite.company.id,'已移交车辆原协议',4000);
+ await db.partnerAgreementVehicle.update({where:{vehicleId:transferred.vehicle.id},data:{ownerId:foreign.id}});
+ const legacy=await portal.portalVehicles(viewer,invite.company.id,{effectiveOnly:'false'});
+ assert.equal(legacy.total,3);assert.equal(legacy.items.find(row=>row.vehicleId===expired.vehicle.id)?.cooperationActive,false);
+ assert.equal(legacy.items.find(row=>row.vehicleId===expired.vehicle.id)?.vinSuffix,null);
+ const currentOnly=await portal.portalVehicles(viewer,invite.company.id,{effectiveOnly:'true',page:'1',pageSize:'1'});
+ assert.equal(currentOnly.total,1);assert.deepEqual(currentOnly.agreements,[{id:current.agreement.id,title:'当前合作协议'}]);
+ assert.deepEqual(currentOnly.items.map(item=>({vehicleId:item.vehicleId,versionId:item.agreementVersionId,version:item.agreementVersion,from:item.agreementValidFrom,until:item.agreementValidUntil,rate:item.partnerRateBps,active:item.cooperationActive})),[
+  {vehicleId:current.vehicle.id,versionId:current.agreement.currentVersion.id,version:1,from:today,until:today,rate:9100,active:true},
+ ]);
+ assert.equal(currentOnly.items[0].plateNumber,'');assert.equal(currentOnly.items[0].vinSuffix,vin.slice(-6));
+ assert.equal('vin' in currentOnly.items[0],false);assert.equal(JSON.stringify(currentOnly).includes(vin),false);
+ await assert.rejects(portal.portalVehicles(viewer,invite.company.id,{effectiveOnly:'true',agreementId:expired.agreement.id}),err('NOT_FOUND'));
+ await assert.rejects(portal.portalVehicles(viewer,foreign.id,{effectiveOnly:'true'}),err('PARTNER_ACCESS_DENIED'));
+ await assert.rejects(portal.portalVehicles(viewer,invite.company.id,{effectiveOnly:['true','false']}));
 });
 
 test('legacy reviewed grants remain usable and simple operations reject revoked or unrelated staff',async()=>{

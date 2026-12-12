@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {requiredSignerRoles} from '../src/electronic-documents/policy';
 import {syntheticSigningTime,syntheticFinalVerification,signingParties,sha} from './electronic-fixtures';
 import {SimpleAgreementService} from '../src/partners/simple-agreements';
 import {activateElectronicCooperation} from '../src/electronic-documents/cooperation';
@@ -21,9 +22,14 @@ export async function prepareFixture(db:any,range:{cooperationUntil?:string;vehi
 }
 export async function syntheticArchive(db:any,f:any,prepared:any){
  const task=await db.electronicSigningTask.findUnique({where:{id:prepared.taskId},include:{parties:true}}),now=Date.now(),uploadedAt=task.uploadedAt??new Date(now-60000);
+ const sequence=requiredSignerRoles(task.kind);
+ task.parties.sort((a:any,b:any)=>sequence.indexOf(a.role)-sequence.indexOf(b.role));
  const final=await f.writer.persistPdf(Buffer.from('%PDF-1.7\nSynthetic signed PDF for database test only.\n'+sha('f')+'\n%%EOF'),{customerId:task.customerId??null,name:'合成签后.pdf',purpose:'electronic-final'});
  await db.serial(async(tx:any)=>{
-  for(const [i,p]of task.parties.entries()){const attemptedAt=new Date(now-50000+i*10000),manualConsent={version:1,taskId:task.id,role:p.role,actorId:'synthetic',sourceSha256:task.sourceSha256,businessHash:task.businessHash,identityHash:p.identityHash,acceptedAt:attemptedAt.toISOString()};await tx.electronicSigningParty.update({where:{id:p.id},data:{manualConsent,manualConsentHash:canonicalHash(manualConsent)}});await tx.electronicSigningParty.update({where:{id:p.id},data:{attemptedAt,verifiedAt:new Date(attemptedAt.getTime()+5000),...syntheticSigningTime(new Date(attemptedAt.getTime()+1000)),queryEvidenceHash:sha('b'),status:'SIGNED'}});}
+  for(const [i,p]of task.parties.entries()){
+   if(i===task.parties.length-1 && prepared.beforeLastSignature)await prepared.beforeLastSignature(tx,task.id);
+   const attemptedAt=new Date(now-50000+i*10000),manualConsent={version:1,taskId:task.id,role:p.role,actorId:'synthetic',sourceSha256:task.sourceSha256,businessHash:task.businessHash,identityHash:p.identityHash,acceptedAt:attemptedAt.toISOString()};await tx.electronicSigningParty.update({where:{id:p.id},data:{manualConsent,manualConsentHash:canonicalHash(manualConsent)}});await tx.electronicSigningParty.update({where:{id:p.id},data:{attemptedAt,verifiedAt:new Date(attemptedAt.getTime()+5000),...syntheticSigningTime(new Date(attemptedAt.getTime()+1000)),queryEvidenceHash:sha('b'),status:'SIGNED'}});
+  }
   await tx.electronicSigningTask.update({where:{id:task.id},data:{status:'ARCHIVING',uploadStatus:'UPLOADED',uploadedAt,uploadEvidenceHash:task.uploadEvidenceHash??sha('c'),filingStatus:'CONFIRMED',filedAt:new Date(now-10000),filingEvidenceHash:sha('d'),finalFileId:final.id,finalSha256:final.sha256,finalVerification:syntheticFinalVerification(task,final.sha256)}});
   if(prepared.deferArchive)return;await finalizeElectronicArchive(tx,task.id);const current=await tx.electronicSigningTask.findUnique({where:{id:task.id}});if(current.kind==='SUBSCRIPTION')await activateElectronicSubscription(tx,current);else await activateElectronicCooperation(tx,current);
  });return task;

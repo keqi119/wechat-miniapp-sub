@@ -1,11 +1,13 @@
 import { createDecipheriv, createSign, createVerify, randomBytes, X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { PaymentGateway, parsePaymentSuccessTime } from '../common/gateways';
+import { PaymentGateway, parsePaymentSuccessTime, type PaymentIdentity } from '../common/gateways';
 import { ensure, fail } from '../common/errors';
+import {miniappRegistry} from './miniapp-config';
 
 export interface WechatPaySettings {
   enabled: boolean; appId: string; merchantId: string; serial: string; privateKey: string; apiV3Key: string;
   notifyUrl: string; refundNotifyUrl: string; verifier(serial: string): string;
+  additionalAppIds?:string[];
 }
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 const sign = (message: string, key: string) => createSign('RSA-SHA256').update(message).sign(key, 'base64');
@@ -15,6 +17,15 @@ function boundedText(value: string, limit: number) { let result = ''; for (const
 
 export class WechatPaymentGateway extends PaymentGateway {
   constructor(private settings: WechatPaySettings, private transport: Fetch = fetch, private clock = Date.now) { super(); }
+  identityForApp(appId=this.settings.appId):PaymentIdentity {
+    ensure(appId===this.settings.appId || this.settings.additionalAppIds?.includes(appId),403,'MINIAPP_NOT_ALLOWED','小程序应用未授权');
+    ensure(appId && this.settings.merchantId,503,'PAYMENT_UNAVAILABLE','微信支付尚未配置完成');
+    return {appId,merchantId:this.settings.merchantId};
+  }
+  private route(identity?:Partial<PaymentIdentity>) {
+    const selected=this.identityForApp(identity?.appId);
+    ensure(!identity?.merchantId || identity.merchantId===selected.merchantId,409,'PAYMENT_IDENTITY_MISMATCH','原支付商户配置不匹配');return {...selected,payerOpenId:identity?.payerOpenId};
+  }
   private configured() { ensure(this.settings.enabled && this.settings.appId && this.settings.merchantId && this.settings.privateKey && this.settings.serial, 503, 'PAYMENT_UNAVAILABLE', '微信支付尚未配置完成'); }
   private verify(body: string, headers: Record<string, string | string[] | undefined>) {
     const header = (name: string) => { const value = headers[name]; ensure(typeof value === 'string' && value.length > 0, 400, 'PAYMENT_SIGNATURE_INVALID', '微信支付验签失败'); return value; };
@@ -45,26 +56,29 @@ export class WechatPaymentGateway extends PaymentGateway {
     }
     return result;
   }
-  async create(input: { paymentId: string; amount: number; openId: string; description: string; expiresAt?: string }) {
+  async create(input: { paymentId: string; amount: number; openId: string; description: string; expiresAt?: string } & Partial<PaymentIdentity>) {
+    const identity=this.route(input);ensure(!input.payerOpenId || input.payerOpenId===input.openId,409,'PAYMENT_IDENTITY_MISMATCH','支付微信身份不匹配');
     identifier(input.paymentId); ensure(cents(input.amount) && input.openId, 400, 'PAYMENT_INVALID', '支付金额或微信身份无效');
     ensure(/^https:\/\//.test(this.settings.notifyUrl), 503, 'PAYMENT_NOTIFY_INVALID', '支付回调地址未配置');
     if (input.expiresAt) ensure(Number.isFinite(Date.parse(input.expiresAt)) && Date.parse(input.expiresAt) > this.clock(), 400, 'PAYMENT_EXPIRED', '支付授权已过期');
-    const result = await this.request('POST', '/v3/pay/transactions/jsapi', { appid: this.settings.appId, mchid: this.settings.merchantId, out_trade_no: input.paymentId, description: boundedText(input.description, 127), notify_url: this.settings.notifyUrl, ...(input.expiresAt ? { time_expire: input.expiresAt } : {}), amount: { total: input.amount, currency: 'CNY' }, payer: { openid: input.openId } });
+    const result = await this.request('POST', '/v3/pay/transactions/jsapi', { appid: identity.appId, mchid: identity.merchantId, out_trade_no: input.paymentId, description: boundedText(input.description, 127), notify_url: this.settings.notifyUrl, ...(input.expiresAt ? { time_expire: input.expiresAt } : {}), amount: { total: input.amount, currency: 'CNY' }, payer: { openid: input.openId } });
     ensure(typeof result.prepay_id === 'string' && result.prepay_id.length > 0, 502, 'PAYMENT_PREPAY_MISSING', '微信支付未返回支付凭据');
     const timeStamp = Math.floor(this.clock() / 1000).toString(), nonceStr = randomBytes(16).toString('hex'), packageValue = `prepay_id=${result.prepay_id}`;
-    return { timeStamp, nonceStr, package: packageValue, signType: 'RSA', paySign: sign(`${this.settings.appId}\n${timeStamp}\n${nonceStr}\n${packageValue}\n`, this.settings.privateKey) };
+    return { timeStamp, nonceStr, package: packageValue, signType: 'RSA', paySign: sign(`${identity.appId}\n${timeStamp}\n${nonceStr}\n${packageValue}\n`, this.settings.privateKey) };
   }
-  private transaction(data: any, expectedId?: string) {
-    ensure(data.appid === this.settings.appId && data.mchid === this.settings.merchantId, 400, 'PAYMENT_IDENTITY_MISMATCH', '支付主体不匹配');
+  private transaction(data: any, expectedId?: string,expected?:PaymentIdentity) {
+    const identity=expected?this.route(expected):this.identityForApp(data.appid);
+    const payerRequired=['SUCCESS','REFUND'].includes(data.trade_state)||data.payer?.openid!==undefined;
+    ensure(data.appid === identity.appId && data.mchid === identity.merchantId && (!expected?.payerOpenId || !payerRequired || data.payer?.openid===expected.payerOpenId), 400, 'PAYMENT_IDENTITY_MISMATCH', '支付主体或付款人不匹配');
     ensure(typeof data.out_trade_no === 'string' && (!expectedId || data.out_trade_no === expectedId), 400, 'PAYMENT_ORDER_MISMATCH', '支付单号不匹配');
     ensure(cents(data.amount?.total) && data.amount.currency === 'CNY', 400, 'PAYMENT_AMOUNT_INVALID', '支付金额无效');
     const status = ({ SUCCESS: 'SUCCEEDED', REFUND: 'SUCCEEDED', NOTPAY: 'PENDING', USERPAYING: 'PENDING', CLOSED: 'CLOSED', REVOKED: 'CLOSED', PAYERROR: 'FAILED' } as const)[data.trade_state as string as 'SUCCESS'];
     ensure(status, 502, 'PAYMENT_STATE_INVALID', '支付状态暂无法识别');
     ensure(status !== 'SUCCEEDED' || typeof data.transaction_id === 'string', 400, 'PAYMENT_TRANSACTION_MISSING', '支付凭据缺失');
-    return { paymentId: data.out_trade_no as string, status: status as 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'CLOSED', transactionId: data.transaction_id as string | undefined, amount: data.amount.total as number, payerOpenId: data.payer?.openid as string | undefined, ...(status==='SUCCEEDED'?{succeededAt:parsePaymentSuccessTime(data.success_time,new Date(this.clock()))?.toISOString()}:{}) };
+    return { appId:identity.appId,merchantId:identity.merchantId,paymentId: data.out_trade_no as string, status: status as 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'CLOSED', transactionId: data.transaction_id as string | undefined, amount: data.amount.total as number, payerOpenId: data.payer?.openid as string | undefined, ...(status==='SUCCEEDED'?{succeededAt:parsePaymentSuccessTime(data.success_time,new Date(this.clock()))?.toISOString()}:{}) };
   }
-  async query(paymentId: string) { identifier(paymentId); return this.transaction(await this.request('GET', `/v3/pay/transactions/out-trade-no/${encodeURIComponent(paymentId)}?mchid=${encodeURIComponent(this.settings.merchantId)}`), paymentId); }
-  async close(paymentId: string) { identifier(paymentId); await this.request('POST', `/v3/pay/transactions/out-trade-no/${encodeURIComponent(paymentId)}/close`, { mchid: this.settings.merchantId }); }
+  async query(paymentId: string,identity?:PaymentIdentity) { identifier(paymentId);const selected=this.route(identity); return this.transaction(await this.request('GET', `/v3/pay/transactions/out-trade-no/${encodeURIComponent(paymentId)}?mchid=${encodeURIComponent(selected.merchantId)}`), paymentId,selected); }
+  async close(paymentId: string,identity?:PaymentIdentity) { identifier(paymentId);const selected=this.route(identity); await this.request('POST', `/v3/pay/transactions/out-trade-no/${encodeURIComponent(paymentId)}/close`, { mchid: selected.merchantId }); }
   private refundResult(data: any, expectedId: string, fromNotification = false, evidenceSource:'REQUEST'|'QUERY'|'CALLBACK' = 'REQUEST') {
     ensure(data.out_refund_no === expectedId && typeof data.refund_id === 'string', 400, 'REFUND_ID_MISMATCH', '退款单号不匹配');
     // The official refund notification omits currency; query/create responses include it.
@@ -73,14 +87,15 @@ export class WechatPaymentGateway extends PaymentGateway {
     const states: Record<string, 'SUCCEEDED' | 'PROCESSING' | 'FAILED'> = { SUCCESS: 'SUCCEEDED', PROCESSING: 'PROCESSING', CLOSED: 'FAILED', ABNORMAL: 'PROCESSING' };
     ensure(states[data.status], 502, 'REFUND_STATE_INVALID', '退款状态暂无法识别');
     const destination = typeof data.user_received_account==='string'&&data.user_received_account.includes('商户')?'MERCHANT':typeof data.user_received_account==='string'&&(/银行.*(卡|微银通)/.test(data.user_received_account)||/^(支付用户|用户经营账户)/.test(data.user_received_account))?'CUSTOMER':'UNKNOWN';
-    return { channel:data.channel as string|undefined,userReceivedAccount:data.user_received_account as string|undefined,receiptDestination:destination as 'CUSTOMER'|'MERCHANT'|'UNKNOWN',nativeStatus:data.status as 'SUCCESS'|'PROCESSING'|'CLOSED'|'ABNORMAL',evidenceSource,acceptedAt:fromNotification?undefined:parsePaymentSuccessTime(data.create_time,new Date(this.clock()))?.toISOString(),status: states[data.status]==='SUCCEEDED'&&destination!=='CUSTOMER'?'PROCESSING' as const:states[data.status]!, providerRefundId: data.refund_id as string, refundId: expectedId, paymentId: data.out_trade_no as string, amount: data.amount.refund as number, totalAmount: data.amount.total as number, ...(states[data.status]==='SUCCEEDED'?{succeededAt:parsePaymentSuccessTime(data.success_time,new Date(this.clock()))?.toISOString()}:{}) };
+    return { merchantId:this.settings.merchantId,channel:data.channel as string|undefined,userReceivedAccount:data.user_received_account as string|undefined,receiptDestination:destination as 'CUSTOMER'|'MERCHANT'|'UNKNOWN',nativeStatus:data.status as 'SUCCESS'|'PROCESSING'|'CLOSED'|'ABNORMAL',evidenceSource,acceptedAt:fromNotification?undefined:parsePaymentSuccessTime(data.create_time,new Date(this.clock()))?.toISOString(),status: states[data.status]==='SUCCEEDED'&&destination!=='CUSTOMER'?'PROCESSING' as const:states[data.status]!, providerRefundId: data.refund_id as string, refundId: expectedId, paymentId: data.out_trade_no as string, amount: data.amount.refund as number, totalAmount: data.amount.total as number, ...(states[data.status]==='SUCCEEDED'?{succeededAt:parsePaymentSuccessTime(data.success_time,new Date(this.clock()))?.toISOString()}:{}) };
   }
-  async refund(input: { refundId: string; paymentId: string; amount: number; totalAmount: number; reason: string }) {
+  async refund(input: { refundId: string; paymentId: string; amount: number; totalAmount: number; reason: string } & Partial<PaymentIdentity>) {
+    this.route(input);
     identifier(input.refundId); identifier(input.paymentId); ensure(cents(input.amount) && cents(input.totalAmount) && input.amount <= input.totalAmount, 400, 'REFUND_AMOUNT_INVALID', '退款金额无效');
     const result = this.refundResult(await this.request('POST', '/v3/refund/domestic/refunds', { out_trade_no: input.paymentId, out_refund_no: input.refundId, reason: boundedText(input.reason, 80), notify_url: this.settings.refundNotifyUrl, amount: { refund: input.amount, total: input.totalAmount, currency: 'CNY' } }), input.refundId);
     ensure(result.paymentId === input.paymentId && result.amount === input.amount && result.totalAmount === input.totalAmount, 400, 'REFUND_MISMATCH', '退款信息不匹配'); return result;
   }
-  async queryRefund(refundId: string) { identifier(refundId); return this.refundResult(await this.request('GET', `/v3/refund/domestic/refunds/${encodeURIComponent(refundId)}`), refundId, false, 'QUERY'); }
+  async queryRefund(refundId: string,identity?:PaymentIdentity) { identifier(refundId);this.route(identity); return this.refundResult(await this.request('GET', `/v3/refund/domestic/refunds/${encodeURIComponent(refundId)}`), refundId, false, 'QUERY'); }
   decodeNotification(raw: string, headers: Record<string, string | string[] | undefined>) {
     this.configured(); this.verify(raw, headers);
     const event = JSON.parse(raw); ensure(event.id && event.resource?.algorithm === 'AEAD_AES_256_GCM', 400, 'PAYMENT_RESOURCE_INVALID', '支付通知格式无效');
@@ -101,7 +116,7 @@ export class WechatPaymentGateway extends PaymentGateway {
 export function wechatPaySettings(env = process.env): WechatPaySettings {
   const enabled = env.WECHAT_PAY_ENABLED === 'true';
   const read = (path?: string) => path ? readFileSync(path, 'utf8') : '';
-  return { enabled, appId: env.WECHAT_MINIPROGRAM_APP_ID || '', merchantId: env.WECHAT_PAY_MCH_ID || '', serial: env.WECHAT_PAY_MERCHANT_SERIAL_NO || '', privateKey: enabled ? read(env.WECHAT_PAY_MERCHANT_PRIVATE_KEY_PATH) : '', apiV3Key: env.WECHAT_PAY_API_V3_KEY || '', notifyUrl: env.WECHAT_PAY_NOTIFY_URL || '', refundNotifyUrl: env.WECHAT_PAY_REFUND_NOTIFY_URL || '', verifier(serial) {
+  return { enabled, appId: env.WECHAT_MINIPROGRAM_APP_ID || '',additionalAppIds:miniappRegistry(env).additionalApps.map(app=>app.appId), merchantId: env.WECHAT_PAY_MCH_ID || '', serial: env.WECHAT_PAY_MERCHANT_SERIAL_NO || '', privateKey: enabled ? read(env.WECHAT_PAY_MERCHANT_PRIVATE_KEY_PATH) : '', apiV3Key: env.WECHAT_PAY_API_V3_KEY || '', notifyUrl: env.WECHAT_PAY_NOTIFY_URL || '', refundNotifyUrl: env.WECHAT_PAY_REFUND_NOTIFY_URL || '', verifier(serial) {
     if (serial.startsWith('PUB_KEY_ID_')) { ensure(serial === env.WECHAT_PAY_PUBLIC_KEY_ID && env.WECHAT_PAY_PUBLIC_KEY_PATH, 400, 'PAYMENT_KEY_UNKNOWN', '支付验签公钥未配置'); return read(env.WECHAT_PAY_PUBLIC_KEY_PATH); }
     const certPaths = (env.WECHAT_PAY_PLATFORM_CERT_PATHS || env.WECHAT_PAY_PLATFORM_CERT_PATH || '').split(';').filter(Boolean);
     for (const path of certPaths) {

@@ -1,8 +1,10 @@
 import {refundStaff} from '../billing/refund-execution';
+import {simpleCooperationFileWhere} from '../electronic-documents/cooperation-file-reference';
 import {recordOnlineEvidenceOpened} from '../operations/online-handover';
 import { Controller, Get, Inject, Param, Post, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { createHash } from 'node:crypto';
+import type { Prisma } from '@prisma/client';
 import { promises as fs } from 'node:fs';
 import { resolve } from 'node:path';
 import { Db } from '../common/db';
@@ -12,6 +14,7 @@ import { audit } from '../common/data';
 import {requirePartnerCapability} from '../partners/capabilities';
 import {financialReadCapability} from '../partners/revenue-types';
 import {readableFileName,uploadedFileName} from './filename';
+import {streamFile} from './storage';
 const root = resolve(process.env.UPLOAD_DIR || resolve(projectRoot, 'var/uploads'));
 const interceptor = FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
 async function cooperationEvidence(tx:any,id:string){
@@ -24,9 +27,20 @@ async function cooperationEvidence(tx:any,id:string){
 /** The same retained private bindings govern media reads and publication readiness. */
 export async function filePrivacyBoundary(tx:any,id:string){
  ensure(!await tx.electronicFileQuarantine.count({where:{fileId:id}}),403,'ELECTRONIC_QUARANTINE_PRIVATE','隔离签署证据不可通过普通文件入口读取');
- const [financial,archive,source,insurance,cooperation,agreement,asset,renewalEvidence,vehicleDocument,inspection]=await Promise.all([tx.partnerSettlementFile.findUnique({where:{fileId:id}}),tx.archiveFile.count({where:{fileId:id}}),tx.archiveVersion.count({where:{sourceFileId:id}}),tx.insurancePolicyFile.count({where:{fileId:id}}),cooperationEvidence(tx,id),tx.partnerAgreementVersion.count({where:{fileIds:{has:id}}}),tx.assetPrivateFile.findUnique({where:{fileId:id},select:{fileId:true}}),tx.orderRenewalCancellation.count({where:{OR:[{signatureEvidenceFileIds:{has:id}},{mutualAgreementEvidenceFileIds:{has:id}}]}}),tx.vehicleDocumentFile.count({where:{fileId:id}}),tx.vehicleInspectionFile.count({where:{fileId:id}})]);
+ const [financial,archive,source,insurance,cooperation,agreement,asset,renewalEvidence,vehicleDocument,inspection]=await Promise.all([tx.partnerSettlementFile.findUnique({where:{fileId:id}}),tx.archiveFile.count({where:{fileId:id}}),tx.archiveVersion.count({where:{sourceFileId:id}}),tx.insurancePolicyFile.count({where:{fileId:id}}),cooperationEvidence(tx,id),tx.partnerAgreementVersion.count({where:simpleCooperationFileWhere(id)}),tx.assetPrivateFile.findUnique({where:{fileId:id},select:{fileId:true}}),tx.orderRenewalCancellation.count({where:{OR:[{signatureEvidenceFileIds:{has:id}},{mutualAgreementEvidenceFileIds:{has:id}}]}}),tx.vehicleDocumentFile.count({where:{fileId:id}}),tx.vehicleInspectionFile.count({where:{fileId:id}})]);
  const lifecycleEvidence=await tx.renewalCancellationFact.count({where:{payload:{path:['evidence'],array_contains:[{id}]}}});
  return{financial,asset,inspection:!!inspection,vehicleDocument:!!vehicleDocument,versioned:!!(archive||source||insurance||agreement),cooperation,renewalEvidence:!!(renewalEvidence||lifecycleEvidence)};
+}
+export const publicVehicleMediaStatuses=['PUBLISHED','RESERVED','IN_USE'] as const;
+export const publicVehicleMediaFileFilter:Prisma.StoredFileWhereInput={customerId:null,purpose:'vehicle',mimeType:{in:['image/png','image/jpeg']}};
+export async function readPublicVehicleMedia(tx:Prisma.TransactionClient,id:string){
+ const file=await tx.storedFile.findFirst({where:{...publicVehicleMediaFileFilter,id}});
+ ensure(file,404,'NOT_FOUND','图片不存在');
+ const boundary=await filePrivacyBoundary(tx,id);
+ ensure(!boundary.inspection&&!boundary.vehicleDocument&&!boundary.asset&&!boundary.financial&&!boundary.versioned&&!boundary.cooperation&&!boundary.renewalEvidence,404,'NOT_FOUND','图片不存在');
+ const published=await tx.vehicle.count({where:{virtualAcceptanceScopeId:null,status:{in:[...publicVehicleMediaStatuses]},OR:[{coverFileId:id},{mediaFileIds:{has:id}}]}});
+ ensure(published,404,'NOT_FOUND','图片未发布');
+ return file;
 }
 function validMime(buffer: Buffer, mime: string) {
   if (mime === 'image/jpeg') return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
@@ -47,7 +61,7 @@ export class FilesController {
     if(!customer&&purpose==='identity'&&!['ADMIN','OPERATIONS'].includes(request.admin.role))await requirePartnerCapability(this.db,request.admin,'partner.cooperation.write');
     ensure(customer || request.admin.role !== 'FINANCE' || ['evidence','refund-bank','identity'].includes(purpose), 403, 'FILE_PURPOSE', '财务仅可上传费用证据或获授的合作核验材料');
     const sha256 = createHash('sha256').update(file.buffer).digest('hex'); const path = resolve(root, sha256.slice(0, 2), sha256); await fs.mkdir(resolve(root, sha256.slice(0, 2)), { recursive: true }); await fs.writeFile(path, file.buffer, { flag: 'w', mode: 0o600 });
-    const stored = await this.db.storedFile.create({ data: { name: uploadedFileName(file.originalname), mimeType: file.mimetype, size: file.size, sha256, storagePath: path, purpose, customerId: customer ? request.customer.id : null, adminId: customer ? null : request.admin.id } });
+    const stored = await this.db.storedFile.create({ data: { name: uploadedFileName(file.originalname), mimeType: file.mimetype, size: file.size, sha256, storagePath: path, purpose, originAppId:customer?request.miniappAppId:null, customerId: customer ? request.customer.id : null, adminId: customer ? null : request.admin.id } });
     await audit(this.db, customer ? request.customer.id : request.admin.id, 'UPLOAD', 'files', stored.id, { purpose, size: stored.size, sha256 }, customer ? 'CUSTOMER' : 'ADMIN');
     return { id: stored.id, name: stored.name, url: `/api/${customer ? 'customer' : 'admin'}/files/${stored.id}`, mimeType: stored.mimeType, size: stored.size };
   }
@@ -73,6 +87,6 @@ export class FilesController {
       const handoverEvidence=file.purpose==='handover'||!!file.fieldTaskId||await this.db.handover.count({where:{OR:[{fileIds:{has:id}},{responseFileIds:{has:id}},{signedFileId:id}]}})||await this.db.vehicleReceiptEvent.count({where:{evidenceFileIds:{has:id}}});
       ensure(!handoverEvidence,403,'HANDOVER_FILE_PERMISSION','交还车原始材料仅授权运营人员可读');
     } return this.stream(file, response); }
-  @Get('public/media/:id') async media(@Param('id') id: string, @Res() response: any) { const file = await this.db.storedFile.findFirst({ where: { id, customerId: null, purpose: 'vehicle', mimeType: { in: ['image/png','image/jpeg'] } } }); ensure(file, 404, 'NOT_FOUND', '图片不存在'); const boundary=await this.fileBoundary(id);ensure(!boundary.inspection&&!boundary.vehicleDocument&&!boundary.asset&&!boundary.financial&&!boundary.versioned&&!boundary.cooperation&&!boundary.renewalEvidence,404,'NOT_FOUND','图片不存在'); const published = await this.db.vehicle.count({ where: { virtualAcceptanceScopeId:null,status: { in: ['PUBLISHED','RESERVED','IN_USE'] }, OR: [{ coverFileId: id }, { mediaFileIds: { has: id } }] } }); ensure(published, 404, 'NOT_FOUND', '图片未发布'); return this.stream(file, response); }
+  @Get('public/media/:id') async media(@Param('id') id: string, @Res() response: any) { return streamFile(await readPublicVehicleMedia(this.db,id),response,{relativeToStorageRoot:true}); }
   private stream(file: any, response: any) { ensure(resolve(file.storagePath).startsWith(root + require('node:path').sep), 500, 'STORAGE_PATH', '文件存储异常'); response.setHeader('Content-Type', file.mimeType); response.setHeader('X-Content-Type-Options', 'nosniff'); response.setHeader('Cache-Control', 'private, no-store'); response.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(readableFileName(file.name))}`); return response.sendFile(file.storagePath); }
 }

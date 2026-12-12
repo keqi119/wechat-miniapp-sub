@@ -8,6 +8,7 @@ const owner=(value:any):string|null=>typeof value==='string'&&value.trim()?value
 
 /** Read-only. An unavailable future/historical paper source must never fall back to the original rate. */
 export async function readBillRevenueSource(tx:any,bill:any):Promise<BillRevenueSource>{
+ if(bill.order?.businessKind==='LUXURY_BLIND_BOX')return{ownerId:null,snapshot:null,verified:false,staged:false};
  if(bill.serviceStageId==null){const original=bill.order?.finalPlanSnapshot;return{ownerId:owner(original?.revenueRuleSnapshot?.ownerId||original?.lessorSnapshot?.ownerId),snapshot:original?.revenueRuleSnapshot||{vehicleId:bill.order?.vehicleId},verified:true,staged:false};}
  const result:BillRevenueSource={ownerId:null,snapshot:null,verified:false,staged:true};
  const row=await tx.orderServiceStage.findUnique({where:{id:bill.serviceStageId}});

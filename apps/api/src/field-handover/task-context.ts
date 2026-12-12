@@ -1,3 +1,4 @@
+import {requireScenarioLegSource} from '../luxury-scenarios/source';
 import {currentSwapReceipt} from '../vehicle-changes/swap-receipt';
 import {HttpException} from '@nestjs/common';
 import {z} from 'zod';
@@ -24,12 +25,19 @@ export async function lockFieldTask(tx:any,id:string){
  await lockFieldOrder(tx,initial.orderId);await tx.$queryRaw`SELECT id FROM "FieldHandoverTask" WHERE id=${id} FOR UPDATE`;
  const task=await tx.fieldHandoverTask.findUnique({where:{id}});ensure(task&&task.orderId===initial.orderId,409,'VERSION_CONFLICT','任务已变化');return task;
 }
+import {isSegmentedOrder} from '../luxury-subscription/rules';
 export async function loadFieldFacts(tx:any,orderId:string):Promise<FieldBatchFacts>{
  const order=await tx.order.findUnique({where:{id:orderId}});ensure(order,404,'NOT_FOUND','订单不存在');
  const [termsVersions,changes,quotes,assignments,handovers,tasks]=await Promise.all([
   tx.orderTermsVersion.findMany({where:{orderId}}),tx.orderChange.findMany({where:{orderId}}),tx.delayQuote.findMany({where:{change:{orderId}}}),
   tx.vehicleAssignment.findMany({where:{orderId}}),tx.handover.findMany({where:{orderId}}),tx.fieldHandoverTask.findMany({where:{orderId}})
- ]);const swapReceipts=order.contractMode==='ELECTRONIC'?(await Promise.all(changes.filter((c:any)=>c.kind==='VEHICLE_CHANGE').map((c:any)=>currentSwapReceipt(tx,c.id,true)))).filter(Boolean):[];return{order,termsVersions,changes,quotes,assignments,handovers,tasks,swapReceipts};
+ ]);
+ const verifiedScenarioQuotes:Record<string,string>={};
+ for(const change of changes){
+  if(change.kind!=='LUXURY_SCENE'||!change.activeQuoteId||!quotes.some((q:any)=>q.id===change.activeQuoteId&&q.status==='CONFIRMED'))continue;
+  const source=await requireScenarioLegSource(tx,change.id);verifiedScenarioQuotes[change.id]=source.q.id;
+ }
+ const swapReceipts=order.contractMode==='ELECTRONIC'?(await Promise.all(changes.filter((c:any)=>(c.kind==='VEHICLE_CHANGE'||verifiedScenarioQuotes[c.id])).map((c:any)=>currentSwapReceipt(tx,c.id,true)))).filter(Boolean):[];return{order,termsVersions,changes,quotes,assignments,handovers,tasks,swapReceipts,verifiedScenarioQuotes,...(isSegmentedOrder(order)?{luxurySegments:await tx.luxuryServiceSegment.findMany({where:{orderId,customerId:order.customerId}})}:{})};
 }
 export function taskHandover(task:any,facts:FieldBatchFacts){
  if(!task.currentHandoverId)return null;
@@ -41,7 +49,7 @@ export function taskSource(task:any,facts:FieldBatchFacts){
  const legacy=!task.batchKey||task.batchKey.startsWith('LEGACY:');
  if(!fieldBatchInput.safeParse({orderId:task.orderId,type:task.type,changeId:task.changeId??null}).success)return{batch:null,contextChanged:true,blockers:['FIELD_BATCH_SOURCE_INVALID']};
  try{
-  const batch=deriveFieldHandoverBatch({orderId:task.orderId,type:task.type,changeId:task.changeId??null},facts);
+  const batch=deriveFieldHandoverBatch({orderId:task.orderId,type:task.type,changeId:task.changeId??null},{...facts,...(task.batchKey?.startsWith('DELIVERY:SEGMENT:')?{pinnedLuxurySegmentId:task.batchKey.slice('DELIVERY:SEGMENT:'.length)}:{})});
   if(legacy){const old=legacyFieldTaskBatch(task,facts);if(!old.resolved||old.batchKey!==batch.batchKey||task.type==='RETURN'&&!task.vehicleAssignmentId)return{batch,contextChanged:true,blockers:['FIELD_BATCH_LEGACY_REVIEW_REQUIRED']};}
   const same=(legacy||task.batchKey===batch.batchKey)&&task.vehicleId===batch.vehicleId&&(task.vehicleAssignmentId??null)===batch.vehicleAssignmentId&&(task.changeId??null)===batch.changeId&&(task.quoteId??null)===batch.quoteId&&(task.termsVersionId??null)===batch.termsVersionId;
   const handoverMatches=(task.currentHandoverId??null)===batch.currentHandoverId;

@@ -59,6 +59,15 @@ test('database simple agreement saves with only name file explicit ratio and veh
   assert.equal((await readOwnerCooperationReady(db,owner.id,vehicle.id,'2026-10-28','2027-10-27')).ready,true);
   const draft=await db.serial(tx=>service.save(tx,actor,owner.id,save(file.id,vehicle.id,{status:'DRAFT',partnerRateBps:null,vehicleIds:[]})));
   assert.ok(draft.missingFields.includes('partnerRateBps'));assert.equal(draft.currentVersion.partnerRateBps,null);
+  assert.equal(draft.currentVersion.executionMode,'OFFLINE');
+  assert.equal(draft.currentVersion.allowedActions.discard,true);
+  const discard={revision:draft.revision,idempotencyKey:randomUUID()};
+  const discarded=await db.serial(tx=>service.discardDraft(tx,actor,owner.id,draft.id,draft.currentVersion.id,discard));
+  assert.equal(discarded.versions[0].status,'VOID');
+  assert.equal(discarded.discarded,true);
+  assert.deepEqual(await db.serial(tx=>service.discardDraft(tx,actor,owner.id,draft.id,draft.currentVersion.id,discard)),discarded);
+  assert.equal((await service.agreements(db,actor,owner.id)).some(row=>row.id===draft.id),false);
+  assert.equal((await readSimpleAgreementSnapshot(db,vehicle.id))?.agreementId,agreement.id);
   await assert.rejects(db.serial(tx=>service.save(tx,actor,owner.id,save(file.id,vehicle.id,{partnerRateBps:null}))),error('SIMPLE_AGREEMENT_INCOMPLETE'));
   await assert.rejects(db.serial(tx=>service.save(tx,actor,owner.id,save(file.id,vehicle.id,{fileIds:[]}))),error('SIMPLE_AGREEMENT_INCOMPLETE'));
   await assert.rejects(db.serial(tx=>service.save(tx,actor,owner.id,save(file.id,vehicle.id,{validFrom:'2020-01-01',validUntil:'2021-01-01'}))),error('SIMPLE_AGREEMENT_EXPIRED'));
@@ -79,6 +88,14 @@ test('database explicit vehicle replacement serializes races and preserves previ
   assert.equal(attempts.filter(r=>r.status==='fulfilled').length,1);assert.equal(attempts.filter(r=>r.status==='rejected').length,1);
   const current=await readSimpleAgreementSnapshot(db,vehicle.id);assert.equal(current!.partnerRateBps,7500);assert.equal(frozen!.partnerRateBps,2500);assert.notEqual(current!.ownerId,frozen!.ownerId);
   assert.equal((await (db as any).partnerAgreementVersion.findUnique({where:{id:frozen!.agreementVersionId}})).partnerRateBps,2500);
+  const formerOwner=await db.serial(tx=>service.detail(tx,actor,owners[0].id));
+  const currentOwner=await db.serial(tx=>service.detail(tx,actor,current!.ownerId));
+  assert.equal(formerOwner.agreements.find((row:any)=>row.id===original.id).currentVersion.status,'ACTIVE');
+  assert.equal(formerOwner.agreementCount,0);
+  assert.equal(currentOwner.agreementCount,1);
+  const roster=await db.serial(tx=>service.list(tx,actor));
+  assert.equal(roster.find(row=>row.id===owners[0].id)?.agreementCount,0);
+  assert.equal(roster.find(row=>row.id===current!.ownerId)?.agreementCount,1);
   await assert.rejects(service.readFile(db,owners[1].id,original.id,file.id),error('NOT_FOUND'));
  }finally{await db.$disconnect();}
 });

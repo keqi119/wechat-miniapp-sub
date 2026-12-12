@@ -1,3 +1,7 @@
+import {receivableCash} from '../billing/receivable-state';
+import {billBalanceInclude} from '../billing/bill-balance';
+import {displayBalance} from '../billing/display';
+import {isQuarterPolicy} from './policy';
 import {isOnlineHandover,requireOnlineConfirmation} from '../operations/online-handover';
 import {electronicReturnPeriod} from './electronic-return-period';
 import {terminationReadiness} from '../orders/termination';
@@ -16,22 +20,44 @@ import {requireCurrentStaff} from '../auth/staff-session';
 import type {StaffActor} from '../auth/staff.types';
 import { day, shanghaiDay, lockAccount } from './rules';
 import { voidUnpaidQuotes, expireRemainingPacks } from './ledger';
-export async function recordUsageReturn(tx:Prisma.TransactionClient,order:any,handover:any){
+import {resolveUsagePricing} from './pricing';
+import {quarterlyUsageView} from './quarterly';
+/** The effective period end is verified by electronicReturnPeriod; custody keeps its actual date. */
+export function canRetainSettledQuarterPeriod(account:any,last:any,actualDate:Date,effectiveDate:Date,readingKm:number){
+ return isQuarterPolicy(account.policyVersion)&&last.status==='SETTLED'&&last.sequence===3&&actualDate>=effectiveDate&&effectiveDate.getTime()===last.endDate.getTime()&&last.effectiveEndDate.getTime()===last.endDate.getTime()&&last.endReadingKm===readingKm;
+}
+export async function recordUsageReturn(tx:Prisma.TransactionClient,order:any,handover:any,sceneReceipt?:{eventId:string;assignmentId:string;handoverId:string;factHash:string;revision:number}){
+  if(sceneReceipt){
+   ensure(order.businessKind==='LUXURY_MAINCAR'&&order.contractMode==='ELECTRONIC'&&handover.type==='SWAP_RETURN'&&!order.currentAssignmentId&&handover.id===sceneReceipt.handoverId&&handover.assignmentId===sceneReceipt.assignmentId,409,'SCENE_TERMINAL_CUSTODY');
+   const {currentSwapReceipt}=await import('../vehicle-changes/swap-receipt'),event=await currentSwapReceipt(tx,handover.changeId,true);
+   ensure(event?.id===sceneReceipt.eventId&&event.factHash===sceneReceipt.factHash&&event.revision===sceneReceipt.revision&&+event.receivedAt===+handover.actualAt&&event.readingKm===handover.readingKm,409,'SCENE_TERMINAL_CUSTODY');
+  }
   const receipt=['OFFLINE','ELECTRONIC'].includes(order.contractMode)?await currentPhysicalReceipt(tx,order.id):null;if(order.contractMode==='ELECTRONIC'&&handover.type==='RETURN')ensure(receipt,409,'RETURN_CUSTODY_REQUIRED','请先按本版实际时间、读数和原始凭据记录车辆接收');if(['OFFLINE','ELECTRONIC'].includes(order.contractMode))requireReceiptMatchesHandover(receipt,handover);
   const a=await lockAccount(tx,order.id);ensure(!a.returnedOn&&handover.actualAt&&handover.actualAt<=new Date(Date.now()+300000),409,'RETURN_DATE_REQUIRED','须有真实归还时间且不可重复归还');
   const date=new Date(shanghaiDay(handover.actualAt));ensure(date>=a.startedOn,409,'RETURN_DATE_REQUIRED','归还时间不可早于交车');
   const periods=await tx.usagePeriod.findMany({where:{accountId:a.id},orderBy:{sequence:'asc'}});
-  ensure(order.currentAssignmentId||periods.every(p=>p.endReadingKm===null||p.endReadingKm<=handover.readingKm),409,'RETURN_READING_CONFLICT','归还读数低于已核验月读数，请先更正未结算证据');
+  ensure(sceneReceipt||order.currentAssignmentId||periods.every(p=>p.endReadingKm===null||p.endReadingKm<=handover.readingKm),409,'RETURN_READING_CONFLICT','归还读数低于已核验月读数，请先更正未结算证据');
   const electronic=order.contractMode==='ELECTRONIC'?await electronicReturnPeriod(tx,order,periods,handover.actualAt):null;
   const last=electronic?.last??periods.find(p=>p.startDate<=date&&date<p.endDate)??periods.find(p=>p.endDate.getTime()===date.getTime());ensure(last,409,'RETURN_OUTSIDE_TERM','超出约定订阅期，须先人工确认续期与费用');
-  ensure(last.status!=='SETTLED'&&(electronic?.live??periods).every((p:any)=>p.sequence<=last.sequence||p.status==='OPEN'),409,'RETURN_PERIOD_CONFLICT','归还时间与已提交或结算的月份冲突');
+  const quarterly=isQuarterPolicy(a.policyVersion);if(quarterly)resolveUsagePricing(order,a,last);
+  const settledBoundary=canRetainSettledQuarterPeriod(a,last,date,electronic?.effectiveDate??date,handover.readingKm);
+  ensure((last.status!=='SETTLED'||settledBoundary)&&(electronic?.live??periods).every((p:any)=>p.sequence<=last.sequence||p.status==='OPEN'),409,'RETURN_PERIOD_CONFLICT','归还时间与已提交或结算的月份冲突');
   if(order.currentAssignmentId){const assignment=await tx.vehicleAssignment.findUniqueOrThrow({where:{id:order.currentAssignmentId}});ensure(handover.vehicleId===assignment.vehicleId&&handover.assignmentId===assignment.id,409,'VEHICLE_OWNERSHIP','归还交接不是当前车辆分配');await closeAssignment(tx,assignment,handover);}
+  if(sceneReceipt){
+   const seg=await tx.usageSegment.findUnique({where:{periodId_assignmentId:{periodId:last.id,assignmentId:sceneReceipt.assignmentId}}});
+   ensure(seg&&seg.vehicleId===order.vehicleId,409,'SCENE_TERMINAL_METERING');
+   if(settledBoundary){ensure(seg.status==='FROZEN'&&seg.endReadingKm===handover.readingKm,409,'SCENE_TERMINAL_METERING');}
+   else if(!seg.endHandoverId){
+    ensure(!settledBoundary&&seg.status==='OPEN'&&!seg.readingId&&seg.endReadingKm===null&&!seg.endAt&&handover.actualAt>=seg.startAt&&(seg.startReadingKm===null||handover.readingKm>=seg.startReadingKm),409,'SCENE_TERMINAL_METERING');
+    await tx.usageSegment.update({where:{id:seg.id},data:{endAt:handover.actualAt,endReadingKm:handover.readingKm,endHandoverId:handover.id,status:'READY',revision:{increment:1}}});
+   }else ensure(seg.endHandoverId===handover.id&&seg.endAt?.getTime()===handover.actualAt.getTime()&&seg.endReadingKm===handover.readingKm,409,'SCENE_TERMINAL_METERING');
+  }
   const segmented=await tx.usageSegment.count({where:{periodId:last.id}}),ready=segmented>0&&await tx.usageSegment.count({where:{periodId:last.id,status:{not:'READY'}}})===0;
-  await tx.usagePeriod.update({where:{id:last.id},data:{effectiveEndDate:electronic?.effectiveDate??date,status:ready?'READY':'AWAITING_READING',readingId:null,endReadingKm:ready?handover.readingKm:null,reviewNote:'请提交与归还交接相同读数的仪表照片',revision:{increment:1}}});
+  if(!settledBoundary)await tx.usagePeriod.update({where:{id:last.id},data:{effectiveEndDate:electronic?.effectiveDate??date,status:ready?'READY':'AWAITING_READING',readingId:null,endReadingKm:ready?handover.readingKm:null,reviewNote:'请提交与归还交接相同读数的仪表照片',revision:{increment:1}}});
   await tx.usagePeriod.updateMany({where:{accountId:a.id,sequence:{gt:last.sequence},...(electronic?{id:{in:electronic.live.map((p:any)=>p.id)}}:{})},data:{status:'CANCELLED',revision:{increment:1}}});
   await tx.usageAccount.update({where:{id:a.id},data:{returnedOn:date,returnReadingKm:handover.readingKm,packStatus:'FROZEN'}});
   await expireSwapPurchases(tx,order.id,new Date(),true);
-  return tx.returnSettlement.create({data:{accountId:a.id,orderId:order.id,customerId:order.customerId,returnedOn:date}});
+  return tx.returnSettlement.create({data:{accountId:a.id,orderId:order.id,customerId:order.customerId,returnedOn:date,...(settledBoundary?{status:'PENDING_PAYMENT'}:{})}});
 }
 export async function returnView(tx:Prisma.TransactionClient,record:any,financial=false){
  return inspectReturnView(tx,record,financial,true);
@@ -40,18 +66,19 @@ export async function returnView(tx:Prisma.TransactionClient,record:any,financia
 export async function readReturnView(tx:Prisma.TransactionClient,record:any,financial=false){return inspectReturnView(tx,record,financial,false);}
 async function inspectReturnView(tx:Prisma.TransactionClient,record:any,financial:boolean,locking:boolean){
   const a=await tx.usageAccount.findUniqueOrThrow({where:{id:record.accountId}}),periods=await tx.usagePeriod.findMany({where:{accountId:a.id,status:{notIn:['SETTLED','CANCELLED']}}});
-  const bills=await tx.bill.findMany({where:{orderId:record.orderId},include:{payments:{include:{refunds:true}}},orderBy:[{type:'asc'},{sequence:'asc'}]});
+  const bills=await tx.bill.findMany({where:{orderId:record.orderId},include:billBalanceInclude,orderBy:[{type:'asc'},{sequence:'asc'}]});
   const pending=bills.some(b=>b.payments.some(p=>['CREATING','PENDING'].includes(p.status)||p.refunds.some(r=>['PENDING_APPROVAL','PROCESSING'].includes(r.status))));
-  const exceptionalCash=bills.some(b=>b.payments.some(p=>p.status==='SUCCEEDED'&&p.reconciliationRequired&&p.refunds.filter(r=>r.status==='SUCCEEDED').reduce((n,r)=>n+r.amount,0)<p.amount));
-  const depositRefundRequiredAmount=bills.filter(b=>['DEPOSIT','DEPOSIT_ADJUSTMENT'].includes(b.type)).reduce((n,b)=>n+b.paidAmount-b.payments.flatMap(p=>p.refunds).filter(r=>r.status==='SUCCEEDED').reduce((s,r)=>s+r.amount,0),0);
+  const exceptionalCash=bills.some(b=>!receivableCash(b).valid||b.payments.some(p=>p.status==='SUCCEEDED'&&p.reconciliationRequired&&p.refunds.filter(r=>r.status==='SUCCEEDED').reduce((n,r)=>n+r.amount,0)<p.amount));
+  const depositRefundRequiredAmount=bills.filter(b=>['DEPOSIT','DEPOSIT_ADJUSTMENT'].includes(b.type)).reduce((n,b)=>n+receivableCash(b).net,0);
   const max=await tx.usagePeriod.aggregate({where:{accountId:a.id,status:{not:'CANCELLED'}},_max:{sequence:true}});
   const sequences=await serviceBillSequences(tx,record.orderId);const future=bills.filter(b=>(sequences.get(b.id)||0)>(max._max.sequence||0));
-  const futureUnrefunded=future.some(b=>b.paidAmount>b.payments.flatMap(p=>p.refunds).filter(r=>r.status==='SUCCEEDED').reduce((s,r)=>s+r.amount,0));
+  const futureUnrefunded=future.some(b=>receivableCash(b).net>0);
   const invalidPacks=await tx.mileagePurchase.count({where:{accountId:a.id,applicableFromSequence:{gt:max._max.sequence||0},status:{notIn:['VOID','REFUNDED']}}});
   const frozen=await tx.mileagePurchase.count({where:{accountId:a.id,status:'REFUND_PENDING'}});
   const frozenSwaps=await tx.swapCreditPurchase.count({where:{orderId:record.orderId,status:{in:['PAYMENT_REVIEW','REFUND_PENDING']}}});
   const unpaid=bills.some(b=>!future.some(f=>f.id===b.id)&&!['PAID','VOID'].includes(b.status));
   const order=await tx.order.findUniqueOrThrow({where:{id:record.orderId}}),documentBlockers:string[]=[],financialBlockers:string[]=[];let financialSource:any=null;
+  const quarterly=isQuarterPolicy(a.policyVersion)?await quarterlyUsageView(tx,order,a,await tx.usagePeriod.findMany({where:{accountId:a.id},orderBy:{sequence:'asc'}}),resolveUsagePricing(order,a)):null;if(quarterly?.status==='READINGS_REQUIRED')financialBlockers.push('QUARTERLY_USAGE_REQUIRED');
   if(order.contractMode==='ELECTRONIC'){
    documentBlockers.push(...(await terminationReadiness(tx,order)).blockers);
    try{financialSource=await exitFinancialGate(tx,order);financialBlockers.push(...financialSource.blockers);}catch(e){if(!(e instanceof HttpException))throw e;financialBlockers.push((e.getResponse() as any).error.code);}
@@ -63,7 +90,7 @@ async function inspectReturnView(tx:Prisma.TransactionClient,record:any,financia
     const end=await tx.usagePeriod.aggregate({where:{accountId:a.id},_max:{endDate:true}});
     if(end._max.endDate&&record.returnedOn<end._max.endDate&&!await terminationReady(tx,order))documentBlockers.push('TERMINATION_REQUIRED');
   }
-  return{id:record.id,orderId:record.orderId,status:record.status,revision:record.revision,returnedOn:day(record.returnedOn),unsettledPeriodIds:periods.map(p=>p.id),bills:bills.map(b=>({id:b.id,type:b.type,amount:b.amount,paidAmount:b.paidAmount,status:b.status,dueDate:day(b.dueDate),description:b.description})),disputeReason:record.disputeReason,resolutionNote:record.resolutionNote,depositRefundRequiredAmount,documentBlockers,financialBlockers,financialSource,financialAction:order.contractMode==='ELECTRONIC'?{responsibleRole:'FINANCE',resourceType:'return-settlements',resourceId:record.id,action:'COMPLETE',route:`/admin/return-settlements/${record.id}/complete`}:null,exceptionalCash,canDispute:record.status!=='COMPLETED',canResolve:financial&&record.status==='DISPUTED',canComplete:financial&&record.status==='PENDING_PAYMENT'&&!periods.length&&!pending&&!exceptionalCash&&!unpaid&&!futureUnrefunded&&!invalidPacks&&!frozen&&!frozenSwaps&&depositRefundRequiredAmount===0&&!documentBlockers.length&&!financialBlockers.length};
+  return{id:record.id,orderId:record.orderId,...(quarterly?{quarterlyUsage:quarterly}:{}),status:record.status,revision:record.revision,returnedOn:day(record.returnedOn),unsettledPeriodIds:periods.map(p=>p.id),bills:bills.map(b=>({id:b.id,type:b.type,amount:b.amount,paidAmount:b.paidAmount,...displayBalance(b),status:b.status,dueDate:day(b.dueDate),description:b.description})),disputeReason:record.disputeReason,resolutionNote:record.resolutionNote,depositRefundRequiredAmount,documentBlockers,financialBlockers,financialSource,financialAction:order.contractMode==='ELECTRONIC'?{responsibleRole:'FINANCE',resourceType:'return-settlements',resourceId:record.id,action:'COMPLETE',route:`/admin/return-settlements/${record.id}/complete`}:null,exceptionalCash,canDispute:record.status!=='COMPLETED',canResolve:financial&&record.status==='DISPUTED',canComplete:financial&&record.status==='PENDING_PAYMENT'&&!periods.length&&!pending&&!exceptionalCash&&!unpaid&&!futureUnrefunded&&!invalidPacks&&!frozen&&!frozenSwaps&&depositRefundRequiredAmount===0&&!documentBlockers.length&&!financialBlockers.length};
 }
 export async function returnAction(tx:Prisma.TransactionClient,record:any,action:'DISPUTE'|'RESOLVE'|'COMPLETE',input:any,actorId:string,actor?:StaffActor){
   await lockOrder(tx,record.orderId);record=await tx.returnSettlement.findUniqueOrThrow({where:{id:record.id}});

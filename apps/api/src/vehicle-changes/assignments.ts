@@ -18,20 +18,35 @@ export async function ensureAssignments(tx:any,order:any){
  if(!returned)await tx.order.update({where:{id:order.id},data:{currentAssignmentId:a.id}});
  await openSegments(tx,a,true);
 }
-export async function openSegments(tx:any,a:any,legacy=false,scope?:{serviceStageId:string;swapSettlementId?:string}){
- let scoped:{}|{serviceStageId:string;accountId:string}={};
- if(scope!==undefined){
+export async function openSegments(tx:any,a:any,legacy=false,scope?:{serviceStageId?:string;luxurySegmentId?:string;swapSettlementId?:string;scenarioChangeId?:string}){
+ let scoped:Record<string,unknown>={};
+ if(!scope&&!legacy){
+  const h=await tx.handover.findUnique({where:{id:a.deliveryHandoverId}});
+  if(h?.luxurySegmentId){const s=await tx.luxuryServiceSegment.findUnique({where:{id:h.luxurySegmentId}});ensure(s?.orderId===a.orderId&&s.customerId===a.customerId&&s.status==='ACTIVE'&&h.orderId===a.orderId&&h.customerId===a.customerId&&h.vehicleId===a.vehicleId&&+h.actualAt===+a.startAt,409,'USAGE_STAGE_SCOPE');scoped={luxurySegmentId:s.id};}
+ }
+ if(scope?.luxurySegmentId){
+  ensure(!scope.serviceStageId&&!scope.swapSettlementId&&scope.scenarioChangeId&&!legacy,409,'USAGE_STAGE_SCOPE');
+  const src=await(await import('../luxury-scenarios/source')).requireScenarioLegSource(tx,scope.scenarioChangeId);
+  const source=await(await import('../luxury-scenarios/service-source')).readSceneServiceSource(tx,src.order,scope.luxurySegmentId),h=await tx.handover.findUnique({where:{id:a.deliveryHandoverId}}),account=await tx.usageAccount.findUnique({where:{orderId:a.orderId}});
+  ensure(src.s.serviceScope==='SEGMENT'&&source.stage.status==='ACTIVE'&&src.booking.termsSourceId===source.stage.id&&source.stage.snapshotHash===src.s.termsSourceHash&&src.order.id===a.orderId&&src.order.customerId===a.customerId&&src.change.id===a.changeId&&src.change.status==='SWAP_RETURNED'&&src.change.deliveryHandoverId===h?.id&&h.status==='CUSTOMER_CONFIRMED'&&h.vehicleId===a.vehicleId&&+h.actualAt===+a.startAt&&h.readingKm===a.startReadingKm&&account?.customerId===a.customerId,409,'USAGE_STAGE_SCOPE');
+  scoped={luxurySegmentId:source.stage.id,accountId:account.id};
+ }else if(scope!==undefined){
   ensure(scope&&typeof scope.serviceStageId==='string'&&scope.serviceStageId.length>0&&scope.serviceStageId.trim()===scope.serviceStageId&&!scope.serviceStageId.includes('\0')&&!legacy,409,'USAGE_STAGE_SCOPE','续期用量分段范围无效');
   const stage=await tx.orderServiceStage.findUnique({where:{id:scope.serviceStageId}}),account=await tx.usageAccount.findUnique({where:{orderId:a.orderId}});
   let actualSwap=false;
-  if(scope.swapSettlementId){
+  if(scope.scenarioChangeId){
+   const src=await (await import('../luxury-scenarios/source')).requireScenarioLegSource(tx,scope.scenarioChangeId);
+   const h=await tx.handover.findUnique({where:{id:a.deliveryHandoverId}});
+   actualSwap=!!stage&&src.booking.termsSourceId===stage.id&&src.order.id===a.orderId&&src.change.status==='SWAP_RETURNED'&&src.change.id===a.changeId&&src.change.deliveryHandoverId===h?.id&&h.status==='CUSTOMER_CONFIRMED'&&h.vehicleId===a.vehicleId&&h.actualAt.getTime()===a.startAt.getTime()&&h.readingKm===a.startReadingKm&&stage.snapshotHash===src.s.termsSourceHash;
+   ensure(actualSwap,409,'USAGE_STAGE_SCOPE','场景分段须属于本次实际交付及约定服务期');
+  }else if(scope.swapSettlementId){
    const source=await(await import('./fact-settlement')).requireSwapSettlement(tx,scope.swapSettlementId);
    const {order,change,q,h,serviceStageScope}=source;
    actualSwap=order.contractMode==='ELECTRONIC'&&order.id===a.orderId&&change.status==='SWAP_RETURNED'&&change.id===a.changeId&&serviceStageScope?.serviceStageId===stage?.id&&h.status==='CUSTOMER_CONFIRMED'&&h.id===a.deliveryHandoverId&&h.vehicleId===a.vehicleId&&q.snapshot.targetVehicleId===a.vehicleId&&h.actualAt.getTime()===a.startAt.getTime()&&h.readingKm===a.startReadingKm;
    ensure(actualSwap,409,'USAGE_STAGE_SCOPE','新车分段须来自本段真实03、事实结算及本人确认交付');
   }
-  ensure(stage?.kind==='RENEWAL'&&stage.status==='ACTIVE'&&stage.orderId===a.orderId&&stage.customerId===a.customerId&&(actualSwap||stage.assignmentId===a.id&&stage.vehicleId===a.vehicleId)&&account?.orderId===a.orderId&&account.customerId===a.customerId,409,'USAGE_STAGE_SCOPE','用量分段须属于本单真实已生效租期及同车分配');
-  scoped={serviceStageId:scope.serviceStageId,accountId:account.id};
+  ensure((stage?.kind==='RENEWAL'||scope.scenarioChangeId&&stage?.kind==='INITIAL')&&stage.status==='ACTIVE'&&stage.orderId===a.orderId&&stage.customerId===a.customerId&&(actualSwap||stage.assignmentId===a.id&&stage.vehicleId===a.vehicleId)&&account?.orderId===a.orderId&&account.customerId===a.customerId,409,'USAGE_STAGE_SCOPE','用量分段须属于本单真实已生效租期及同车分配');
+  scoped=scope.scenarioChangeId&&stage.kind==='INITIAL'?{accountId:account.id,sequence:{gte:stage.firstPeriodSequence,lte:stage.lastPeriodSequence},OR:[{serviceStageId:null},{serviceStageId:stage.id}]}:{serviceStageId:scope.serviceStageId,accountId:account.id};
  }
  const periods=await tx.usagePeriod.findMany({where:{orderId:a.orderId,...scoped,status:{not:'CANCELLED'}},orderBy:{sequence:'asc'}});
  for(let i=0;i<periods.length;i++){const p=periods[i],start=boundaryAt(p.startDate),end=boundaryAt(p.effectiveEndDate);if(end<=a.startAt||(a.endAt&&start>a.endAt))continue;

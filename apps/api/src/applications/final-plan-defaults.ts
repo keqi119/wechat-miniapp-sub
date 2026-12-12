@@ -1,3 +1,8 @@
+import {isSegmentedMainCar} from '../luxury-maincar/segmented-policy';
+import {customerOfferSnapshot} from '../luxury-maincar/views';
+import {readMainCarReadiness} from '../luxury-maincar/readiness';
+import {assertLuxuryProduct,safePackageSnapshot} from '../luxury/policy';
+import {luxuryImplementationReadiness} from '../luxury/readiness';
 import {newOrderContractMode} from '../offline-documents/mode';
 import type {ProductSnapshot} from '../products/types';
 import {snapshotProduct} from '../products/snapshot';
@@ -36,18 +41,32 @@ export function buildDefaultCommercialTerms(application:any,product:ProductSnaps
   depositRefundRule:paragraphs('押金金额以本单人工风控后确认的方案为准，不另行默认增加违章押金。押金与租金分别记录，不作为预付违约金或平台收入。拟扣抵时列明项目、金额、事实与计算依据，无争议退款和必要保留款分别列示，不因部分争议扣留全部押金。','车辆实际交还并完成现场查验后7个工作日内出具押金结算明细并发起无争议余额退款。确有未结事故、违章或损伤的，仅保留有依据的合理金额，逐项列明核实事项及处理截止日；事项结清后3个工作日内发起对应余额退款。到账以支付渠道记录为准，平台查询并跟进异常。'),
   otherFees:paragraphs('本单除已确认的租金、押金、超里程费用及明确列明的实际发生项目外，无其他固定收费。月租中已包含的电池租赁、牌照管理或其他项目不重复收取；实际出租方与平台之间的合作分润和服务费属于内部结算，不额外向客户重复收取。','取送车、夜间服务、异地交还、代充等可选服务须提前列明内容、价格及承担方，取得客户确认后办理。未经确认，不因后台新增账单视为客户同意收费。损坏、遗失等损失按本合同相应责任条款核实，不直接采用未列明的倍数赔偿标准。'),
  };
+ if(application.luxuryPackageSnapshot){
+  assertLuxuryProduct(application.luxuryPackageSnapshot,product);
+  Object.assign(commercialTerms,{
+   mileageCarryRule:'本单期限3个月，以实际交车日起连续3个订阅服务月为一季度，合计4500公里。沿用原起租日日号计算服务月边界，当月无对应日期时取月末。月度读数用于核验及季度累计，不按月清零收费；季度间不结转、不折现。',
+   excessMileageCalculation:`季度超里程费用＝max（本季度全部实际车辆使用段的核验公里数－4500公里，0）×${price}元/公里，按整数分结算，同一季度不得重复计费。缺失读数先补充核实；本方案未开放另购里程包。`,
+   usageCosts:`基础月订阅费固定29999元；本单能源约定：${product.energyDescription}。其他收费须有明确约定及事实依据。`,
+   serviceCoverage:paragraphs('车型池权益与实际首车分别确认。车型偏好仅供安排参考，不承诺指定车型。运营调换时基础月订阅费保持不变，期限、押金及季度额度不重置；具体调换文件及合作方授权待审。',benefitRows.join('\n')),
+   earlyTerminationRule:'豪车专用取消、提前终止、费用结算及提前归还季度额度规则待审；以审定发布并经客户确认的专用合同为准。此草案不形成收费依据。',
+   depositRefundRule:'本单固定押金60000元，不按月费倍数或信用档位计算。退款时限、可扣项目及争议处理须在豪车专用合同中审定，当前草案不能据此扣款。',
+  });
+ }
  const missingFields=[...(!clean(vehicle.vin)?['vehicleIdentification']:[]),...(!address?['customerAddress']:[])];
  return{commercialTerms,missingFields};
 }
 
 export async function readFinalPlanDefaults(tx:any,application:any){
  const product=await snapshotProduct(tx,application.subscriptionPlanId),sourceHash=hash(product);
+ assertLuxuryProduct(application.luxuryPackageSnapshot,product);
  const virtual=await requireCurrentVirtualScope(tx,{vehicleId:application.vehicleId,customerId:application.customerId,applicationId:application.id,action:'QUOTE_DEFAULTS'});
  if(virtual)return{kind:'VIRTUAL_ACCEPTANCE',applicationId:application.id,revision:application.revision,contractMode:'ELECTRONIC',notice:VIRTUAL_NOTICE,reviewLabel:'测试资料确认（驾驶资格、信用核验不适用）',quotePath:`/admin/applications/${application.id}/virtual-quote`,reviewPath:`/admin/applications/${application.id}/virtual-review`,source:{productVersionId:product.productVersionId,hash:sourceHash},values:{monthlyFeeAmount:100,months:12,depositKind:'FIXED',depositAmount:100,referenceDate:shanghaiDay(new Date()),customerAddress:clean(application.profile?.contactAddress)||clean(application.profile?.customerAddress)},missingFields:['customerAddress']};
  let {commercialTerms,missingFields}=buildDefaultCommercialTerms(application,product);
+ const mainCarReadiness=application.mainCarSnapshot?await readMainCarReadiness(tx,{mainCarSnapshot:application.mainCarSnapshot,application,plan:application.finalPlans?.[0]}):undefined;
+ const implementationReadiness=application.luxuryPackageSnapshot?await luxuryImplementationReadiness(tx):undefined;
  // The operator chooses the planned day only in structured startDate; these defaults supply place/contact facts.
  const electronic=newOrderContractMode()==='ELECTRONIC';if(electronic){const profile=application.profile||{},place=profile.handoverLocation;commercialTerms={vehicleIdentification:[application.vehicle?.title,application.vehicle?.vin,application.vehicle?.plateNumber].filter(Boolean).join('；'),customerAddress:clean(profile.contactAddress)||clean(profile.customerProfileSnapshot?.contactAddress),handoverArrangement:place?.address?`计划交付地点：${place.address}；现场联系人：${clean(profile.name)||clean(profile.customerProfileSnapshot?.name)}`:''};missingFields=Object.entries(commercialTerms).filter(([,v])=>!v).map(([k])=>k);}
- return{applicationId:application.id,revision:application.revision,contractMode:electronic?'ELECTRONIC':newOrderContractMode(),source:{productId:product.productId,productVersionId:product.productVersionId,version:product.version,name:product.name,hash:sourceHash},values:{monthlyFeeAmount:product.monthlyFeeAmount,months:product.months,mileagePerMonthKm:product.mileagePerMonthKm,excessMileagePriceAmount:product.excessMileagePriceAmount,energyDescription:product.energyDescription,benefits:product.benefits.map(b=>b.name),conditions:product.conditions,commercialTerms,...(electronic&&product.configurationVersion===2?{agreedFeeComponents:{baseFeeAmount:product.baseFeeAmount,mileageMonthlyFeeAmount:product.mileageMonthlyFeeAmount}}:{}),productSourceHash:sourceHash},missingFields};
+ return{...(isSegmentedMainCar(application)?{luxuryPackage:{...customerOfferSnapshot(application.mainCarSnapshot),requestedMonths:application.mainCarRequestedMonths}}:{}),...(mainCarReadiness?{orderReadiness:mainCarReadiness}:{}),...(application.luxuryPackageSnapshot?{luxuryPackage:safePackageSnapshot(application.luxuryPackageSnapshot),orderReadiness:{ready:false,blockers:implementationReadiness!.blockers},implementationReadiness}:{}),applicationId:application.id,revision:application.revision,contractMode:electronic?'ELECTRONIC':newOrderContractMode(),source:{productId:product.productId,productVersionId:product.productVersionId,version:product.version,name:product.name,hash:sourceHash},values:{...(application.mainCarSnapshot||application.luxuryPackageSnapshot?{depositKind:application.mainCarSnapshot?.depositKind??'FIXED',depositAmount:application.mainCarSnapshot?.depositAmount??6000000}:{}),monthlyFeeAmount:application.mainCarSnapshot?.billingPolicy?application.mainCarSnapshot.monthlyFeeAmount:product.monthlyFeeAmount,months:isSegmentedMainCar(application)?application.mainCarRequestedMonths:product.months,mileagePerMonthKm:product.mileagePerMonthKm,excessMileagePriceAmount:product.excessMileagePriceAmount,energyDescription:product.energyDescription,benefits:product.benefits.map(b=>b.name),conditions:product.conditions,commercialTerms,...(electronic&&product.configurationVersion===2?{agreedFeeComponents:{baseFeeAmount:product.baseFeeAmount,mileageMonthlyFeeAmount:product.mileageMonthlyFeeAmount}}:{}),productSourceHash:sourceHash},missingFields};
 }
 
 export function assertProductSourceHash(product:ProductSnapshot|undefined,sourceHash:string|undefined){

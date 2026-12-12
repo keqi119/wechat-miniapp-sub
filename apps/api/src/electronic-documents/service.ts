@@ -1,11 +1,16 @@
+import {mainCarOrder,currentMainCarSource,assertMainCarArchive} from '../luxury-maincar/electronic-source';
 import {assertVirtualOrder} from '../virtual-acceptance/quotes';
 import {runBoundElectronicOperation,newOrderContractMode} from '../offline-documents/mode';
 import {requireCurrentVirtualScope} from '../virtual-acceptance/scope';
 import {readContractWorkspace} from './workspace';
+import {readCooperationWorkspace} from './cooperation-workspace';
 import {requireOwnerLegalRepresentative} from '../owner-h5/legal-representative';
+import {recordFailedTerminationQuery} from './termination-failed-query';
 import {activateTermination06} from '../orders/termination';
 import {activateCancellation04} from '../orders/cancellation04';
 import {confirmV31Authority,reviewV31Authority,switchV31Authority,listV31Authorities} from './authority-commands';
+import {allocationDocumentKind} from '../luxury-blindbox/allocation-document-kinds';
+import {allocationPreparation} from '../luxury-blindbox/allocation-signing';
 import {assertGrantSourcesCurrent} from './seal-authorization';
 import {hasActualSigningEvidence,signingEvidenceUpdate} from './signing-evidence';
 import {createHash,randomUUID} from 'node:crypto';
@@ -24,18 +29,23 @@ import {electronicHash,electronicAutoAuthorityReady,nextSigningAction,selectSign
 import {finalizeElectronicArchive,captureStoppedSigningEvidence,proofFor} from './archive';
 import {ElectronicProvider,ElectronicProviderDocument} from './provider';
 import {assertElectronicCooperationCurrent} from './cooperation';
-import {prepareElectronicDocument} from './prepare';
+import {prepareElectronicDocument,resolveElectronicPreparation} from './prepare';
 import {assertV31PreparationCurrent} from '../contract-terms/preparation';
 import type {SignerRole,SigningPartyInput} from './types';
+import {isSimpleElectronicCooperation} from './simple-cooperation-files';
+import {requireSimplePartnerOperator} from '../partners/simple-access';
+import {assertSimpleCooperationPreparedSource} from './simple-cooperation-document';
+import {cooperationNoticeEnrolled,cooperationNoticeRole,cooperationSms,enrollCooperationNotice,readCooperationNotices,reserveCooperationNotice,settleCooperationNotice,type CooperationNoticeRole,type CooperationSmsGateway} from './cooperation-notice';
+import {assertBlindBoxSubscriptionArchive,blindBoxInitialOrder} from '../luxury-blindbox/initial-signing-source';
 
 const command=z.object({revision:z.number().int().nonnegative(),idempotencyKey:key}).strict();
 const signCommand=command.extend({sourceSha256:z.string().regex(/^[a-f0-9]{64}$/),accepted:z.literal(true)});
 const withdrawCommand=command.extend({reason:z.string().trim().min(2).max(1000)});
 const inactive=(task:any)=>!!task.retiredAt||!!task.withdrawnAt||['RETIRED','WITHDRAWN','DECLINED','EXPIRED'].includes(task.status);
-type Options={resolveParties?:typeof resolveSigningParties;requireOwnerActor?:typeof requireElectronicOwnerActor;refreshAuthorities?:(task:any)=>Promise<void>;afterArchive?:(tx:any,task:any)=>Promise<void>;clock?:()=>Date};
+type Options={resolveParties?:typeof resolveSigningParties;requireOwnerActor?:typeof requireElectronicOwnerActor;refreshAuthorities?:(task:any)=>Promise<void>;afterArchive?:(tx:any,task:any)=>Promise<void>;cooperationSms?:CooperationSmsGateway;clock?:()=>Date};
 export class ElectronicDocumentService{
- private identities:typeof resolveSigningParties;private ownerActor:typeof requireElectronicOwnerActor;private now:()=>Date;
- constructor(private db:Db,private provider:ElectronicProvider,private writer:ContractPdfArtifactWriterService,private options:Options={}){this.identities=options.resolveParties??resolveSigningParties;this.ownerActor=options.requireOwnerActor??requireElectronicOwnerActor;this.now=options.clock??(()=>new Date());}
+ private identities:typeof resolveSigningParties;private ownerActor:typeof requireElectronicOwnerActor;private now:()=>Date;private sms:CooperationSmsGateway;
+ constructor(private db:Db,private provider:ElectronicProvider,private writer:ContractPdfArtifactWriterService,private options:Options={}){this.identities=options.resolveParties??resolveSigningParties;this.ownerActor=options.requireOwnerActor??requireElectronicOwnerActor;this.now=options.clock??(()=>new Date());this.sms=options.cooperationSms??cooperationSms;}
  private async access(tx:any,actor:ElectronicActor,task:any,write=false,historical=false){return electronicAccess(tx,actor,task,write,historical?(this.options.requireOwnerActor??requireOwnerLegalRepresentative):this.ownerActor);}
  private async business(tx:any,task:any,checkLiveSources=false){
   ensure(!inactive(task),409,'ELECTRONIC_TASK_CLOSED','本版合同已停止办理');
@@ -56,8 +66,39 @@ export class ElectronicDocumentService{
    const template=await tx.legalDocument.findUnique({where:{id:version.templateId}});
    ensure(template?.status==='PUBLISHED'&&template.confirmedBy&&template.confirmedAt&&template.version===version.templateVersion&&hash(template.content)===version.scopeSnapshot.templateHash,409,'V31_TEMPLATE_CHANGED','本次冻结正文已变化或停止启用');
   }
-  if(checkLiveSources&&task.orderId){await tx.$queryRaw`SELECT id FROM "Order" WHERE id=${task.orderId} FOR UPDATE`;const order=await tx.order.findUnique({where:{id:task.orderId}});if(order)await assertVirtualOrder(tx,order);ensure(order&&order.contractMode==='ELECTRONIC'&&order.customerId===task.customerId&&(task.kind==='PRE_DELIVERY_CANCELLATION'?order.status!=='RETIRED':!['CANCELLED','RETIRED'].includes(order.status)),409,'ELECTRONIC_BUSINESS_CHANGED','原订单已停止或归属发生变化');}
+  if(checkLiveSources&&task.orderId){await tx.$queryRaw`SELECT id FROM "Order" WHERE id=${task.orderId} FOR UPDATE`;const order=await tx.order.findUnique({where:{id:task.orderId}});if(order)await assertVirtualOrder(tx,order);
+   if(task.kind==='SUBSCRIPTION'&&blindBoxInitialOrder(order)){
+    const current=await resolveElectronicPreparation(tx,'SUBSCRIPTION',order.id);
+    ensure(current.contract?.id===task.contractId&&current.customerId===task.customerId&&current.ownerId===task.ownerId&&
+     current.context.platformSubjectId===task.platformSubjectId&&current.businessHash===task.businessHash,
+     409,'BLIND_BOX_ORDER_SOURCE','签署任务与订单已确认主体或报价不一致');
+    assertBlindBoxSubscriptionArchive(order,current.scope.blindBoxSubscription,version,current.contract);
+   }
+   if(task.kind==='SUBSCRIPTION'&&mainCarOrder(order)){
+    await currentMainCarSource(tx,order);
+    const contract=await tx.contract.findUnique({where:{id:task.contractId}});
+    ensure(contract?.orderId===order.id&&contract.customerId===order.customerId&&contract.documentHash===order.finalPlanSnapshot.commercialHash,409,'MAINCAR_SOURCE_CHANGED','主驾签署任务绑定错误');
+    assertMainCarArchive(order,version,contract);
+   }ensure(order&&order.contractMode==='ELECTRONIC'&&order.customerId===task.customerId&&(task.kind==='PRE_DELIVERY_CANCELLATION'?order.status!=='RETIRED':!['CANCELLED','RETIRED'].includes(order.status)),409,'ELECTRONIC_BUSINESS_CHANGED','原订单已停止或归属发生变化');}
+  if(checkLiveSources&&version.scopeSnapshot?.sourceKind==='BLIND_BOX_RETENTION'){
+   const s=await (await import('../luxury-blindbox/retention-signing')).retentionSigning(tx,version.scopeSnapshot.retentionId,this.now());
+   ensure(s.businessHash===task.businessHash&&s.contract?.id===task.contractId&&s.templateId===version.templateId,409,'BLIND_BOX_RETENTION_CHANGED');
+  }
+  if(checkLiveSources&&allocationDocumentKind(task.kind)){
+   ensure(version.archive.subjectType==='BLIND_BOX_ALLOCATION'&&version.archive.kind===task.kind&&version.scopeSnapshot?.allocationDocument?.allocationId===version.archive.subjectId,409,'BLIND_BOX_ALLOCATION_DOCUMENT_SOURCE');
+   const s=await allocationPreparation(tx,task.kind,version.archive.subjectId);
+   ensure(s.contract?.id===task.contractId&&s.businessHash===task.businessHash&&s.templateId===version.templateId&&canonicalHash(s.scope.allocationDocument)===canonicalHash(version.scopeSnapshot.allocationDocument),409,'BLIND_BOX_ALLOCATION_DOCUMENT_SOURCE','实车、保险或签约来源已变化，请重新核对');
+  }
+  if(checkLiveSources&&version.scopeSnapshot?.sceneAgreement){
+   const source=await (await import('../luxury-scenarios/contracts')).scenarioPreparation(tx,version.scopeSnapshot.changeId);
+   ensure(source.contract?.id===task.contractId&&source.businessHash===task.businessHash&&source.templateId===version.templateId&&canonicalHash(source.scope.sceneAgreement)===canonicalHash(version.scopeSnapshot.sceneAgreement),409,'SCENE_AGREEMENT_SCOPE_CHANGED');
+  }
   if(checkLiveSources&&task.cooperationVersionId)await assertElectronicCooperationCurrent(tx,task.cooperationVersionId,task.businessHash,true);
+  if(checkLiveSources&&version.scopeSnapshot?.simpleCooperation){
+   const business=await tx.partnerAgreementVersion.findUnique({where:{id:task.cooperationVersionId}});
+   const source=await resolveElectronicPreparation(tx,task.kind,task.cooperationVersionId);
+   await assertSimpleCooperationPreparedSource(tx,business,source,version);
+  }
   const facts=version.scopeSnapshot?.vehicleFacts;if(checkLiveSources&&Array.isArray(facts))for(const fact of facts){const current=await tx.vehicle.findUnique({where:{id:fact.id}});ensure(current&&current.vin===fact.vin&&current.plateNumber===fact.plateNumber,409,'ELECTRONIC_VEHICLE_CHANGED','协议中的车辆标识已变化，请核对原版本');}
   return version;
  }
@@ -95,20 +136,35 @@ export class ElectronicDocumentService{
   const reference=(v:any)=>v?{id:v.id,version:v.version??null,revision:v.revision??null,hash:v.hash??null}:null;
   const frozenSources={hash:sources?.hash??null,context:sources?.context?{kind:sources.context.kind,resourceId:sources.context.resourceId,revision:sources.context.revision}:null,cooperationVersionId:task.snapshot?.context?.cooperationVersionId??null,cooperation:reference(refs?.cooperation),products:(refs?.products??[]).map(reference),templates:(refs?.templates??[]).map(reference),parties:Object.fromEntries(Object.entries(refs?.parties??{}).map(([role,value])=>[role,reference(value)]))};
 
-  let action=nextSigningAction(electronicTaskFacts(task),this.now());if(task.sealGrant?.revokedAt&&['SIGN','UPLOAD'].includes(action.kind))action={kind:'BLOCKED',code:'V31_GRANT_REVOKED'};return{id:task.id,signaturePolicy:task.snapshot?.context?.signaturePolicy??null,signingPolicyLabel:task.snapshot?.context?.signaturePolicy==='MANUAL_ONLY'?'自动用印未启用（本轮逐份确认）':null,frozenSources,archive:version?{id:version.archiveId,versionId:version.id,version:version.version,contractNumber:version.contractNumber,status:version.status,templateId:version.templateId,templateVersion:version.templateVersion,originalFileManifestHash:version.fileManifestHash,invalidatedAt:version.invalidatedAt}:null,filingStatus:task.filingStatus,verifiedAt:task.parties.map((p:any)=>({role:p.role,verifiedAt:p.verifiedAt,evidenceCheckedAt:p.evidenceCheckedAt})),archiveVersionId:task.archiveVersionId,orderId:task.orderId,kind:task.kind,status:task.status,revision:task.revision,sourceSha256:task.sourceSha256,executionMode:'ESIGN',grant:task.sealGrant?{id:task.sealGrant.id,version:task.sealGrant.version,revision:task.sealGrant.revision,sourceHash:task.sealGrant.sourceHash,cooperationVersionId:task.sealGrant.cooperationVersionId,previousGrantId:task.sealGrant.previousGrantId,signedAt:task.sealGrant.signedAt,archivedAt:task.sealGrant.archivedAt,revokedAt:task.sealGrant.revokedAt}:null,parties:task.parties.map((p:any)=>({role:p.role,subjectType:p.subjectType,mode:p.mode,status:p.status,signedAt:p.providerSignedAt})),nextAction:action,lastErrorCode:task.lastErrorCode,archivedAt:task.archivedAt,stopStatus:task.stopStatus,evidenceReviewStatus:task.evidenceReviewStatus,legalCompletedAt:task.legalCompletedAt,finalFileAvailable:(task.status==='ARCHIVED'||!!task.stoppedEvidenceId)&&!!task.finalFileId};
+  let action=nextSigningAction(electronicTaskFacts(task),this.now());if(task.sealGrant?.revokedAt&&['SIGN','UPLOAD'].includes(action.kind))action={kind:'BLOCKED',code:'V31_GRANT_REVOKED'};return{id:task.id,signaturePolicy:task.snapshot?.context?.signaturePolicy??null,signingPolicyLabel:task.snapshot?.context?.signaturePolicy==='MANUAL_ONLY'?'自动用印未启用（本轮逐份确认）':null,frozenSources,archive:version?{id:version.archiveId,versionId:version.id,version:version.version,contractNumber:version.contractNumber,status:version.status,sourceKind:version.scopeSnapshot?.sourceKind??null,templateId:version.templateId,templateVersion:version.templateVersion,originalFileManifestHash:version.fileManifestHash,invalidatedAt:version.invalidatedAt}:null,filingStatus:task.filingStatus,verifiedAt:task.parties.map((p:any)=>({role:p.role,verifiedAt:p.verifiedAt,evidenceCheckedAt:p.evidenceCheckedAt})),archiveVersionId:task.archiveVersionId,orderId:task.orderId,kind:task.kind,status:task.status,revision:task.revision,sourceSha256:task.sourceSha256,executionMode:'ESIGN',grant:task.sealGrant?{id:task.sealGrant.id,version:task.sealGrant.version,revision:task.sealGrant.revision,sourceHash:task.sealGrant.sourceHash,cooperationVersionId:task.sealGrant.cooperationVersionId,previousGrantId:task.sealGrant.previousGrantId,signedAt:task.sealGrant.signedAt,archivedAt:task.sealGrant.archivedAt,revokedAt:task.sealGrant.revokedAt}:null,parties:task.parties.map((p:any)=>({role:p.role,subjectType:p.subjectType,mode:p.mode,status:p.status,signedAt:p.providerSignedAt})),nextAction:action,lastErrorCode:task.lastErrorCode,archivedAt:task.archivedAt,stopStatus:task.stopStatus,evidenceReviewStatus:task.evidenceReviewStatus,legalCompletedAt:task.legalCompletedAt,finalFileAvailable:(task.status==='ARCHIVED'||!!task.stoppedEvidenceId)&&!!task.finalFileId};
  }
  confirmAuthority(actor:ElectronicActor,raw:unknown){return this.db.serial(tx=>confirmV31Authority(tx,actor,raw));}
  reviewAuthority(actor:ElectronicActor,id:string,raw:unknown){return this.db.serial(tx=>reviewV31Authority(tx,actor,id,raw));}
  switchAuthority(actor:ElectronicActor,id:string,raw:unknown){return this.db.serial(tx=>switchV31Authority(tx,actor,id,raw));}
  authorities(actor:ElectronicActor,ownerId:string){return listV31Authorities(this.db,actor,ownerId);}
  workspace(actor:ElectronicActor,orderId:string,_query:unknown={}){return this.db.serial(tx=>readContractWorkspace(tx,actor,orderId,this.provider.capability?.()??{configured:false,signingEnabled:false}));}
+ cooperationWorkspace(actor:ElectronicActor,ownerId:string,versionId?:string){
+  const capability=this.provider.capability?.()??{configured:false,signingEnabled:false};
+  return this.db.serial(tx=>readCooperationWorkspace(tx,actor,ownerId,versionId,capability,this.now(),task=>this.view(task),task=>readCooperationNotices(tx,task,this.sms.configured(),this.now())));
+ }
  async detail(actor:ElectronicActor,id:string){const task=await this.db.electronicSigningTask.findUnique({where:{id},include:{parties:true,sealGrant:true,archiveVersion:true}});ensure(task,404,'NOT_FOUND','电子合同不存在');await this.access(this.db,actor,task,false,true);return this.view(task);}
  async prepare(actor:ElectronicActor,raw:unknown){ensure(actor.kind==='ADMIN',403,'FORBIDDEN','仅运营可准备电子协议');const result=await this.db.serial(tx=>prepareElectronicDocument(tx,raw,actor.id,this.writer));return this.detail(actor,result.taskId);}
- async list(actor:ElectronicActor,orderId?:string,paging:unknown={}){
+ async list(actor:ElectronicActor,orderId?:string,paging:unknown={},orders?:string[],ownerGroup?:'pending'|'archived'){
   const q=z.object({page:z.coerce.number().int().min(1).max(10000).default(1),pageSize:z.coerce.number().int().min(1).max(100).default(20)}).strict().parse(paging);
   const where:any={...(orderId?{orderId}:{})};
-  if(actor.kind==='CUSTOMER'){where.customerId=actor.id;where.parties={some:{role:'CUSTOMER',subjectId:actor.id}};}
-  else if(actor.kind==='OWNER'){ensure(actor.ownerId,404,'NOT_FOUND','企业不存在');await requireOwnerLegalRepresentative(this.db,actor.id,actor.ownerId);where.OR=[{ownerId:actor.ownerId},{platformSubjectId:actor.ownerId}];}
+  if(actor.kind==='CUSTOMER'){where.customerId=actor.id;if(orders)where.AND=[{orderId:{in:orders}}];where.parties={some:{role:'CUSTOMER',subjectId:actor.id}};}
+  else if(actor.kind==='OWNER'){
+   ensure(actor.ownerId,404,'NOT_FOUND','企业不存在');await requireOwnerLegalRepresentative(this.db,actor.id,actor.ownerId);where.OR=[{ownerId:actor.ownerId},{platformSubjectId:actor.ownerId},{kind:{in:['BLIND_BOX_CROSS_ALLOCATION','BLIND_BOX_CROSS_LESSOR']},parties:{some:{role:'ACTUAL_OWNER',subjectId:actor.ownerId}}}];
+   // Keep stopped evidence and post-signature filing visible through the default list.
+   // The group predicate intersects the company scope before both count and pagination.
+   if(ownerGroup==='pending')Object.assign(where,{
+    status:{in:['PREPARED','SIGNING']},filingStatus:'NOT_STARTED',retiredAt:null,withdrawnAt:null,stopStatus:null,archivedAt:null,
+    parties:{some:{status:{in:['PENDING','ISSUED','UNKNOWN']}},none:{status:{in:['DECLINED','EXPIRED']}}},
+    archiveVersion:{is:{invalidatedAt:null}},
+    AND:[{OR:[{sealGrantId:null},{sealGrant:{is:{revokedAt:null}}}]}],
+   });
+   else if(ownerGroup==='archived')Object.assign(where,{status:'ARCHIVED',archivedAt:{not:null}});
+  }
   else await this.access(this.db,actor,{parties:[]});
   const [rows,total]=await Promise.all([this.db.electronicSigningTask.findMany({where,include:{parties:true,sealGrant:true,archiveVersion:true},orderBy:[{createdAt:'desc'},{id:'desc'}],skip:(q.page-1)*q.pageSize,take:q.pageSize}),this.db.electronicSigningTask.count({where})]);
   return{items:rows.map(t=>this.view(t)),total,...q};
@@ -133,7 +189,51 @@ export class ElectronicDocumentService{
  private async acknowledge(actor:ElectronicActor,id:string,input:z.infer<typeof command>,action:string,fn?:(tx:any,task:any)=>Promise<any>){
   return this.db.serial(async tx=>{const task=await lockElectronicTask(tx,id);await this.access(tx,actor,task,actor.kind==='ADMIN');return archiveCommand(tx,{id:actor.id,role:actor.kind},id,'ELECTRONIC_'+action,input,async()=>{ensure(task.revision===input.revision,409,'VERSION_CONFLICT','合同状态已变化，请刷新');if(action!=='WITHDRAW')await this.business(tx,task,['START','CONSENT','COOPERATION_ACCEPT'].includes(action));const result=fn?await fn(tx,task):{accepted:true};await audit(tx,actor.id,'ELECTRONIC_'+action,'electronic-documents',id,{sourceSha256:task.sourceSha256,revision:input.revision},actor.kind);return result;});});
  }
- async start(actor:ElectronicActor,id:string,raw:unknown){ensure(actor.kind==='ADMIN',403,'FORBIDDEN','请由运营发起电子合同');await this.acknowledge(actor,id,command.parse(raw),'START');await this.advance(id);return this.detail(actor,id);}
+ async prepareAndStartCooperation(actor:ElectronicActor,versionId:string,raw:unknown){
+  ensure(actor.kind==='ADMIN'&&actor.role&&Number.isInteger(actor.authVersion),403,'FORBIDDEN','请由当前运营账号发起合作协议');
+  const input=command.parse(raw),staffActor={id:actor.id,role:actor.role,authVersion:actor.authVersion};
+  const receipt=await this.db.serial(async tx=>{
+   const staff=await requireSimplePartnerOperator(tx,staffActor);
+   await this.access(tx,actor,{},true);
+   // A retry must see the same committed task before it decides whether to render.
+   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`electronic-prepare:COOPERATION:${versionId}`}))`;
+   return archiveCommand(tx,{id:staff.id,role:staff.role},versionId,'COOPERATION_PREPARE_AND_START',input,async()=>{
+    const source=await tx.partnerAgreementVersion.findUnique({where:{id:versionId}});
+    ensure(source,404,'NOT_FOUND','合作条款版本不存在');
+    const terms=source.electronicTerms as {kind?:string;template?:unknown}|null;
+    ensure(isSimpleElectronicCooperation(source)&&terms?.kind==='COOPERATION'&&terms.template,409,'COOPERATION_TEMPLATE_REQUIRED','请选择已启用的公用简化协议并保存为本版草稿');
+    const capability=this.provider.capability?.();
+    ensure(capability?.configured&&capability.signingEnabled,409,'ELECTRONIC_PROVIDER_UNAVAILABLE','电子签署服务尚未就绪，请联系平台管理员');
+    const prepared=await prepareElectronicDocument(tx,{...input,kind:'COOPERATION',resourceId:versionId},staff.id,this.writer,{resolveParties:this.identities});
+    const task=await lockElectronicTask(tx,prepared.taskId);
+    ensure(task.ownerId===source.ownerId&&task.cooperationVersionId===versionId&&task.kind==='COOPERATION'&&task.status==='PREPARED'&&task.uploadStatus==='NOT_STARTED',409,'ELECTRONIC_REFERENCE_MISMATCH','签署任务与本版合作协议不匹配，请刷新查看');
+    await this.business(tx,task,true);
+    // A confirmed dispatch is eligible for the existing reconciler even if this request stops here.
+    await tx.electronicSigningTask.update({where:{id:task.id},data:{status:'SIGNING',revision:{increment:1}}});
+    await enrollCooperationNotice(tx,task.id);
+    await audit(tx,staff.id,'ELECTRONIC_START','electronic-documents',task.id,{sourceSha256:task.sourceSha256,cooperationVersionId:versionId,revision:task.revision},actor.kind);
+    return {taskId:task.id};
+   });
+  });
+  // The receipt survives an interrupted channel call. The existing state machine owns dispatch and reconciliation.
+  await this.advance(receipt.taskId);
+  return this.detail(actor,receipt.taskId);
+ }
+ async start(actor:ElectronicActor,id:string,raw:unknown){
+  ensure(actor.kind==='ADMIN',403,'FORBIDDEN','请由运营发起电子合同');
+  await this.acknowledge(actor,id,command.parse(raw),'START',async(tx,task)=>{
+   if(task.kind==='COOPERATION'&&task.status==='PREPARED'&&task.uploadStatus==='NOT_STARTED'){
+    const version=await tx.archiveVersion.findUnique({where:{id:task.archiveVersionId},select:{scopeSnapshot:true}});
+    if(version?.scopeSnapshot?.sourceKind==='TEMPLATED_COOPERATION'){
+     await enrollCooperationNotice(tx,id);
+     await tx.electronicSigningTask.update({where:{id},data:{status:'SIGNING',revision:{increment:1}}});
+    }
+   }
+   return {accepted:true};
+  });
+  await this.advance(id);
+  return this.detail(actor,id);
+ }
  async sign(actor:ElectronicActor,id:string,raw:unknown){
   ensure(actor.kind!=='ADMIN',403,'ELECTRONIC_PERSONAL_SIGNER_REQUIRED','后台审核权限不能代替当事人本人签署');const input=signCommand.parse(raw);
   if(this.options.refreshAuthorities){
@@ -193,7 +293,11 @@ export class ElectronicDocumentService{
   await this.db.$transaction(async tx=>{
    const task=await lockElectronicTask(tx,id),party=task.parties.find((v:any)=>v.id===partyId);if(hasActualSigningEvidence(party))return;
    ensure(party?.attemptedAt&&['ISSUED','UNKNOWN','SIGNED'].includes(party.status),409,'ELECTRONIC_OPERATION_NOT_AVAILABLE','原签署请求不存在');
-   const result=await this.provider.querySigner(await this.document(tx,task),party);if(result.status!=='SIGNED')return;
+   const result=await this.provider.querySigner(await this.document(tx,task),party);
+   if(result.status!=='SIGNED'){
+    if(result.status==='FAILED'&&task.kind==='EARLY_TERMINATION'&&task.withdrawnAt)await recordFailedTerminationQuery(tx,task,party,result);
+    return;
+   }
    ensure(result.providerSignedAt&&electronicHash(result.evidenceHash),502,'ELECTRONIC_SIGNER_UNCONFIRMED','原交易实际签署证据缺失');
    await tx.electronicSigningParty.update({where:{id:party.id},data:signingEvidenceUpdate(party,result,this.now())});
    await tx.electronicSigningOperation.updateMany({where:{taskId:id,partyId:party.id,kind:'SIGN'},data:{status:'CONFIRMED',responseHash:result.evidenceHash,settledAt:this.now()}});
@@ -313,6 +417,11 @@ export class ElectronicDocumentService{
    if(task.kind==='PRE_DELIVERY_CANCELLATION'&&task.parties.every(p=>hasActualSigningEvidence(p))){try{await this.db.serial(async tx=>activateCancellation04(tx,await lockElectronicTask(tx,id)));}catch(error){await this.markError(id,undefined,'CANCELLATION04_REVIEW',error);return;}}
    if(task.processingToken&&task.processingUntil&&task.processingUntil>this.now())return;
    let action=nextSigningAction(electronicTaskFacts(task),this.now());
+   const archiveScope=task.archiveVersion?.scopeSnapshot as {sourceKind?:string}|null;
+   if(action.kind==='UPLOAD'&&archiveScope?.sourceKind==='TEMPLATED_COOPERATION'){
+    const capability=this.provider.capability?.();
+    if(!capability?.configured||!capability.signingEnabled)return;
+   }
    if(action.kind!=='QUERY'&&task.parties.some((p:any)=>p.attemptedAt)&&await this.originalCertificateReview(id))return;
    if(action.kind==='UPLOAD'&&(task.snapshot as any)?.context?.autoSigningPolicyVersion===3||action.kind==='SIGN'&&action.mode==='AUTO'||action.kind==='BLOCKED'&&['ELECTRONIC_AUTO_AUTHORITY_REQUIRED','ELECTRONIC_IDENTITY_REQUIRED'].includes(action.code)){
     try{if(this.options.refreshAuthorities)await this.options.refreshAuthorities(task);task=await this.db.serial(async tx=>{const current=await lockElectronicTask(tx,id);await this.business(tx,current,true);return this.refreshPending(tx,current);});action=nextSigningAction(electronicTaskFacts(task),this.now());}
@@ -320,8 +429,48 @@ export class ElectronicDocumentService{
    }
    let progressed=false;
    if(action.kind==='UPLOAD')progressed=await this.dispatch(id,'UPLOAD');else if(action.kind==='QUERY_UPLOAD'||action.kind==='QUERY_FILING')progressed=await this.query(id,action.kind);else if(action.kind==='QUERY')progressed=await this.query(id,'QUERY',action.role);else if(action.kind==='SIGN'&&action.mode==='AUTO')progressed=await this.dispatch(id,'SIGN',action.role);else if(action.kind==='FILE')progressed=await this.dispatch(id,'FILE');else if(action.kind==='ARCHIVE')progressed=await this.dispatch(id,'DOWNLOAD');
-   if(!progressed){if(action.kind==='SIGN'&&action.mode==='MANUAL')await this.notifyWaiting(id,action.role);if(action.kind==='BLOCKED'&&action.code==='ELECTRONIC_COOPERATION_ACCEPTANCE_REQUIRED')await this.notifyWaiting(id,'OWNER');return;}
+   if(!progressed){
+    if(action.kind==='SIGN'&&action.mode==='MANUAL'){
+     await this.notifyWaiting(id,action.role);
+     if(task?.kind==='COOPERATION'&&archiveScope?.sourceKind==='TEMPLATED_COOPERATION'&&cooperationNoticeRole(action.role))await this.notifyCooperationBySms(id,action.role);
+    }
+    if(action.kind==='BLOCKED'&&action.code==='ELECTRONIC_COOPERATION_ACCEPTANCE_REQUIRED')await this.notifyWaiting(id,'OWNER');
+    return;
+   }
   }
+ }
+ private async notifyCooperationBySms(id:string,role:CooperationNoticeRole){
+  const ready=await this.db.serial(async tx=>{
+   const task=await lockElectronicTask(tx,id),now=this.now(),action=nextSigningAction(electronicTaskFacts(task),now);
+   if(inactive(task)||task.kind!=='COOPERATION'||action.kind!=='SIGN'||action.mode!=='MANUAL'||action.role!==role||!await cooperationNoticeEnrolled(tx,id))return null;
+   // Rotate waiting tasks behind other active documents on the bounded pending scan.
+   await tx.electronicSigningTask.update({where:{id},data:{updatedAt:now}});
+   const capability=this.provider.capability?.();
+   if(!this.sms.configured()||!capability?.configured||!capability.signingEnabled)return null;
+   const party=task.parties.find((row:any)=>row.role===role);
+   const account=party&&await tx.ownerESignAccount.findUnique({where:{ownerId:party.subjectId},select:{managerCustomerId:true,providerCustomerId:true}});
+   if(!account?.managerCustomerId||account.providerCustomerId!==party.providerCustomerId)return null;
+   let mobile:string;
+   try{
+    const version=await this.business(tx,task,true);
+    if(version.scopeSnapshot?.sourceKind!=='TEMPLATED_COOPERATION')return null;
+    const parties=await this.identities(tx,task.archiveVersionId,now,task.parties.filter((row:any)=>row.status==='SIGNED').map((row:any)=>row.identitySnapshot));
+    const current=parties.find(row=>row.role===role);
+    if(!current||canonicalHash(frozenParty({...current,transactionId:party.transactionId}))!==canonicalHash(frozenParty(party)))return null;
+    mobile=(await this.ownerActor(tx,account.managerCustomerId,party.subjectId,now)).customer.mobile;
+   }catch(error){
+    const status=(error as {getStatus?:()=>number})?.getStatus?.();
+    if(status&&[403,404,409].includes(status))return null;
+    throw error;
+   }
+   if(!/^1\d{10}$/.test(mobile))return null;
+   const reservation=await reserveCooperationNotice(tx,id,role,now);
+   return reservation?{reservation,mobile}:null;
+  });
+  if(!ready)return;
+  // The durable reservation prevents duplicate delivery when dispatch or its response is interrupted.
+  const result=await this.sms.send(ready.mobile).catch(()=>'UNKNOWN' as const);
+  await settleCooperationNotice(this.db,ready.reservation,result,this.now());
  }
  private async notifyWaiting(id:string,role:SignerRole){
   await this.db.serial(async tx=>{

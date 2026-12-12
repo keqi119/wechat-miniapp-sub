@@ -1,5 +1,9 @@
 import {materialsChanged} from '../owner-signing/identity-materials';
 import {sharedElectronicCooperationFile} from '../partners/electronic-portal';
+import {readLegalCooperationSigningReadiness} from '../electronic-documents/identities';
+import {readCooperationCounterpartSummary} from '../electronic-documents/cooperation-workspace';
+import {HttpException} from '@nestjs/common';
+import type {PartnerAgreement,PartnerAgreementVersion,PartnerAgreementVehicle,Prisma} from '@prisma/client';
 import {z} from 'zod';
 import {Db} from '../common/db';
 import {ensure} from '../common/errors';
@@ -17,11 +21,21 @@ import {ownerVerificationDisplay} from './verification-display';
 import {newOrderContractMode,assertNewEsignAllowed,assertEnterpriseOnboardingAllowed} from '../offline-documents/mode';
 import {partnerLoginEligibility,requireOfflinePartnerCustomer} from './offline-access';
 import {PartnerPortalSession,validPartnerScopes,requirePartnerReadAccess} from '../partners/portal-session';
+import {requireElectronicOwnerSession} from './electronic-access';
 import {readSimpleAgreementFile,readSimpleAgreementSnapshot} from '../partners/simple-agreements';
 import {assertNotAssetFiles} from '../files/asset-files';
+import {publicVehicleMediaFileFilter,publicVehicleMediaStatuses,readPublicVehicleMedia} from '../files/files';
 import {virtualActorScope,requireVirtualEnterpriseOrDefault} from '../virtual-acceptance/actors';
 
-const companyVehicleQuery=z.object({modelId:z.string().min(1).max(128).optional(),agreementId:z.string().min(1).max(128).optional(),status:z.enum(['DRAFT','PUBLISHED','UNPUBLISHED','RESERVED','IN_USE']).optional(),page:z.coerce.number().int().min(1).default(1),pageSize:z.coerce.number().int().min(1).max(100).default(20)}).strict();
+const companyVehicleQuery=z.object({
+ modelId:z.string().min(1).max(128).optional(),agreementId:z.string().min(1).max(128).optional(),
+ status:z.enum(['DRAFT','PUBLISHED','UNPUBLISHED','RESERVED','IN_USE']).optional(),
+ effectiveOnly:z.enum(['true','false']).optional(),
+ page:z.coerce.number().int().min(1).default(1),pageSize:z.coerce.number().int().min(1).max(100).default(20),
+}).strict();
+const shanghaiDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'});
+type CompanyAgreementSource={agreement:PartnerAgreement;version:PartnerAgreementVersion};
+export type CompanyCooperationAccess=PartnerPortalSession|{legalSessionId:string;legalCustomerId:string};
 
 export class OwnerH5Service {
  constructor(private db:Db,private owners:OwnerService,private identity:OwnerIdentityService,private authority:OwnerAuthorizationService,private config:FadadaSettings){}
@@ -41,47 +55,128 @@ export class OwnerH5Service {
   });
  }
  private async sharedCompanyAgreements(tx:any,ownerId:string){
-  const agreements=await tx.partnerAgreement.findMany({where:{ownerId,status:{in:['ACTIVE','STOPPED']}},orderBy:{createdAt:'desc'}}),shared:any[]=[];
+  const agreements=await tx.partnerAgreement.findMany({where:{ownerId,status:{in:['ACTIVE','STOPPED']}},orderBy:{createdAt:'desc'}}),shared:CompanyAgreementSource[]=[];
   for(const agreement of agreements){
    const version=agreement.currentVersionId&&await tx.partnerAgreementVersion.findUnique({where:{id:agreement.currentVersionId}});
    if(version?.status==='ACTIVE'&&version.agreementId===agreement.id&&version.ownerId===ownerId)shared.push({agreement,version});
   }
   return shared;
  }
- private async currentCompanyVehicles(tx:any,ownerId:string){
-  const agreements=await this.sharedCompanyAgreements(tx,ownerId),bindings=await tx.partnerAgreementVehicle.findMany({where:{ownerId}}),items:any[]=[];
+ private async companyVehicle(tx:Prisma.TransactionClient,ownerId:string,binding:PartnerAgreementVehicle,source:CompanyAgreementSource,today:string){
+  const {agreement,version}=source;
+  if(binding.releasedAt||binding.ownerId!==ownerId||agreement.ownerId!==ownerId||agreement.status!=='ACTIVE'||agreement.id!==binding.agreementId||
+    agreement.currentVersionId!==version.id||version.id!==binding.agreementVersionId||version.ownerId!==ownerId||
+    version.agreementId!==agreement.id||version.status!=='ACTIVE'||!version.vehicleIds.includes(binding.vehicleId))return null;
+  const vehicle=await tx.vehicle.findUnique({where:{id:binding.vehicleId},include:{modelDefinition:true}});
+  if(!vehicle)return null;
+  const snapshot=await readSimpleAgreementSnapshot(tx,vehicle.id,{startDate:today,endDate:today});
+  const cooperationActive=snapshot?.ownerId===ownerId&&snapshot.agreementId===agreement.id&&snapshot.agreementVersionId===version.id;
+  const vin=cooperationActive&&vehicle.vin&&/^[A-HJ-NPR-Z0-9]{17}$/.test(vehicle.vin)?vehicle.vin:null;
+  const publicMedia=cooperationActive&&!vehicle.virtualAcceptanceScopeId&&publicVehicleMediaStatuses.some(status=>status===vehicle.status);
+  const mediaIds=publicMedia?[...new Set([vehicle.coverFileId,...vehicle.mediaFileIds].filter((id):id is string=>!!id))]:[];
+  return {agreement,version,vin,mediaIds,record:{
+    vehicleId:vehicle.id,plateNumber:vehicle.plateNumber||'',vinSuffix:vin?.slice(-6)??null,modelId:vehicle.modelDefinitionId||null,
+    modelName:vehicle.modelDefinition?.name||vehicle.model||vehicle.title,status:vehicle.status,
+    agreementId:agreement.id,agreementTitle:version.title,agreementVersionId:version.id,agreementVersion:version.version,
+    agreementValidFrom:version.validFrom||null,agreementValidUntil:version.validUntil||null,partnerRateBps:version.partnerRateBps,
+    cooperationActive,
+  }};
+ }
+ private async currentCompanyVehicles(tx:Prisma.TransactionClient,ownerId:string){
+  const agreements=new Map((await this.sharedCompanyAgreements(tx,ownerId)).map(source=>[source.agreement.id,source]));
+  const bindings=await tx.partnerAgreementVehicle.findMany({where:{ownerId}}),today=shanghaiDate.format(new Date());
+  const items=[];
   for(const binding of bindings){
-   const shared=agreements.find(({agreement,version})=>agreement.status==='ACTIVE'&&agreement.id===binding.agreementId&&version.id===binding.agreementVersionId&&version.vehicleIds.includes(binding.vehicleId));if(!shared)continue;
-   const vehicle=await tx.vehicle.findUnique({where:{id:binding.vehicleId},include:{modelDefinition:true}});if(!vehicle)continue;
-   items.push({vehicleId:vehicle.id,plateNumber:vehicle.plateNumber||'',modelId:vehicle.modelDefinitionId||null,modelName:vehicle.modelDefinition?.name||vehicle.model||vehicle.title,status:vehicle.status,agreementId:shared.agreement.id,agreementTitle:shared.version.title,partnerRateBps:shared.version.partnerRateBps,cooperationActive:!!await readSimpleAgreementSnapshot(tx,vehicle.id)});
+   const source=agreements.get(binding.agreementId);
+   if(!source)continue;
+   const row=await this.companyVehicle(tx,ownerId,binding,source,today);
+   if(row)items.push(row);
   }
-  return items.sort((a,b)=>a.plateNumber.localeCompare(b.plateNumber)||a.vehicleId.localeCompare(b.vehicleId));
+  return items.sort((a,b)=>a.record.plateNumber.localeCompare(b.record.plateNumber)||a.record.vehicleId.localeCompare(b.record.vehicleId));
+ }
+ private async companyVehicleRows(tx:Prisma.TransactionClient,ownerId:string,vehicles:Awaited<ReturnType<OwnerH5Service['currentCompanyVehicles']>>){
+  const ids=[...new Set(vehicles.flatMap(row=>row.mediaIds))];
+  const files=ids.length?await tx.storedFile.findMany({where:{...publicVehicleMediaFileFilter,id:{in:ids},fieldTaskId:null},select:{id:true}}):[];
+  const publicIds=new Set(files.map(file=>file.id));
+  return vehicles.map(({record,mediaIds})=>({...record,imageUrl:mediaIds.some(id=>publicIds.has(id))?
+    `/owner/api/owners/${encodeURIComponent(ownerId)}/cooperation-vehicles/${encodeURIComponent(record.vehicleId)}/image`:null}));
+ }
+ private async requireCompanyCooperationAccess(tx:Prisma.TransactionClient,access:CompanyCooperationAccess,ownerId:string){
+  if(access&&'legalSessionId' in access){
+   const session=await tx.ownerH5Session.findUnique({where:{id:access.legalSessionId}});
+   ensure(session?.customerId===access.legalCustomerId,401,'SESSION_EXPIRED','请由登记本人重新登录签署入口');
+   const customer=await requireElectronicOwnerSession(tx,session,ownerId);
+   ensure(customer?.id===access.legalCustomerId,401,'SESSION_EXPIRED','请由登记本人重新登录签署入口');
+   return 'ELECTRONIC_LEGAL';
+  }
+  await requirePartnerReadAccess(tx,access,ownerId);
+  return 'PARTNER_READONLY';
+ }
+ private async requireCurrentCompanyVehicle(tx:Prisma.TransactionClient,access:CompanyCooperationAccess,ownerId:string,vehicleId:string){
+  await this.requireCompanyCooperationAccess(tx,access,ownerId);
+  const binding=await tx.partnerAgreementVehicle.findUnique({where:{vehicleId}});
+  ensure(binding?.ownerId===ownerId,404,'NOT_FOUND','未找到该车辆的有效合作');
+  const [agreement,version]=await Promise.all([
+   tx.partnerAgreement.findUnique({where:{id:binding.agreementId}}),tx.partnerAgreementVersion.findUnique({where:{id:binding.agreementVersionId}}),
+  ]);
+  const row=agreement&&version?await this.companyVehicle(tx,ownerId,binding,{agreement,version},shanghaiDate.format(new Date())):null;
+  ensure(row?.record.cooperationActive,404,'NOT_FOUND','未找到该车辆的有效合作');
+  return row;
+ }
+ private async companyAgreementView(tx:Prisma.TransactionClient,ownerId:string,{agreement,version}:CompanyAgreementSource,vehicleCount:number){
+  await assertNotAssetFiles(tx,version.fileIds);
+  const files=version.executionMode==='ELECTRONIC'?[await sharedElectronicCooperationFile(tx,ownerId,version)]:await tx.storedFile.findMany({where:{id:{in:version.fileIds}},select:{id:true,name:true,mimeType:true,size:true}});
+  return{id:agreement.id,status:agreement.status,versionId:version.id,version:version.version,title:version.title,referenceNumber:version.referenceNumber,partnerRateBps:version.partnerRateBps,validFrom:version.validFrom,validUntil:version.validUntil,vehicleCount,executionMode:version.executionMode,files:files.map(file=>({id:file.id,name:file.name,mimeType:file.mimeType,size:file.size}))};
  }
  async portalAgreements(session:PartnerPortalSession,ownerId:string){
   return this.db.serial(async(tx:any)=>{
    await requirePartnerReadAccess(tx,session,ownerId);const shared=await this.sharedCompanyAgreements(tx,ownerId),vehicles=await this.currentCompanyVehicles(tx,ownerId),items=[];
-   for(const {agreement,version} of shared){
-    await assertNotAssetFiles(tx,version.fileIds);
-    const files=version.executionMode==='ELECTRONIC'?[await sharedElectronicCooperationFile(tx,ownerId,version)]:await tx.storedFile.findMany({where:{id:{in:version.fileIds}},select:{id:true,name:true,mimeType:true,size:true}});
-    items.push({id:agreement.id,status:agreement.status,versionId:version.id,version:version.version,title:version.title,referenceNumber:version.referenceNumber,partnerRateBps:version.partnerRateBps,validFrom:version.validFrom,validUntil:version.validUntil,vehicleCount:vehicles.filter(v=>v.agreementId===agreement.id).length,executionMode:version.executionMode,files:files.map((f:any)=>({id:f.id,name:f.name,mimeType:f.mimeType,size:f.size}))});
+   for(const source of shared){
+    items.push(await this.companyAgreementView(tx,ownerId,source,vehicles.filter(({record})=>record.agreementId===source.agreement.id).length));
    }
    return{items};
   });
  }
- async portalVehicles(session:PartnerPortalSession,ownerId:string,raw:unknown={}){
+ async portalVehicles(access:CompanyCooperationAccess,ownerId:string,raw:unknown={}){
   const query=companyVehicleQuery.parse(raw);
   return this.db.serial(async(tx:any)=>{
-   await requirePartnerReadAccess(tx,session,ownerId);const all=await this.currentCompanyVehicles(tx,ownerId);
+   const mode=await this.requireCompanyCooperationAccess(tx,access,ownerId);
+   const assigned=await this.currentCompanyVehicles(tx,ownerId);
+   const current=mode==='ELECTRONIC_LEGAL'||query.effectiveOnly==='true'?assigned.filter(row=>row.record.cooperationActive):assigned;
+   const all=current.map(row=>row.record);
    if(query.agreementId)ensure(all.some(row=>row.agreementId===query.agreementId),404,'NOT_FOUND','筛选范围不存在');
    if(query.modelId)ensure(all.some(row=>row.modelId===query.modelId),404,'NOT_FOUND','筛选范围不存在');
-   const filtered=all.filter(row=>(!query.agreementId||row.agreementId===query.agreementId)&&(!query.modelId||row.modelId===query.modelId)&&(!query.status||row.status===query.status));
+   const filtered=current.filter(({record:row})=>(!query.agreementId||row.agreementId===query.agreementId)&&(!query.modelId||row.modelId===query.modelId)&&(!query.status||row.status===query.status));
    const models=Array.from(new Map(all.filter(row=>row.modelId).map(row=>[row.modelId,{id:row.modelId,name:row.modelName}])).values()),agreements=Array.from(new Map(all.map(row=>[row.agreementId,{id:row.agreementId,title:row.agreementTitle}])).values());
-   return{items:filtered.slice((query.page-1)*query.pageSize,query.page*query.pageSize),total:filtered.length,page:query.page,pageSize:query.pageSize,models,agreements};
+   const items=await this.companyVehicleRows(tx,ownerId,filtered.slice((query.page-1)*query.pageSize,query.page*query.pageSize));
+   return{items,total:filtered.length,page:query.page,pageSize:query.pageSize,models,agreements};
   });
  }
- async portalAgreementFile(session:PartnerPortalSession,ownerId:string,agreementId:string,fileId:string){
+ async portalVehicle(access:CompanyCooperationAccess,ownerId:string,vehicleId:string){
+  return this.db.serial(async tx=>{
+   const row=await this.requireCurrentCompanyVehicle(tx,access,ownerId,vehicleId);
+   const vehicleCount=await tx.partnerAgreementVehicle.count({where:{ownerId,releasedAt:null,agreementId:row.agreement.id,agreementVersionId:row.version.id,vehicleId:{in:row.version.vehicleIds}}});
+   const [vehicle]=await this.companyVehicleRows(tx,ownerId,[row]);
+   return{...vehicle,vin:row.vin,agreement:await this.companyAgreementView(tx,ownerId,row,vehicleCount)};
+  });
+ }
+ async portalVehicleImage(access:CompanyCooperationAccess,ownerId:string,vehicleId:string){
+  return this.db.serial(async tx=>{
+   const row=await this.requireCurrentCompanyVehicle(tx,access,ownerId,vehicleId);
+   for(const id of row.mediaIds){
+    try{const file=await readPublicVehicleMedia(tx,id);if(!file.fieldTaskId)return file;}
+    catch(error){if(!(error instanceof HttpException)||![403,404].includes(error.getStatus()))throw error;}
+   }
+   ensure(false,404,'NOT_FOUND','没有可展示的车辆照片');
+  });
+ }
+ async portalAgreementFile(access:CompanyCooperationAccess,ownerId:string,agreementId:string,fileId:string){
   return this.db.serial(async(tx:any)=>{
-   await requirePartnerReadAccess(tx,session,ownerId);const shared=(await this.sharedCompanyAgreements(tx,ownerId)).find(({agreement,version})=>agreement.id===agreementId);ensure(shared,404,'NOT_FOUND','协议文件不存在');
+   const mode=await this.requireCompanyCooperationAccess(tx,access,ownerId);
+   const shared=mode==='ELECTRONIC_LEGAL'
+    ?(await this.currentCompanyVehicles(tx,ownerId)).find(row=>row.record.cooperationActive&&row.agreement.id===agreementId)
+    :(await this.sharedCompanyAgreements(tx,ownerId)).find(source=>source.agreement.id===agreementId);
+   ensure(shared,404,'NOT_FOUND','协议文件不存在');
    if(shared.version.executionMode==='ELECTRONIC'){const file=await sharedElectronicCooperationFile(tx,ownerId,shared.version);ensure(file.id===fileId,404,'NOT_FOUND','协议文件不存在');return file;}
    ensure(shared.version.fileIds.includes(fileId),404,'NOT_FOUND','协议文件不存在');
    return readSimpleAgreementFile(tx,ownerId,agreementId,fileId);
@@ -98,7 +193,7 @@ export class OwnerH5Service {
  async detail(customerId:string,ownerId:string){
   const scoped=await virtualActorScope(this.db,customerId,{ownerId,current:false});
   if(newOrderContractMode()==='OFFLINE'&&!scoped){const binding=await requireOfflinePartnerCustomer(this.db,customerId,ownerId),owner=await this.db.vehicleOwner.findUnique({where:{id:ownerId}});return{id:owner!.id,name:owner!.name,subjectType:(owner as any).subjectType,creditCode:owner!.creditCode,address:owner!.address,contactPhone:owner!.contactPhone,revision:owner!.revision,admissionStatus:'APPROVED',identityRelationship:binding.relationship,executionMode:'OFFLINE',readyForSigning:false,autoSigningExecutionEnabled:false,authorizationEntryEnabled:false,capabilities:{canStartVerification:false,canRefreshVerification:false,canSelectSeal:false,canRequestAuthority:false,canEnableAuthority:false,canManageAuthority:false},blockers:[]};}
-  const {profile,member,owner}=await requireOwnerLegalRepresentative(this.db,customerId,ownerId),account=owner.esignAccount,consent=account?.consentSnapshot as any;
+  const legal=await requireOwnerLegalRepresentative(this.db,customerId,ownerId),{profile,member,owner}=legal,account=owner.esignAccount,consent=account?.consentSnapshot as any;
   const view=await this.owners.memberDetail(customerId,ownerId),now=Date.now(),busy=!!account?.leaseUntil&&account.leaseUntil.getTime()>now;
   const onboarding=(newOrderContractMode()!=='OFFLINE'||!scoped||scoped.status==='READY'&&scoped.expiresAt>new Date())&&process.env.ESIGN_NEW_REQUESTS_ENABLED==='true'&&process.env.OWNER_ONBOARDING_ENABLED==='true'&&this.config.enabled&&this.config.accountRegisterEnabled&&this.config.realNameVerifyEnabled;
   const consentCurrent=!!account?.consentedAt&&consent?.channel==='OWNER_LEGAL_H5'&&consent.customerId===customerId&&consent.legalRevision===profile.revision&&consent.legalName===profile.name&&consent.legalMobileHash===profile.mobileHash;
@@ -107,6 +202,8 @@ export class OwnerH5Service {
   const certificateReady=verified&&account?.certStatus==='BOUND'&&!!account.certSerialNo&&!!account.checkedAt&&account.checkedAt.getTime()<=now&&account.checkedAt.getTime()>now-86400000;
   const sealEvidence=await this.db.ownerSeal.findMany({where:{ownerId},select:{status:true,checkedAt:true,providerCustomerId:true}});
   const verificationDisplay=ownerVerificationDisplay({...owner,seals:sealEvidence},member,customerId,now);
+  const ownReadiness=await readLegalCooperationSigningReadiness(this.db,legal,new Date(now));
+  const signingReadiness=ownReadiness.role==='OWNER'?{...ownReadiness,platform:await readCooperationCounterpartSummary(this.db,ownerId,new Date(now))}:ownReadiness;
   const sealReady=certificateReady&&verificationDisplay.seal.state==='READY';
   const signingReady=sealReady&&verificationDisplay.state==='READY';
   const scopeVersion=ownerAuthorizationScopeVersion(),authorizationMethod=ownerAuthorizationMethod(),unilateral=authorizationMethod==='UNILATERAL_LETTER';
@@ -131,7 +228,7 @@ export class OwnerH5Service {
   if(unilateral&&!letterTemplate)blockers.push('企业车主单方授权书正文尚未发布');
   if(scopeVersion!==3&&!template)blockers.push('企业租赁合同模板尚未发布');
   if(scopeVersion===1&&!vehicles.length)blockers.push('尚无归属审核通过的车辆');
-  return{...view,verificationDisplay,authorizationMethod,authorizationScopeVersion:scopeVersion,readyForSigning:!!signingReady,certificationComplete:!!certificateReady,authorizationEntryEnabled:authorizationEnabled,autoSigningExecutionEnabled,legalRepresentative:{name:profile.name,maskedMobile:profile.maskedMobile},capabilities:{
+  return{...view,verificationDisplay,signingReadiness,authorizationMethod,authorizationScopeVersion:scopeVersion,readyForSigning:!!signingReady,certificationComplete:!!certificateReady,authorizationEntryEnabled:authorizationEnabled,autoSigningExecutionEnabled,legalRepresentative:{name:profile.name,maskedMobile:profile.maskedMobile},capabilities:{
    canStartVerification:!!(onboarding&&!busy&&!unknown&&!verificationDisplay.identity.complete),
    canRefreshVerification:!!(this.config.enabled&&!busy&&!materialMismatch&&consentCurrent&&account?.providerCustomerId&&account.verificationTransactionNo),
    canSelectSeal:!!(onboarding&&!busy&&certificateReady&&view.seals?.some((s:any)=>['DISCOVERED','ACTIVE'].includes(s.status)&&new Date(s.checkedAt).getTime()>now-86400000)),
@@ -147,6 +244,7 @@ export class OwnerH5Service {
   await runOwnerH5(async()=>{await requireOwnerLegalRepresentative(this.db,customerId,ownerId);await this.identity.selectSeal(customerId,ownerId,input.sealId,input.imageHash);});return this.detail(customerId,ownerId);
  }
  async sealImage(customerId:string,ownerId:string,sealId:string){return runOwnerH5(async()=>{await requireOwnerLegalRepresentative(this.db,customerId,ownerId);return this.identity.sealImage(customerId,ownerId,sealId);});}
+ async activeSealImage(customerId:string,ownerId:string){return this.identity.activeSealImage(customerId,ownerId);}
  async options(customerId:string,ownerId:string){
   await requireOwnerLegalRepresentative(this.db,customerId,ownerId);
   return ownerAuthorizationOptions(this.db,ownerId);

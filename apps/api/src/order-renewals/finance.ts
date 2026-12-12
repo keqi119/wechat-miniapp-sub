@@ -36,9 +36,10 @@ export async function prepareRenewalFinance(tx:any,source:RenewalSource,actor:an
 }
 
 /** Read all current receipts including unknown outcomes; a PAID historical refund is not a new debt. */
+import {billBalanceInclude,balanceFromBill} from '../billing/bill-balance';
 export async function readRenewalFunding(tx:any,source:PreparedRenewalSource,now:Date){
  const {order,stage,snapshot}=source,today=shanghaiDay(now),blockers=new Set<string>();
- const bills=await tx.bill.findMany({where:{orderId:order.id},include:{payments:{include:{refunds:true}}},orderBy:{id:'asc'}});
+ const bills=await tx.bill.findMany({where:{orderId:order.id},include:billBalanceInclude,orderBy:{id:'asc'}});
  const obligations=await tx.serviceObligation.findMany({where:{orderId:order.id},include:{allocations:{where:{releasedAt:null},include:{payment:{include:{refunds:true}}}}},orderBy:{id:'asc'}});
  const facts=bills.map((b:any)=>collectionBillFact(b,order,today)),payments=bills.flatMap((b:any)=>b.payments||[]),paymentIds=payments.map((p:any)=>p.id),allAllocations=await tx.paymentAllocation.findMany({where:{paymentId:{in:paymentIds},releasedAt:null}});
  const seenPayments=new Set<string>(),seenChannels=new Set<string>(),seenRefunds=new Set<string>(),seenRefundChannels=new Set<string>();
@@ -49,7 +50,9 @@ export async function readRenewalFunding(tx:any,source:PreparedRenewalSource,now
   const allocations=allAllocations.filter((a:any)=>a.paymentId===p.id);if(allocations.some((a:any)=>!cents(a.amount))||allocations.reduce((n:bigint,a:any)=>n+(cents(a.amount)?BigInt(a.amount):0n),0n)>BigInt(receiptState(p).retained))blockers.add('RENEWAL_ALLOCATION_INVALID');
  }
  const validFullReceipt=(bill:any)=>{
-  const fact=facts.find((f:any)=>f.billId===bill?.id);if(!bill||!fact||fact.blockers.length||bill.status!=='PAID'||bill.paidAmount!==bill.amount)return false;
+  const fact=facts.find((f:any)=>f.billId===bill?.id);if(!bill||!fact||fact.blockers.length||bill.status!=='PAID')return false;
+  if(bill.credits?.length||bill.adjustments?.length){const balance=balanceFromBill(bill);return balance.payableAmount===0&&balance.cashRefundDueAmount===0&&bill.paidAmount===balance.netCashAppliedAmount;}
+  if(bill.paidAmount!==bill.amount)return false;
   const net=bill.payments.filter((p:any)=>p.status==='SUCCEEDED').reduce((n:bigint,p:any)=>n+BigInt(receiptState(p).retained),0n);return net===BigInt(bill.amount);
  };
  const validateAllocations=(o:any,billId?:string)=>{

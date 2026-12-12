@@ -5,6 +5,11 @@ import {OwnerH5Service} from '../src/owner-h5/service';
 import {ownerMobileHash} from '../src/owner-h5/legal-representative';
 import {OwnerService} from '../src/owner-signing/owner.service';
 import {buildLessorSnapshot} from '../src/owner-signing/lessor';
+import {OwnerIdentityService} from '../src/owner-signing/identity';
+import {encryptIdentity} from '../src/esign/fadada/fadada-safety';
+import {createHash} from 'node:crypto';
+import {portalPathPolicy} from '../src/owner-h5/access';
+import {electronicOwnerRoute} from '../src/owner-h5/electronic-access';
 
 const envKeys=['SESSION_SECRET','OWNER_ONBOARDING_ENABLED','OWNER_CONTRACTS_ENABLED','OWNER_AUTHORIZATION_ENABLED','OWNER_AUTHORIZATION_SCOPE_VERSION'] as const;
 const previous=Object.fromEntries(envKeys.map(key=>[key,process.env[key]]));
@@ -21,11 +26,80 @@ function fixture(){
  const binding:any={id:'binding',status:'APPROVED',reviewedBy:'operator',reviewedAt:now,revision:1,evidenceFileId:'file',owner};
  const db:any={customer:{findUnique:async()=>customer},ownerMember:{findUnique:async()=>member,findMany:async()=>[member]},ownerVehicle:{findMany:async()=>[{vehicleId:'vehicle'}],findUnique:async()=>({...binding,owner:{...owner,seals:owner.seals.filter((s:any)=>s.status==='ACTIVE')}})},storedFile:{findUnique:async()=>({sha256:'b'.repeat(64)})},legalDocument:{findFirst:async({where}:any)=>({id:where.type,type:where.type,version:3,title:'合成文案',content:where.type==='owner-data-sharing'?'向{{lessorName}}提供本单信息':'合成正文',confirmedBy:'operator',confirmedAt:now})}};
  db.virtualAcceptanceScope={findFirst:async()=>null};
+ db.ownerESignAccount={findUnique:async()=>null};
  for(const model of ['vehicleDocumentFile','assetPrivateFile','vehicleInspectionFile','electronicFileQuarantine'])db[model]={count:async()=>0};db.storedFile.count=async()=>0;
  db.ownerSeal={findMany:async()=>owner.seals};
  const service=new OwnerH5Service(db,new OwnerService(db),{} as any,{} as any,{enabled:true,accountRegisterEnabled:true,realNameVerifyEnabled:true} as any);
  return{account,seal,owner,member,binding,service,db,detail:()=>service.detail(customer.id,owner.id) as Promise<any>,list:()=>service.list(customer.id) as Promise<any[]>};
 }
+
+function signingFixture(){
+ const f=fixture(),{owner,member,account,seal,db}=f,at=new Date();
+ owner.subjectType='ENTERPRISE';owner.legalRepresentative.evidenceHash='a'.repeat(64);member.verifiedAt=at;
+ Object.assign(account,{verifiedAt:at,evidenceHash:'b'.repeat(64),certSubjectHash:'c'.repeat(64),certEvidenceHash:'d'.repeat(64),certValidFrom:new Date(at.getTime()-3600000),certValidUntil:new Date(at.getTime()+3600000),certCheckedAt:at});
+ account.consentSnapshot.ownerId=owner.id;
+ const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==';
+ const config:any={enabled:true,accountRegisterEnabled:true,realNameVerifyEnabled:true,identityEncryptionKey:Buffer.alloc(32,9).toString('base64')};
+ const image={imageBase64:png,imageType:'image/png'};
+ Object.assign(seal,{ownerId:owner.id,providerSignatureId:'private-signature',selectedBy:member.customerId,selectedAt:at,imageHash:createHash('sha256').update(Buffer.from(png,'base64')).digest('hex')});
+ const encrypt=(value:unknown)=>encryptIdentity(value,`owner:${owner.id}:seal:${seal.providerSignatureId}`,config.identityEncryptionKey);
+ seal.imageCiphertext=encrypt({...image,providerCustomerId:'private-field'});
+ db.ownerMember.findUnique=async({where}:any)=>where.ownerId_customerId.ownerId===owner.id&&where.ownerId_customerId.customerId===member.customerId?member:null;
+ db.ownerAutoAuthority={findMany:async()=>[]};db.serial=async(fn:any)=>fn(db);
+ const owners=new OwnerService(db),identity=new OwnerIdentityService(db,owners,config,{} as any);
+ const service=new OwnerH5Service(db,owners,identity,{} as any,config);
+ return{...f,at,image,encrypt,service,detail:()=>service.detail(member.customerId,owner.id) as Promise<any>};
+}
+
+test('legal identity detail projects exact local signing factors, checked time and the current seal link',async()=>{
+ const f=signingFixture(),ready=(await f.detail()).signingReadiness;
+ assert.equal(ready.state,'READY');assert.equal(ready.role,'OWNER');
+ assert.deepEqual(ready.items.map(({key,state}:any)=>[key,state]),[['identity','READY'],['certificate','READY'],['seal','READY'],['authorization','NOT_REQUIRED']]);
+ assert.deepEqual(ready.blockers,[]);assert.ok(Date.parse(ready.checkedAt)>=f.at.getTime());
+ assert.equal(ready.evidenceCheckedAt,f.account.checkedAt.toISOString());
+ assert.deepEqual(ready.activeSeal,{imagePath:`/owners/${f.owner.id}/active-seal/image`,checkedAt:f.seal.checkedAt.toISOString()});
+ assert.deepEqual(ready.platform,{state:'BLOCKED',message:'平台签署条件待平台处理。'});
+ assert.doesNotMatch(JSON.stringify(ready),/private-|consentSnapshot|certSerialNo|imageHash|imageCiphertext/);
+ f.account.certValidUntil=new Date(0);
+ const expired=(await f.detail()).signingReadiness;
+ assert.equal(expired.state,'BLOCKED');assert.equal(expired.items.find((item:any)=>item.key==='certificate').state,'BLOCKED');
+ assert.ok(expired.blockers.some((item:any)=>item.code==='ELECTRONIC_CERTIFICATE_REQUIRED'));
+ assert.equal(expired.items.find((item:any)=>item.key==='seal').state,'READY');
+ f.account.managerCustomerId='former-legal';
+ const former=(await f.detail()).signingReadiness;
+ assert.equal(former.evidenceCheckedAt,null);assert.equal(former.activeSeal,null);
+});
+
+test('legal identity uses the platform authorization gate only for the platform own registered entity',async()=>{
+ const f=signingFixture();f.owner.name='上海宁达信息科技有限公司';
+ const env={FADADA_PLATFORM_CUSTOMER_ID:f.account.providerCustomerId,FADADA_PLATFORM_SIGNATURE_ID:f.seal.providerSignatureId,OWNER_AUTHORIZATION_SCOPE_VERSION:'3',OWNER_AUTO_SIGNING_ENABLED:'true'};
+ const before=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);
+ try{
+  const view=(await f.detail()).signingReadiness;
+  assert.equal(view.role,'PLATFORM');assert.deepEqual(view.items.map(({key,state}:any)=>[key,state]),[['identity','READY'],['certificate','READY'],['seal','READY'],['authorization','BLOCKED']]);
+  assert.equal('platform' in view,false);
+  assert.ok(view.blockers.some((item:any)=>item.code==='ELECTRONIC_AUTO_AUTHORITY_REQUIRED'));
+ }finally{for(const [key,value] of Object.entries(before)){if(value===undefined)delete process.env[key];else process.env[key]=value;}}
+});
+
+test('the legal active-seal read withholds stale, switched, revoked, foreign or tampered images',async()=>{
+ const f=signingFixture(),read=(customerId=f.member.customerId,ownerId=f.owner.id)=>f.service.activeSealImage(customerId,ownerId);
+ const code=(code:string)=>(error:any)=>error.getResponse?.().error?.code===code;
+ assert.deepEqual(await read(),f.image);
+ await assert.rejects(read(f.member.customerId,'another-company'),code('OWNER_LEGAL_REQUIRED'));
+ await assert.rejects(read('another-person'),code('OWNER_LEGAL_REQUIRED'));
+ for(const changes of [{status:'DISCOVERED'},{checkedAt:new Date(0)},{providerCustomerId:'other-provider'},{selectedBy:'previous-legal'},{imageHash:'f'.repeat(64)},{imageCiphertext:f.encrypt({...f.image,imageType:'image/jpeg'})},{imageCiphertext:f.encrypt({...f.image,imageType:'image/svg+xml'})}]){
+  const original={...f.seal};Object.assign(f.seal,changes);
+  await assert.rejects(read(),code('OWNER_SEAL_IMAGE_UNAVAILABLE'));
+  Object.assign(f.seal,original);
+ }
+ f.owner.seals.push({...f.seal,id:'ambiguous-active'});
+ await assert.rejects(read(),code('OWNER_SEAL_IMAGE_UNAVAILABLE'));f.owner.seals.pop();
+ f.member.status='SUSPENDED';await assert.rejects(read(),code('OWNER_LEGAL_REQUIRED'));
+ const path='/owner-h5/owners/owner/active-seal/image';
+ assert.equal(electronicOwnerRoute('GET',path),true);assert.equal(electronicOwnerRoute('POST',path),false);
+ assert.equal(portalPathPolicy('GET',path),'UNKNOWN');
+});
 
 test('stale historical certification and selected seal say refresh required in both list and detail',async()=>{
  const f=fixture();f.account.checkedAt=f.seal.checkedAt=new Date(Date.now()-86400001);
