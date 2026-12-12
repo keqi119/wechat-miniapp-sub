@@ -28,6 +28,7 @@ test('segment return releases only the unused allocation hold and supports repla
  const writes:any[]=[];
  const tx:any={
   luxuryBlindBoxAllocation:{findUnique:async()=>row,update:async(command:any)=>Object.assign(row,command.data)},
+  luxuryBlindBoxRotationNotice:{updateMany:async()=>({count:0})},
   luxuryBlindBoxCustody:{findUnique:async()=>null},vehicleHold:{updateMany:async(command:any)=>{writes.push(command);return {count:1};}},
   vehicle:{updateMany:async(command:any)=>{writes.push(command);return {count:1};}},
  };

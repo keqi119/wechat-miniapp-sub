@@ -1,5 +1,9 @@
 <view class="luxury-page">
-  <view class="luxury-hero"><view class="luxury-title">抽卡与轮换</view></view>
+  <view class="rotation-head" wx:if="{{current && !loading}}">
+    <image class="rotation-photo" mode="aspectFill" src="/assets/drive/cabin.jpg" aria-hidden="true"/>
+    <view class="rotation-caption"><text class="luxury-tag">{{current.status === 'READY' && current.kind === 'ROTATION' && !current.receivedText ? '待签收通知' : current.statusText}}</text>
+      <view class="luxury-title">{{current.kind === 'ROTATION' ? '本次正常轮换' : '本段首配'}}</view></view>
+  </view>
   <view wx:if="{{loading}}" class="luxury-empty">正在读取本单配车安排…</view>
   <button wx:elif="{{!authenticated}}" class="luxury-primary" bindtap="openProfile">登录查看本单配车</button>
   <block wx:else>
@@ -10,12 +14,10 @@
     </view>
     <block wx:if="{{current}}">
       <view class="luxury-card">
-        <text class="luxury-tag">{{current.statusText}}</text>
-        <view class="luxury-card-title">{{current.kind === 'ROTATION' ? '本次正常轮换' : '本段首配'}}</view>
-        <view class="luxury-row"><text>计划用车</text><text>{{current.startsAtText}} 至 {{current.endsAtText}}</text></view>
+        <view class="luxury-row"><text>计划用车</text><view class="rotation-dates"><text>{{current.startsAtText}}</text><text>至 {{current.endsAtText}}</text></view></view>
         <view wx:if="{{current.deadlineText}}" class="luxury-row"><text>原车轮换截止</text><text>{{current.deadlineText}}</text></view>
         <view wx:if="{{current.location}}" class="luxury-row"><text>交接地点</text><text>{{current.location}}</text></view>
-        <view wx:if="{{current.receivedText}}" class="luxury-note">通知签收于 {{current.receivedText}}{{current.timely === false ? ' · 通知不足 72 小时' : ''}}</view>
+        <view wx:if="{{current.receivedText}}" class="luxury-note">通知签收于 {{current.receivedText}}{{current.timely === false ? ' · 通知或交接时间需核对' : ''}}</view>
         <block wx:if="{{current.selected}}">
           <view class="luxury-card-title">{{current.selected.modelLabel}} · {{current.selected.modelYear}} 款</view>
           <view class="luxury-note">出租方 {{current.selected.lessorName}}</view>
@@ -35,7 +37,10 @@
         <view class="luxury-note">库存核对时间 {{candidates.checkedText}} · 北京时间</view>
         <view wx:for="{{candidates.items}}" wx:key="key" class="candidate"><view>{{item.label}}<view class="luxury-note">{{item.yearsText}}</view></view><text class="probability">{{item.probabilityText}}</text></view>
         <view wx:if="{{!candidates.items.length}}" class="luxury-note">暂无合格候选，请等待运营协调车源。</view>
-        <button wx:elif="{{current.kind === 'ROTATION' && !current.receivedText}}" class="luxury-primary" disabled="{{busy}}" bindtap="acknowledge">确认收到轮换通知</button>
+        <block wx:elif="{{current.kind === 'ROTATION' && !current.receivedText}}">
+          <view class="luxury-note">这一步仅确认收到通知，签收后可自行抽取车型。</view>
+          <button class="luxury-primary" disabled="{{busy}}" bindtap="acknowledge">确认收到轮换通知</button>
+        </block>
         <button wx:else class="luxury-primary" disabled="{{busy}}" bindtap="draw">{{candidates.round === 'REDRAW' ? '使用 1 积分重抽' : '免费抽取车型'}}</button>
       </view>
       <block wx:if="{{current.status === 'DRAWN' && !pending}}">
@@ -43,8 +48,11 @@
         <button wx:if="{{!current.redrawCount && !candidates}}" class="luxury-secondary" bindtap="redrawCandidates" disabled="{{busy}}">查看积分重抽候选</button>
       </block>
     </block>
-    <view wx:elif="{{!listError}}" class="luxury-empty">本单暂无配车安排。签约及首段款项核验完成后，可在此查看配车。</view>
-    <button wx:if="{{current.ruleVersionId === 'BLIND_BOX_R4'}}" class="luxury-secondary" bindtap="openRetention">查看原车留用报价</button>
-    <button class="luxury-secondary" bindtap="reload" disabled="{{busy}}">刷新本单</button>
+    <view wx:elif="{{!listError && !message}}" class="luxury-empty">本单暂无配车安排。签约及首段款项核验完成后，可在此查看配车。</view>
+    <button wx:if="{{outdated}}" class="luxury-primary" bindtap="backToUse">查看最新用车安排</button>
+    <view wx:else class="rotation-tools">
+      <button wx:if="{{current.ruleVersionId === 'BLIND_BOX_R4'}}" class="luxury-secondary" bindtap="openRetention">原车留用报价</button>
+      <button class="luxury-secondary" bindtap="reload" disabled="{{busy}}">刷新本单</button>
+    </view>
   </block>
 </view>

@@ -5,8 +5,26 @@ const { navigation } = require('../../utils/tab-navigation');
 const {dashboardView}=require('../../utils/maincar');
 Page({
   onLoad:syncDriveInset,onResize:syncDriveInset,
-  data:{segmentedSubscriptions:[],entry:null,subscription:null,bill:null,pending:null,loading:true,error:'',authenticated:false},
-  onShow(){navigation.onShow(this,2);return this.reload();},onHide(){navigation.onHide(this);},onUnload(){this._disposed=true;navigation.onHide(this);},
+  data:{rotations:[],rotationFailed:false,segmentedSubscriptions:[],entry:null,subscription:null,bill:null,pending:null,loading:true,error:'',authenticated:false},
+  onShow(){navigation.onShow(this,2);return Promise.all([this.reload(),this.refreshRotations()]);},
+  onHide(){this.noticeSeq++;this.noticeOwner=null;this.setData({rotations:[],rotationFailed:false});navigation.onHide(this);},
+  onUnload(){this._disposed=true;this.noticeSeq++;navigation.onHide(this);},
+  async refreshRotations(){
+    const seq=this.noticeSeq=(this.noticeSeq||0)+1,owner=service.blindBoxRequestOwner?.();
+    this.noticeOwner=null;
+    this.setData({rotations:[],rotationFailed:false});
+    if(!owner)return;
+    const active=()=>!this._disposed&&seq===this.noticeSeq&&owner===service.blindBoxRequestOwner();
+    try{
+      const rotations=await service.getRotationNotices();
+      if(active()){this.noticeOwner=owner;this.setData({rotations});}
+    }catch(e){if(active()&&e?.statusCode!==404&&e?.code!=='NOT_FOUND')this.setData({rotationFailed:true});}
+  },
+  openRotation(e){
+    if(!this.noticeOwner||this.noticeOwner!==service.blindBoxRequestOwner())return;
+    const r=this.data.rotations.find(row=>row.id===e.currentTarget.dataset.id);
+    if(r)go('/pages/blind-box-allocation/index?orderId='+encodeURIComponent(r.orderId)+'&allocationId='+encodeURIComponent(r.allocationId)+'&revision='+r.revision);
+  },
   reload(){this.setData({scene:null,pending:null});return load(this,async()=>{
     const authenticated=service.getContext().authenticated;
     if(!authenticated)return {authenticated,subscription:null,segmentedSubscriptions:[],bill:null,entry:null,pending:null};

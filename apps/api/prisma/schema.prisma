@@ -2477,6 +2477,7 @@ model LuxuryBlindBoxRequest {
 }
 
 model LuxuryBlindBoxAllocation {
+ rotationNotices LuxuryBlindBoxRotationNotice[]
  handovers Handover[]
  custodies LuxuryBlindBoxCustody[]
  reservations LuxuryBlindBoxReservation[]
@@ -2508,7 +2509,36 @@ model LuxuryBlindBoxAllocation {
  @@index([customerId,appId,status],map:"LuxuryBlindBoxAllocation_customer_app_status_idx")
 }
 
+// App-scoped bulletin. Preparing a slot is distinct from an authenticated receipt.
+model LuxuryBlindBoxRotationNotice {
+ id String @id @default(cuid())
+ allocationId String
+ orderId String
+ custodyId String
+ customerId String
+ appId String
+ revision Int
+ deadlineAt DateTime
+ exchangeAt DateTime
+ noticeDueAt DateTime
+ candidateFingerprint String
+ contentHash String
+ payload Json
+ issuedAt DateTime
+ receivedAt DateTime?
+ timely Boolean?
+ receiptHash String?
+ withdrawnAt DateTime?
+ withdrawalCode String?
+ allocation LuxuryBlindBoxAllocation @relation(fields:[allocationId,orderId],references:[id,orderId],onDelete:Restrict,onUpdate:Restrict,map:"LBRN_allocation_fkey")
+ custody LuxuryBlindBoxCustody @relation(fields:[custodyId],references:[id],onDelete:Restrict,onUpdate:Restrict,map:"LBRN_custody_fkey")
+ @@index([customerId,appId,withdrawnAt,exchangeAt],map:"LBRN_inbox_idx")
+ @@index([custodyId,issuedAt],map:"LBRN_custody_idx")
+ @@index([allocationId,revision,issuedAt],map:"LBRN_history_idx")
+}
+
 model LuxuryBlindBoxCustody {
+ rotationNotices LuxuryBlindBoxRotationNotice[]
  id String @id @default(cuid())
  orderId String
  customerId String

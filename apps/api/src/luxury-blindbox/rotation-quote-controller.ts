@@ -4,6 +4,8 @@ import {z} from 'zod';
 import {Db} from '../common/db';
 import {ensure} from '../common/errors';
 import {staffActor} from '../luxury-maincar/controller';
+import {distanceSource} from '../luxury-scenarios/source-readiness';
+import {designatedOptionsQuery,designatedPreviewQuery,designatedPreview,readDesignatedAvailability} from './designated-preview';
 import {readBlindBoxCustodies} from './custody-service';
 import {initialId} from './initial-input';
 import {previewRetentionRent} from './rotation-pricing';
@@ -23,6 +25,27 @@ export async function requireRetentionEstimateWindow(tx:Prisma.TransactionClient
 @Controller('admin/luxury/blind-box/orders')
 export class LuxuryBlindBoxRotationQuoteController {
   constructor(@Inject(Db) private readonly db: Db) {}
+
+  @Get(':orderId/custodies/:custodyId/designated-options')
+  designatedOptions(@Param('orderId') orderId:string,@Param('custodyId') custodyId:string,@Query() query:unknown,@Req() request:unknown){
+    return this.db.serial(async tx=>{
+      await staffActor(tx,request,false);
+      const input=designatedOptionsQuery.parse(query);
+      const {common,items}=await readDesignatedAvailability(tx,initialId.parse(orderId),initialId.parse(custodyId),input,new Date());
+      return {...common,items};
+    });
+  }
+
+  @Get(':orderId/custodies/:custodyId/designated-preview')
+  designatedPreview(@Param('orderId') orderId:string,@Param('custodyId') custodyId:string,@Query() query:unknown,@Req() request:unknown){
+    return this.db.serial(async tx=>{
+      const actor=await staffActor(tx,request,false);
+      const input=designatedPreviewQuery.parse(query);
+      const evidence=await distanceSource(tx,input.distanceEvidenceId,actor.id);
+      const options=await readDesignatedAvailability(tx,initialId.parse(orderId),initialId.parse(custodyId),input,new Date());
+      return designatedPreview(options,input,evidence);
+    });
+  }
 
   @Get(':orderId/custodies/:custodyId/retention-preview')
   preview(@Param('orderId') orderId: string, @Param('custodyId') custodyId: string, @Query() query: unknown, @Req() request: unknown) {

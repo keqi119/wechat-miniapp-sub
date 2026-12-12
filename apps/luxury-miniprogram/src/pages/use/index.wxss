@@ -7,6 +7,10 @@
 .use-time{font-size:clamp(24px,7.2vw,34px);font-variant-numeric:tabular-nums;margin:4rpx 0;line-height:1.38}
 .use-order .drive-button + .drive-outline,.use-order .drive-outline + .drive-outline{margin-top:18rpx}
 .scene-progress{margin-top:26rpx;padding-top:26rpx;border-top:1px solid rgba(255,255,255,.16)}
+.use-rotations{margin-top:clamp(30px,7vh,65px);overflow-wrap:anywhere}
+.use-rotations .drive-button{margin-top:28rpx}
+.use-exchange{font-size:clamp(22px,6.6vw,30px);font-variant-numeric:tabular-nums;line-height:1.5}
+.use-rotations + .use-list{margin-top:12rpx}
 .use-links{margin-top:24rpx}
 @media(max-height:660px){
   .use-list{margin-top:5vh}

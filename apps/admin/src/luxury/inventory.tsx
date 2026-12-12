@@ -2,6 +2,7 @@ import {useCallback,useMemo,useState} from 'react';
 import {api} from '../core';
 import {GuidanceLink} from '../guidance-link';
 import {Drawer} from '../ui';
+import {InventoryRotationQueue,useRotationQueue} from './inventory-rotations';
 import {InventoryIntent} from './inventory-intent';
 import {inventoryDay,inventoryDayOverlaps,inventoryMonth,inventoryStatuses,inventoryToday,parseLuxuryInventory,type BlindBoxDayStage,type InventoryStatus,type InventoryVehicle,type PendingInventoryBooking} from './inventory-model';
 import {mainCarRights} from './models';
@@ -34,6 +35,7 @@ function Inventory(){
  const close=useCallback(()=>setDrawer(undefined),[]);
  const load=useCallback(async(signal?:AbortSignal)=>parseLuxuryInventory(await api.request<unknown>('/admin/luxury/inventory?'+new URLSearchParams({year:String(year)}),{permission:'luxury.read',signal}),year),[year,refreshVersion]);
  const read=useRead(load);
+ const rotations=useRotationQueue(refreshVersion);
  const write=mainCarRights(api.session?.user).write;
  const bookingsClosed=read.value?.bookingEnabled===false;
  const canRecord=write&&read.value?.bookingEnabled===true;
@@ -71,9 +73,12 @@ function Inventory(){
     <button className="button" onClick={()=>{chooseYear(today.year);setMonth(today.month);}}>回到本月</button>
     <label>车型 <select value={selectedModel} onChange={event=>setModel(event.target.value)}><option value="">全部车型</option>{models.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
     <button className="button" onClick={refreshInventory}>刷新</button>
+    <button className={'button'+(rotations.attention?' rotation-attention':'')} aria-expanded={rotations.expanded}
+     onClick={rotations.toggle}>轮换待办 {rotations.count}{rotations.attention?' · '+rotations.attention+' 项需关注':''}</button>
     {canRecord&&<button className="button primary" onClick={()=>setDrawer({kind:'intent'})}>登记预约意向</button>}
    </div>
   </header>
+  {rotations.expanded&&<InventoryRotationQueue queue={rotations} write={write} refreshKey={refreshVersion}/>}
   {!read.value?<ReadState {...read}/>:<>
    <section className="panel luxury-inventory-overview" aria-label="全年库存">
     {summary.map(value=><button key={value.month} type="button" aria-pressed={value.month===month} onClick={()=>setMonth(value.month)}>

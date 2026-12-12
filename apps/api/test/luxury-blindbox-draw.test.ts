@@ -187,7 +187,10 @@ test('R4 rotation may disclose candidates before receipt but can only draw after
   await assert.rejects(draw(command),apiError('BLIND_BOX_ROTATION_NOTICE_REQUIRED'));
   assert.equal(state.draws.length,0);
  }
- state.allocation.rotation.notice={revision:2,receivedAt:now.toISOString(),timely:false};
+ state.allocation.rotation.notice={revision:2,receivedAt:now.toISOString(),timely:true,candidateFingerprint:'f'.repeat(64)};
+ await assert.rejects(draw(command),apiError('BLIND_BOX_ROTATION_NOTICE_REQUIRED'));
+ assert.equal(state.draws.length,0);
+ state.allocation.rotation.notice={revision:2,receivedAt:now.toISOString(),timely:false,candidateFingerprint:first.fingerprint};
  const picked=await draw(command);
  assert.equal(picked.pointsSpent,0);
  assert.deepEqual(await draw(command),picked);

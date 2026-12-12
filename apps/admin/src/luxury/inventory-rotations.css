@@ -1,0 +1,12 @@
+.luxury-inventory .rotation-attention{color:#8a420b;border-color:#edbb86;background:#fffbf4}
+.luxury-inventory .inventory-rotations{padding:8px 12px;display:grid;gap:6px;min-width:0}
+.inventory-rotations>header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.inventory-rotations>header span,.inventory-rotation-scroll small{font-size:12px;color:#586b84}
+.inventory-rotations>header button{margin-left:auto}
+.inventory-rotation-scroll{max-height:250px;overflow:auto}
+.inventory-rotation-scroll table{width:100%;font-size:13px;line-height:1.45;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}
+.inventory-rotation-scroll th,.inventory-rotation-scroll td{border-bottom:1px solid #e4ebf4;padding:5px 9px;white-space:nowrap;text-align:left}
+.inventory-rotation-scroll th{position:sticky;top:0;background:#f5f8fb;color:#253951}
+.inventory-rotation-scroll tr[aria-selected=true]{background:#eff6ff}
+.inventory-rotation-scroll small{display:block}
+.inventory-rotation-scroll .rotation-risk{color:#a04400}

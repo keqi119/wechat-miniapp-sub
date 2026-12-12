@@ -14,6 +14,7 @@ export const rotationProof=z.object({
   id,modelId:id,agreementVersionId:id,agreementHash:z.string().regex(/^[a-f0-9]{64}$/),lessorId:id,lessorName:z.string().min(1),
  }),
  notice:z.object({
+  receiptId:id.optional(),receiptHash:z.string().regex(/^[a-f0-9]{64}$/).optional(),
   receivedAt:z.iso.datetime(),noticeDueAt:z.iso.datetime(),timely:z.boolean(),revision:z.number().int().nonnegative(),
   candidateFingerprint:z.string().regex(/^[a-f0-9]{64}$/),items:z.array(z.object({
    key:z.string(),label:z.string(),years:z.array(z.number()),probability:z.object({numerator:z.number(),denominator:z.number()}),
