@@ -5,14 +5,60 @@ function check(v,message='订阅资料与本单不一致，请重新读取。'){
 const money=v=>{check(count(v));return '¥'+(v/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});};
 const day=v=>!v?'待确认':/^\d{4}-\d\d-\d\d$/.test(String(v))?String(v):Number.isFinite(Date.parse(v))?new Date(Date.parse(v)+8*3600000).toISOString().slice(0,10):'待确认';
 const statuses={ACTIVE:'本段用车中',PAUSED:'已暂停，年度资格保留',FULFILLED:'最低时长已履行',EXPIRED:'年度资格已到期',TERMINATED:'订阅已解除',REQUESTED:'待运营确认',CONFIRMED:'已确认，待付款交车',CANCEL_REQUESTED:'取消待核实实际成本',CANCELLED:'已取消',RETURNED:'本段已归还'};
+const monthlyPolicy='MAINCAR_30D_PREPAID_V1',monthMs=30*86400000;
+const monthlyLabels={NOT_STARTED:'待首次交车',ACTIVE:'用车中',PAUSED:'已暂停',RETURN_REVIEW:'还车与暂停待核对',EXPIRED:'已到期',EXHAUSTED:'可用时长已用完'};
+function beijingTime(v){
+ check(Number.isFinite(Date.parse(v)));
+ return new Date(Date.parse(v)+8*3600000).toISOString().slice(0,16).replace('T',' ');
+}
+function duration(ms){
+ if(!ms)return '0 分钟';
+ const minutes=Math.floor(ms/60000),days=Math.floor(minutes/1440),hours=Math.floor(minutes%1440/60);
+ return [days&&days+' 天',hours&&hours+' 小时',minutes%60&&minutes%60+' 分钟'].filter(Boolean).join(' ')||'不足 1 分钟';
+}
+// The server's millisecond balance survives partial months and multiple pauses.
+function monthlyBalance(s){
+ const use=s.monthlyUse,pay=s.monthlyPayment,total=s.availableMonths*monthMs;
+ check([3,6,12].includes(s.availableMonths)&&s.minimumPaidMonths===3&&use&&pay&&Object.prototype.hasOwnProperty.call(monthlyLabels,use.status));
+ check(['usedMs','remainingMs','expiredMs','currentMonthRemainingMs','startedMonths'].every(k=>count(use[k]))&&
+  use.usedMs+use.remainingMs+use.expiredMs===total&&use.startedMonths<=s.availableMonths&&
+  use.currentMonthRemainingMs<=Math.min(monthMs,use.remainingMs));
+ const waiting=use.status==='NOT_STARTED';
+ check(waiting?use.startedAt===null&&use.validUntil===null&&s.validUntil===null&&use.remainingMs===total:
+  Date.parse(use.startedAt)>=Date.parse(s.contractEffectiveAt)&&Date.parse(use.validUntil)===Date.parse(s.validUntil)&&Date.parse(s.validUntil)>Date.parse(use.startedAt));
+ check(count(pay.prepaidRemainingMs)&&pay.prepaidRemainingMs<=use.remainingMs&&count(pay.requiredAmount)&&pay.requiredAmount<=s.monthlyFeeAmount&&
+  (pay.requiredSequence===null?pay.requiredAmount===0:count(pay.requiredSequence)&&pay.requiredSequence>=1&&pay.requiredSequence<=s.availableMonths));
+ const closed=['EXPIRED','TERMINATED'].includes(s.status);
+ return {status:use.status,statusText:closed?statuses[s.status]:monthlyLabels[use.status],
+  canResume:!closed&&['PAUSED','FULFILLED'].includes(s.status)&&['NOT_STARTED','PAUSED'].includes(use.status)&&use.remainingMs>0,
+  startText:waiting?'':beijingTime(use.startedAt),untilText:waiting?'首次交车起 12 个月':beijingTime(use.validUntil),
+  totalDays:s.availableMonths*30,usedText:duration(use.usedMs),remainingText:duration(use.remainingMs),
+  currentText:duration(use.currentMonthRemainingMs),expiredText:use.expiredMs?duration(use.expiredMs):'',
+  prepaidText:duration(pay.prepaidRemainingMs),dueText:!closed&&pay.nextDueAt!==null?beijingTime(pay.nextDueAt):'',
+  requiredText:!closed&&pay.requiredSequence!==null?money(pay.requiredAmount):''};
+}
 function subscriptionView(s,orderId,customerId){
- check(s&&text(s.id)&&text(s.orderId)&&(!orderId||s.orderId===orderId)&&(!s.customerId||s.customerId===customerId)&&count(s.revision)&&['ACTIVE','PAUSED','FULFILLED','EXPIRED','TERMINATED'].includes(s.status)&&Number.isFinite(Date.parse(s.contractEffectiveAt))&&Number.isFinite(Date.parse(s.validUntil))&&Date.parse(s.validUntil)>Date.parse(s.contractEffectiveAt));
- check(['monthlyFeeAmount','minimumPaidMonths','availableMonths','depositRequiredAmount','usedMonths','paidMonths','remainingMonths','minimumUnpaidMonths','monthlyAllowanceKm','excessMileagePriceAmount'].every(k=>count(s[k]))&&Array.isArray(s.segments)&&Array.isArray(s.blockers)&&typeof s.canRequestSegment==='boolean');
+ check(s&&text(s.id)&&text(s.orderId)&&(!orderId||s.orderId===orderId)&&(!s.customerId||s.customerId===customerId)&&count(s.revision)&&['ACTIVE','PAUSED','FULFILLED','EXPIRED','TERMINATED'].includes(s.status)&&Number.isFinite(Date.parse(s.contractEffectiveAt)));
+ check(['monthlyFeeAmount','minimumPaidMonths','availableMonths','depositRequiredAmount','paidMonths','minimumUnpaidMonths','monthlyAllowanceKm','excessMileagePriceAmount'].every(k=>count(s[k]))&&Array.isArray(s.segments)&&Array.isArray(s.blockers)&&typeof s.canRequestSegment==='boolean');
+ const monthly=s.billingPolicy===monthlyPolicy?monthlyBalance(s):null;
+ if(!monthly)check(s.billingPolicy==null&&!s.monthlyUse&&!s.monthlyPayment&&count(s.usedMonths)&&count(s.remainingMonths)&&Date.parse(s.validUntil)>Date.parse(s.contractEffectiveAt));
  const segments=s.segments.map(v=>{check(text(v?.id)&&count(v.revision)&&count(v.sequence)&&['REQUESTED','CONFIRMED','ACTIVE','RETURNED','CANCELLED','CANCEL_REQUESTED'].includes(v.status)&&(!v.orderId||v.orderId===s.orderId)&&count(v.months)&&v.months>0&&Array.isArray(v.bills)&&typeof v.fundingReady==='boolean');return {...v,statusText:statuses[v.status],requestedReturnText:v.requestedReturnDate?day(v.requestedReturnDate):'',canRequestReturn:v.availableActions?.includes('REQUEST_RETURN')===true,requestedStartText:day(v.requestedStartDate),startText:day(v.startDate),endText:day(v.endDate),bills:v.bills.map(b=>{check(text(b.id)&&count(b.amount));return {...b,amountText:money(b.amount)};})};});
  const current=s.currentSegment?segments.find(v=>v.id===s.currentSegment.id&&v.revision===s.currentSegment.revision):null;check(!s.currentSegment||current);
- return {...s,segments,currentSegment:current,statusText:statuses[s.status],effectiveText:day(s.contractEffectiveAt),validUntilText:day(s.validUntil),monthlyFeeText:money(s.monthlyFeeAmount),depositText:money(s.depositRequiredAmount),excessText:money(s.excessMileagePriceAmount)};
+ if(monthly)for(const segment of segments){
+  segment.deliveredText=segment.actualDeliveryAt?beijingTime(segment.actualDeliveryAt):'';
+  segment.returnedText=segment.actualReturnAt?beijingTime(segment.actualReturnAt):'';
+  if(segment.status==='CONFIRMED')segment.statusText=segment.fundingReady?'已确认，待交车':'已确认，待核对款项';
+  segment.pauseText=segment.status!=='ACTIVE'?'':segment.pauseApprovedAt?'平台已同意，实际收车后暂停计时':segment.requestedReturnText?'暂停申请待平台确认，当前仍在计时':'';
+ }
+ return {...s,segments,currentSegment:current,monthly,canRequestSegment:s.canRequestSegment&&(!monthly||monthly.canResume),
+  statusText:monthly?monthly.statusText:statuses[s.status],effectiveText:day(s.contractEffectiveAt),validUntilText:monthly?monthly.untilText:day(s.validUntil),
+  monthlyFeeText:money(s.monthlyFeeAmount),depositText:money(s.depositRequiredAmount),excessText:money(s.excessMileagePriceAmount)};
 }
 function monthlyView(s,orderId){check(s?.orderId===orderId&&s.policyVersion==='LUXURY_MAINCAR_MONTHLY_V1'&&s.settlementScope==='MONTH'&&count(s.monthlyAllowanceKm)&&count(s.excessPriceAmount)&&Array.isArray(s.periods));return {...s,excessText:money(s.excessPriceAmount),periods:s.periods.map(p=>{check(text(p?.id)&&(!p.orderId||p.orderId===orderId)&&count(p.sequence));return {...p,periodText:day(p.startDate)+' 至 '+day(p.effectiveEndDate||p.endDate),allowanceText:count(p.allowanceKm)?p.allowanceKm:count(p.baseAllowanceKm)?p.baseAllowanceKm:'待核验',usedText:count(p.usedKm)?p.usedKm:'待核验',excessText:count(p.excessAmount)?money(p.excessAmount):'待结算',statusText:({OPEN:'本月进行中',AWAITING_READING:'待读数',REVIEW_PENDING:'待审核',READY:'待结算',SETTLED:'已结算',CANCELLED:'已取消'})[p.status]||p.status,segments:(p.segments||[]).map(v=>({...v,usedText:count(v.startReadingKm)&&count(v.endReadingKm)?v.endReadingKm-v.startReadingKm:'待核验'}))};})};}
+function matchesStart(subscription,segment,body){
+ if(segment.requestedStartText!==body.requestedStartDate||subscription.revision<=body.revision)return false;
+ return body.months===undefined?subscription.billingPolicy===monthlyPolicy:!subscription.monthly&&segment.months===body.months;
+}
 function createSubscriptionApi(config,request,platform){
  const t=sceneTransport(config,request,platform,':subscriptions'),uri=v=>{check(text(v));return encodeURIComponent(v);},path=id=>base+'/'+uri(id);
  async function getLuxurySubscription(id){const stamp=t.owner(),s=subscriptionView(await t.call('GET',path(id)),id,t.customerId());t.assertOwner(stamp);return s;}
@@ -21,17 +67,34 @@ function createSubscriptionApi(config,request,platform){
   const stamp=t.owner();if(!stamp)throw Object.assign(Error('请先登录。'),{code:'AUTH_REQUIRED'});
   const key=orderId,lease=stamp+':'+key;check(!t.running.has(lease),'请求处理中，请稍候。');
   let c=t.journal().commands[key];if(c?.phase==='refresh')throw Error('来源已变化，请重新读取后核对。');
-  if(!c){check(count(input.revision));let body;if(kind==='create'){check(/^\d{4}-\d\d-\d\d$/.test(input.requestedStartDate)&&new Date(input.requestedStartDate).toISOString().slice(0,10)===input.requestedStartDate&&count(input.months)&&input.months>0&&input.months<=12,'请选择有效的开始日期及本次整数月数。');body={revision:input.revision,requestedStartDate:input.requestedStartDate,months:input.months};}else{check(text(id)&&text(input.reason)&&input.reason.trim().length<=1000,'请填写办理原因。');body={revision:input.revision,reason:input.reason.trim()};if(kind==='request-return'){check(/^\d{4}-\d\d-\d\d$/.test(input.requestedReturnDate)&&new Date(input.requestedReturnDate).toISOString().slice(0,10)===input.requestedReturnDate,'请选择有效的期望归还日期。');body.requestedReturnDate=input.requestedReturnDate;}}
+  if(!c){
+   check(count(input.revision));
+   let body={revision:input.revision};
+   if(kind==='create'){
+    check(/^\d{4}-\d\d-\d\d$/.test(input.requestedStartDate)&&Number.isFinite(Date.parse(input.requestedStartDate))&&new Date(input.requestedStartDate).toISOString().slice(0,10)===input.requestedStartDate,'请选择有效的开始日期。');
+    body.requestedStartDate=input.requestedStartDate;
+    if(input.months!==undefined){
+     check(count(input.months)&&input.months>0&&input.months<=12,'请选择有效的本次整数月数。');
+     body.months=input.months;
+    }
+   }else{
+    check(text(id)&&text(input.reason)&&input.reason.trim().length<=1000,'请填写办理原因。');
+    body.reason=input.reason.trim();
+    if(kind==='request-return'){
+     check(/^\d{4}-\d\d-\d\d$/.test(input.requestedReturnDate)&&Number.isFinite(Date.parse(input.requestedReturnDate))&&new Date(input.requestedReturnDate).toISOString().slice(0,10)===input.requestedReturnDate,'请选择有效的期望归还日期。');
+     body.requestedReturnDate=input.requestedReturnDate;
+    }
+   }
    c={phase:'unknown',kind,orderId,segmentId:id||null,path:path(orderId)+'/segments'+(kind==='create'?'':'/'+uri(id)+'/'+kind),body:{...body,idempotencyKey:'segment-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}};t.save(key,c);
   }
   t.running.add(lease);
   try{
    if(c.phase==='unknown'){
     let raw;try{raw=await t.call('POST',c.path,c.body);}catch(e){if(t.owner()===stamp&&e.statusCode>=400&&e.statusCode<500&&![408,429].includes(e.statusCode))t.save(key,{...c,phase:'refresh'});throw e;}
-    t.assertOwner(stamp);const s=subscriptionView(raw,c.orderId,t.customerId()),matches=s.segments.filter(v=>c.kind==='create'?v.requestedStartText===c.body.requestedStartDate&&v.months===c.body.months&&v.status==='REQUESTED':v.id===c.segmentId&&v.revision>c.body.revision&&(c.kind==='request-return'?day(v.requestedReturnDate)===c.body.requestedReturnDate&&v.returnRequestReason===c.body.reason:['CANCELLED','CANCEL_REQUESTED'].includes(v.status)));check(matches.length===1,'办理回执尚未核实，请保留原请求并联系平台。');
+    t.assertOwner(stamp);const s=subscriptionView(raw,c.orderId,t.customerId()),matches=s.segments.filter(v=>c.kind==='create'?matchesStart(s,v,c.body)&&v.status==='REQUESTED':v.id===c.segmentId&&v.revision>c.body.revision&&(c.kind==='request-return'?day(v.requestedReturnDate)===c.body.requestedReturnDate&&v.returnRequestReason===c.body.reason:['CANCELLED','CANCEL_REQUESTED'].includes(v.status)));check(matches.length===1,'办理回执尚未核实，请保留原请求并联系平台。');
     c={...c,phase:'readback',resultId:matches[0].id,minRevision:s.revision,segmentRevision:matches[0].revision};t.save(key,c);
    }
-   const result=await getLuxurySubscription(c.orderId);t.assertOwner(stamp);check(result.revision>=c.minRevision&&result.segments.some(v=>v.id===c.resultId&&v.revision>=c.segmentRevision&&(c.kind==='create'?v.months===c.body.months&&v.requestedStartText===c.body.requestedStartDate:c.kind==='request-return'?day(v.requestedReturnDate)===c.body.requestedReturnDate&&v.returnRequestReason===c.body.reason:['CANCELLED','CANCEL_REQUESTED'].includes(v.status))));t.save(key,null);return result;
+   const result=await getLuxurySubscription(c.orderId);t.assertOwner(stamp);check(result.revision>=c.minRevision&&result.segments.some(v=>v.id===c.resultId&&v.revision>=c.segmentRevision&&(c.kind==='create'?matchesStart(result,v,c.body):c.kind==='request-return'?day(v.requestedReturnDate)===c.body.requestedReturnDate&&v.returnRequestReason===c.body.reason:['CANCELLED','CANCEL_REQUESTED'].includes(v.status))));t.save(key,null);return result;
   }finally{t.running.delete(lease);}
  }
  async function getLuxurySubscriptionFinance(id){return subscriptionFinanceView(await t.call('GET',path(id)+'/finance'),id);}
