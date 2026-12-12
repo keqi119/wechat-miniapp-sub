@@ -1,0 +1,11 @@
+.blind-custody-panel{min-width:0}
+.blind-custody-panel header,.blind-custody-actions .actions,.blind-custody-actions fieldset{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.blind-custody-panel header{justify-content:space-between;margin-bottom:8px}.blind-custody-panel h3{margin:0}
+.blind-custody-scroll{overflow:auto;max-height:55vh}
+.blind-custody-panel table{border-collapse:collapse;width:100%;font-size:13px}
+.blind-custody-panel caption{text-align:left;color:#595959;padding:4px 0}
+.blind-custody-panel td,.blind-custody-panel th{text-align:left;vertical-align:top;padding:6px 8px;border-bottom:1px solid #eee}
+.blind-custody-panel th{background:#f5f7fa}.blind-custody-panel small,.blind-custody-actions label{display:block;font-size:12px}
+.blind-custody-actions fieldset{border:0;margin:4px 0;padding:0;align-items:end}.blind-custody-actions input{display:block}
+.blind-handover-row{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:6px 14px;padding:6px 0;border-top:1px solid #e8eef4}
+.blind-handover-row small{display:block;color:#53657d}

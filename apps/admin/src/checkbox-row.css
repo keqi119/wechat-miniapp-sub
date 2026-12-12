@@ -1,0 +1,29 @@
+/* Confirmation text stays beside its own checkbox, including in stacked forms. */
+label.checkbox-row:has(> input[type="checkbox"]) {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  white-space: normal;
+  cursor: pointer;
+}
+label.checkbox-row > input[type="checkbox"] {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  margin: 2px 0 0;
+  padding: 0;
+  box-sizing: border-box;
+  accent-color: #1677ff;
+}
+label.checkbox-row > span {
+  min-width: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+label.checkbox-row > span > small { display: block; }
+.asset-fields > label.checkbox-row,
+.work-fields > label.checkbox-row { grid-column: 1 / -1; }

@@ -1,0 +1,145 @@
+import {useCallback,useMemo,useState} from 'react';
+import {api} from '../core';
+import {GuidanceLink} from '../guidance-link';
+import {Drawer} from '../ui';
+import {InventoryIntent} from './inventory-intent';
+import {inventoryDay,inventoryDayOverlaps,inventoryMonth,inventoryStatuses,inventoryToday,parseLuxuryInventory,type BlindBoxDayStage,type InventoryStatus,type InventoryVehicle,type PendingInventoryBooking} from './inventory-model';
+import {mainCarRights} from './models';
+import {InventorySceneBooking} from './scene-bookings';
+import {inputDate,nameOf} from './scene-models';
+import {Gate,ReadState,useRead} from './workspace';
+import './inventory.css';
+
+const statusNames:Record<InventoryStatus,string>={FREE:'空闲',IN_USE:'租用中',BOOKED:'已预约',HELD:'报价预留',UNAVAILABLE:'不可排期',PROJECTED_FREE:'预计空闲',UNKNOWN:'待核对'};
+const statusMarks:Record<InventoryStatus,string>={FREE:'空',IN_USE:'租',BOOKED:'约',HELD:'留',UNAVAILABLE:'停',PROJECTED_FREE:'预',UNKNOWN:'待'};
+const blindBoxLabels:Record<BlindBoxDayStage,string>={RESERVATION_HELD:'盲盒签约前预留',AWAITING_DRAW:'待开盒',DRAWN:'已开盒待确认',CONFIRMED:'已确认待交接',LOCKED:'盲盒锁车占用'};
+const weekdays=['日','一','二','三','四','五','六'];
+const timeLabel=(at:string)=>inputDate(at).slice(0,16).replace('T',' ');
+const vehicleName=(vehicle:InventoryVehicle)=>[vehicle.plateNumber||'未登记车牌',vehicle.title].join(' · ');
+const months=Array.from({length:12},(_,index)=>index+1);
+
+type DrawerContent=
+ | {kind:'day';vehicle:InventoryVehicle;day:string}
+ | {kind:'booking';scenarioId:string;vehicleId?:string}
+ | {kind:'intent';vehicle?:InventoryVehicle;day?:string};
+
+export function LuxuryInventoryPage(){return <Gate><Inventory/></Gate>;}
+
+function Inventory(){
+ const [today]=useState(inventoryToday);
+ const [year,setYear]=useState(today.year),[month,setMonth]=useState(today.month),[model,setModel]=useState('');
+ const [drawer,setDrawer]=useState<DrawerContent>();
+ const [refreshVersion,refresh]=useState(0);
+ const refreshInventory=useCallback(()=>refresh(value=>value+1),[]);
+ const close=useCallback(()=>setDrawer(undefined),[]);
+ const load=useCallback(async(signal?:AbortSignal)=>parseLuxuryInventory(await api.request<unknown>('/admin/luxury/inventory?'+new URLSearchParams({year:String(year)}),{permission:'luxury.read',signal}),year),[year,refreshVersion]);
+ const read=useRead(load);
+ const write=mainCarRights(api.session?.user).write;
+ const bookingsClosed=read.value?.bookingEnabled===false;
+ const canRecord=write&&read.value?.bookingEnabled===true;
+ const models=useMemo(()=>{
+  const options=new Map<string,string>();
+  for(const vehicle of read.value?.vehicles||[]){
+   if(vehicle.modelDefinitionId&&!options.has(vehicle.modelDefinitionId))options.set(vehicle.modelDefinitionId,vehicle.modelLabel??vehicle.title);
+  }
+  return [...options].sort((a,b)=>a[1].localeCompare(b[1],'zh-CN'));
+ },[read.value]);
+ const selectedModel=models.some(([id])=>id===model)?model:'';
+ const fleet=useMemo(()=>read.value?.vehicles.filter(vehicle=>!selectedModel||vehicle.modelDefinitionId===selectedModel)??[],[read.value,selectedModel]);
+ const pending=read.value?.pendingBookings.filter(row=>!selectedModel||!row.modelDefinitionIds.length||row.modelDefinitionIds.includes(selectedModel))??[];
+ const summary=useMemo(()=>months.map(value=>{
+  const result={month:value,free:0,projected:0};
+  for(const day of inventoryMonth(year,value))for(const vehicle of fleet){
+   const {status}=inventoryDay(vehicle,day);
+   if(status==='FREE')result.free++;
+   if(status==='PROJECTED_FREE')result.projected++;
+  }
+  return result;
+ }),[year,fleet]);
+ const days=inventoryMonth(year,month);
+ const activeBookings=pending.filter(row=>days.some(day=>inventoryDayOverlaps(row,day)));
+ const openBooking=(scenarioId:string,vehicleId?:string)=>setDrawer({kind:'booking',scenarioId,vehicleId});
+ const chooseYear=(value:number)=>{setYear(value);setMonth(value===today.year?today.month:1);setDrawer(undefined);};
+
+ return <section className="luxury-inventory" aria-label="豪车库存">
+  <header className="luxury-inventory-toolbar">
+   <div><h1>豪车库存</h1>{read.value&&<p>{fleet.length} 台实车 · {timeLabel(read.value.asOf)} 更新</p>}{bookingsClosed&&<p role="status">新场景预约尚未开放</p>}</div>
+   <div className="luxury-inventory-tools">
+    <button className="button" aria-label="上一年" disabled={year<=2000} onClick={()=>chooseYear(year-1)}>‹</button>
+    <strong role="status">{year} 年</strong>
+    <button className="button" aria-label="下一年" disabled={year>=9998} onClick={()=>chooseYear(year+1)}>›</button>
+    <button className="button" onClick={()=>{chooseYear(today.year);setMonth(today.month);}}>回到本月</button>
+    <label>车型 <select value={selectedModel} onChange={event=>setModel(event.target.value)}><option value="">全部车型</option>{models.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
+    <button className="button" onClick={refreshInventory}>刷新</button>
+    {canRecord&&<button className="button primary" onClick={()=>setDrawer({kind:'intent'})}>登记预约意向</button>}
+   </div>
+  </header>
+  {!read.value?<ReadState {...read}/>:<>
+   <section className="panel luxury-inventory-overview" aria-label="全年库存">
+    {summary.map(value=><button key={value.month} type="button" aria-pressed={value.month===month} onClick={()=>setMonth(value.month)}>
+     <strong>{value.month} 月</strong><span>空闲 {value.free} 车日</span>{value.projected>0&&<small>预计 {value.projected} 车日</small>}
+    </button>)}
+   </section>
+   <section className="panel luxury-inventory-month" aria-label="逐车月度排期">
+    <header><h2>{month} 月 · 逐车排期</h2><ul className="luxury-inventory-legend">{inventoryStatuses.map(status=><li key={status}><span className="luxury-inventory-chip" data-status={status}>{statusMarks[status]}</span>{statusNames[status]}</li>)}</ul></header>
+    <p>预计空闲可登记意向，车辆实际释放后可锁车。</p>
+    {fleet.length?<div className="luxury-inventory-table-scroll" tabIndex={0} aria-label="滚动查看全部日期和实车"><table>
+     <thead><tr><th scope="col">车牌 / 车型</th>{days.map((day,index)=><th scope="col" key={day} data-today={day===today.day}>
+      {index+1}<small>{weekdays[new Date(day+'T00:00:00Z').getUTCDay()]}</small>
+     </th>)}</tr></thead>
+     <tbody>{fleet.map(vehicle=><tr key={vehicle.vehicleId}>
+      <th scope="row"><strong>{vehicle.plateNumber||'未登记车牌'}</strong><small>{vehicle.title}{vehicle.blindBoxHold?' · '+blindBoxLabels[vehicle.blindBoxHold.stage]:''}</small></th>
+      {days.map(day=>{const {status,holdStage}=inventoryDay(vehicle,day);return <td key={day}>
+       <button type="button" className="luxury-inventory-chip" data-status={status} aria-label={`${vehicleName(vehicle)} · ${day} · ${holdStage?blindBoxLabels[holdStage]:statusNames[status]}`} onClick={()=>setDrawer({kind:'day',vehicle,day})}>{statusMarks[status]}</button>
+      </td>;})}
+     </tr>)}</tbody>
+    </table></div>:<p className="luxury-inventory-empty">当前筛选没有可查看的豪车档案。</p>}
+   </section>
+   <section className="panel luxury-inventory-queue" aria-label="客户预约待办">
+    <header><h2>客户预约待办</h2><span>本月 {activeBookings.length} 笔 · 全年 {pending.length} 笔</span></header>
+    <BookingRows rows={activeBookings} onOpen={openBooking}/>
+   </section>
+  </>}
+  {drawer&&<Drawer key={drawer.kind} title={drawer.kind==='intent'?'登记预约意向':drawer.kind==='day'?'实车档期':'场景预约办理'} subtitle={drawer.kind==='day'?`${vehicleName(drawer.vehicle)} · ${drawer.day}`:undefined} onClose={close}>
+   {drawer.kind==='booking'?<InventorySceneBooking key={drawer.scenarioId} id={drawer.scenarioId} vehicleId={drawer.vehicleId} onChanged={refreshInventory}/>:drawer.kind==='intent'?
+    write&&!bookingsClosed?<InventoryIntent vehicleId={drawer.vehicle?.vehicleId} modelDefinitionId={drawer.vehicle?.modelDefinitionId??undefined} startDay={drawer.day} updated={refreshInventory}/>:<p>当前无法登记新意向，请核对平台预约状态。</p>:<DayDetails
+    vehicle={read.value?.vehicles.find(item=>item.vehicleId===drawer.vehicle.vehicleId)??drawer.vehicle} day={drawer.day} pending={read.value?.pendingBookings??[]} onOpen={openBooking}
+    onIntent={canRecord?()=>setDrawer({kind:'intent',vehicle:drawer.vehicle,day:drawer.day}):undefined}/>}
+  </Drawer>}
+ </section>;
+}
+
+function BookingRows({rows,onOpen}:{rows:PendingInventoryBooking[];onOpen:(id:string)=>void}){
+ if(!rows.length)return <p className="luxury-inventory-empty">暂无待办预约。</p>;
+ return <ul className="luxury-inventory-booking-list">{rows.map(row=><li key={row.scenarioId}>
+  <strong>{row.title}</strong><time dateTime={row.startAt}>{timeLabel(row.startAt)} 至 {timeLabel(row.endAt)}</time>
+  <span>{nameOf(row.status)}</span><button type="button" className="text-button" onClick={()=>onOpen(row.scenarioId)}>办理预约</button>
+ </li>)}</ul>;
+}
+
+function DayDetails({vehicle,day,pending,onOpen,onIntent}:{vehicle:InventoryVehicle;day:string;pending:PendingInventoryBooking[];onOpen:(id:string,vehicleId?:string)=>void;onIntent?:()=>void}){
+ const {status,intervals,holdStage}=inventoryDay(vehicle,day);
+ const hold=holdStage?vehicle.blindBoxHold:undefined;
+ const otherIntervals=hold?intervals.filter(interval=>interval.status!=='HELD'||interval.scenarioId):intervals;
+ const affected=pending.filter(row=>!!vehicle.modelDefinitionId&&row.modelDefinitionIds.includes(vehicle.modelDefinitionId)&&inventoryDayOverlaps(row,day));
+ return <div className="luxury-inventory-day">
+  <div className="luxury-inventory-day-actions"><strong>{holdStage?blindBoxLabels[holdStage]:statusNames[status]}</strong><GuidanceLink href={'#vehicles?record='+encodeURIComponent(vehicle.vehicleId)}>查看车辆档案</GuidanceLink>
+   {onIntent&&['FREE','PROJECTED_FREE'].includes(status)&&<button type="button" className="button primary" onClick={onIntent}>登记意向</button>}
+  </div>
+  {status==='PROJECTED_FREE'&&<p>预计可用时段随归还进度更新。实际释放后可发报价并锁车。</p>}
+  {hold&&<section>
+   <h3>盲盒履约档期</h3>
+   <ul className="luxury-inventory-booking-list"><li><strong>{blindBoxLabels[hold.stage]}</strong><time dateTime={hold.startsAt}>{timeLabel(hold.startsAt)} 至 {timeLabel(hold.endsAt)}</time>
+    {hold.orderId?<GuidanceLink href={'#orders?'+new URLSearchParams({record:hold.orderId})}>查看关联订单</GuidanceLink>:null}
+   </li></ul>
+   {hold.expiresAt?<p>预留截止 {timeLabel(hold.expiresAt)}{hold.expiryReviewRequired?' · 待核对释放':''}</p>:null}
+   {holdStage==='LOCKED'?<p>实车锁定期间，须等占用释放后再办理其他预约。</p>:null}
+  </section>}
+  {otherIntervals.length>0&&<ul className="luxury-inventory-booking-list">{otherIntervals.map((item,index)=><li key={index}>
+   <strong>{statusNames[item.status]}</strong><time dateTime={item.startAt}>{timeLabel(item.startAt)} 至 {timeLabel(item.endAt)}</time>
+   {item.scenarioId&&<button type="button" className="text-button" onClick={()=>onOpen(item.scenarioId!,vehicle.vehicleId)}>查看预约</button>}
+  </li>)}</ul>}
+  <h3>对应车型的待办预约</h3>
+  <BookingRows rows={affected} onOpen={id=>onOpen(id,status==='FREE'?vehicle.vehicleId:undefined)}/>
+ </div>;
+}

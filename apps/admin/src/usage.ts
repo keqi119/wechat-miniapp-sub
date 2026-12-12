@@ -2,6 +2,7 @@ import type { Entity } from './core';
 import type {Assignment} from './swap';
 
 export type UsageAccount = {
+  settlementScope?:string;monthlyAllowanceKm?:number;billingPolicy?:string;
   orderId: string; orderStatus: string; policyVersion: string; startedOn: string | null; returnedOn: string | null;
   baseAllowanceKm: number; excessPriceAmount: number; packBalanceKm: number; packStatus: string;
   servicePeriod?: {status:'CURRENT'|'NO_ACTIVE_PERIOD'|'ENDED';periodId:string|null};

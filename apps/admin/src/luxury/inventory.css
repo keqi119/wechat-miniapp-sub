@@ -1,0 +1,46 @@
+.luxury-inventory{display:grid;gap:10px;min-width:0;color:#26384e}
+.luxury-inventory h1,.luxury-inventory h2,.luxury-inventory h3,.luxury-inventory p{margin:0}
+.luxury-inventory h1{font-size:21px;line-height:1.3}
+.luxury-inventory h2,.luxury-inventory-day h3{font-size:15px;line-height:1.4}
+.luxury-inventory-toolbar,.luxury-inventory-tools,.luxury-inventory-month>header,.luxury-inventory-queue>header,.luxury-inventory-day-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.luxury-inventory-toolbar,.luxury-inventory-month>header,.luxury-inventory-queue>header{justify-content:space-between}
+.luxury-inventory-toolbar p,.luxury-inventory-month p,.luxury-inventory-queue header span,.luxury-inventory-day p{font-size:12px;color:#54657c}
+.luxury-inventory-toolbar p{margin-top:3px}
+.luxury-inventory-tools label{display:flex;align-items:center;gap:5px;font-size:12px}
+.luxury-inventory-tools select{max-width:min(40vw,235px);min-height:30px;padding:4px 7px;background:#fff;border:1px solid #dce4ed;border-radius:4px;font:inherit;color:inherit}
+.luxury-inventory .button{min-height:29px;padding:3px 8px;font-size:12px}
+.luxury-inventory-overview{display:grid;grid-template-columns:repeat(12,minmax(64px,1fr));gap:4px;padding:7px;overflow:auto}
+.luxury-inventory-overview button{display:grid;gap:2px;align-content:start;padding:5px;background:#f6f8fb;border:1px solid #e1e8f0;border-radius:4px;min-height:48px;text-align:left;color:#26384e;cursor:pointer;font-size:12px}
+.luxury-inventory-overview button[aria-pressed=true]{background:#e8f3ff;border-color:#91baeb;color:#153f72}
+.luxury-inventory-overview small{font-size:10px;color:#53657e}
+.luxury-inventory-month,.luxury-inventory-queue{padding:8px 10px}
+.luxury-inventory-month>p{margin:5px 0 7px}
+.luxury-inventory-legend,.luxury-inventory-booking-list{display:flex;align-items:center;gap:5px 10px;flex-wrap:wrap;list-style:none;margin:0;padding:0;font-size:12px}
+.luxury-inventory-legend li{display:inline-flex;align-items:center;gap:4px}
+.luxury-inventory-chip{display:inline-grid;place-items:center;min-height:23px;min-width:23px;padding:0 3px;border:1px solid transparent;border-radius:3px;font:inherit;font-size:11px;font-weight:650;line-height:1}
+button.luxury-inventory-chip{cursor:pointer}
+.luxury-inventory-chip[data-status=FREE]{color:#176143;background:#e3f4e9;border-color:#c6e4d0}
+.luxury-inventory-chip[data-status=IN_USE]{color:#194b87;background:#e2efff;border-color:#b9d1f0}
+.luxury-inventory-chip[data-status=BOOKED]{color:#6b3f89;background:#f2e7fb;border-color:#dcc3eb}
+.luxury-inventory-chip[data-status=HELD]{color:#78520c;background:#fff1d2;border-color:#f5d79a}
+.luxury-inventory-chip[data-status=UNAVAILABLE]{color:#4a5360;background:#e9ecf0;border-color:#d1d6dc}
+.luxury-inventory-chip[data-status=PROJECTED_FREE]{color:#456328;background:#f1f6e5;border-color:#91ab72;border-style:dashed}
+.luxury-inventory-chip[data-status=UNKNOWN]{color:#6b5437;background:#f9efe3;border-color:#e6d6c2}
+.luxury-inventory-table-scroll{max-height:min(42vh,25rem);overflow:auto;border:1px solid #e1e8f0;border-radius:5px}
+.luxury-inventory-table-scroll table{border-collapse:separate;border-spacing:0;width:100%;table-layout:auto}
+.luxury-inventory-table-scroll th,.luxury-inventory-table-scroll td{padding:3px 2px;text-align:center;border-bottom:1px solid #edf1f6;background:#fff;min-width:28px;font-size:12px}
+.luxury-inventory-table-scroll thead th{position:sticky;top:0;z-index:2;background:#f5f8fc}
+.luxury-inventory-table-scroll th[data-today=true]{background:#e5f1ff;color:#143d72}
+.luxury-inventory-table-scroll th:first-child{position:sticky;left:0;width:168px;min-width:145px;text-align:left;padding:3px 7px;border-right:1px solid #e1e8f0}
+.luxury-inventory-table-scroll thead th:first-child{z-index:3}
+.luxury-inventory-table-scroll th[scope=row]{z-index:1}
+.luxury-inventory-table-scroll small{display:block;color:#53657c;font-size:10px;font-weight:400}
+.luxury-inventory-booking-list{display:block;max-height:140px;overflow:auto}
+.luxury-inventory-booking-list li{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:3px 0;border-top:1px solid #edf1f6}
+.luxury-inventory-booking-list li:first-child{border-top:0}
+.luxury-inventory-booking-list time{font-variant-numeric:tabular-nums;color:#54657c}
+.luxury-inventory-booking-list .text-button{margin-left:auto}
+.luxury-inventory-day{display:grid;gap:10px}
+.luxury-inventory-empty{padding:6px 0;color:#54657c;font-size:12px}
+@media(max-width:1100px){.luxury-inventory-overview{grid-template-columns:repeat(6,minmax(78px,1fr))}}
+@media(max-width:650px){.luxury-inventory-overview{grid-template-columns:repeat(3,minmax(78px,1fr))}}

@@ -1,0 +1,54 @@
+.luxury-stock-list {
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  margin: 10px 0;
+}
+
+.luxury-stock-list > li {
+  min-width: 0;
+  border: 1px solid #e7edf4;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.luxury-stock-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 9px 12px;
+}
+
+.luxury-stock-row > div {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.luxury-stock-row small {
+  display: block;
+  color: #64748b;
+}
+
+.luxury-stock-row > span {
+  font-size: 12px;
+  color: #59677a;
+}
+
+.luxury-stock-detail {
+  padding: 8px 12px 11px;
+  border-top: 1px solid #e7edf4;
+  background: #f7f9fc;
+  overflow-wrap: anywhere;
+}
+
+.luxury-stock-detail ul {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.luxury-stock-detail li {
+  margin: 3px 0;
+}

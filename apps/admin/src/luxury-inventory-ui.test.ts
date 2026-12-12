@@ -1,0 +1,84 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
+import {build} from 'vite';
+import {chromium,expect} from '@playwright/test';
+
+test('annual fleet narrows by model and opens real appointment details and an intent for forecast days',async()=>{
+ const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {api} from '/src/core';import {LuxuryInventoryPage} from '/src/luxury/inventory';import '/src/style.css';api.setSession({user:{id:'staff',username:'synthetic',role:'OPERATIONS',permissions:['*']},csrfToken:'synthetic'});createRoot(document.getElementById('root')).render(<main><LuxuryInventoryPage/></main>);`;
+ const compiled=await build({configFile:false,root:fileURLToPath(new URL('..',import.meta.url)),logLevel:'silent',define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api')},plugins:[{name:'inventory-test',resolveId:id=>id==='virtual:inventory.tsx'?id:undefined,load:id=>id==='virtual:inventory.tsx'?entry:undefined}],build:{write:false,minify:false,rolldownOptions:{input:'virtual:inventory.tsx'}}});
+ const output=((Array.isArray(compiled)?compiled[0]:compiled) as {output:{fileName:string;code?:string;source?:string;isEntry?:boolean}[]}).output;
+ const browser=await chromium.launch({headless:true}).catch((error:Error)=>{if(!error.message.includes("Executable doesn't exist"))throw error;return chromium.launch({channel:'chrome',headless:true});});
+ try{
+  const page=await browser.newPage({viewport:{width:1440,height:900}});
+  await page.clock.setFixedTime(new Date('2026-12-08T01:00:00Z'));
+  const active={scenarioId:'booking-a',startAt:'2026-12-08T06:00:00Z',endAt:'2026-12-11T06:00:00Z',title:'合成场景预约',status:'AWAITING_CONFIRMATION',modelDefinitionIds:['model-a']};
+  const intent={...active,scenarioId:'intent-a',startAt:'2026-12-13T01:00:00.000Z',endAt:'2026-12-16T01:00:00.000Z',status:'DRAFT',title:'合成换用意向'};
+  let submittedIntent:Record<string,unknown>|undefined;
+  let bookingEnabled=true;
+  const vehicles=[{vehicleId:'vehicle-a',plateNumber:'合成牌A',title:'合成车甲',modelDefinitionId:'model-a',modelLabel:'合成车型甲',intervals:[
+   {startAt:'2026-12-08T00:00:00Z',endAt:'2026-12-11T06:00:00Z',status:'BOOKED',scenarioId:'booking-a'},
+   {startAt:'2026-12-12T00:00:00Z',endAt:'2027-01-01T00:00:00Z',status:'PROJECTED_FREE'},
+  ]},{vehicleId:'vehicle-b',plateNumber:'合成牌B',title:'合成车乙',modelDefinitionId:'model-b',modelLabel:'合成车型乙',
+   blindBoxHold:{holdId:'hold-b',reservationId:'reserve-b',allocationId:'allocation-b',orderId:'blind-order',poolVersionId:'pool-b',
+    stage:'AWAITING_DRAW',startsAt:'2026-12-10T01:00:00Z',endsAt:'2027-01-10T01:00:00Z',expiresAt:null,expiryReviewRequired:false,globallyBlocksAdmission:true},
+   intervals:[{startAt:'2026-12-08T01:00:00Z',endAt:'2027-01-01T00:00:00Z',status:'HELD'}]}];
+  await page.route('**/*',route=>{
+   const request=route.request(),url=new URL(request.url()),path=url.pathname;
+   assert.equal(url.origin,'https://luxury-inventory.test');
+   if(path==='/api/admin/luxury/scenarios/intents'){
+    assert.equal(request.method(),'POST');
+    submittedIntent=request.postDataJSON();
+    return route.fulfill({json:{id:intent.scenarioId,orderId:'order-a',revision:0}});
+   }
+   assert.equal(request.method(),'GET');
+   if(path==='/')return route.fulfill({contentType:'text/html',body:output.filter(row=>row.fileName.endsWith('.css')).map(row=>`<link rel="stylesheet" href="/${row.fileName}">`).join('')+`<div id="root"></div><script type="module" src="/${output.find(row=>row.isEntry)!.fileName}"></script>`});
+   const asset=output.find(row=>'/'+row.fileName===path);if(asset)return route.fulfill({contentType:asset.code?'text/javascript':'text/css',body:asset.code||asset.source||''});
+   const list=(items:unknown[])=>route.fulfill({json:{items,total:items.length,page:1,pageSize:Number(url.searchParams.get('pageSize')||20)}});
+   if(path==='/api/admin/luxury/inventory')return route.fulfill({json:{year:Number(url.searchParams.get('year')),asOf:'2026-12-08T01:00:00Z',bookingEnabled,vehicles,pendingBookings:submittedIntent?[active,intent]:[active]}});
+   if(path==='/api/admin/luxury/scenarios/booking-a')return route.fulfill({json:{...active,id:'booking-a',orderId:'order-a',revision:1,reason:'CUSTOMER_SCENE',address:'合成联系地址',status:'DRAFT',sceneOfferVersionId:'mixed-offer',serviceEndAt:active.endAt,effectiveMainCarSnapshot:{models:[],sceneModelDefinitionIds:['model-a']}}});
+   if(path==='/api/admin/luxury/maincar-offers/mixed-offer')return route.fulfill({json:{id:'mixed-offer',vehicleIds:['vehicle-a','vehicle-b'],modelDefinitionIds:['model-a','model-b']}});
+   if(path==='/api/admin/luxury/maincar-offers')return list([{id:'target',offerId:'family',modelDefinitionIds:['model-a'],title:'合成车型甲',version:1,status:'PUBLISHED'}]);
+   if(path==='/api/admin/orders')return list([{id:'order-a',revision:4,status:'ACTIVE',businessKind:'LUXURY_MAINCAR',vehicleContext:'CURRENT',customer:{name:'合成客户'},vehicle:{plateNumber:'合成牌C',model:'合成主驾'}}]);
+   if(path==='/api/admin/luxury/scenarios/intent-a')return route.fulfill({json:{...intent,id:intent.scenarioId,orderId:'order-a'}});
+   if(path==='/api/admin/vehicles')return list(vehicles.map(row=>({...row,id:row.vehicleId,vin:'synthetic-'+row.vehicleId,status:'PUBLISHED',catalogPublished:true})));
+   if(path.startsWith('/api/admin/'))return list([]);
+   throw Error('Unexpected request '+path);
+  });
+  await page.goto('https://luxury-inventory.test/');
+  await expect(page.getByRole('region',{name:'全年库存'}).getByRole('button')).toHaveCount(12);
+  await expect(page.getByRole('row',{name:/合成牌B/})).toBeVisible();
+  await page.getByRole('button',{name:/合成牌B .*2026-12-10 · 待开盒/}).click();
+  await expect(page.getByRole('dialog').getByText('2026-12-10 09:00 至 2027-01-10 09:00',{exact:true})).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('link',{name:'查看关联订单'})).toHaveAttribute('href',/#orders\?record=blind-order/);
+  await page.getByRole('dialog').getByRole('button',{name:'关闭面板'}).click();
+  await page.getByRole('combobox',{name:'车型'}).selectOption('model-a');
+  await expect(page.getByRole('row',{name:/合成牌B/})).toHaveCount(0);
+  await page.getByRole('button',{name:/合成牌A .*2026-12-08 · 已预约/}).click();
+  let drawer=page.getByRole('dialog');
+  await expect(drawer.getByRole('heading',{name:'实车档期'})).toBeVisible();
+  await drawer.getByRole('button',{name:'查看预约',exact:true}).click();
+  await expect(drawer.getByText('合成联系地址',{exact:true})).toBeVisible();
+  const stock=drawer.getByRole('combobox',{name:'场景实车与 VIN',exact:true});
+  await expect(stock.locator('option[value="vehicle-a"]')).toHaveCount(1);
+  await expect(stock.locator('option[value="vehicle-b"]')).toHaveCount(0);
+  await drawer.getByRole('button',{name:'关闭面板'}).click();
+  await page.getByRole('button',{name:/合成牌A .*2026-12-13 · 预计空闲/}).click();
+  await expect(drawer.getByText('预计可用时段随归还进度更新。实际释放后可发报价并锁车。',{exact:true})).toBeVisible();
+  await drawer.getByRole('button',{name:'登记意向',exact:true}).click();
+  await expect(drawer.getByRole('heading',{name:'登记预约意向'})).toBeVisible();
+  await expect(drawer.getByRole('button',{name:/锁车|发布完整报价/})).toHaveCount(0);
+  await drawer.getByLabel('在租主驾订单').selectOption('order-a');
+  await drawer.getByLabel('交接地址').fill('合成交接地址');
+  await drawer.getByRole('button',{name:'登记预约意向',exact:true}).click();
+  await expect(drawer.getByText('已登记预约意向，可在客户预约待办中打开此单办理。',{exact:true})).toBeVisible();
+  assert.ok(submittedIntent?.idempotencyKey);
+  assert.deepEqual({...submittedIntent,idempotencyKey:undefined},{orderId:'order-a',revision:4,sceneOfferVersionId:'target',address:'合成交接地址',startAt:intent.startAt,endAt:intent.endAt,idempotencyKey:undefined});
+  await drawer.getByRole('button',{name:'关闭面板'}).click();
+  await expect(page.getByRole('region',{name:'客户预约待办'}).getByText('合成换用意向',{exact:true})).toBeVisible();
+  bookingEnabled=false;
+  await page.getByRole('button',{name:'刷新',exact:true}).click();
+  await expect(page.getByText('新场景预约尚未开放',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'登记预约意向',exact:true})).toHaveCount(0);
+ }finally{await browser.close();}
+});

@@ -44,6 +44,16 @@ export class ApiClient {
   private sessionGeneration = 0;
   constructor(fetcher: typeof fetch = fetch, base = '/api') { this.fetcher = fetcher; this.base = base; }
   fileUrl(id: string): string { return `${this.base}/admin/files/${encodeURIComponent(id)}`; }
+  luxuryResponsibilityFileUrl(orderId:string,segmentId:string,fileId?:string):string {
+    if(!this.session||!can(this.session.user.permissions,'luxury-settlements.read')||!['ADMIN','OPERATIONS','FINANCE'].includes(this.session.user.role||'')||(!fileId&&!['ADMIN','FINANCE'].includes(this.session.user.role||'')))throw new ApiError('当前岗位无权读取本单退补依据',403,'FORBIDDEN');
+    if(![orderId,segmentId,...(fileId?[fileId]:[])].every(id=>/^[A-Za-z0-9_-]+$/.test(id)))throw new ApiError('退补依据来源无效',0,'INVALID_FILE_PATH');
+    return `${this.base}/admin/luxury/subscriptions/${orderId}/segments/${segmentId}/responsibility/`+(fileId?'files/'+fileId:'payout-file');
+  }
+  luxuryEarlyFinanceFileUrl(orderId:string,bookingId:string,fileId:string):string {
+    if(!this.session||!can(this.session.user.permissions,'luxury-settlements.read')||!['ADMIN','OPERATIONS','FINANCE'].includes(this.session.user.role||''))throw new ApiError('当前岗位无权读取本单费用依据',403,'FORBIDDEN');
+    if(![orderId,bookingId,fileId].every(id=>/^[A-Za-z0-9_-]+$/.test(id)))throw new ApiError('费用依据来源无效',0,'INVALID_FILE_PATH');
+    return `${this.base}/admin/luxury/subscriptions/${orderId}/scenes/${bookingId}/early-return-finance/evidence/${fileId}`;
+  }
   vehicleDocumentOpenUrl(vehicleId:string,fileId:string):string {
     if(!this.session)throw new ApiError('请先登录后台',401,'UNAUTHENTICATED');
     if(!['ADMIN','OPERATIONS'].includes(this.session.user.role||''))throw new ApiError('当前岗位无权读取车辆原件',403,'FORBIDDEN');

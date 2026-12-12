@@ -1,0 +1,66 @@
+import {useCallback,type ReactNode} from 'react';
+import {api} from '../core';
+import {GuidanceLink} from '../guidance-link';
+import {useRead} from './workspace';
+import type {Offer} from './models';
+import type {WorkbenchSceneOffer} from '../luxury-product-publishing';
+
+type Blocker={code:string;message:string};
+type Result={ready:boolean;blockers:Blocker[]};
+type PlatformReadiness={
+ scope:'GLOBAL_CONFIGURATION';orderVerificationRequired:true;
+ catalog:Result&{publishedVersions:number;usableVersions:number;offers:(Result&{id:string})[]};
+ maincarTransactions:Result&{enabled:boolean};
+ scenarioTransactions:Result&{enabled:boolean};
+};
+function State({title,ready,value,reason,children}:{title:string;ready?:boolean;value:string;reason:string;children:ReactNode}){
+ return <div><header><strong>{title}</strong>
+  <span className={'luxury-workbench-badge '+(ready===undefined?'':ready?'is-ready':'is-pending')}>{value}</span>
+ </header><p>{reason}</p>{children}</div>;
+}
+function reasons(blockers:Blocker[]){
+ return [...new Set(blockers.map(row=>row.message))].join('；');
+}
+export function WorkbenchAdmission({offers,scenes,refreshVersion,locked,showRules,showCalendar,showProducts}:{
+ offers?:Offer[];scenes?:WorkbenchSceneOffer[];refreshVersion:number;locked:boolean;
+ showRules:()=>void;showCalendar:()=>void;showProducts:()=>void;
+}){
+ const load=useCallback(async(signal?:AbortSignal)=>{
+  const row=await api.request<PlatformReadiness>('/admin/luxury/maincar-readiness',{permission:'luxury.read',signal});
+  if(row?.scope!=='GLOBAL_CONFIGURATION'||row.orderVerificationRequired!==true||!Array.isArray(row.catalog?.offers)||
+   ![row.catalog,row.maincarTransactions,row.scenarioTransactions].every(item=>typeof item?.ready==='boolean'&&Array.isArray(item.blockers))||
+   ![row.maincarTransactions,row.scenarioTransactions].every(item=>typeof item.enabled==='boolean'))throw Error('平台状态待读取');
+  return row;
+ },[refreshVersion]);
+ const read=useRead(load);
+ if(!read.value)return <section className="luxury-admission-loading" aria-label="主驾开放状态">
+  {read.error?<><span>平台开放状态未核实，商品列表仍可单独核对。</span><button className="text-button" onClick={read.retry}>重新核对开放状态</button></>:'核对平台开放状态…'}
+ </section>;
+ const {catalog,maincarTransactions:main,scenarioTransactions:scene}=read.value;
+ const readyVersions=new Set(catalog.offers.filter(item=>item.ready).map(item=>item.id));
+ const applicable=offers?.filter(offer=>readyVersions.has(offer.id)&&offer.canApply).length;
+ const bookable=scenes?.filter(item=>item.availableActions.includes('REQUEST_SCENE')).length;
+ const sourceIssues=catalog.offers.flatMap(row=>row.blockers);
+ const sceneIssues=[...scene.blockers,...(bookable===0?scenes?.flatMap(item=>item.blockers??[])??[]:[])];
+ const go=(action:()=>void,title:string)=><button type="button" disabled={locked} className="text-button" onClick={action}>{title}</button>;
+ return <section aria-label="主驾开放状态" className="luxury-admission">
+  <State title="商品浏览" ready={catalog.ready} value={catalog.ready?'来源有效 '+catalog.usableVersions+' 个':'待核对'}
+   reason={reasons(sourceIssues)||reasons(catalog.blockers)||'已发布 '+catalog.publishedVersions+' 个商品，按最新版本核对。'}>
+   {go(showProducts,'核对商品')}
+  </State>
+  <State title="主驾申请" ready={applicable===undefined?undefined:applicable>0} value={applicable===undefined?'待核实':'可申请 '+applicable+' 个'}
+   reason={applicable===undefined?'等待商品列表。':applicable?'按当前实车核对，提交时复核起租日。':catalog.ready?'核对实车占用、共享车源、履约方案和合作期限。':'先核对商品定价、版本与政策。'}>
+   {applicable?<GuidanceLink href="#luxury-maincar-requests">查看申请</GuidanceLink>:go(showProducts,'逐车核对')}
+  </State>
+  <State title="正式建单" ready={main.enabled&&main.ready} value={!main.enabled?'未开放':main.ready?'平台已就绪':'待核对'}
+   reason={reasons(main.blockers)||'仍须核对首车、风控、报价及签约主体。'}>
+   {!main.enabled?<small>请平台管理员开启主驾新交易</small>:main.ready?<GuidanceLink href="#applications">办理申请与报价</GuidanceLink>:go(showRules,'核对规则与文书')}
+  </State>
+  <State title="场景换用" ready={!scene.enabled||!scene.ready?false:bookable===undefined?undefined:bookable>0}
+   value={!scene.enabled?'未开放':!scene.ready?'待核对':bookable===undefined?'待核实':'可预约 '+bookable+' 个'}
+   reason={reasons(sceneIssues)||(!bookable?'核对场景商品和可预约档期。':'按平台当前档期统计，实际范围以客户合同为准。')}>
+   {!scene.enabled?<small>请平台管理员开启新场景预约</small>:sceneIssues.some(item=>item.code==='SCENE_SCHEDULING_REQUIRED')?go(showCalendar,'核对日历'):
+    !scene.ready?go(showRules,'核对场景规则'):<GuidanceLink href="#luxury-inventory">核对档期</GuidanceLink>}
+  </State>
+ </section>;
+}
