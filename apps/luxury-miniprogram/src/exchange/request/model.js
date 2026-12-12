@@ -30,8 +30,8 @@ function selection(state,fields){
   firstDate:local(state.checkedAt).slice(0,10),lastDate:local(c.latestStartAt).slice(0,10),
   latest:max<=now?'本段剩余时长不足':shortTime(new Date(max).toISOString())};
 }
-function fees(v){
- check(v.canPay===false&&v.locked===false&&Number.isInteger(v.days)&&v.days>=3&&v.days<=14&&
+function fees(v,held=false){
+ check(v.canPay===false&&v.locked===held&&Number.isInteger(v.days)&&v.days>=3&&v.days<=14&&
   time(v.endsAt)-time(v.startsAt)===v.days*day&&v.dailyFen===99900&&v.serviceFeeFen===80000&&
   v.designatedFeeFen===v.dailyFen*v.days&&v.subtotalFen===v.designatedFeeFen+v.serviceFeeFen);
  return {days:v.days,start:shortTime(v.startsAt),end:shortTime(v.endsAt),daily:yuan(v.dailyFen),fee:yuan(v.designatedFeeFen),
@@ -55,10 +55,28 @@ function readOptions(raw,orderId,query){
  });
  return {...fees(raw),items};
 }
+function heldFees(v){
+ const o=v.offer;
+ if(!o){check(v.locked===false);return {held:false};}
+ check(id(o.id)&&Number.isSafeInteger(o.revision)&&o.revision>=0&&/^[a-f0-9]{64}$/.test(o.sourceHash)&&
+  o.canPay===false&&['HELD','RELEASED','EXPIRED'].includes(o.status)&&v.locked===(o.status==='HELD')&&
+  time(o.createdAt)<time(o.expiresAt)&&time(o.expiresAt)<=time(v.startsAt));
+ if(!v.locked)return {held:false,note:o.status==='EXPIRED'?'预留已到期，平台将重新核对车源。':
+  '预留已释放。'+(line(o.reason,240)?o.reason:'请等待平台重新核对。')};
+ const inside=o.region==='INSIDE_OUTER_RING',meters=o.distanceMeters;
+ check(v.status==='REQUESTED'&&line(o.lessorName,250)&&typeof o.requiresB03==='boolean'&&Object.hasOwn(returns,o.returnKind)&&
+  (inside||o.region==='OUTSIDE_OUTER_RING'&&meters>0)&&Number.isSafeInteger(meters)&&meters>=0&&meters<=2147483647&&
+  o.transportFen===(inside?0:Math.floor((meters*750+500)/1000))&&o.totalFen===v.subtotalFen+o.transportFen);
+ const amount=n=>yuan(n)+(n%100===0?'':n%10===0?'0':'');
+ return {held:true,inside,expires:shortTime(o.expiresAt),expiresAt:o.expiresAt,lessor:o.lessorName,cross:o.requiresB03,
+  transport:amount(o.transportFen),total:amount(o.totalFen),back:returns[o.returnKind],
+  distance:inside?'上海外环内':'外环外 · 单程 '+(meters/1000)+' 公里'};
+}
 function readRecord(v,orderId){
  check(v?.orderId===orderId&&id(v.id)&&id(v.custodyId)&&Object.hasOwn(states,v.status)&&
   Number.isSafeInteger(v.revision)&&v.revision>=0&&line(v.outboundLocation,160)&&line(v.returnLocation,160));
- return {...vehicle(v),...fees(v),id:v.id,revision:v.revision,status:v.status,statusText:states[v.status],
+ const quote=heldFees(v);
+ return {...vehicle(v),...fees(v,quote.held),...quote,id:v.id,revision:v.revision,status:v.status,statusText:quote.held?'车源已预留':states[v.status],
   created:local(v.createdAt),outboundLocation:v.outboundLocation,returnLocation:v.returnLocation,reason:v.reason||''};
 }
 function readList(raw,orderId){
@@ -68,7 +86,7 @@ function readList(raw,orderId){
  for(const r of raw.items){
   const v=readRecord(r,orderId);
   check(!seen.has(v.id));seen.add(v.id);
-  if(v.status==='REQUESTED'){check(time(r.startsAt)>now);requests.push(v);}else items.push(v);
+  if(v.status==='REQUESTED'){check(time(r.startsAt)>now&&(!v.held||time(v.expiresAt)>now));requests.push(v);}else items.push(v);
  }
  check(requests.length<=1&&!(requests.length&&c));
  if(c)check(id(c.custodyId)&&time(c.latestStartAt)>now&&time(c.latestStartAt)<=time(c.rotationDueAt)&&

@@ -1,4 +1,5 @@
 import type {Prisma} from '@prisma/client';
+import {releaseCustodyOffer} from './designation-offer-release';
 import {audit} from '../common/data';
 import {ensure} from '../common/errors';
 import {lockOrder} from '../offline-documents/readiness';
@@ -97,6 +98,7 @@ async function reconcileReturn(tx:Tx,handoverId:string,scope:SignedScope,actorId
  const updated=await tx.luxuryBlindBoxCustody.update({where:{id:custody.id},data:{returnHandoverId:handoverId,receiptEventId:receipt.id,
   returnedAt:receipt.receivedAt,returnKind:rotation?'ROTATION':swap?'EXCHANGE_RETURN':'SEGMENT_RETURN'}});
  if(!custody.returnHandoverId){
+  await releaseCustodyOffer(tx,scope.orderId,custody.id,now,actorId,'原车已实际收回');
   const pending={orderId:scope.orderId,custodyId:custody.id,status:'REQUESTED'};
   const data={revision:{increment:1},closedAt:now,closedBy:'SYSTEM'};
   await tx.luxuryBlindBoxDesignation.updateMany({where:{...pending,startsAt:{lte:receipt.receivedAt}},

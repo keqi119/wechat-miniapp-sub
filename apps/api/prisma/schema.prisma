@@ -2366,6 +2366,10 @@ model UsageSegment {
  @@unique([periodId,assignmentId])
 }
 model VehicleHold {
+ designationOfferId String?
+ designationOffer LuxuryBlindBoxDesignationOffer? @relation(fields:[designationOfferId,orderId],references:[id,orderId],onDelete:Restrict,onUpdate:Restrict,map:"VehicleHold_designation_scope_fkey")
+ @@unique([designationOfferId,capacityRole],map:"VehicleHold_designation_role_key")
+ @@unique([designationOfferId,vehicleId],map:"VehicleHold_designation_vehicle_key")
  blindBoxReservationId String?
  blindBoxReservation LuxuryBlindBoxReservation? @relation(fields:[blindBoxReservationId,vehicleId],references:[id,vehicleId],onDelete:Restrict,onUpdate:Restrict,map:"VehicleHold_blind_box_reservation_scope_fkey")
  blindBoxAllocationId String?
@@ -2570,7 +2574,36 @@ model LuxuryBlindBoxCustody {
  @@index([orderId,deliveredAt])
 }
 
+model LuxuryBlindBoxDesignationOffer {
+ id String @id @default(cuid())
+ designationId String
+ orderId String
+ customerId String
+ designation LuxuryBlindBoxDesignation @relation(fields:[designationId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LBDO_scope_fkey")
+ holds VehicleHold[]
+ startsAt DateTime
+ endsAt DateTime
+ expiresAt DateTime
+ status String @default("HELD")
+ revision Int @default(0)
+ source Json
+ sourceHash String
+ commandHash String
+ idempotencyKey String
+ createdAt DateTime @default(now())
+ createdBy String
+ releasedAt DateTime?
+ releasedBy String?
+ releaseReason String?
+ updatedAt DateTime @updatedAt
+ @@unique([createdBy,idempotencyKey],map:"LBDO_command_key")
+ @@unique([id,orderId],map:"LBDO_order_key")
+ @@index([designationId,createdAt],map:"LBDO_list_idx")
+ @@index([status,expiresAt,id],map:"LBDO_expiry_idx")
+}
+
 model LuxuryBlindBoxDesignation {
+ offers LuxuryBlindBoxDesignationOffer[]
  id String @id @default(cuid())
  orderId String
  customerId String

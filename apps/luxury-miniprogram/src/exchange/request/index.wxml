@@ -3,8 +3,9 @@
     <image class="road-art" src="/assets/drive/openair.webp" mode="aspectFill" aria-hidden="true" />
     <image wx:if="{{pending.image || chosen.image}}" class="road-art selected car-scene" src="{{pending.image || chosen.image}}" mode="aspectFill" aria-hidden="true" />
     <view class="road-scrim"></view>
+    <text wx:if="{{pending.image || chosen.image}}" class="art-label">AI 场景示意</text>
     <view class="road-caption">
-      <text class="luxury-tag">随机抽卡订阅  /  {{pending ? '等待确认' : '主动指定'}}</text>
+      <text class="luxury-tag">随机抽卡订阅  /  {{pending ? pending.statusText : '主动指定'}}</text>
       <view class="luxury-title">{{pending ? pending.label : chosen ? chosen.label : '下一程，换台车'}}</view>
     </view>
   </view>
@@ -13,12 +14,15 @@
   <block wx:else>
     <view wx:if="{{ok}}" class="feedback">{{ok}}</view>
     <block wx:if="{{pending}}">
+      <view wx:if="{{pending.held}}" class="hold-window"><text>车源预留至</text><text>{{pending.expires}}</text></view>
+      <view wx:elif="{{pending.note}}" class="luxury-note">{{pending.note}}</view>
       <view class="times">
         <view><text>换出</text>{{pending.start}}</view>
         <view><text>归还</text>{{pending.end}}</view>
       </view>
       <view class="luxury-row"><text>换出地点</text><text>{{pending.outboundLocation}}</text></view>
       <view class="luxury-row"><text>归还地点</text><text>{{pending.returnLocation}}</text></view>
+      <view wx:if="{{pending.held}}" class="luxury-row"><text>本次出租方</text><text>{{pending.lessor}}</text></view>
       <view class="luxury-note">{{pending.year}} 款 · {{pending.pool}} · {{pending.back}}</view>
     </block>
     <block wx:elif="{{current}}">
@@ -65,12 +69,18 @@
       </label>
     </block>
     <block wx:if="{{pending || quote.items.length}}">
-      <view class="section"><text>费用预估</text><text>未锁车 · 暂不付款</text></view>
+      <view wx:if="{{pending.held}}" class="section"><text>本次报价</text><text>等待确认 · 暂不付款</text></view>
+      <view wx:else class="section"><text>费用预估</text><text>未锁车 · 暂不付款</text></view>
       <view class="detail"><text>指定费 · ¥{{pending ? pending.daily : quote.daily}} × {{pending ? pending.days : days}} 天</text><text>¥{{pending ? pending.fee : quote.fee}}</text></view>
       <view class="detail"><text>换车服务费 · 含换出和换回</text><text>¥{{pending ? pending.service : quote.service}}</text></view>
-      <view class="detail"><text>运输费</text><text>待确认</text></view>
-      <view class="detail sum"><text>小计 · 未含运输费</text><text>¥{{pending ? pending.subtotal : quote.subtotal}}</text></view>
-      <view class="luxury-note">基础月费照常计算。上海外环内运输免费，外环外按确认的单程距离计费，每公里 7.50 元，整次只收一次。平台确认预约前可免费撤回。</view>
+      <view wx:if="{{!pending.held}}" class="detail"><text>运输费</text><text>待确认</text></view>
+      <block wx:if="{{pending.held}}">
+        <view class="detail"><text>运输费 · {{pending.distance}}</text><text>¥{{pending.transport}}</text></view>
+        <view class="detail sum"><text>报价合计</text><text>¥{{pending.total}}</text></view>
+        <view class="luxury-note">基础月费照计。{{pending.inside ? '上海外环内免运输费。' : '运输按单程每公里 7.50 元计收一次。'}}{{pending.cross ? '更换出租方需另行签署确认文件。' : ''}}预约确认前可免费撤回，预留到期自动释放。</view>
+      </block>
+      <view wx:else class="detail sum"><text>小计 · 未含运输费</text><text>¥{{pending ? pending.subtotal : quote.subtotal}}</text></view>
+      <view wx:if="{{!pending.held}}" class="luxury-note">基础月费照常计算。上海外环内运输免费，外环外按确认的单程距离计费，每公里 7.50 元，整次只收一次。平台确认预约前可免费撤回。</view>
     </block>
     <block wx:elif="{{current && !quote}}">
       <view class="section">换车费用</view>

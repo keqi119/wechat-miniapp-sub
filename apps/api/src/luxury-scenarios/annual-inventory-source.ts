@@ -1,7 +1,7 @@
 import type {Prisma} from '@prisma/client';
 import {luxuryAppId} from '../business-scope/policy';
 import {archivedRetention} from '../luxury-blindbox/retention-policy';
-import {offerPriceIsCurrent,offerSourcesReady} from '../luxury-maincar/offers';
+import {readAnnualOfferSources,type CandidateOffer} from './annual-offer-sources';
 import {catalogSnapshot} from '../luxury-maincar/views';
 import {shanghaiDay} from '../usage/rules';
 import {readCandidates} from './inventory';
@@ -14,18 +14,14 @@ const luxuryKinds=['LUXURY_MAINCAR','LUXURY_LEGACY'];
 const pendingStates=['DRAFT','AWAITING_CONFIRMATION','AWAITING_SIGNATURE'] as const;
 const maintenanceStates=['IN_PROGRESS','WAITING_EXTERNAL','PENDING_ACCEPTANCE'];
 const plannedUsage={vehicleId:true,orderId:true,status:true,startDate:true,endDate:true} as const;
-type CandidateOffer=Pick<Prisma.MainCarOfferVersionGetPayload<Record<never,never>>,'id'|'offerId'|'version'|'snapshot'|'productVersionId'|'vehicleIds'|'policyDraft'|'modelDefinitionIds'>;
-
 async function availableWindows(tx:Prisma.TransactionClient,rows:CandidateOffer[],range:AnnualInventoryRange,now:Date){
  const result=new Map<string,InventoryWindow[]>();
  if(now>=range.end)return result;
  const fromDate=shanghaiDay(new Date(Math.max(+now,+range.start))),throughDate=shanghaiDay(new Date(+range.end-1));
- const latest=new Set<string>();
- for(const row of rows){
-  if(latest.has(row.offerId))continue;
-  latest.add(row.offerId);
-  const snapshot=catalogSnapshot(row);
-  if(!snapshot||!await offerPriceIsCurrent(tx,row)||!await offerSourcesReady(tx,row))continue;
+ const latest=new Map<string,CandidateOffer>();
+ for(const row of rows)if(!latest.has(row.offerId))latest.set(row.offerId,row);
+ const ready=await readAnnualOfferSources(tx,[...latest.values()]);
+ for(const snapshot of ready.values()){
   const candidates=await readCandidates(tx,snapshot,{fromDate,throughDate},true);
   for(const {vehicleId,validFrom,validUntil} of candidates){
    const list=result.get(vehicleId)??[];

@@ -1,4 +1,4 @@
-import {useCallback,useRef,useState} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import {api,money} from '../core';
 import {ErrorNotice} from '../ui';
 import {useRead} from './workspace';
@@ -11,50 +11,79 @@ export type Designation={
  id:string;orderId:string;custodyId:string;modelId:string;label:string;year:number;
  fromOriginalPool:boolean;revision:number;status:keyof typeof statuses;reason:string|null;
  startsAt:string;endsAt:string;days:number;outboundLocation:string;returnLocation:string;
- locked:false;canPay:false;dailyFen:number;designatedFeeFen:number;serviceFeeFen:number;subtotalFen:number;
+ offer?:{id:string;revision:number;sourceHash:string;status:'HELD'|'RELEASED'|'EXPIRED';expiresAt:string;createdAt:string;
+  requiresB03:boolean;lessorName:string;transportFen:number;totalFen:number;region:string;distanceMeters:number;canPay:false;
+  returnKind:'END_SEGMENT'|'ORIGINAL_MODEL'|'PACKAGE_REDRAW';reason?:string};
+ locked:boolean;canPay:false;dailyFen:number;designatedFeeFen:number;serviceFeeFen:number;subtotalFen:number;
 };
-function verify(v:Designation,orderId:string){
+export function verifyDesignation(v:Designation,orderId:string){
  if(v?.orderId!==orderId||!v.id||!v.modelId||!v.custodyId||!v.label||!Number.isInteger(v.year)||!v.outboundLocation||
   !v.returnLocation||typeof v.fromOriginalPool!=='boolean'||!Object.hasOwn(statuses,v.status)||
-  !Number.isSafeInteger(v.revision)||v.revision<0||v.canPay!==false||v.locked!==false||
+  !Number.isSafeInteger(v.revision)||v.revision<0||v.canPay!==false||v.locked!==(v.offer?.status==='HELD')||
   !Number.isInteger(v.days)||v.days<3||v.days>14||Date.parse(v.endsAt)-Date.parse(v.startsAt)!==v.days*86400000||
   v.dailyFen!==99900||v.serviceFeeFen!==80000||v.designatedFeeFen!==v.dailyFen*v.days||v.subtotalFen!==v.serviceFeeFen+v.designatedFeeFen)
   throw Error('换车申请内容与本单或计费规则不一致，请刷新核对。');
+ const o=v.offer;
+ if(o&&(!o.id||!/^[0-9a-f]{64}$/.test(o.sourceHash)||!Number.isSafeInteger(o.revision)||o.revision<0||
+   !['HELD','EXPIRED','RELEASED'].includes(o.status)||o.canPay!==false||!o.lessorName||typeof o.requiresB03!=='boolean'||
+   !(Date.parse(o.expiresAt)>Date.parse(o.createdAt)&&Date.parse(o.expiresAt)<=Date.parse(v.startsAt))||
+   (v.locked&&v.status!=='REQUESTED')||!['END_SEGMENT','ORIGINAL_MODEL','PACKAGE_REDRAW'].includes(o.returnKind)||
+   !Number.isSafeInteger(o.distanceMeters)||o.distanceMeters<0||o.distanceMeters>2147483647||
+   (o.region!=='INSIDE_OUTER_RING'&&(o.region!=='OUTSIDE_OUTER_RING'||!o.distanceMeters))||
+   o.transportFen!==(o.region==='INSIDE_OUTER_RING'?0:Math.floor((o.distanceMeters*750+500)/1000))||
+   o.totalFen!==v.subtotalFen+o.transportFen))throw Error('预留信息与当前申请不一致，请刷新核对。');
  return v;
 }
 
 function Pending({path,request:v,row,write,reload}:{path:string;request:Designation;row?:Custody;write:boolean;reload:()=>void}){
- const [mode,show]=useState<'check'|'decline'|null>(null),[reason,change]=useState(''),[error,fail]=useState<unknown>();
+ const [mode,show]=useState<'check'|'release'|'decline'|null>(null),[reason,change]=useState(''),[error,fail]=useState<unknown>();
  const [busy,setBusy]=useState(false),guard=useRef(false);
  const canCheck=row&&!row.returnedAt&&Date.parse(row.deliveredAt)<=Date.now()&&Date.now()<Date.parse(v.startsAt);
- async function decline(){
+ const o=v.offer,releasing=mode==='release';
+ useEffect(()=>{
+  if(!v.locked||!o)return;
+  const ms=Date.parse(o.expiresAt)-Date.now();
+  if(ms<=0)return;
+  const timer=window.setTimeout(reload,Math.min(ms+200,2147483000));
+  return ()=>window.clearTimeout(timer);
+ },[v.locked,o,reload]);
+ async function decide(){
   if(guard.current||!write||!reason.trim())return;
   guard.current=true;setBusy(true);fail(undefined);
   try{
-   const result=await api.request<Designation>(path+'/designations/'+encodeURIComponent(v.id)+'/decline',{
-    method:'POST',permission:'luxury.write',body:{revision:v.revision,reason:reason.trim()}});
-   if(verify(result,v.orderId).id!==v.id||result.status!=='DECLINED'||result.revision!==v.revision+1)throw Error('退回结果待核对，请刷新本单。');
+   const url=path+'/designations/'+encodeURIComponent(v.id);
+   const task=releasing&&o?{suffix:'/offers/'+encodeURIComponent(o.id)+'/release',body:{revision:o.revision,sourceHash:o.sourceHash,reason:reason.trim()}}:
+    {suffix:'/decline',body:{revision:v.revision,reason:reason.trim()}};
+   const result=await api.request<Designation>(url+task.suffix,{method:'POST',permission:'luxury.write',body:task.body});
+   if(verifyDesignation(result,v.orderId).id!==v.id||(releasing?
+    result.offer?.id!==o?.id||result.locked||result.status!=='REQUESTED':result.status!=='DECLINED'||result.revision!==v.revision+1))
+    throw Error('处理结果待核对，请刷新本单。');
    reload();
   }catch(e){fail(e);}finally{guard.current=false;setBusy(false);}
  }
  return <>
   <div className="blind-application-line">
-   <strong>指定换车 · 待办理</strong>
+   <strong>指定换车 · {v.locked?'车源已预留':o?.status==='EXPIRED'?'预留已过期':o?.status==='RELEASED'?'预留已释放':'待办理'}</strong>
    <span>{v.label} · {v.year} 款 · {v.fromOriginalPool?'原套餐':'跨套餐'}</span>
    <span>{when(v.startsAt)} 至 {when(v.endsAt)} · {v.days} 天</span>
-   <span>预估 {money(v.subtotalFen)}，运输另计</span>
+   {v.locked&&o?<span>合计 {money(o.totalFen)} · 预留至 {when(o.expiresAt)}</span>:<span>预估 {money(v.subtotalFen)}，运输另计</span>}
    <div>
-    {canCheck&&<button type="button" className="button" disabled={busy} aria-expanded={mode==='check'} onClick={()=>{show(mode==='check'?null:'check');fail(undefined);}}>办理申请</button>}
-    {write&&<button type="button" className="text-button" disabled={busy} onClick={()=>{show(mode==='decline'?null:'decline');fail(undefined);}}>无法安排</button>}
+    {v.locked&&write&&<button className="button" type="button" disabled={busy} onClick={()=>{show('release');change('');fail(undefined);}}>释放预留</button>}
+    {canCheck&&!v.locked&&<button type="button" className="button" disabled={busy} aria-expanded={mode==='check'} onClick={()=>{show(mode==='check'?null:'check');fail(undefined);}}>办理申请</button>}
+    {write&&<button type="button" className="text-button" disabled={busy} onClick={()=>{show(mode==='decline'?null:'decline');change('');fail(undefined);}}>无法安排</button>}
    </div>
   </div>
   <div className="blind-application-route"><span>换出　{v.outboundLocation}</span><span>归还　{v.returnLocation}</span>
-   <span>指定费 {money(v.designatedFeeFen)} ＋ 服务费 {money(v.serviceFeeFen)} · 未锁车</span></div>
+   <span>指定费 {money(v.designatedFeeFen)} ＋ 服务费 {money(v.serviceFeeFen)}{v.locked&&o?' ＋ 运输费 '+money(o.transportFen):' · 未锁车'}</span></div>
+  {o&&<div className="blind-application-route">{v.locked?<><span>{o.lessorName} · {o.requiresB03?'跨出租方，需另办 B03':'同一出租方'}</span>
+    <span>{o.region==='INSIDE_OUTER_RING'?'上海外环内':'上海外环外'} · 单程 {o.distanceMeters} 米</span>
+    <span>{o.returnKind==='END_SEGMENT'?'本段结束直接交还':o.returnKind==='ORIGINAL_MODEL'?'返程预留原车型':'返程预留套餐车源，待免费抽取'}</span>
+    <span>待确认 · 未签署，未收款</span></>:<span>{o.reason||'请重新核对两程车源及费用'}</span>}</div>}
   {!canCheck&&<p role="status">当前车辆已交还或换出时间已过，请刷新本单核对。</p>}
-  {mode==='check'&&row&&canCheck&&<DesignatedPrecheck row={row} path={path} request={v} close={()=>show(null)}/>}
-  {mode==='decline'&&write&&<form className="blind-application-line" onSubmit={e=>{e.preventDefault();void decline();}}>
+  {mode==='check'&&row&&canCheck&&<DesignatedPrecheck row={row} path={path} request={v} reload={write?reload:undefined} close={()=>show(null)}/>}
+  {(mode==='decline'||releasing&&o&&v.locked)&&write&&<form className="blind-application-line" onSubmit={e=>{e.preventDefault();void decide();}}>
    <label>告知客户的原因<input required disabled={busy} value={reason} maxLength={240} onChange={e=>change(e.target.value)}/></label>
-   <button type="submit" className="button" disabled={busy||!reason.trim()}>确认退回</button>
+   <button type="submit" className="button" disabled={busy||!reason.trim()}>{releasing?'确认释放':'确认退回'}</button>
    <button type="button" className="text-button" disabled={busy} onClick={()=>{show(null);fail(undefined);}}>取消</button>
   </form>}
   {error!=null&&<ErrorNotice error={error}/>}
@@ -65,7 +94,7 @@ export function DesignationRequests({orderId,path,rows,write,refreshKey}:{orderI
  const load=useCallback(async(signal?:AbortSignal)=>{
   const result=await api.request<{orderId:string;items:Designation[]}>(path+'/designations',{signal,permission:'luxury.read'});
   if(result.orderId!==orderId||!Array.isArray(result.items))throw Error('未取得本单指定换车申请，请刷新。');
-  const items=result.items.map(row=>verify(row,orderId));
+  const items=result.items.map(row=>verifyDesignation(row,orderId));
   if(items.filter(r=>r.status==='REQUESTED').length>1)throw Error('本单待处理申请有冲突，请刷新核对。');
   return items;
  },[orderId,path,refreshKey]);
@@ -74,7 +103,7 @@ export function DesignationRequests({orderId,path,rows,write,refreshKey}:{orderI
  if(!read.value?.length)return null;
  const pending=read.value.find(r=>r.status==='REQUESTED'),prior=read.value.filter(r=>r!==pending);
  return <section className="blind-application" aria-label="客户指定换车申请">
-  {pending&&<Pending key={pending.id+'-'+pending.revision} path={path} request={pending} row={rows.find(c=>c.id===pending.custodyId&&c.orderId===orderId)} write={write} reload={read.retry}/>}
+  {pending&&<Pending key={[pending.id,pending.revision,pending.offer?.id,pending.offer?.status].join('-')} path={path} request={pending} row={rows.find(c=>c.id===pending.custodyId&&c.orderId===orderId)} write={write} reload={read.retry}/>}
   {!!prior.length&&<details><summary>历史指定换车申请 · {prior.length} 笔　最近{statuses[prior[0].status]}</summary>
    {prior.map(v=><div key={v.id} className="blind-application-route"><span>{v.label} · {v.year} 款</span><span>{when(v.startsAt)} · {v.days} 天</span>
     <span>{statuses[v.status]}　{v.reason}</span></div>)}</details>}

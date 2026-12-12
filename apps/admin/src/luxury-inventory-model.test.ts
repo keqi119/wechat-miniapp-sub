@@ -35,5 +35,11 @@ test('a current blind-box hold distinguishes the fulfillment window from exclusi
  const [parsed]=parseLuxuryInventory({...data,vehicles:[car]},2026).vehicles;
  assert.equal(inventoryDay(parsed,'2026-12-09').holdStage,'AWAITING_DRAW');
  assert.equal(inventoryDay(parsed,'2026-12-08').holdStage,'LOCKED');
+ for(const stage of ['DESIGNATION_OUTBOUND','DESIGNATION_RETURN']){
+  const leg={...hold,stage,expiresAt:'2026-12-09T01:59:00Z'};
+  const parse=(blindBoxHold:typeof leg)=>parseLuxuryInventory({...data,vehicles:[{...car,blindBoxHold}]},2026).vehicles[0];
+  assert.equal(inventoryDay(parse(leg),'2026-12-09').holdStage,stage);
+  assert.throws(()=>parse({...leg,expiresAt:'2026-12-10T01:00:00Z'}));
+ }
  assert.throws(()=>parseLuxuryInventory({...data,vehicles:[{...car,blindBoxHold:{...hold,allocationId:null}}]},2026));
 });
