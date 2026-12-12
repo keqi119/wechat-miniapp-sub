@@ -14,7 +14,7 @@
     </view>
     <view class="detail-price-band">
       <view class="maincar-price-status">
-        <view class="detail-price-line"><text class="detail-amount">{{entry.monthlyFeeText}}</text><text class="detail-unit">/ 月</text></view>
+        <view class="detail-price-line"><text class="detail-amount">{{entry.lowestMonthlyFeeText || entry.monthlyFeeText}}</text><text class="detail-unit">/ 月{{entry.termPrices.length ? '起' : ''}}</text></view>
         <view class="maincar-availability {{entry.canApply ? 'maincar-available' : ''}}">{{entry.canApply ? '可申请' : '暂未开放申请'}}</view>
       </view>
       <view class="maincar-specs">
@@ -39,13 +39,17 @@
       <view class="detail-section">
         <view class="detail-heading">费用与用车范围</view>
         <view class="detail-row"><text class="detail-key">约定年款</text><text class="detail-value">{{entry.yearMin === entry.yearMax ? entry.yearMin : entry.yearMin + '–' + entry.yearMax}} 年款</text></view>
-        <view class="detail-row"><text class="detail-key">{{entry.depositLabel}}</text><text class="detail-value">{{entry.depositText}}</text></view>
+        <block wx:if="{{entry.termPrices.length}}">
+          <view wx:for="{{entry.termPrices}}" wx:key="months" class="detail-row"><text class="detail-key">订阅 {{item.months}} 个月</text><text class="detail-value">{{item.monthlyFeeText}} / 月</text></view>
+          <view class="detail-help">履约保证金按所选周期的两个月费计算，申请时单列。</view>
+        </block>
+        <view wx:else class="detail-row"><text class="detail-key">{{entry.depositLabel}}</text><text class="detail-value">{{entry.depositText}}</text></view>
         <view class="detail-row"><text class="detail-key">超里程单价</text><text class="detail-value">{{entry.excessText}} / 公里</text></view>
-        <view wx:if="{{entry.sceneDailyRentText}}" class="detail-row"><text class="detail-key">本车作为场景车时的参考价</text><text class="detail-value">{{entry.sceneDailyRentText}} / 日</text></view>
+        <view wx:if="{{entry.sceneDailyRentText}}" class="detail-row"><text class="detail-key">场景日价（按 3 个月档）</text><text class="detail-value">{{entry.sceneDailyRentText}} / 日</text></view>
       </view>
       <view wx:if="{{entry.sceneScopeText}}" class="detail-section">
         <view class="detail-heading">允许换用的车型</view>
-        <view wx:if="{{entry.sceneModelCards.length && entry.scenePolicy.pricingRule === 'SCENE_DAILY_RENT_V1'}}" class="detail-copy">换用时，目标车月费 × 1.5 ÷ 30，向上取整至百元，得到场景日价。每天抵扣主驾签约月费 ÷ 30（四舍五入至分），补差最低为零。整次换出及换回服务费 ¥800，运输另计。</view>
+        <view wx:if="{{entry.sceneModelCards.length && entry.scenePolicy.pricingRule === 'SCENE_DAILY_RENT_V1'}}" class="detail-copy">换用时，目标车基准月费 × 1.5 ÷ 30，向上取整至百元，得到场景日价。每天抵扣主驾签约月费 ÷ 30（四舍五入至分），补差最低为零。整次换出及换回服务费 ¥800，运输另计。</view>
         <block wx:if="{{entry.sceneModelCards.length}}">
           <view class="maincar-scene-grid">
             <view wx:for="{{entry.sceneModelCards}}" wx:key="id" class="maincar-scene">
@@ -63,9 +67,9 @@
         <view class="detail-subhead">车况标准</view><view class="detail-copy">{{entry.conditionStandard}}</view>
         <view class="detail-subhead">使用限制</view><view class="detail-copy">{{entry.specialRestrictions}}</view>
         <block wx:if="{{entry.segmented}}">
-          <view class="detail-subhead">分段与预约</view>
-          <view class="detail-copy">12个月内可用 {{entry.months}} 个完整服务月，每次至少1个月。月费按签约价锁定，分段暂停不退保证金。</view>
-          <view class="detail-copy">自愿不足月归还仍按整月计费，里程按实际履行天数折算并向上取整到公里。同月主驾和场景车辆合计，未用额度不结转。</view>
+          <view class="detail-subhead">订阅周期与暂停</view>
+          <view class="detail-copy">可选 3、6 或 12 个月，每月 30 天。首付一个月订阅费，之后按月预付。首次交车起 12 个月内可分次使用，到期剩余时长作废，累计付费不足 3 个月须补足。</view>
+          <view class="detail-copy">平台同意并实际收车后暂停计时，保证金保留。恢复时先用完已付时长。同一订阅月的主驾和换用里程合计，未用里程不跨月。</view>
           <view class="detail-copy">{{entry.segmentedPolicy.scarceVehicle ? '本车型至少提前7个自然日预约' : '普通车型至少提前3个工作日预约'}}，确认有车后预约成立。</view>
         </block>
         <block wx:if="{{entry.currentCommercial}}">

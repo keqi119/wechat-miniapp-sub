@@ -1,4 +1,29 @@
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+const billingPolicy='MAINCAR_30D_PREPAID_V1';
+test('monthly enrollment selects total duration, never an initial stint, and old servers cannot charge the new durations',async()=>{
+ const h=form(),p=h.page,offer={id:'offer',segmented:true,months:3,canApply:true,snapshotHash:'a'.repeat(64)};
+ h.service.getMainCarOffer=async()=>offer;
+ await p.onShow();assert.deepEqual([...p.data.monthOptions],[3,6,12]);
+ assert.equal(p.data.subscriptionMonths,3);
+ p.choose({detail:{value:'2027-02-08'}});p.accept({detail:{value:['yes']}});await p.submit();
+ assert.equal(h.posts(),0);assert.match(p.data.formError,/月付/);
+ h.service.getMainCarOffer=async()=>({...offer,monthlyApplication:true,termMonthlyFees:{3:4099900,6:3899900,12:3699900}});
+ await p.onShow();let body;h.service.submitMainCar=async input=>{body=input;return {id:'request'};};
+ for(const months of [6,4,12,1])p.chooseMonths({currentTarget:{dataset:{months}}});
+ assert.equal(p.data.subscriptionMonths,12);assert.equal(p.data.firstMonthRentFen,3699900);assert.equal(p.data.depositFen,7399800);assert.equal(p.data.accepted,false);
+ p.accept({detail:{value:['yes']}});await p.submit();
+ assert.equal(body.subscriptionMonths,12);assert.equal(body.billingPolicy,billingPolicy);
+ assert.equal(body.offerSnapshotHash,offer.snapshotHash);assert.equal('requestedMonths' in body,false);
+ h.switchTo('two');await p.onShow();assert.equal(p.data.subscriptionMonths,3);
+});
+test('home reserves the same 50px navigation plus safe inset and monthly form describes actual custody',()=>{
+ const read=file=>fs.readFileSync(path.join(__dirname,'../src',file),'utf8');
+ assert.match(read('pages/home/index.wxss'),/50px \+ env\(safe-area-inset-bottom\)/);
+ assert.match(read('custom-tab-bar/index.wxss'),/height:49px/);
+ const application=read('pages/maincar-application/index.wxml');
+ for(const text of ['订阅周期','首月订阅费','实际收车','30 天','12 个月','最低付费','作废'])assert.ok(application.includes(text),text);
+ assert.doesNotMatch(application+read('pages/maincar-detail/index.wxml'),/本次用车月数|每次至少|整月计费|按本段月数付费/);
+});
 function form(){
   let page,owner='one',submitted=0,visited=[];
   const legal={id:'legal',type:'application',status:'PUBLISHED',title:'申请说明',version:1,content:'当前说明'};

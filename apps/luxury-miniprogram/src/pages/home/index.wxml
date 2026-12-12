@@ -34,5 +34,5 @@
   </view>
  </block>
  <view wx:if="{{choices.length}}" class="scrim" bindtap="dismiss"><view class="sheet" catchtap="idle"><view class="sheet-title">选择主驾方案<button size="mini" bindtap="dismiss">关闭</button></view>
-  <scroll-view scroll-y class="choice-list"><button wx:for="{{choices}}" wx:key="id" data-id="{{item.id}}" bindtap="selectOffer">{{item.title}}　{{item.price}} / 月</button></scroll-view></view></view>
+  <scroll-view scroll-y class="choice-list"><button wx:for="{{choices}}" wx:key="id" data-id="{{item.id}}" bindtap="selectOffer">{{item.title}}　{{item.price}} / 月{{item.starting ? '起' : ''}}</button></scroll-view></view></view>
 </view>
