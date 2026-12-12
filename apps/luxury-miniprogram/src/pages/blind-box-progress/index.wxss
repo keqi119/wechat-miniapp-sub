@@ -1,4 +1,4 @@
-@import "../../styles/luxury.wxss";
+@import "../../styles/rotation.wxss";
 
 .blind-box-progress{padding-bottom:calc(44rpx + env(safe-area-inset-bottom))}
 .blind-box-progress .luxury-row text:last-child{text-align:right}

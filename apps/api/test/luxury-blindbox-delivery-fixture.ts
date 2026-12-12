@@ -30,7 +30,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  const writer=new ContractPdfArtifactWriterService(h.db);
  const expiration=new Date(+startsAt+90*86400000);
  const plan=order.finalPlanSnapshot;
- await h.db.adminSession.updateMany({where:{adminId:h.maker.id},data:{expiresAt:expiration}});
+ await h.db.adminSession.updateMany({where:{adminId:{in:[h.maker.id,h.finance.id]}},data:{expiresAt:expiration}});
  await h.db.customerSession.updateMany({where:{customerId:{in:[customer.id,other.id]}},data:{expiresAt:expiration}});
  async function archive(kind:'SUBSCRIPTION'|AllocationDocumentKind,resourceId:string,revision:number){
   await h.db.eSignAccount.update({where:{customerId:customer.id},data:{checkedAt:new Date()}});
@@ -76,7 +76,20 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  async function drawAndSign(allocationId:string,rotation:boolean){
   const path='/customer/luxury/blind-box/allocations/'+allocationId;
   const choices=await h.get(path+'/candidates?round=FIRST',customer);
-  if(rotation)assert.equal((await h.post(path+'/acknowledge-rotation',{revision:choices.revision,candidateFingerprint:choices.fingerprint},customer)).timely,true);
+  if(rotation){
+   const input={revision:choices.revision,candidateFingerprint:choices.fingerprint};
+   const arrived=await h.post(path+'/acknowledge-rotation',input,customer);
+   assert.equal(arrived.timely,true);
+   assert.deepEqual(await h.post(path+'/acknowledge-rotation',input,customer),arrived);
+   const inbox=await h.get('/customer/luxury/blind-box/rotation-notices',customer);
+   const seen=inbox.items.find((item:any)=>item.allocationId===allocationId);
+   assert.equal(seen.receivedAt,arrived.receivedAt);
+   assert.equal(seen.status,'AWAITING_DRAW');
+   const receipts=await h.db.luxuryBlindBoxRotationNotice.findMany({where:{allocationId,withdrawnAt:null}});
+   assert.equal(receipts.length,1);
+   assert.equal(receipts[0].candidateFingerprint,choices.fingerprint);
+   assert.match(receipts[0].receiptHash!,/^[a-f0-9]{64}$/);
+  }
   const draw=await h.post(path+'/draw',{revision:choices.revision,round:'FIRST',candidateFingerprint:choices.fingerprint,idempotencyKey:randomUUID()},customer);
   const disclosure=await h.get(path+'/disclosure',customer);
   await h.post(path+'/acknowledge-disclosure',{acknowledged:true,fingerprint:disclosure.fingerprint},customer);
@@ -122,8 +135,67 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  const used=await deliver(allocation.id,600).finally(()=>h.db.legalDocument.update({where:{id:b02},data:{status:'PUBLISHED'}}));
  assert.equal(+used.rotationDueAt-+used.noticeDueAt!,72*3600000);
  const originalPeriods=await h.db.usagePeriod.findMany({where:{orderId:order.id},orderBy:{sequence:'asc'},select:{id:true,startDate:true,endDate:true}});
- const rotation=await h.post('/admin/luxury/blind-box/orders/'+order.id+'/rotations',{custodyId:used.id,exchangeAt:used.rotationDueAt.toISOString(),handoverLocation:'本地换车场地'});
+ const tasksPath='/admin/luxury/blind-box/rotation-tasks';
+ const task=async()=> (await h.get(tasksPath+'?orderId='+order.id)).items.find((item:any)=>item.custodyId===used.id);
+ const currentTask=await task();
+ assert.equal(currentTask.state,'PLAN');
+ const car=await h.db.vehicle.findUniqueOrThrow({where:{id:used.vehicleId}});
+ assert.equal(currentTask.vehicleId,car.id);
+ assert.equal(currentTask.plateNumber,car.plateNumber);
+ assert.equal(currentTask.title,car.title);
+ await h.reject(tasksPath,undefined,h.finance,'FORBIDDEN');
+ const create='/admin/luxury/blind-box/orders/'+order.id+'/rotations';
+ const planRotation={custodyId:used.id,exchangeAt:used.rotationDueAt.toISOString(),handoverLocation:'本地换车场地'};
+ const original=await h.post(create,planRotation);
+ assert.deepEqual(await h.post(create,planRotation),original);
+ assert.equal((await task()).state,'AWAITING_RECEIPT');
+ const inbox=async()=> (await h.get('/customer/luxury/blind-box/rotation-notices',customer)).items.filter((n:any)=>n.orderId===order.id);
+ const [first]=await inbox();
+ const {checkRotationDisclosure}=await import('../src/luxury-blindbox/rotation-notice-scan');
+ const recheck=()=>h.db.serial(tx=>checkRotationDisclosure(tx,{id:original.id,orderId:order.id},new Date()));
+ await Promise.all([recheck(),recheck()]);
+ assert.deepEqual(await inbox(),[first]);
+ assert.equal((await h.get('/customer/luxury/blind-box/rotation-notices',other)).items.some((r:any)=>r.orderId===order.id),false);
+ assert.equal(first.status,'AWAITING_RECEIPT');
+ assert.equal(first.receivedAt,null);
+ assert.equal(first.allocationId,original.id);
+ assert.equal(first.deadlineAt,used.rotationDueAt.toISOString());
+ assert.equal(first.location,planRotation.handoverLocation);
+ assert.equal(/vehicleId|vin|lessorId|packageHash|customerId|fallback/i.test(JSON.stringify(Object.keys(first))),false);
+ const rotation=await h.post(create,{...planRotation,expectedRevision:original.revision,handoverLocation:'新交接场地'});
+ assert.notEqual(rotation.revision,original.revision);
+ const revised=await inbox();
+ assert.equal(revised.length,1);
+ assert.equal(revised[0].location,'新交接场地');
+ assert.notEqual(revised[0].id,first.id);
+ assert.equal(await h.db.luxuryBlindBoxRotationNotice.count({where:{allocationId:rotation.id}}),2);
+ assert.ok((await h.db.luxuryBlindBoxRotationNotice.findUniqueOrThrow({where:{id:first.id}})).withdrawnAt);
+ // A verified supply loss must invalidate the previous receipt even if the same supply returns.
+ const route='/customer/luxury/blind-box/allocations/'+rotation.id;
+ const candidates=await h.get(route+'/candidates?round=FIRST',customer);
+ const acknowledgement={revision:candidates.revision,candidateFingerprint:candidates.fingerprint};
+ await h.post(route+'/acknowledge-rotation',acknowledgement,customer);
+ const ready=await h.db.luxuryBlindBoxAllocation.findUniqueOrThrow({where:{id:rotation.id}});
+ await h.db.vehicle.update({where:{id:ready.currentVehicleId!},data:{holdId:null}});
+ try{
+  await recheck();
+  await recheck();
+  assert.deepEqual(await inbox(),[]);
+  assert.equal((await task()).state,'VERIFY');
+ }finally{
+  await h.db.vehicle.update({where:{id:ready.currentVehicleId!},data:{holdId:ready.currentHoldId}});
+ }
+ await recheck();
+ const [restored]=await inbox();
+ assert.equal(restored.status,'AWAITING_RECEIPT');
+ assert.equal(restored.revision,ready.revision+1);
+ await h.reject(route+'/acknowledge-rotation',acknowledgement,customer,'BLIND_BOX_CANDIDATES_CHANGED');
+ const stale=await h.db.luxuryBlindBoxRotationNotice.findUniqueOrThrow({where:{id:revised[0].id}});
+ assert.equal(stale.withdrawalCode,'SUPPLY_LOST');
+ assert.ok(stale.receivedAt&&stale.receiptHash);
  await drawAndSign(rotation.id,true);
+ assert.equal((await task()).state,'AWAITING_RETURN');
+ assert.deepEqual(await inbox(),[]);
  assert.equal(await h.db.luxuryBlindBoxCustody.count({where:{orderId:order.id,returnedAt:null}}),1);
  ctx.mock.timers.setTime(+used.rotationDueAt);
  async function receive(allocationId:string,direction:'ROTATION_RETURN'|'SEGMENT_RETURN',readingKm:number){
@@ -138,6 +210,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   const receiptView=await h.get('/customer/handovers/'+received.id,customer);assert.equal(receiptView.signingReadiness.stage,'RECEIVED');
  }
  await receive(allocation.id,'ROTATION_RETURN',640);
+ assert.equal(await task(),undefined);
  ctx.mock.timers.tick(60000);
  const replacement=await deliver(rotation.id,700);
  assert.notEqual(replacement.vehicleId,used.vehicleId);

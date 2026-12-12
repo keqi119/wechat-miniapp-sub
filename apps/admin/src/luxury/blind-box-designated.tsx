@@ -1,0 +1,83 @@
+import {useRef,useState} from 'react';
+import {api,ApiError,can,money} from '../core';
+import {FormFields} from '../domain-ui';
+import {ErrorNotice} from '../ui';
+import {beijingField,type Custody} from './blind-box-custody-model';
+import {designatedPeriod,designatedQuery,readDesignatedOptions,readDesignatedPreview,type DesignatedOptions,type DesignatedPreview} from './blind-box-designated-model';
+
+const when=(instant:string)=>beijingField(instant).slice(0,16).replace('T',' ');
+function Preview({result}:{result:DesignatedPreview}){
+ const {quote:q,target,returnPlan:back}=result;
+ return <section className="blind-designated-summary" aria-label="指定换用试算结果">
+  <header><strong>预计合计 {money(q.totalFen)}</strong><span>核验于 {when(result.checkedAt)} · 未锁车，不可付款</span></header>
+  <p>指定费 {money(q.dailyDesignatedFen)} × {q.chargeDays} 天 = {money(q.designatedFeeFen)}　换出及换回服务费 {money(q.serviceFeeFen)}　运输费 {money(q.transportFen)}</p>
+  <p>{target.label} · {target.year} 款　{target.lessorName}　{target.requiresB03?'跨出租方，需另办 B03':'同一出租方'}</p>
+  <p>{back.kind==='END_SEGMENT'?'换用结束时本段结束，直接交还。':
+   (back.kind==='ORIGINAL_MODEL'?'返程有原车型车源':'返程可在原套餐内重新抽取，覆盖 '+back.modelCount+' 个车型')+' · '+when(back.startsAt!)+' 至 '+when(back.endsAt!)+'，仅核验供给。'}</p>
+ </section>;
+}
+export function DesignatedPrecheck({row,path,close}:{row:Custody;path:string;close:()=>void}){
+ const [start,setStart]=useState(''),[days,setDays]=useState('3');
+ const [options,setOptions]=useState<DesignatedOptions>(),[selection,setSelection]=useState('');
+ const [region,setRegion]=useState('INSIDE_OUTER_RING'),[meters,setMeters]=useState('0'),[proof,setProof]=useState('');
+ const [result,setResult]=useState<DesignatedPreview>(),[error,setError]=useState<unknown>();
+ const pending=useRef(false),[busy,setBusy]=useState(false);
+ const uploadScope=useRef(0),currentUpload=uploadScope.current;
+ function clearProof(){uploadScope.current++;setProof('');}
+ const permissions=api.session?.user.permissions??[];
+ const canUpload=can(permissions,'files.write'),item=options?.items.find(v=>v.availabilityHash===selection);
+ function invalidate(resetDates=false){
+  setError(undefined);setResult(undefined);
+  if(resetDates){setOptions(undefined);setSelection('');clearProof();}
+ }
+ async function read(preview:boolean){
+  if(pending.current||!can(permissions,'luxury.read'))return;
+  pending.current=true;setBusy(true);invalidate(!preview);
+  try{
+   const period=designatedPeriod(row,start,days);
+   const endpoint=path+'/custodies/'+encodeURIComponent(row.id)+'/designated-';
+   if(!preview){
+    const params=new URLSearchParams({startsAt:period.startsAt,days:String(period.days)});
+    const value=await api.request(endpoint+'options?'+params,{permission:'luxury.read'});
+    setOptions(readDesignatedOptions(value,row,period));
+   }else{
+    if(!item)throw Error('请选择本次核验的车型。');
+    const params=designatedQuery(period,item,region,meters,proof);
+    const value=await api.request(endpoint+'preview?'+params,{permission:'luxury.read'});
+    setResult(readDesignatedPreview(value,row,period,item));
+   }
+  }catch(e){
+   if(e instanceof ApiError&&e.code==='BLIND_BOX_DESIGNATED_STOCK_CHANGED')invalidate(true);
+   setError(e);
+  }finally{pending.current=false;setBusy(false);}
+ }
+ if(!can(permissions,'luxury.read'))return null;
+ return <section className="blind-designated" aria-label="指定换用预核验">
+  <header><strong>指定换用 · B04 A　{row.vin}</strong><span>可跨包，未锁车，不发起签署或收款。</span>
+   <button className="text-button" type="button" onClick={close}>收起核验</button></header>
+  <form onSubmit={e=>{e.preventDefault();void read(false);}}><fieldset disabled={busy}>
+   <label>换出时间（北京时间）<input required type="datetime-local" step="any" value={start} max={beijingField(row.segmentEndAt)}
+    onChange={e=>{setStart(e.target.value);invalidate(true);}}/></label>
+   <label>换用天数<input type="number" required min={3} max={14} step={1} value={days} onChange={e=>{setDays(e.target.value);invalidate(true);}}/></label>
+   <button className="button" disabled={!start||!days}>核对往返车源</button>
+   <small>3 至 14 个完整用车日，本段截至 {when(row.segmentEndAt)}</small>
+  </fieldset></form>
+  {options&&(!options.items.length?<p role="status">所选档期暂无完整往返车源，或签约套餐未开放指定车型。请核对换用范围和时间。</p>:
+   <form onSubmit={e=>{e.preventDefault();void read(true);}}><fieldset disabled={busy}>
+    <label>可指定车型<select value={selection} required onChange={e=>{setSelection(e.target.value);clearProof();invalidate();}}>
+     <option value="">请选择</option>{options.items.map(v=><option key={v.availabilityHash} value={v.availabilityHash}>{v.label} · {v.year} 款</option>)}
+    </select></label>
+    <label>交接区域<select value={region} onChange={e=>{setRegion(e.target.value);setMeters(e.target.value==='INSIDE_OUTER_RING'?'0':'');clearProof();invalidate();}}>
+     <option value="INSIDE_OUTER_RING">上海外环内</option><option value="OUTSIDE_OUTER_RING">上海外环外</option>
+    </select></label>
+    <label>核定单程运距（米）<input type="number" required min={region==='OUTSIDE_OUTER_RING'?1:0} step={1} value={meters}
+     onChange={e=>{setMeters(e.target.value);invalidate();}}/></label>
+    {canUpload?<FormFields key={selection+region} fields={[{key:'proof',kind:'files',label:'本次运距依据',required:true,downloadAllowed:can(permissions,'files.read'),uploadFields:{purpose:'evidence'}}]}
+     values={{proof:proof?[proof]:[]}} setValues={v=>{if(uploadScope.current!==currentUpload)return;setProof((v.proof as string[]).at(-1)??'');invalidate();}} disabled={busy||!item}/>:<small>费用核验需由有凭据上传权限的经办人提供运距依据。</small>}
+    <button className="button primary" disabled={!canUpload||!proof||!item}>核验费用与返程</button>
+   </fieldset></form>)}
+  {busy?<p role="status">正在核对往返供给…</p>:null}
+  {error!=null?<ErrorNotice error={error}/>:null}
+  {result?<Preview result={result}/>:null}
+ </section>;
+}

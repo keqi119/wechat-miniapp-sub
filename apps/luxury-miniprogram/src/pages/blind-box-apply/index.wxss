@@ -1,6 +1,7 @@
-@import "../../styles/luxury.wxss";
+@import "../../styles/rotation.wxss";
 
 .blind-box-form{padding-bottom:calc(44rpx + env(safe-area-inset-bottom))}
 .blind-box-form .luxury-row text:last-child{text-align:right}
 .blind-box-form .luxury-card picker view{padding-left:0;padding-right:0}
-.blind-box-field{min-height:88rpx;display:flex;align-items:center;border-bottom:1rpx solid #e4dfd5}
+.blind-box-field::after{content:"⌄";color:#cdd2d5;margin-left:auto}
+.blind-box-field{min-height:88rpx;display:flex;align-items:center;border-bottom:1rpx solid #464a4d}

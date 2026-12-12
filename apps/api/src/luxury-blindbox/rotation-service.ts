@@ -102,6 +102,8 @@ export async function cancelUnusedRotation(tx:Tx,orderId:string,custodyId:string
  const detached=await tx.vehicle.updateMany({where:{id:currentVehicleId,holdId:currentHoldId,reservedOrderId:null},
   data:{holdId:null,revision:{increment:1}}});
  ensure(released.count===1&&detached.count===1,409,'BLIND_BOX_HOLD_CHANGED','轮换车占用发生变化，请重新核对');
+ await tx.luxuryBlindBoxRotationNotice.updateMany({where:{allocationId:allocation.id,orderId,withdrawnAt:null},
+  data:{withdrawnAt:new Date(),withdrawalCode:'ALLOCATION_CANCELLED'}});
  await tx.luxuryBlindBoxAllocation.update({where:{id:allocation.id,revision:allocation.revision},
   data:{status:'CANCELLED',currentHoldId:null,currentVehicleId:null,currentModelKey:null,revision:{increment:1}}});
 }

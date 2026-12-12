@@ -60,15 +60,47 @@ test('both confirmed order and use tab expose allocation navigation, with separa
   assert.match(wxml,/实际交还/);
 });
 
-function pageFixture() {
-  let page,owner='customer',row={id:'alloc',kind:'ROTATION',orderId:'order',status:'READY',revision:1,redrawCount:0};
+test('rotation inbox exposes only app-scoped pending work, formats Shanghai time and rejects a false receipt',async()=>{
+  const f=fixture(),api=f.open();
+  const row={id:'notice',orderId:'order',allocationId:'alloc',revision:0,location:'安顺廊桥附近',issuedAt:now,
+    receivedAt:null,deadlineAt:later,exchangeAt:later,status:'AWAITING_RECEIPT'};
+  f.replies.push({items:[{...row,customerId:'private',vin:'private'}]},
+    {items:[{...row,status:'AWAITING_DRAW',receivedAt:now}]},
+    {items:[{...row,status:'AWAITING_DRAW'}]},{items:[row,row]},
+    {items:[{...row,orderId:'../../other'}]});
+  const [notice]=await api.getRotationNotices();
+  assert.equal(notice.exchangeText,'2027-01-30 08:00');
+  assert.equal(notice.action,'查看并签收');
+  assert.equal(JSON.stringify(notice).includes('private'),false);
+  assert.equal((await api.getRotationNotices())[0].action,'免费抽取');
+  for(let i=0;i<3;i++)await assert.rejects(api.getRotationNotices(),{code:'BLIND_BOX_RESPONSE_INVALID'});
+  assert.ok(f.calls.every(r=>r.method==='GET'&&r.url.endsWith('/customer/luxury/blind-box/rotation-notices')));
+});
+test('a candidate change requests a fresh receipt before drawing; opening a withdrawn deep link never defaults to another allocation',async()=>{
+  const {page,actions}=pageFixture({receivedText:now,receivedFingerprint:'b'.repeat(64)});
+  await page.onShow();
+  assert.equal(page.data.current.receivedText,'');
+  assert.match(page.data.message,/候选/);
+  await page.draw();
+  assert.deepEqual(actions,[]);
+  const stale=pageFixture().page;
+  stale.onLoad({orderId:'order',allocationId:'old'});
+  await stale.onShow();
+  assert.equal(stale.data.current,null);
+  assert.match(stale.data.message,/已更新/);
+  await stale.reload();
+  assert.equal(stale.data.current,null);
+  assert.equal(stale.data.outdated,true);
+});
+function pageFixture(changes={}) {
+  let page,owner='customer',row={id:'alloc',kind:'ROTATION',orderId:'order',status:'READY',revision:1,redrawCount:0,...changes};
   const actions=[];
   const services={
     blindBoxRequestOwner:()=>owner, getBlindBoxAllocations:async()=>[{...row}], blindBoxAllocationPending:()=>null,
     blindBoxCandidates:async()=>({...candidates,revision:row.revision}),
     blindBoxAllocationAction:async(id,action)=>{
       actions.push(action);
-      if(action==='acknowledge-rotation'){row.receivedText=now;return {timely:false};}
+      if(action==='acknowledge-rotation'){row.receivedText=now;return {timely:false,receivedAt:now,noticeDueAt:changes.noticeDueAt||'2026-12-31T00:00:00.000Z'};}
       if(action==='draw'){row.status='DRAWN';row.revision++;row.selected={modelLabel:'Urus',modelYear:2018,lessorName:'出租方'};return row.selected;}
       if(action==='confirm'){row.status='CONFIRMED';row.revision++;return {};}
     },
@@ -93,6 +125,13 @@ test('a customer opens the rotation, receives the notice, draws and confirms as 
   assert.deepEqual(actions,['acknowledge-rotation','draw','confirm']);
   assert.equal(page.data.current.status,'CONFIRMED');
   assert.match(page.data.message,/实际交接/);
+});
+test('a late handover plan alone does not mislabel timely notice as less than 72 hours',async()=>{
+  const {page}=pageFixture({noticeDueAt:later});
+  await page.onShow();
+  await page.acknowledge();
+  assert.doesNotMatch(page.data.message,/不足 72 小时/);
+  assert.match(page.data.message,/交接时间/);
 });
 test('a changed login cannot submit another customer’s displayed allocation', async()=>{
   const {page,actions,owner}=pageFixture();

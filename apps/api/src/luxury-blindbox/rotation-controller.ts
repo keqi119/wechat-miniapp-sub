@@ -1,10 +1,13 @@
-import {Body,Controller,Get,Inject,Param,Post,Req} from '@nestjs/common';
+import {Body,Controller,Get,Inject,Param,Post,Query,Req} from '@nestjs/common';
 import {z} from 'zod';
 import {Db} from '../common/db';
 import {ensure} from '../common/errors';
 import {customerScope,staffActor} from '../luxury-maincar/controller';
 import {prepareBlindBoxRotation} from './rotation-service';
-import {rotationAction,rotationNoticeReceipt,rotationProof} from './rotation-policy';
+import {rotationAction,rotationProof} from './rotation-policy';
+import {initialId} from './initial-input';
+import {customerRotationInbox,rotationQueue} from './rotation-queue';
+import {publishRotationNotice,receiveRotationNotice} from './rotation-notices';
 import {blindBoxKind} from './reservations';
 import {blindBoxDrawStore} from './store';
 import {publicCandidates} from './draw';
@@ -20,13 +23,32 @@ const requireDrawOpen=()=>ensure(process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABL
 export class LuxuryBlindBoxRotationController{
  constructor(@Inject(Db) private readonly db:Db){}
 
+ @Get('admin/luxury/blind-box/rotation-tasks')
+ tasks(@Query('orderId') orderId:unknown,@Req() request:unknown){
+  return this.db.serial(async tx=>{
+   await staffActor(tx,request,false);
+   return rotationQueue(tx,new Date(),initialId.optional().parse(orderId));
+  });
+ }
+
+ @Get('customer/luxury/blind-box/rotation-notices')
+ inbox(@Req() request:unknown){
+  return this.db.serial(async tx=>{
+   const owner=await customerScope(tx,request);
+   if(process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED!=='true')return {items:[]};
+   return customerRotationInbox(tx,owner,new Date());
+  });
+ }
+
  @Post('admin/luxury/blind-box/orders/:id/rotations')
  prepare(@Param('id') orderId:string,@Body() body:unknown,@Req() request:unknown){
   requireDrawOpen();
   const command=rotationAction.parse(body);
   return this.db.serial(async tx=>{
    const current=await staffActor(tx,request,true);
-   return prepareBlindBoxRotation(tx,orderId,command,current.id,new Date());
+   const prepared=await prepareBlindBoxRotation(tx,orderId,command,current.id,new Date());
+   if(prepared.status==='READY')await publishRotationNotice(tx,orderId,prepared.id,new Date());
+   return prepared;
   });
  }
 
@@ -71,6 +93,7 @@ export class LuxuryBlindBoxRotationController{
      startsAt:row.startsAt,endsAt:row.endsAt,...(current&&parsed.success?{
       location:parsed.data.handoverLocation,deadlineAt:deadline,noticeDueAt:deadline&&new Date(+deadline-72*3600000),
       receivedAt:parsed.data.notice?.receivedAt??null,timely:parsed.data.notice?.timely??null,
+      receivedFingerprint:parsed.data.notice?.candidateFingerprint??null,
      }:{}),
      ...(winner&&scope.success?{selected:{modelLabel:scope.data.find(item=>item.key===draw.modelKey)?.label??draw.modelKey,
       modelYear:draw.modelYear,lessorName:winner.lessorName}}:{}),
@@ -92,22 +115,13 @@ export class LuxuryBlindBoxRotationController{
    const row=await tx.luxuryBlindBoxAllocation.findUniqueOrThrow({where:{id:allocationId}});
    const proof=rotationProof.parse(row.readinessSnapshot);
    const previous=proof.notice;
-   if(previous){
-    ensure(input.revision===previous.revision&&input.candidateFingerprint===previous.candidateFingerprint,
-     409,'BLIND_BOX_NOTICE_ALREADY_RECEIVED','通知已记录，请刷新查看');
+   if(previous&&input.revision===previous.revision&&input.candidateFingerprint===previous.candidateFingerprint){
     return {receivedAt:previous.receivedAt,noticeDueAt:previous.noticeDueAt,timely:previous.timely};
    }
    const fresh=await publicCandidates(store,owner,allocationId,'FIRST',now);
    ensure(fresh.items.length&&fresh.revision===input.revision&&fresh.fingerprint===input.candidateFingerprint,
     409,'BLIND_BOX_CANDIDATES_CHANGED','可用车、年款或档期已变化，请重新核对轮换安排');
-   const custody=await tx.luxuryBlindBoxCustody.findUniqueOrThrow({where:{id:proof.custodyId}});
-   ensure(custody.noticeDueAt,409,'BLIND_BOX_ROTATION_SOURCE','本次交付没有正常轮换节点');
-   const deadline=await readEffectiveRotationDeadline(tx,custody);
-   ensure(!proof.deadlineAt||proof.deadlineAt===deadline.toISOString(),409,'BLIND_BOX_ROTATION_NOTICE_STALE','留用到期时间已变化，请重新安排轮换');
-   const receipt=rotationNoticeReceipt(now,new Date(+deadline-72*3600000),allocation.startsAt,deadline);
-   await tx.luxuryBlindBoxAllocation.update({where:{id:allocationId,revision:input.revision},
-    data:{readinessSnapshot:{...proof,notice:{...receipt,...input,items:fresh.items}}}});
-   return receipt;
+   return receiveRotationNotice(tx,row,fresh,now);
   });
  }
 }

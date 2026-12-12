@@ -1,5 +1,5 @@
 <view class="luxury-page blind-box-form">
-  <view class="luxury-hero"><view class="luxury-title">申请盲盒订阅</view></view>
+  <view class="luxury-hero"><view class="luxury-title">订阅申请</view></view>
   <view wx:if="{{loading}}" class="luxury-empty">正在读取…</view>
   <view wx:elif="{{error}}" class="luxury-error">
     <view>{{error}}</view>
@@ -21,7 +21,7 @@
   <view wx:elif="{{existing}}" class="luxury-card">
     <text class="luxury-tag">{{existing.statusText}}</text>
     <view class="luxury-card-title">{{existing.packageName}}</view>
-    <view class="luxury-note">请先处理这笔已有的盲盒申请。</view>
+    <view class="luxury-note">请先处理这笔已有的抽卡订阅申请。</view>
     <button class="luxury-primary" bindtap="progress">查看申请进度</button>
   </view>
   <block wx:elif="{{entry}}">
@@ -30,7 +30,7 @@
       <view class="luxury-price">{{entry.monthlyFeeText}}<text class="luxury-note"> / 月</text></view>
       <view class="luxury-row"><text>保证金</text><text>{{entry.depositText}}</text></view>
       <view class="luxury-row"><text>最低租金承诺</text><text>{{entry.minimumRentText}} / {{entry.minimumMonths}} 个月</text></view>
-      <view class="luxury-note">运营核对资格和档期后提供正式方案。签署和首段款项核验完成后，方可免费开首盒；候选车型和可用年款以届时车源为准。</view>
+      <view class="luxury-note">运营核对资格和档期后提供正式方案。签署和首段款项核验完成后，可首次免费抽取。候选车型和年款以当时可用车源为准。</view>
     </view>
     <view wx:if="{{!entry.canApply}}" class="luxury-card">
       <view class="luxury-note">该版本暂未开放申请，请返回订阅目录查看当前版本。</view>

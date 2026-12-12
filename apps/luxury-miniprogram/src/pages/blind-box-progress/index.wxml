@@ -1,5 +1,5 @@
 <view class="luxury-page blind-box-progress">
-  <view class="luxury-hero"><view class="luxury-title">{{detail ? '盲盒申请进度' : '我的盲盒申请'}}</view></view>
+  <view class="luxury-hero"><view class="luxury-title">{{detail ? '申请进度' : '我的抽卡订阅'}}</view></view>
   <view wx:if="{{loading}}" class="luxury-empty">正在读取…</view>
   <block wx:else>
     <view wx:if="{{authenticated && submission}}" class="luxury-card">
@@ -31,7 +31,7 @@
         <view class="luxury-note">更新于 {{entry.updatedAtText}}（北京时间）</view>
         <view wx:if="{{entry.note}}" class="luxury-note">{{entry.note}}</view>
         <button wx:if="{{entry.status === 'NEEDS_INFO' && !pending}}" class="luxury-secondary" bindtap="openProfile">查看和完善个人资料</button>
-        <view wx:if="{{entry.status === 'CONFIRMED'}}" class="luxury-note">已生成订阅订单。签署、首段款项和开盒安排以本单后续核验进度为准。</view>
+        <view wx:if="{{entry.status === 'CONFIRMED'}}" class="luxury-note">已生成订阅订单。签署、首段款项和抽卡安排以本单后续核验进度为准。</view>
         <view wx:if="{{handoffError}}" class="luxury-error">{{handoffError}}</view>
         <button wx:if="{{entry.status === 'CONFIRMED' && !pending}}" data-order-id="{{entry.orderId}}" class="luxury-secondary" bindtap="openAllocation" disabled="{{busy}}">本单抽卡与轮换</button>
         <button wx:if="{{entry.actions.electronicWorkspace && !pending}}" class="luxury-primary" bindtap="openElectronicWorkspace" disabled="{{busy}}">查看本单电子合同</button>
@@ -84,7 +84,7 @@
         <view class="luxury-row"><text>订阅合同出租方</text><text>{{entry.quote.lessorName}}</text></view>
         <view class="luxury-row"><text>服务平台</text><text>{{entry.quote.platformName}}</text></view>
         <view class="luxury-row"><text>订阅协议版本</text><text>第 {{entry.quote.subscriptionVersion}} 版</text></view>
-        <view wx:if="{{entry.status === 'QUOTED'}}" class="luxury-note">签署及首段款项核验完成后可免费开首盒。开盒时核对当次车池、车型年款及概率。</view>
+        <view wx:if="{{entry.status === 'QUOTED'}}" class="luxury-note">签署及首段款项核验完成后可首次免费抽取。抽取前请核对候选车型、年款及概率。</view>
         <view wx:if="{{entry.status === 'QUOTED' && !entry.actions.confirm}}" class="luxury-note">{{entry.quote.expired ? '本方案已过期，请联系运营重新核对档期。' : '当前方案待运营核对，请稍后重新读取。'}}</view>
         <block wx:if="{{entry.actions.confirm && !pending}}">
           <button class="luxury-secondary" bindtap="openSharing">阅读《{{entry.quote.sharingNotice.title}}》第 {{entry.quote.sharingNotice.version}} 版</button>
@@ -105,7 +105,7 @@
     </block>
     <block wx:if="{{authenticated && !error && !detail}}">
       <view wx:if="{{!items.length && !submission}}" class="luxury-card">
-        <view class="luxury-note">暂无盲盒申请。</view>
+        <view class="luxury-note">暂无抽卡订阅申请。</view>
         <button class="luxury-secondary" bindtap="browse">查看订阅目录</button>
       </view>
       <view wx:for="{{items}}" wx:key="id" class="luxury-card">

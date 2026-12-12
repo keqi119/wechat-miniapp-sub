@@ -1,6 +1,15 @@
-@import "../../styles/luxury.wxss";
+@import "../../styles/rotation.wxss";
+.rotation-tools,.rotation-dates{display:flex;gap:12rpx}
+.rotation-tools button{flex:1;padding-left:8rpx;padding-right:8rpx}
+.rotation-dates{justify-content:flex-end;flex-wrap:wrap;gap:0 10rpx}
+.rotation-dates text{color:#f7f7f5!important;white-space:nowrap}
+.rotation-head{position:relative;overflow:hidden;width:100vw;left:50%;transform:translateX(-50%);min-height:clamp(116px,21vh,192px);display:flex;align-items:flex-end}
+.rotation-photo,.rotation-head::before{position:absolute;inset:0;width:100%;height:100%}
+.rotation-head::before{content:"";z-index:1;background:linear-gradient(#070809 0%,rgba(7,8,9,.2) 28%,#070809 100%)}
+.rotation-caption{position:relative;z-index:2;padding:38rpx 36rpx}
 .allocation-list{display:flex;flex-wrap:wrap;gap:12rpx;margin:0 0 18rpx}
-.allocation-list button{margin:0;max-width:100%}
-.candidate{display:flex;justify-content:space-between;align-items:center;gap:18rpx;border-top:1rpx solid #eee9e0;padding:14rpx 0}
+.allocation-list button{margin:0;max-width:100%;min-height:40px;padding:12rpx 18rpx;background:#202329;color:white}
+.allocation-list button[disabled]{color:#e4c79e;opacity:1}
+.candidate{display:flex;justify-content:space-between;align-items:center;gap:18rpx;border-top:1rpx solid #35383b;padding:14rpx 0}
 .probability{white-space:nowrap;font-variant-numeric:tabular-nums}
 .luxury-error,.luxury-note,.luxury-card-title{overflow-wrap:anywhere}

@@ -1,10 +1,20 @@
 <view class="drive-page" style="padding-top:{{driveTop || 64}}px">
-  <view class="drive-scenery {{!loading && !error && authenticated && (subscription || segmentedSubscriptions.length || entry || pending) ? 'detailed' : ''}}" aria-hidden="true">
+  <view class="drive-scenery {{!loading && !error && authenticated && (rotations.length || subscription || segmentedSubscriptions.length || entry || pending) ? 'detailed' : ''}}" aria-hidden="true">
     <image mode="aspectFill" src="/assets/drive/cabin.jpg"/>
   </view>
   <view class="drive-cap" style="height:{{driveTop || 64}}px" aria-hidden="true"></view>
   <view class="drive-content">
     <view class="drive-title">我的用车</view>
+    <view wx:if="{{rotations.length}}" class="use-rotations">
+      <view class="use-order" wx:for="{{rotations}}" wx:key="id">
+        <view class="use-heading"><text>原车轮换</text><text class="drive-note">首次抽取免费</text></view>
+        <view class="use-exchange">{{item.exchangeText}}</view>
+        <view class="drive-note">交接地点　{{item.location}}</view>
+        <view wx:if="{{item.exchangeText !== item.deadlineText}}" class="drive-note">轮换截止　{{item.deadlineText}}</view>
+        <button class="drive-button" data-id="{{item.id}}" bindtap="openRotation">{{item.action}}　↗</button>
+      </view>
+    </view>
+    <button wx:elif="{{rotationFailed}}" class="drive-link" bindtap="refreshRotations">轮换提醒暂未读到，点此重试</button>
     <view wx:if="{{loading}}" class="drive-end drive-note">正在读取用车安排…</view>
     <view wx:elif="{{error}}" class="drive-end drive-fault">
       {{error}}
@@ -18,7 +28,7 @@
         <button class="drive-button" bindtap="openProfile">登录查看用车安排</button>
       </view>
     </block>
-    <view wx:else class="{{subscription || segmentedSubscriptions.length || entry || pending ? 'use-list' : 'drive-end'}}">
+    <view wx:else class="{{rotations.length || subscription || segmentedSubscriptions.length || entry || pending ? 'use-list' : 'drive-end'}}">
       <button wx:if="{{pending}}" class="drive-outline" bindtap="resume">继续核对上次提交</button>
       <view wx:for="{{segmentedSubscriptions}}" wx:key="orderId" class="use-order">
         <view class="use-heading">
@@ -71,8 +81,8 @@
         <view class="use-heading"><text>{{entry.terms.title}}</text><text class="drive-note">{{entry.statusText}}</text></view>
         <view class="drive-note">当前没有对应的在用主驾订单。</view>
       </view>
-      <view wx:elif="{{!segmentedSubscriptions.length}}" class="drive-note">暂无主驾订阅，选定车型后即可申请。</view>
-      <button wx:if="{{!entry && !subscription && !segmentedSubscriptions.length}}" class="drive-button" bindtap="browse">选择主驾</button>
+      <view wx:elif="{{!segmentedSubscriptions.length && !rotations.length}}" class="drive-note">暂无主驾订阅，选定车型后即可申请。</view>
+      <button wx:if="{{!entry && !subscription && !segmentedSubscriptions.length && !rotations.length}}" class="drive-button" bindtap="browse">选择主驾</button>
       <view class="use-links">
         <button wx:if="{{entry}}" class="drive-link" bindtap="progress">查看主驾申请</button>
         <button wx:elif="{{subscription || segmentedSubscriptions.length}}" class="drive-link" bindtap="browse">浏览主驾车型</button>

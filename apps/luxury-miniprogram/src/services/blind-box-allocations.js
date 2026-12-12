@@ -31,6 +31,7 @@ function allocation(row, orderId) {
   });
   return {documents,id:row.id, orderId, kind:row.kind, revision:row.revision, status:row.status, statusText:statuses[row.status],
     handovers,ruleVersionId:row.ruleVersionId,redrawCount:row.redrawCount, startsAtText:time(row.startsAt), endsAtText:time(row.endsAt), location:row.location||'',
+    receivedFingerprint:sha256(row.receivedFingerprint)?row.receivedFingerprint:'',
     deadlineText:row.deadlineAt?time(row.deadlineAt):'', receivedText:row.receivedAt?time(row.receivedAt):'', timely:row.timely,
     selected:row.selected?{modelLabel:row.selected.modelLabel,modelYear:row.selected.modelYear,lessorName:row.selected.lessorName}:null};
 }
@@ -38,6 +39,23 @@ function createBlindBoxAllocationApi(config, request, platform) {
   const {call, owner, assertOwner, running, journal, save}=sceneTransport(config,request,platform,':blind-box-allocations');
   const keyFor=id=>'allocation:'+pathId(id);
   const pending=id=>journal().commands[keyFor(id)] || null;
+  async function inbox() {
+    const result=await call('GET',base+'rotation-notices');
+    check(Array.isArray(result?.items));
+    const seen=new Set();
+    return result.items.map(row=>{
+      const safe=id=>text(id)&&/^[\w-]{1,128}$/.test(id);
+      check(safe(row?.id)&&safe(row.orderId)&&safe(row.allocationId)&&!seen.has(row.allocationId)&&revision(row.revision));
+      seen.add(row.allocationId);
+      const ready=row.status==='AWAITING_DRAW';
+      check(ready||row.status==='AWAITING_RECEIPT');
+      const exchangeText=time(row.exchangeAt),deadlineText=time(row.deadlineAt);
+      check(text(row.location)&&row.location.length<=300&&Date.parse(row.issuedAt)<=Date.parse(row.exchangeAt));
+      check(ready?Date.parse(row.receivedAt)>=Date.parse(row.issuedAt)&&Date.parse(row.receivedAt)<=Date.parse(row.exchangeAt):row.receivedAt===null);
+      return {id:row.id,orderId:row.orderId,allocationId:row.allocationId,revision:row.revision,
+        location:row.location,exchangeText,deadlineText,action:ready?'免费抽取':'查看并签收'};
+    });
+  }
   async function list(orderId) {
     const result=await call('GET',base+'orders/'+pathId(orderId)+'/allocations');
     check(Array.isArray(result?.items));
@@ -95,6 +113,6 @@ function createBlindBoxAllocationApi(config, request, platform) {
       throw error;
     } finally {running.delete(lock);}
   }
-  return {getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
+  return {getRotationNotices:inbox,getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
 }
 module.exports={createBlindBoxAllocationApi};

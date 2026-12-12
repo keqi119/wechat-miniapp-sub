@@ -1,3 +1,7 @@
 {
-  "navigationBarTitleText": "申请盲盒订阅"
+  "navigationBarTitleText": "申请随机抽卡订阅",
+  "navigationBarBackgroundColor": "#070809",
+  "navigationBarTextStyle": "white",
+  "backgroundColor": "#070809",
+  "backgroundTextStyle": "light"
 }

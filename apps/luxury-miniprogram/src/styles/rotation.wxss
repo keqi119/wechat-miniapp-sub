@@ -1,0 +1,20 @@
+page{background:#070809;color:#f7f7f5}
+.luxury-page{padding:10rpx 36rpx calc(60rpx + env(safe-area-inset-bottom));font-size:max(14px,28rpx);overflow-wrap:anywhere;word-break:break-word;font-variant-numeric:tabular-nums}
+.luxury-hero{padding:28rpx 0 18rpx}
+.luxury-title,.luxury-price{font:500 50rpx/1.25 Georgia,"Songti SC","STSong",serif}
+.luxury-card{padding:26rpx 0 30rpx;border-top:1px solid #35383b}
+.luxury-card-title{font-size:max(17px,34rpx);font-weight:500;line-height:1.5;margin-bottom:14rpx}
+.luxury-row{display:flex;align-items:flex-start;justify-content:space-between;gap:18rpx;padding:12rpx 0}
+.luxury-row text:first-child{color:#bec4cb;flex-shrink:0}
+.luxury-row text:last-child{text-align:right;min-width:0}
+.luxury-page button{white-space:normal}
+.luxury-primary,.luxury-secondary{min-height:44px;padding:19rpx 22rpx;margin-top:22rpx;border-radius:100rpx;font-size:max(15px,29rpx);font-weight:500}
+.luxury-primary{background:#f7f7f5;color:#101215}
+.luxury-secondary{background:#191c20;color:white;border:1px solid #414549}
+.luxury-note,.luxury-empty{color:#bec4cb;font-size:max(13px,25rpx);line-height:1.68;margin-top:10rpx}
+.luxury-empty{padding:42rpx 0}
+.luxury-tag{display:block;color:#edd4ac;font-size:max(12px,24rpx);letter-spacing:.04em;margin-bottom:8rpx}
+.luxury-error{color:#ffccb1;padding:18rpx 0}
+.luxury-input{width:100%;background:#181b1e;color:white;padding:20rpx;border-radius:10rpx;margin-top:18rpx}
+.luxury-check{display:flex;align-items:flex-start;gap:14rpx;margin:22rpx 0}
+.luxury-check checkbox{flex-shrink:0;transform:scale(.88);transform-origin:top left}

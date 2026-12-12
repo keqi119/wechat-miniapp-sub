@@ -6,6 +6,7 @@ import {beijingField,beijingInstant,rotationNoticeLabel,type Custody} from './bl
 import './blind-box-custody.css';
 import {PhysicalHandovers,type ConfirmedCar} from './blind-box-handover';
 import {OfferRetention,RetentionOffers} from './blind-box-retention';
+import {DesignatedPrecheck} from './blind-box-designated';
 
 const time=(stamp:string)=>beijingField(stamp).slice(0,19).replace('T',' ');
 const statusNames:Record<string,string>={READY:'待抽取',DRAWN:'已抽取',CONFIRMED:'已确认车辆',CANCELLED:'已取消'};
@@ -55,7 +56,7 @@ function CustodyActions({row,path,write,refresh}:{row:Custody;path:string;write:
  </div>;
 }
 
-export function BlindBoxCustodyPanel({orderId,write,disabled,refreshKey}:{orderId:string;write:boolean;disabled:boolean;refreshKey:number}){
+export function BlindBoxCustodyPanel({orderId,write,disabled,refreshKey,onChanged}:{orderId:string;write:boolean;disabled:boolean;refreshKey:number;onChanged?:()=>void}){
  const path='/admin/luxury/blind-box/orders/'+encodeURIComponent(orderId);
  const load=useCallback(async(signal?:AbortSignal)=>{
   const result=await api.request<{items:Custody[];confirmed:ConfirmedCar[]}>(path+'/custody',{signal,permission:'luxury.read'});
@@ -64,7 +65,10 @@ export function BlindBoxCustodyPanel({orderId,write,disabled,refreshKey}:{orderI
  },[path,orderId,refreshKey]);
  const read=useRead(load);
  const [retentionRevision,bumpRetention]=useState(0);
- const refreshed=()=>{bumpRetention(n=>n+1);read.retry();};
+ const [precheck,choose]=useState('');
+ const active=(row:Custody)=>!row.returnedAt&&Date.parse(row.deliveredAt)<=Date.now()&&Date.now()<Date.parse(row.segmentEndAt);
+ const selected=read.value?.items.find(row=>row.id===precheck&&active(row));
+ const refreshed=()=>{bumpRetention(n=>n+1);read.retry();onChanged?.();};
  return <section className="blind-custody-panel">
   <header><h3>随机抽卡 · 实车交还与轮换</h3><button className="button" onClick={read.retry}>刷新</button></header>
   {read.error instanceof ApiError&&read.error.code==='BLIND_BOX_R4_CONTRACT_REQUIRED'?<p>本单尚无已归档生效的 R4 随机抽卡合同。</p>:
@@ -78,8 +82,10 @@ export function BlindBoxCustodyPanel({orderId,write,disabled,refreshKey}:{orderI
      <td>{row.noticeDueAt?rotationNoticeLabel(row.rotation):'—'}
       {row.rotation&&<><small>{statusNames[row.rotation.status]??row.rotation.status} · {row.rotation.handoverLocation}</small>
        <small>交接 {time(row.rotation.exchangeAt)}</small>{row.rotation.receivedAt&&<small>接收 {time(row.rotation.receivedAt)}</small>}</>}</td>
-     <td>{!disabled&&<CustodyActions key={row.id} row={row} path={path} write={write} refresh={refreshed}/>}</td></tr>)}</tbody>
+     <td>{!disabled&&<><CustodyActions key={row.id} row={row} path={path} write={write} refresh={refreshed}/>
+      {active(row)&&<button type="button" className="button" aria-expanded={row.id===selected?.id} onClick={()=>choose(row.id===selected?.id?'':row.id)}>指定换用预核验</button>}</>}</td></tr>)}</tbody>
    </table></div>}
+  {selected&&!disabled&&<DesignatedPrecheck key={selected.id} row={selected} path={path} close={()=>choose('')}/>}
   {read.value&&!read.error&&<PhysicalHandovers path={path} write={write&&!disabled} custodies={read.value.items} confirmed={read.value.confirmed} refresh={refreshed}/>}
   {read.value&&!read.error&&<RetentionOffers orderId={orderId} path={path} rows={read.value.items} write={write&&!disabled} refreshKey={refreshKey+retentionRevision}/>}
  </section>;

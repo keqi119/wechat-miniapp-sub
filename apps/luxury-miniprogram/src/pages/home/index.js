@@ -6,7 +6,7 @@ const drawCopy={open:'选择车池，抽取座驾',browse:'可浏览 · 暂未�
  failed:'车池暂时无法读取',empty:'暂无在售套餐',unopened:'随机抽卡暂未开放'};
 
 Page({
- data:{items:[],blindBoxItems:[],drawState:'loading',drawCopy,slides:[],current:0,totalText:'',loading:true,error:'',choices:[],top:64,active:null,anchor:'',broken:{}},
+ data:{hasRotation:false,items:[],blindBoxItems:[],drawState:'loading',drawCopy,slides:[],current:0,totalText:'',loading:true,error:'',choices:[],top:64,active:null,anchor:'',broken:{}},
  onLoad(){
   let bottom=0,status=24;
   try{bottom=wx.getMenuButtonBoundingClientRect?.()?.bottom||0;}catch(_){}
@@ -17,9 +17,23 @@ Page({
   navigation.onShow(this,0);
   this.visible=true;
   const generation=this.generation=(this.generation||0)+1;
+  this.peekRotation(generation);
   return Promise.all([this.loadCars(generation),this.loadPackages(generation)]);
  },
- onHide(){this.visible=false;this.generation++;this.setData({choices:[]});navigation.onHide(this);},
+ async peekRotation(generation){
+  const owner=service.blindBoxRequestOwner?.();
+  this.rotationOwner=null;
+  this.setData({hasRotation:false});
+  if(!owner)return;
+  try{
+   const items=await service.getRotationNotices();
+   if(items.length&&this.visible&&this.generation===generation&&owner===service.blindBoxRequestOwner()){
+    this.rotationOwner=owner;this.setData({hasRotation:true});
+   }
+  }catch(_){/* The Use tab offers a dedicated retry. Keep the showroom available. */}
+ },
+ openRotation(){if(this.rotationOwner&&this.rotationOwner===service.blindBoxRequestOwner())go('/pages/use/index');},
+ onHide(){this.visible=false;this.rotationOwner=null;this.generation++;this.setData({choices:[],hasRotation:false});navigation.onHide(this);},
  onUnload(){this.onHide();},
  refresh(){return this.onShow();},
  showSlide(index){

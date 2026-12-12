@@ -907,3 +907,20 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 `GET /admin/vehicles?view=pricing-selection` 提供定价选车的最小车辆元数据，额外检查 pricing-reference.read。财务可用此视图，不扩大既有 product-selection、车辆台账高级筛选或合作归属读取权限。定价内部成本和快照不加入客户商品/合同响应。
 
 操作说明：[产品定价参考](product-pricing-reference.md)。
+
+### 随机抽卡 R4 轮换通知与指定预核验
+
+仅适用于豪车小程序原签 R4 订单。身份、应用、当前订单与合同在服务端核对。运营读取需 `luxury.read`，准备轮换需 `luxury.write`。所有金额为整数分，时点为带偏移的 ISO 时间，界面按北京时间显示。
+
+| 接口 | 操作 |
+| --- | --- |
+| GET `/admin/luxury/blind-box/rotation-tasks` | 可传 `orderId`。按轮换截止升序返回当前实际在用、期限早于用车段终点的实车，含车牌、车型、VIN、最晚送达、发布时间、签收时间、交接时间、进度及需关注事项。后台提醒不认定责任。 |
+| POST `/admin/luxury/blind-box/orders/:id/rotations` | 传 `custodyId`、`exchangeAt`、`handoverLocation`。同次原样重试复用安排，未抽取时调整需 `expectedRevision`。核实车源后在同一事务内发出小程序站内通知。 |
+| GET `/customer/luxury/blind-box/rotation-notices` | 返回本人可办理的 `items`，含通知和订单标识、`allocationId`、`revision`、交接时间与地点、截止、签收状态。状态为 `AWAITING_RECEIPT` 或 `AWAITING_DRAW`。不返回内部车源及客户标识。 |
+| POST `/customer/luxury/blind-box/allocations/:id/acknowledge-rotation` | 传 `revision`、`candidateFingerprint`。核对当前版本及真实候选，按服务器时间记录客户签收。相同请求重试不改原时刻。正常轮换首次抽取仍需客户明确操作。 |
+| GET `/admin/luxury/blind-box/orders/:id/custodies/:custodyId/designated-options` | 按 `startsAt`、`days` 查原签指定范围及往返库存。连续 3 至 14 个完整用车日。 |
+| GET `/admin/luxury/blind-box/orders/:id/custodies/:custodyId/designated-preview` | 在上述条件上附 `modelId`、`availabilityHash`、`region`、`distanceMeters` 和 `distanceEvidenceId`。按单程核对运输，分列指定附加费和整次服务费。试算不锁车、不发起支付。 |
+
+自实际交付起 720 小时，已签生效留用可更新轮换截止。提前 72 小时按真实签收与可执行交接安排核对。发布、浏览、签收、免费抽取均不会触发实际归还、重启用车周期或自动扣费。正常轮换排除当前实车，积分重抽另排除本次抽中车型所有年款。
+
+交易开关开启时，服务每分钟分批复查已安排、未抽取且交接时间未过的记录。候选变化要求重新签收，车源失效撤回旧通知，恢复后换版重新披露。技术读取失败等待重试，不用推定时间补写签收。距离最晚送达尚余 24 小时的提示仅用于运营排程。未给客户代签，未接短信或微信订阅消息。

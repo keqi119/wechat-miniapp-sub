@@ -35,6 +35,10 @@ test('annual fleet narrows by model and opens real appointment details and an in
    if(path==='/')return route.fulfill({contentType:'text/html',body:output.filter(row=>row.fileName.endsWith('.css')).map(row=>`<link rel="stylesheet" href="/${row.fileName}">`).join('')+`<div id="root"></div><script type="module" src="/${output.find(row=>row.isEntry)!.fileName}"></script>`});
    const asset=output.find(row=>'/'+row.fileName===path);if(asset)return route.fulfill({contentType:asset.code?'text/javascript':'text/css',body:asset.code||asset.source||''});
    const list=(items:unknown[])=>route.fulfill({json:{items,total:items.length,page:1,pageSize:Number(url.searchParams.get('pageSize')||20)}});
+   if(path==='/api/admin/luxury/blind-box/rotation-tasks')return list([
+    {orderId:'blind-order',custodyId:'test-custody',plateNumber:'合成牌D',title:'合成跑车',vin:'SYNTHETICVIN',state:'AWAITING_RECEIPT',risk:'DUE_SOON',
+     issuedAt:'2026-12-08T00:00:00Z',noticeDueAt:'2026-12-08T12:00:00Z',deadlineAt:'2026-12-11T12:00:00Z',exchangeAt:'2026-12-11T10:00:00Z',receivedAt:null}]);
+   if(path==='/api/admin/luxury/blind-box/orders/blind-order/custody')return route.fulfill({json:{items:[],confirmed:[]}});
    if(path==='/api/admin/luxury/inventory')return route.fulfill({json:{year:Number(url.searchParams.get('year')),asOf:'2026-12-08T01:00:00Z',bookingEnabled,vehicles,pendingBookings:submittedIntent?[active,intent]:[active]}});
    if(path==='/api/admin/luxury/scenarios/booking-a')return route.fulfill({json:{...active,id:'booking-a',orderId:'order-a',revision:1,reason:'CUSTOMER_SCENE',address:'合成联系地址',status:'DRAFT',sceneOfferVersionId:'mixed-offer',serviceEndAt:active.endAt,effectiveMainCarSnapshot:{models:[],sceneModelDefinitionIds:['model-a']}}});
    if(path==='/api/admin/luxury/maincar-offers/mixed-offer')return route.fulfill({json:{id:'mixed-offer',vehicleIds:['vehicle-a','vehicle-b'],modelDefinitionIds:['model-a','model-b']}});
@@ -46,6 +50,17 @@ test('annual fleet narrows by model and opens real appointment details and an in
    throw Error('Unexpected request '+path);
   });
   await page.goto('https://luxury-inventory.test/');
+  const rotation=page.getByRole('region',{name:'随机抽卡轮换待办'});
+  const queue=page.getByRole('button',{name:/轮换待办 1/});
+  await expect(queue).toHaveAttribute('aria-expanded','false');
+  await queue.click();
+  await expect(rotation.getByRole('row',{name:/合成牌D.*待客户签收/})).toBeVisible();
+  await expect(rotation.getByText('2026-12-08 20:00',{exact:true})).toBeVisible();
+  await expect(rotation.getByText(/通知时限将至/)).toBeVisible();
+  await rotation.getByRole('button',{name:'办理轮换'}).click();
+  await expect(rotation.getByText(/暂无已核实的实车交付/)).toBeVisible();
+  await queue.click();
+  await expect(rotation).toHaveCount(0);
   await expect(page.getByRole('region',{name:'全年库存'}).getByRole('button')).toHaveCount(12);
   await expect(page.getByRole('row',{name:/合成牌B/})).toBeVisible();
   await page.getByRole('button',{name:/合成牌B .*2026-12-10 · 待开盒/}).click();

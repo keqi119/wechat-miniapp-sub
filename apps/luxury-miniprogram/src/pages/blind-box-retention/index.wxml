@@ -1,5 +1,5 @@
 <view class="luxury-page">
- <view class="luxury-hero"><view class="luxury-title">原车付费留用</view></view>
+ <view class="luxury-hero"><view class="luxury-title">留用报价</view></view>
  <view wx:if="{{loading}}" class="luxury-empty">正在读取留用报价…</view>
  <view wx:elif="{{!items.length && !error}}" class="luxury-empty">本单暂无原车留用报价。</view>
  <view wx:if="{{error}}" class="luxury-error">{{error}}</view>

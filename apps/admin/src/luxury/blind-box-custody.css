@@ -9,3 +9,10 @@
 .blind-custody-actions fieldset{border:0;margin:4px 0;padding:0;align-items:end}.blind-custody-actions input{display:block}
 .blind-handover-row{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:6px 14px;padding:6px 0;border-top:1px solid #e8eef4}
 .blind-handover-row small{display:block;color:#53657d}
+.blind-designated{margin:8px 0;padding:10px 12px;border:1px solid #dce6f3;background:#f7faff;border-radius:6px;font-size:13px}
+.blind-designated header{justify-content:start}.blind-designated header button{margin-left:auto}
+.blind-designated fieldset{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:end;margin:5px 0;border:0;padding:0;min-width:0}
+.blind-designated label{display:grid;gap:3px;font-size:12px;min-width:0;max-width:100%}
+.blind-designated input,.blind-designated select{min-width:0;max-width:100%;padding:4px 7px;background:white;border:1px solid #d9d9d9;border-radius:5px}
+.blind-designated input[type=number]{width:125px}.blind-designated .domain-form-grid{display:block;max-width:100%;min-width:0;margin:0}
+.blind-designated p,.blind-designated header{margin:4px 0}.blind-designated-summary{border-top:1px solid #dce6f3;margin-top:8px;padding-top:4px}

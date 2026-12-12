@@ -70,7 +70,7 @@ function build(options={}){
  const sources=files(destination);for(const file of sources){if(/(^|\/)(mock|fixtures)(\.|\/)|private\.config|config\.local/i.test(file))throw Error('Forbidden source: '+file);if(/\.(js|json|wxml|wxss)$/.test(file)&&/setScenario|setFault|resetDemo|INTEGRATION_PENDING|mode\s*:\s*['"]mock['"]/.test(fs.readFileSync(path.join(destination,file),'utf8')))throw Error('Forbidden demo code: '+file);}
  // wcsc omits standalone imported styles from its table. Inline shared page
  // styles in the generated package so every requested WXSS file is verified.
- for(const name of ['luxury','product-detail','draw-art','drive']){
+ for(const name of ['luxury','product-detail','draw-art','drive','rotation']){
   const source='styles/'+name+'.wxss';
   const stylesheet=fs.readFileSync(path.join(destination,source),'utf8');
   const importLine='@import "../../'+source+'";';

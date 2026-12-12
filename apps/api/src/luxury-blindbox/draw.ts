@@ -23,7 +23,7 @@ export type Allocation={
  poolVersionId:string;ruleVersionId:string;scope:PoolModel[];
  startsAt:Date;endsAt:Date;status:'READY'|'DRAWN'|'CONFIRMED'|'CANCELLED';revision:number;
  current:ActiveHold|null;redrawCount:number;
- rotation?:{custodyId:string;vehicleId:string;notice?:{revision:number;receivedAt:string;timely:boolean}};
+ rotation?:{custodyId:string;vehicleId:string;notice?:{revision:number;receivedAt:string;timely:boolean;candidateFingerprint:string}};
 };
 export type DrawCandidateSnapshot=CandidateSnapshot&{
  allocationId:string;poolVersionId:string;ruleVersionId:string;startsAt:string;endsAt:string;revision:number;round:DrawRound;
@@ -108,7 +108,7 @@ export async function drawAllocation(store:DrawStore,owner:OwnerScope,id:string,
  if(!redraw&&allocation.ruleVersionId===blindBoxR4RuleVersion&&allocation.rotation){
   const notice=allocation.rotation.notice;
   // Late notice does not prevent free rotation. Its timing is separate evidence for any liability review.
-  ensure(notice&&notice.revision===allocation.revision&&Date.parse(notice.receivedAt)<=+at,
+  ensure(notice&&notice.revision===allocation.revision&&notice.candidateFingerprint===command.candidateFingerprint&&Date.parse(notice.receivedAt)<=+at,
    409,'BLIND_BOX_ROTATION_NOTICE_REQUIRED','请先查看本次交接安排及候选车型，签收当前轮换通知后再抽取');
  }
  if(redraw){
