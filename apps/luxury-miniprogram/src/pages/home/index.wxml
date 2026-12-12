@@ -45,7 +45,8 @@
     <button class="more" bindtap="readStory" aria-label="上滑阅读{{active.name}}介绍"><view></view><view></view></button>
    </view>
   </view>
-  <view id="article" class="article" style="padding-top:{{top + 12}}px">
+  <view id="article" class="article">
+   <view aria-hidden="true" class="reading-cap" style="height:{{top + 12}}px"></view>
    <block wx:if="{{active.kind === 'maincar'}}">
     <view class="eyebrow">{{active.brand}} {{active.name}}　 /　{{active.years}} 款</view>
     <block wx:if="{{active.feature}}">
@@ -56,8 +57,20 @@
      <view class="chapter">{{active.feature.sections[1].heading}}</view>
      <view class="prose">{{active.feature.sections[1].body}}</view>
      <view class="facts"><text wx:for="{{active.feature.features}}" wx:key="*this">{{item}}</text></view>
-     <view class="stroll"><text>散步灵感</text>{{active.feature.walk}}</view>
-     <view class="footnote">图片为场景创作，车色与配置以实际交付车辆为准。</view>
+     <view class="stroll">
+      <text>散步灵感　/　{{active.feature.city}}</text>
+      <view class="walk-route">{{active.feature.walk}}</view>
+      <view class="walk-note">{{active.feature.walkNote}}</view>
+     </view>
+     <block wx:if="{{active.feature.away}}">
+      <image wx:if="{{!broken[active.feature.away.photo]}}" class="feature-image travel-photo" src="{{active.feature.away.photo}}" mode="aspectFill" webp="{{true}}" lazy-load="{{true}}" data-src="{{active.feature.away.photo}}" binderror="artError" aria-label="{{active.name}}在{{active.feature.away.city}}的场景示意"/>
+      <view class="stroll">
+       <view class="caption"><text>下一站　/　{{active.feature.away.city}}</text><text>AI 生成</text></view>
+       <view class="walk-route">{{active.feature.away.walk}}</view>
+       <view class="walk-note">{{active.feature.away.caption}}</view>
+      </view>
+     </block>
+     <view class="footnote">车色和配置以实际交付车辆为准。</view>
     </block>
     <block wx:else>
      <view class="chapter">{{active.name}}</view>

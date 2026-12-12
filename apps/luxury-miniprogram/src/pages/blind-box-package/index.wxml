@@ -7,7 +7,11 @@
     <view class="detail-hero draw-hero">
       <view class="detail-capline"><text>随机抽卡订阅</text><text>第 {{entry.version}} 版</text></view>
       <view class="detail-title">{{entry.displayName}}</view>
-      <view class="package-art {{entry.key === 'BUSINESS' ? 'package-art-business' : 'package-art-performance'}}" aria-hidden="true">
+      <view wx:if="{{entry.editorial}}" class="issue-image">
+        <image class="issue-car" src="{{entry.editorial.photo}}" mode="aspectFill" webp="{{true}}" binderror="coverFailed" data-id="{{entry.id}}" data-src="{{entry.editorial.photo}}" aria-label="{{entry.editorial.city}}车型示意"/>
+        <view class="issue-mark"><text>{{entry.editorial.city}}</text><text>AI 生成 · 车型示意</text></view>
+      </view>
+      <view wx:else class="package-art {{entry.key === 'BUSINESS' ? 'package-art-business' : 'package-art-performance'}}" aria-hidden="true">
         <view class="package-card package-card-rear"></view>
         <view class="package-card package-card-mid"></view>
         <view class="package-card package-card-front">

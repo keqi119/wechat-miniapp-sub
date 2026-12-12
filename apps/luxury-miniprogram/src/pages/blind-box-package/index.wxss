@@ -1,6 +1,9 @@
 @import "../../styles/product-detail.wxss";
 
 .draw-hero { overflow: hidden; }
+.issue-image { margin: 30rpx -34rpx 0; position: relative; }
+.issue-car { width: 100%; height: 500rpx; display: block; }
+.issue-mark { display: flex; align-items: center; justify-content: space-between; position: absolute; bottom: 0; left: 0; right: 0; color: #e2e3e5; font-size: max(11px,22rpx); line-height: 1.5; letter-spacing: .04em; background: linear-gradient(transparent,rgba(7,8,9,.94) 76%,#070809); padding: 52rpx 34rpx 0; }
 .package-art { position: relative; height: 278rpx; margin: 12rpx 0 0; overflow: hidden; background: radial-gradient(ellipse at center, #23272b, #070809 68%); }
 .package-art::after { content: ""; position: absolute; inset: 68% 0 0; background: linear-gradient(transparent, #070809); }
 .package-card { position: absolute; width: 208rpx; height: 266rpx; top: 43rpx; left: 50%; margin-left: -104rpx; border-radius: 12rpx; box-sizing: border-box; }

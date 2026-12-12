@@ -10,9 +10,12 @@ test('only matching published products get an illustrated feature and live price
  for(const [i,car] of cars.entries()){
   const feature=slides[i].feature;
   assert.equal(feature.cover,'/assets/drive/'+car[3]+'.webp');
+  assert.ok(feature.walk && feature.walkNote && feature.walkNote.length <= 64);
+  assert.doesNotMatch(feature.walk,/镗钯街/);
   assert.equal(feature.sections.length,2);assert.equal(feature.features.length,3);
   assert.equal(slides[i].price,'¥9,800.00');
-  for(const file of [feature.cover,feature.detail])assert.equal(fs.readFileSync(path.join(__dirname,'../src',file)).toString('ascii',8,12),'WEBP');
+  assert.ok(feature.away.city && feature.away.walk && feature.away.caption);
+  for(const file of [feature.cover,feature.detail,feature.away.photo])assert.equal(fs.readFileSync(path.join(__dirname,'../src',file)).toString('ascii',8,12),'WEBP');
  }
  assert.equal(slides.at(-1).poster,'/assets/drive/mystery.webp');
  assert.equal(showroomSlides([],[]).length,1);

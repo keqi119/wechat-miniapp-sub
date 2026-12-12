@@ -57,6 +57,57 @@ test('detail uses exact fresh published version and rejects wrong, withdrawn or 
 });
 
 const src=path.join(__dirname,'../src');
+
+test('街区图只随已发布车池、匹配车型和精确年款展示，未知款与跨包不借图',async()=>{
+  function sample(key,model,year){
+    return {...pkg,id:key,key,models:[{key:model,label:model,years:[year],scarce:false}]};
+  }
+  const packages=[sample('PERFORMANCE','PORTOFINO',2018),sample('BUSINESS','CONTINENTAL_GT',2020)];
+  const f=apiFixture(packages);
+  const {items}=await f.api.getBlindBoxPackages();
+  assert.deepEqual(items.map(item=>item.editorial.city),['深圳 · 华侨城','广州 · 东山口']);
+  for(const item of items){
+    assert.equal(item.canApply,false);
+    assert.ok(item.editorial.walk && item.editorial.caption);
+    assert.deepEqual((await f.api.getBlindBoxPackage(item.id)).editorial,item.editorial);
+    assert.equal(fs.readFileSync(path.join(__dirname,'../src',item.editorial.photo)).toString('ascii',8,12),'WEBP');
+  }
+  for(const other of [sample('PERFORMANCE','PORTOFINO',2021),sample('BUSINESS','CONTINENTAL_GT',2022),
+    sample('BUSINESS','PORTOFINO',2018),sample('PERFORMANCE','CONTINENTAL_GT',2020)]){
+    f.setItems([other]);
+    assert.equal((await f.api.getBlindBoxPackage(other.id)).editorial,null);
+  }
+  f.setItems([]);
+  assert.deepEqual((await f.api.getBlindBoxPackages()).items,[]);
+});
+
+test('套餐页和列表可降级，延迟到达的报错不移除其他版本图片或开放未发布套餐',async()=>{
+ const image={photo:'/assets/drive/loft.webp',city:'深圳 · 华侨城'};
+ const entry={...pkg,editorial:image};
+ const {page,routes}=pageFixture('blind-box-showroom',{getBlindBoxPackages:async()=>({items:[entry]})});
+ await page.reload();
+ page.coverFailed({currentTarget:{dataset:{id:entry.id,src:'/old.webp'}}});
+ assert.equal(page.data.items[0].editorial.photo,image.photo);
+ page.coverFailed({currentTarget:{dataset:{id:entry.id,src:image.photo}}});
+ assert.equal(page.data.items[0].editorial,null);
+ page.open({currentTarget:{dataset:{id:'absent'}}});
+ assert.deepEqual(routes,[]);
+ const detail=pageFixture('blind-box-package',{getBlindBoxPackage:async()=>entry});
+ detail.page.onLoad({id:entry.id});
+ await detail.page.reload();
+ detail.page.coverFailed({currentTarget:{dataset:{id:entry.id,src:'/old.webp'}}});
+ assert.equal(detail.page.data.entry.editorial.photo,image.photo);
+ detail.page.coverFailed({currentTarget:{dataset:{id:entry.id,src:image.photo}}});
+ assert.equal(detail.page.data.entry.editorial,null);
+ detail.page.apply();
+ assert.deepEqual(detail.routes,[]);
+ for(const file of ['blind-box-package','blind-box-showroom']){
+   const wxml=fs.readFileSync(path.join(__dirname,'../src/pages',file,'index.wxml'),'utf8');
+   assert.match(wxml,/binderror="coverFailed"/);
+   assert.match(wxml,/AI 生成/);
+ }
+});
+
 function pageFixture(name,services){
   let page;
   const routes=[];

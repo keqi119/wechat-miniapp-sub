@@ -20,7 +20,8 @@ function build(options={}){
  const mediaDir=path.join(destination,'assets/showroom');
  const indexed=require('./showroom-media.cjs').packageMedia(mediaDir,!!options.reviewMedia);
  // The offline catalogue has all reference angles in addition to the magazine.
- // Encode only local review copies as thumbnails. Approved release bytes stay untouched.
+ // The offline review build has 29 extra reference images. Downsample only its
+ // copy of secondary article art as well. Release files and cover art stay untouched.
  if(options.reviewMedia){
   const {execFileSync}=require('node:child_process');
   for(const name of indexed){
@@ -29,6 +30,15 @@ function build(options={}){
    const thumbnail=execFileSync('ffmpeg',['-v','error','-i',file,'-vf','scale=216:-2','-frames:v','1',
     ...(webp?['-c:v','libwebp','-quality','66']:['-c:v','mjpeg','-q:v','7']),'-f','image2pipe','pipe:1'],{windowsHide:true});
    fs.writeFileSync(file,thumbnail);
+  }
+  const stories=require('../src/services/drive-stories');
+  const secondary=new Set(Object.values(stories).flatMap(item=>[item.detail,item.away?.photo]).filter(Boolean));
+  for(const relative of secondary){
+   if(!/^\/assets\/drive\/[a-z]+\.webp$/.test(relative))throw Error('Invalid secondary artwork path');
+   const file=path.join(destination,relative);
+   const copy=execFileSync('ffmpeg',['-v','error','-i',file,'-vf','scale=480:-2','-frames:v','1',
+    '-c:v','libwebp','-quality','65','-f','image2pipe','pipe:1'],{windowsHide:true});
+   fs.writeFileSync(file,copy);
   }
  }
  fs.writeFileSync(path.join(destination,'services/showroom-assets.js'),
