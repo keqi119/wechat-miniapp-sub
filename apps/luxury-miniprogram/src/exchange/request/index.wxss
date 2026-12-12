@@ -1,0 +1,47 @@
+@import "../../styles/rotation.wxss";
+.exchange{padding:0 0 calc(60rpx + env(safe-area-inset-bottom))}
+.request-body{padding:0 36rpx}
+.road{position:relative;min-height:354rpx;display:flex;align-items:flex-end;overflow:hidden;background:#121619}
+.road-art,.road-scrim{position:absolute;top:0;left:0;width:100%;height:100%}
+.road .car-scene{height:144%;top:-40%}
+.road-scrim{background:linear-gradient(180deg,rgba(7,8,9,.01),rgba(7,8,9,.04) 38%,rgba(7,8,9,.76) 81%,#070809)}
+.selected{animation:reveal .32s ease both}
+@keyframes reveal{from{opacity:0}to{opacity:1}}
+.road-caption{position:relative;padding:90rpx 36rpx 22rpx;max-width:100%}
+.road .luxury-title{font-size:max(23px,48rpx);letter-spacing:.02em}
+.intro{margin:4rpx 0 24rpx}
+.feedback{color:#edd4ac;padding:12rpx 0 24rpx}
+.times,.schedule,.tools,.car,.section,.detail,.place{display:flex;align-items:center}
+.times,.schedule{border-top:1px solid #33363b;border-bottom:1px solid #33363b;margin:6rpx 0 16rpx}
+.times view,.schedule picker{flex:1;min-width:0}
+.schedule picker:first-child{flex:1.6}
+.schedule picker:last-child{flex:.84}
+.times view,.date-field{padding:22rpx 0;line-height:1.7;font-size:max(14px,29rpx);white-space:nowrap}
+.date-field{min-height:44px}
+.date-field text:first-child,.times text,.description text,.section text:nth-child(2){display:block;color:#aaaeb5;font-size:max(12px,24rpx);font-weight:400}
+.v{color:#d8c19b;margin-left:6rpx}
+.detail,.section{justify-content:space-between;gap:12rpx}
+.detail{font-size:max(13px,26rpx);line-height:1.68;padding:7rpx 0}
+.detail text:first-child,.place{color:#c3c6ca}
+.detail text:last-child{flex-shrink:0}
+.section{padding:27rpx 0 14rpx;font-size:max(17px,34rpx);font-weight:500}
+.exchange .car,.exchange .quiet{border-radius:0;background:none;color:#eee;min-height:44px;margin:0}
+.exchange .quiet{padding:12rpx 6rpx;color:#dac8ab;font-size:max(14px,27rpx);line-height:1.55}
+.exchange .car{display:flex;width:100%;justify-content:flex-start;text-align:left;padding:18rpx 0;gap:23rpx;border-top:1px solid #313336}
+.car::after,.quiet::after{border:0}
+.thumb{width:144rpx;height:92rpx;flex-shrink:0;border-radius:6rpx}
+.description{line-height:1.5;flex:1;font-weight:500;font-size:max(15px,30rpx);min-width:0}
+.radio{border-radius:50%;border:1px solid #73767b;width:20px;height:20px;line-height:20px;font-size:15px;text-align:center;flex-shrink:0}
+.picked .radio{background:#ead4b1;border-color:#ead4b1;color:#191b1c}
+.picked .description{color:#f5dfbb}
+.place{gap:24rpx;border-bottom:1px solid #393b3e}
+.place input{min-width:0;flex:1;min-height:48px;color:white}
+.luxury-check{min-height:44px;align-items:center;margin:8rpx 0}
+.sum{border-top:1px solid #35383b;margin-top:12rpx;padding-top:15rpx}
+.sum text:last-child{font-size:max(19px,38rpx);font-weight:500}
+.exchange .lookup{display:flex;align-items:center;justify-content:space-between;gap:10rpx}
+.exchange .lookup .detail{flex:1}
+.exchange .lookup .quiet{margin-left:16rpx;flex-shrink:0}
+.tools{gap:26rpx;justify-content:center;margin-top:20rpx}
+.past{border-top:1px solid #34373b;padding:24rpx 0}
+.past .luxury-note{margin-top:4rpx}

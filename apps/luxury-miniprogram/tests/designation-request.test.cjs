@@ -1,0 +1,110 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+const model=require('../src/exchange/request/model');
+const {selection,local,instant,readList,readOptions}=model;
+const stamp='2027-03-31T14:15:01.000Z',start='2027-03-31T15:00:00.000Z',end='2027-04-03T15:00:00.000Z';
+const info={orderId:'order',checkedAt:stamp,current:{custodyId:'car',latestStartAt:'2027-04-24T03:00:00.000Z',
+ rotationDueAt:'2027-04-26T03:00:00.000Z',segmentEndAt:'2027-04-27T03:00:00.000Z'},message:'',items:[]};
+const car={modelId:'model',label:'法拉利 488 Spider',year:2018,availabilityHash:'a'.repeat(64),returnKind:'PACKAGE_REDRAW',fromOriginalPool:false};
+const available={orderId:'order',custodyId:'car',checkedAt:stamp,startsAt:start,endsAt:end,days:3,canPay:false,locked:false,
+ dailyFen:99900,designatedFeeFen:299700,serviceFeeFen:80000,subtotalFen:379700,items:[car]};
+const record={...available,...car,id:'req',revision:0,status:'REQUESTED',createdAt:stamp,outboundLocation:'换出点',returnLocation:'归还点'};
+delete record.items;
+function fixture(){
+ let page,owner='self';
+ const calls=[],nav=[];
+ const service={blindBoxRequestOwner:()=>owner,designationRequest:async(...args)=>{calls.push(args);return args[1]?'':info;}};
+ const file=path.join(__dirname,'../src/exchange/request/index.js');
+ vm.runInNewContext(fs.readFileSync(file,'utf8'),{Page:p=>page=p,require:id=>id.endsWith('/services/index')?service:
+  id==='./model'?model:{go:id=>nav.push(id),confirm:async()=>true}});
+ page.setData=patch=>Object.assign(page.data,patch);page.onLoad({orderId:'order'});
+ return {page,service,calls,nav,switchOwner(){owner='different';}};
+}
+const change=(field,value)=>({detail:{value},currentTarget:{dataset:{field,id:value}}});
+test('calendar uses Beijing civil time and counts 24-hour days across months and midnight',()=>{
+ assert.equal(instant('2027-04-01','00:30'),'2027-03-31T16:30:00.000Z');
+ assert.equal(local('2027-04-30T16:00:00Z'),'2027-05-01 00:00');
+ assert.throws(()=>instant('2027-02-29','02:00'));assert.throws(()=>instant('2027-06-30','25:00'));
+ const d=selection(readList(info,'order'));
+ assert.equal(d.date,'2027-03-31');assert.equal(d.time,'23:00');assert.equal(d.ends,'04月03日 23:00');assert.equal(d.days,3);
+ assert.throws(()=>selection(readList(info,'order'),{...d,days:15}));
+});
+test('options are bound to the signed order, active vehicle, exact period and separate price lines',()=>{
+ const date={custodyId:'car',startsAt:start,days:3};
+ const o=readOptions(available,'order',date);
+ assert.equal(o.subtotal,'3,797');assert.equal(o.items[0].pool,'跨套餐');assert.ok(o.items[0].image);
+ for(const bad of [{canPay:true},{locked:true},{orderId:'wrong'},{endsAt:start},{custodyId:'old'},{serviceFeeFen:0},
+ {subtotalFen:5000},{items:[car,car]},{items:[{...car,availabilityHash:''}]}])
+  assert.throws(()=>readOptions({...available,...bad},'order',date));
+ assert.throws(()=>readList({...info,items:[{...record,orderId:'foreign'}]},'order'));
+});
+test('changing a date clears the previous model. Only the most recent lookup can restore results',async()=>{
+ const {page,service}=fixture();await page.onShow();
+ let done;service.designationRequest=()=>new Promise(r=>done=r);
+ const lookup=page.lookup();page.change(change('time','23:42'));done(available);await lookup;
+ assert.equal(page.data.quote,null);assert.equal(page.data.time,'23:42');
+ page.change(change('time','23:00'));service.designationRequest=async()=>available;await page.lookup();
+ page.choose(change('model','model'));assert.equal(page.data.chosen.modelId,'model');
+ page.change(change('days','1'));assert.equal(page.data.days,4);assert.equal(page.data.chosen,null);assert.equal(page.data.quote,null);
+});
+test('request contains no client price or inventory promise. Lost response reuses the exact command and withdrawal is free',async()=>{
+ const {page,service,calls}=fixture();await page.onShow();
+ let attempts=0;
+ service.designationRequest=async(id,action,body)=>{
+  calls.push([id,action,body]);
+  if(!action)return {...info,items:[{...record,revision:1,status:'CANCELLED',reason:'客户已撤回'}]};
+  if(action==='options')return available;
+  if(action==='submit'){
+   if(++attempts===1)throw Error('网络暂时中断');
+   return record;
+  }
+  return {...record,revision:1,status:'CANCELLED',reason:'客户已撤回'};
+ };
+ await page.lookup();page.choose(change('model','model'));await page.send();
+ assert.equal(attempts,0);
+ page.location(change('outboundLocation','换出点'));page.location(change('returnLocation','归还点'));
+ await page.send();assert.equal(attempts,1);await page.send();assert.equal(attempts,2);
+ const writes=calls.filter(x=>x[1]==='submit');assert.deepEqual(writes[0],writes[1]);
+ assert.deepEqual(Object.keys(writes[0][2]).sort(),['availabilityHash','custodyId','days','idempotencyKey','modelId','outboundLocation','returnLocation','startsAt']);
+ assert.equal(page.data.pending.id,'req');await page.cancel();assert.equal(page.data.pending,null);
+ assert.equal(calls.at(-1)[1],undefined);assert.equal(calls.at(-2)[1],'cancel');assert.deepEqual({...calls.at(-2)[2]},{id:'req',revision:0});
+ assert.equal(page.data.ok,'已撤回，未收取费用。');assert.equal(page.data.failed,false);
+});
+test('account switch or a hidden page cannot restore customer addresses or submit another request',async()=>{
+ const {page,service,switchOwner}=fixture();await page.onShow();
+ let arrive;service.designationRequest=()=>new Promise(ok=>arrive=ok);
+ const lookup=page.lookup();switchOwner();arrive(available);await lookup;
+ assert.equal(page.data.quote,null);assert.equal(page.data.checking,false);assert.equal(page.data.failed,true);page.onHide();assert.equal(page.data.outboundLocation,'');
+ assert.equal(page.data.pending,null);assert.equal(page.data.items.length,0);
+});
+test('the Scene tab opens only a returned active R4 order and never keeps the last owner when loading fails',async()=>{
+ let page,who='owner',answer;
+ const nav=[],api={blindBoxRequestOwner:()=>who,designationOrders:async()=>[{orderId:'r4',model:'旅行车'}]};
+ const file=path.join(__dirname,'../src/pages/catalog/index.js');
+ vm.runInNewContext(fs.readFileSync(file,'utf8'),{Page:p=>page=p,require:()=>({api,go:p=>nav.push(p),sync:()=>{},navigation:{onHide(){}}})});
+ page.setData=patch=>Object.assign(page.data,patch);
+ await page.refreshExchange();page.exchange(change('order','other'));assert.equal(nav.length,0);
+ page.exchange(change('order','r4'));assert.deepEqual(nav,['/exchange/request/index?orderId=r4']);
+ api.designationOrders=()=>new Promise(ok=>answer=ok);
+ const loading=page.refreshExchange();who='other';answer([{orderId:'r4'}]);await loading;
+ page.exchange(change('order','r4'));assert.equal(nav.length,1);assert.equal(page.data.exchangeRows.length,0);
+ api.designationOrders=async()=>{throw Error('网络异常');};
+ await page.refreshExchange();assert.equal(page.data.exchangeFailed,true);page.onHide();assert.equal(page.data.exchangeFailed,false);
+});
+test('customer transport sends only the exact order id and the owner scoped action',async()=>{
+ const {createBlindBoxAllocationApi}=require('../src/services/blind-box-allocations');
+ const sent=[],session={token:'synthetic',expiresAt:'2100-01-01',customer:{id:'a'}};
+ let reply={items:[{orderId:'r4',model:'GT'}]};
+ const api=createBlindBoxAllocationApi({storageKey:'session',apiBase:'https://local.test'},q=>{
+  sent.push(q);q.success({statusCode:200,data:reply});
+ },{getStorageSync:()=>session});
+ assert.equal((await api.designationOrders())[0].orderId,'r4');
+ reply={items:[{orderId:'bad?admin',model:'NO'}]};await assert.rejects(api.designationOrders());
+ await api.designationRequest('order','options',{custodyId:'c',startsAt:start,days:3});
+ await api.designationRequest('order','cancel',{id:'req',revision:0,price:10});
+ assert.ok(sent.every(q=>q.header.Authorization==='Bearer synthetic'));
+ assert.equal(sent[2].method,'GET');assert.equal(new URL(sent[2].url).searchParams.get('startsAt'),start);
+ assert.deepEqual(sent[3].data,{revision:0});assert.match(sent[3].url,/orders\/order\/designations\/req\/cancel$/);
+ assert.throws(()=>api.designationRequest('order','decline',{}));
+});

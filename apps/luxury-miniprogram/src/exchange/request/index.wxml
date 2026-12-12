@@ -1,0 +1,98 @@
+<view class="luxury-page exchange">
+  <view class="road">
+    <image class="road-art" src="/assets/drive/openair.webp" mode="aspectFill" aria-hidden="true" />
+    <image wx:if="{{pending.image || chosen.image}}" class="road-art selected car-scene" src="{{pending.image || chosen.image}}" mode="aspectFill" aria-hidden="true" />
+    <view class="road-scrim"></view>
+    <view class="road-caption">
+      <text class="luxury-tag">随机抽卡订阅  /  {{pending ? '等待确认' : '主动指定'}}</text>
+      <view class="luxury-title">{{pending ? pending.label : chosen ? chosen.label : '下一程，换台车'}}</view>
+    </view>
+  </view>
+  <view class="request-body">
+  <view wx:if="{{loading}}" class="luxury-empty">正在读取本单换车安排…</view>
+  <block wx:else>
+    <view wx:if="{{ok}}" class="feedback">{{ok}}</view>
+    <block wx:if="{{pending}}">
+      <view class="times">
+        <view><text>换出</text>{{pending.start}}</view>
+        <view><text>归还</text>{{pending.end}}</view>
+      </view>
+      <view class="luxury-row"><text>换出地点</text><text>{{pending.outboundLocation}}</text></view>
+      <view class="luxury-row"><text>归还地点</text><text>{{pending.returnLocation}}</text></view>
+      <view class="luxury-note">{{pending.year}} 款 · {{pending.pool}} · {{pending.back}}</view>
+    </block>
+    <block wx:elif="{{current}}">
+      <view class="luxury-note intro">可跨套餐换用 3–14 天，每 24 小时计 1 天。</view>
+      <view class="schedule">
+        <picker mode="date" value="{{date}}" start="{{firstDate}}" end="{{lastDate}}" disabled="{{busy || unknown}}" data-field="date" bindchange="change">
+          <view class="date-field"><text>换出日期</text>{{date}}<text class="v">⌄</text></view>
+        </picker>
+        <picker mode="time" value="{{time}}" disabled="{{busy || unknown}}" data-field="time" bindchange="change">
+          <view class="date-field"><text>北京时间</text>{{time}}<text class="v">⌄</text></view>
+        </picker>
+        <picker mode="selector" range="{{periods}}" value="{{days - 3}}" disabled="{{busy || unknown}}" data-field="days" bindchange="change">
+          <view class="date-field"><text>天数</text>{{days}} 天<text class="v">⌄</text></view>
+        </picker>
+      </view>
+      <view class="lookup">
+        <view class="detail"><text>预计归还</text><text>{{ends}}</text></view>
+        <button wx:if="{{quote}}" class="quiet" disabled="{{busy || unknown}}" bindtap="lookup">重新查询</button>
+      </view>
+      <view wx:if="{{problem}}" class="luxury-error">{{problem}}<view class="luxury-note">本次最晚换出 · {{latest}}</view></view>
+      <button wx:if="{{!quote}}" class="luxury-primary" loading="{{checking}}" disabled="{{busy || unknown || checking || problem}}" bindtap="lookup">{{checking ? '查询换出和返程档期…' : '查看可指定车型'}}</button>
+      <block wx:if="{{quote}}">
+        <view wx:if="{{!quote.items.length}}" class="luxury-empty">这段时间暂无能同时满足换出及返程安排的车辆。请调整日期或天数再查。</view>
+        <block wx:else>
+          <view class="section"><text>选择车型</text><text>{{quote.items.length}} 款 · 场景图为 AI 示意</text></view>
+          <button wx:for="{{quote.items}}" wx:key="modelId" disabled="{{busy || unknown}}" class="car {{chosen.modelId === item.modelId ? 'picked' : ''}}" data-id="{{item.modelId}}" bindtap="choose" aria-label="{{item.label}}，{{item.year}} 款，{{item.pool}}{{chosen.modelId === item.modelId ? '，已选' : ''}}">
+            <image wx:if="{{item.image}}" class="thumb" src="{{item.image}}" mode="aspectFill" lazy-load />
+            <view class="description"><view>{{item.label}}</view><text>{{item.year}} 款 · {{item.pool}}</text></view>
+            <view class="radio">{{chosen.modelId === item.modelId ? '✓' : ''}}</view>
+          </button>
+          <view wx:if="{{chosen}}" class="luxury-note">{{chosen.back}}</view>
+        </block>
+      </block>
+    </block>
+    <view wx:else class="luxury-empty">{{message}}</view>
+    <block wx:if="{{chosen}}">
+      <view class="section">交接地点</view>
+      <label class="place">换出
+        <input placeholder="填写城市和详细地点" maxlength="160" value="{{outboundLocation}}" disabled="{{busy || unknown}}" data-field="outboundLocation" bindinput="location" />
+      </label>
+      <checkbox-group bindchange="samePlace"><label class="luxury-check"><checkbox value="same" disabled="{{busy || unknown}}" checked="{{same}}" color="#151719"/>归还地点与换出地点相同</label></checkbox-group>
+      <label wx:if="{{!same}}" class="place">归还
+        <input placeholder="填写城市和详细地点" maxlength="160" value="{{returnLocation}}" disabled="{{busy || unknown}}" data-field="returnLocation" bindinput="location" />
+      </label>
+    </block>
+    <block wx:if="{{pending || quote.items.length}}">
+      <view class="section"><text>费用预估</text><text>未锁车 · 暂不付款</text></view>
+      <view class="detail"><text>指定费 · ¥{{pending ? pending.daily : quote.daily}} × {{pending ? pending.days : days}} 天</text><text>¥{{pending ? pending.fee : quote.fee}}</text></view>
+      <view class="detail"><text>换车服务费 · 含换出和换回</text><text>¥{{pending ? pending.service : quote.service}}</text></view>
+      <view class="detail"><text>运输费</text><text>待确认</text></view>
+      <view class="detail sum"><text>小计 · 未含运输费</text><text>¥{{pending ? pending.subtotal : quote.subtotal}}</text></view>
+      <view class="luxury-note">基础月费照常计算。上海外环内运输免费，外环外按确认的单程距离计费，每公里 7.50 元，整次只收一次。平台确认预约前可免费撤回。</view>
+    </block>
+    <block wx:elif="{{current && !quote}}">
+      <view class="section">换车费用</view>
+      <view class="detail"><text>指定费</text><text>¥999 / 天</text></view>
+      <view class="detail"><text>服务费 · 含换出和换回</text><text>¥800 / 次</text></view>
+      <view class="luxury-note">基础月费照常计算。上海外环内运输免费，外环外按单程每公里 7.50 元计收一次。</view>
+    </block>
+    <view wx:if="{{error}}" class="luxury-error" role="alert">{{error}}</view>
+    <button wx:if="{{chosen}}" class="luxury-primary" loading="{{busy}}" disabled="{{busy}}" bindtap="send">{{unknown ? '重试同一笔申请' : '提交换车申请'}}</button>
+    <button wx:if="{{pending}}" class="luxury-secondary" loading="{{busy}}" disabled="{{busy}}" bindtap="cancel">撤回申请</button>
+    <button wx:if="{{signIn}}" class="luxury-primary" bindtap="signIn">前往登录</button>
+    <view class="tools">
+      <button wx:if="{{items.length}}" class="quiet" bindtap="history">{{history ? '收起' : '查看'}}历史申请 · {{items.length}}</button>
+      <button class="quiet" disabled="{{busy || checking}}" bindtap="reload">{{failed ? '重新读取' : '刷新本单'}}</button>
+    </view>
+    <block wx:if="{{history}}">
+      <view class="past" wx:for="{{items}}" wx:key="id">
+        <view class="detail"><text>{{item.label}} · {{item.year}} 款</text><text>{{item.statusText}}</text></view>
+        <view class="luxury-note">{{item.start}} 至 {{item.end}} · {{item.days}} 天</view>
+        <view wx:if="{{item.reason}}" class="luxury-note">{{item.reason}}</view>
+      </view>
+    </block>
+  </block>
+  </view>
+</view>

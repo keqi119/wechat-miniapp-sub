@@ -60,7 +60,7 @@ for(const r4 of [false,true])test(r4?'R4 accepted order proceeds through B01, B0
     kilometersPerMonth:1500,excessMileageFen:1500,ruleVersionId:r4?'BLIND_BOX_R4':'BLIND_BOX_V1_9',designatedPricingRule,
     scope:[{key:'GT',label:'合成 GT',years:[{modelId,year:2024}]}],
     poolMappings:[{reference:1,modelId,sourceYear:2024,year:2024,groupKey:'GT',brand:'合成',label:'GT',scarce:false}],
-    designatedScope:[],documents,
+    designatedScope:r4?[{modelId,year:2024,label:'合成 GT'}]:[],documents,
    };
    const pack=parseBlindBoxPackageSnapshot({...source,snapshotHash:canonicalHash(source)});
    const published=await h.db.luxuryBlindBoxPackageVersion.create({data:{

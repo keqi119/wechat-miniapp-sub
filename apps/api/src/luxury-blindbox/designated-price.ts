@@ -17,6 +17,15 @@ export interface DesignatedQuoteInput{
  distanceEvidenceId:string;
 }
 
+/** Customer estimate. Transport stays unknown until the route is verified. */
+export function designationSubtotal(days:number){
+ integer(days,'days',14);
+ if(days<3)throw new RangeError('days');
+ const designatedFeeFen=designatedDailyFen*days;
+ return {dailyFen:designatedDailyFen,designatedFeeFen,serviceFeeFen:switchServiceFen,
+  subtotalFen:money(designatedFeeFen+switchServiceFen,'subtotalFen')};
+}
+
 export function quoteDesignatedVehicle(input:DesignatedQuoteInput){
  exactKeys(input,['termsSourceId','segmentStartAt','segmentEndAt','startAt','days','region','distanceMeters','distanceEvidenceId']);
  source(input.termsSourceId,'termsSourceId');
@@ -24,20 +33,18 @@ export function quoteDesignatedVehicle(input:DesignatedQuoteInput){
  instant(input.segmentStartAt,'segmentStartAt');
  instant(input.segmentEndAt,'segmentEndAt');
  instant(input.startAt,'startAt');
- integer(input.days,'days',14);
- if(input.days<3)throw new RangeError('days');
+ const {designatedFeeFen,subtotalFen}=designationSubtotal(input.days);
  const endAt=instant(input.startAt+input.days*DAY_MS,'endAt');
  if(input.startAt<input.segmentStartAt||endAt>input.segmentEndAt)throw new RangeError('segment window');
  integer(input.distanceMeters,'distanceMeters');
  if(input.region!=='INSIDE_OUTER_RING'&&input.region!=='OUTSIDE_OUTER_RING')throw new TypeError('region');
 
- const designatedFeeFen=designatedDailyFen*input.days;
  const transportFen=input.region==='INSIDE_OUTER_RING'?0:roundedFen(BigInt(input.distanceMeters)*outsideTransportPerKmFen,1000n);
  const quote={
   terms:{...input},pricingRule:designatedPricingRule,startAt:input.startAt,endAt,
   returnDisposition:endAt===input.segmentEndAt?'END_SEGMENT' as const:'RESTORE_PACKAGE' as const,
   chargeDays:input.days,dailyDesignatedFen:designatedDailyFen,designatedFeeFen,serviceFeeFen:switchServiceFen,transportFen,
-  totalFen:money(designatedFeeFen+switchServiceFen+transportFen,'totalFen'),
+  totalFen:money(subtotalFen+transportFen,'totalFen'),
  };
  return {...quote,quoteHash:canonicalHash(quote)};
 }

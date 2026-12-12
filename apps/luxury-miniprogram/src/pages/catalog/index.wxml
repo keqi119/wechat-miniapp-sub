@@ -1,11 +1,16 @@
 <view class="drive-page" style="padding-top:{{driveTop || 64}}px">
-  <view class="drive-scenery {{!loading && !error && (items.length || orders.length || records.length || pending) ? 'detailed' : ''}}" aria-hidden="true">
+  <view class="drive-scenery {{exchangeRows.length || !loading && !error && (items.length || orders.length || records.length || pending) ? 'detailed' : ''}}" aria-hidden="true">
     <image mode="aspectFill" src="/assets/drive/pass.jpg"/>
   </view>
   <view class="drive-cap" style="height:{{driveTop || 64}}px" aria-hidden="true"></view>
   <view class="drive-content">
     <view class="drive-title">场景换车</view>
-    <view class="drive-lead">按主驾订单查看可换车型与档期。</view>
+    <view wx:if="{{exchangeRows.length}}" class="exchange-shortcut">
+      <view class="drive-section">抽卡订阅 · 指定换车</view>
+      <button wx:for="{{exchangeRows}}" wx:key="orderId" data-id="{{item.orderId}}" class="drive-outline" bindtap="exchange">{{item.model}} · 选择车型</button>
+    </view>
+    <button wx:elif="{{exchangeFailed}}" class="drive-link" bindtap="refreshExchange">重新读取抽卡订阅换车入口</button>
+    <view wx:if="{{!exchangeRows.length}}" class="drive-lead">按主驾订单查看可换车型与档期。</view>
     <view wx:if="{{loading}}" class="drive-end drive-note">正在读取车型与预约…</view>
     <view wx:elif="{{error}}" class="drive-end drive-fault">
       {{error}}
@@ -15,7 +20,7 @@
     <view wx:else class="{{items.length || orders.length || records.length || pending ? 'scene-list' : 'drive-end'}}">
       <button wx:if="{{pending}}" class="drive-outline scene-pending" bindtap="resume">核对上次预约</button>
       <block wx:if="{{authenticated}}">
-        <block wx:if="{{!orders.length}}">
+        <block wx:if="{{!orders.length && !exchangeRows.length}}">
           <view class="drive-note">暂无可预约换车的主驾订阅。</view>
           <button class="drive-button" bindtap="browse">浏览主驾车型</button>
         </block>
@@ -23,7 +28,7 @@
           <view class="drive-section">当前主驾</view>
           <view class="drive-note">{{order.title}}</view>
         </view>
-        <block wx:else>
+        <block wx:elif="{{orders.length > 1}}">
           <view class="drive-section">选择主驾订阅</view>
           <radio-group bindchange="selectOrder">
             <label wx:for="{{orders}}" wx:key="id" class="order-choice">
@@ -58,8 +63,8 @@
         <view wx:elif="{{authenticated && !item.canRequest}}" class="drive-foot">当前暂不可预约，请稍后核对预约条件。</view>
         <button wx:if="{{authenticated}}" class="drive-outline" data-id="{{item.id}}" bindtap="book">查看预约条件</button>
       </view>
-      <block wx:if="{{authenticated}}">
-        <view class="drive-section">我的预约</view>
+      <block wx:if="{{authenticated && (!exchangeRows.length || orders.length || records.length)}}">
+        <view class="drive-section">{{exchangeRows.length ? '主驾换车记录' : '我的预约'}}</view>
         <view wx:if="{{!records.length}}" class="drive-note">暂无预约记录</view>
         <button wx:for="{{records}}" wx:key="id" class="drive-link" bindtap="details" data-id="{{item.id}}">{{item.startText}} · {{item.statusText}}</button>
       </block>

@@ -86,7 +86,13 @@ function build(options={}){
  }
  const compiled=require(path.join(BASE,'scripts/compile-templates.cjs')).compile(destination);
  const manifest={appId:config.appId,apiBase:config.apiBase,compiler:compiled.counts,scope:'Template compilation only; registered AppID/server allowlist, WeChat DevTools and device verification required before release.',files:sources.map(file=>({path:'src/'+file,sha256:crypto.createHash('sha256').update(fs.readFileSync(path.join(destination,file))).digest('hex')}))};
- manifest.mainSourceBytes=sources.filter(file=>!file.startsWith('pagesFace/')).reduce((sum,file)=>sum+fs.statSync(path.join(destination,file)).size,0);
+ const roots=app.subPackages.map(pkg=>pkg.root.replace(/\/$/,'')+'/');
+ const bytes=files=>files.reduce((sum,file)=>sum+fs.statSync(path.join(destination,file)).size,0);
+ manifest.mainSourceBytes=bytes(sources.filter(file=>!roots.some(root=>file.startsWith(root))));
+ manifest.subSourceBytes=Object.fromEntries(roots.map(root=>[root,bytes(sources.filter(file=>file.startsWith(root)))]));
+ for(const [root,size] of Object.entries(manifest.subSourceBytes)){
+  if(!size||size>2*1024*1024)throw Error('Invalid luxury subpackage size for '+root);
+ }
  manifest.version=require('../package.json').version;
  manifest.showroom={reviewOnly:!!options.reviewMedia,images:indexed.length};
  if(manifest.mainSourceBytes>2*1024*1024)throw Error('Luxury main package sources exceed the 2 MiB project budget.');

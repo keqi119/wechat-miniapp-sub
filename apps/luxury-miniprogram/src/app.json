@@ -36,6 +36,10 @@
   ],
   "subPackages": [
     {
+      "root": "exchange",
+      "pages": ["request/index"]
+    },
+    {
       "root": "pagesFace",
       "name": "pagesFace",
       "pages": [

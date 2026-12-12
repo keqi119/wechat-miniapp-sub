@@ -96,6 +96,14 @@ async function reconcileReturn(tx:Tx,handoverId:string,scope:SignedScope,actorId
  const rotation=event.blindBoxLeg==='ROTATION_RETURN';
  const updated=await tx.luxuryBlindBoxCustody.update({where:{id:custody.id},data:{returnHandoverId:handoverId,receiptEventId:receipt.id,
   returnedAt:receipt.receivedAt,returnKind:rotation?'ROTATION':swap?'EXCHANGE_RETURN':'SEGMENT_RETURN'}});
+ if(!custody.returnHandoverId){
+  const pending={orderId:scope.orderId,custodyId:custody.id,status:'REQUESTED'};
+  const data={revision:{increment:1},closedAt:now,closedBy:'SYSTEM'};
+  await tx.luxuryBlindBoxDesignation.updateMany({where:{...pending,startsAt:{lte:receipt.receivedAt}},
+   data:{...data,status:'EXPIRED',closeReason:'申请已过换出时间'}});
+  await tx.luxuryBlindBoxDesignation.updateMany({where:pending,
+   data:{...data,status:'CLOSED',closeReason:'原车已经实际收回，本次申请已关闭'}});
+ }
  if(updated.returnKind==='SEGMENT_RETURN')await (await import('./rotation-service')).cancelUnusedRotation(tx,scope.orderId,custody.id,receipt.receivedAt);
  await audit(tx,actorId,'BLIND_BOX_ACTUAL_RETURN','luxury-blind-box-custody',updated.id,{handoverId,receiptEventId:receipt.id,priorReceiptEventId:custody.receiptEventId});
  return updated;

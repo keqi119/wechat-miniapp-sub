@@ -3,9 +3,26 @@ const {api,loadScene,go,openScene,sync}=require('../../utils/scene-page');
 const {navigation}=require('../../utils/tab-navigation');
 Page({
   onLoad:syncDriveInset,onResize:syncDriveInset,
- data:{items:[],orders:[],order:null,records:[],loading:true,error:''},
+ data:{exchangeRows:[],exchangeFailed:false,items:[],orders:[],order:null,records:[],loading:true,error:''},
  clean(){return {items:[],orders:[],order:null,records:[],pending:null};},
- onShow(){navigation.onShow(this,1);return this.reload();},onHide(){navigation.onHide(this);},onUnload(){this._disposed=true;navigation.onHide(this);},
+ onShow(){navigation.onShow(this,1);return Promise.all([this.reload(),this.refreshExchange()]);},
+ onHide(){this.slotSeq++;this.reader=null;this.setData({exchangeRows:[],exchangeFailed:false});navigation.onHide(this);},
+ onUnload(){this._disposed=true;this.slotSeq++;navigation.onHide(this);},
+ async refreshExchange(){
+  const seq=this.slotSeq=(this.slotSeq||0)+1,owner=api.blindBoxRequestOwner?.();
+  this.reader=null;this.setData({exchangeRows:[],exchangeFailed:false});
+  if(!owner)return;
+  const current=()=>!this._disposed&&this.slotSeq===seq&&owner===api.blindBoxRequestOwner();
+  try{
+   const exchangeRows=await api.designationOrders();
+   if(current()){this.reader=owner;this.setData({exchangeRows});}
+  }catch(e){if(current()&&e.statusCode!==404&&e.code!=='NOT_FOUND')this.setData({exchangeFailed:true});}
+ },
+ exchange(e){
+  const id=e.currentTarget.dataset.id;
+  if(this.reader&&this.reader===api.blindBoxRequestOwner()&&this.data.exchangeRows.some(v=>v.orderId===id))
+   go('/exchange/request/index?orderId='+encodeURIComponent(id));
+ },
  reload(selectedId){return loadScene(this,async()=>{
   if(!api.getContext().authenticated)return {...this.clean(),items:await api.sceneOffers(),authenticated:false};
   const [orders,records]=await Promise.all([api.sceneOrders(),api.scenes()]);
