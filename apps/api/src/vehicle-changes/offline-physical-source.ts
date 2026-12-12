@@ -5,7 +5,7 @@ import {fieldReceiptKind} from '../field-handover/batches';
 
 /** Same ordered physical payload used by createSwapHandover, before delivery assignment backfill. */
 export function offlineSwapHandoverHash(h:any,q:any){
- const data={orderId:h.orderId,customerId:h.customerId,changeId:h.changeId,type:h.type,vehicleId:h.vehicleId,assignmentId:h.type==='SWAP_DELIVERY'?null:h.assignmentId,actualAt:h.actualAt,readingKm:h.readingKm,fileIds:h.fileIds,checklist:h.checklist};
+ const data={...(q.snapshot?.serviceScope==='SEGMENT'?{luxurySegmentId:h.luxurySegmentId}:{}),orderId:h.orderId,customerId:h.customerId,changeId:h.changeId,type:h.type,vehicleId:h.vehicleId,assignmentId:h.type==='SWAP_DELIVERY'?null:h.assignmentId,actualAt:h.actualAt,readingKm:h.readingKm,fileIds:h.fileIds,checklist:h.checklist};
  return hash({...data,quoteId:q.id,commercialHash:q.commercialHash});
 }
 export function assertOfflineSwapHandoverSource(h:any,change:any,q:any){

@@ -1,0 +1,4 @@
+# Approved source documents and the launch schedule are injected only for private builds.
+/src/luxury-maincar/r4-texts.json
+/src/luxury-blindbox/r4-texts.json
+/src/luxury-blindbox/approved-launch.json

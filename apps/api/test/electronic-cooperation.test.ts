@@ -135,14 +135,22 @@ test('v3 cooperation refreshes Ningda authority before upload, keeps partner per
   const prepared=await db.serial(tx=>prepareElectronicDocument(tx,f.input,f.actor.id,f.writer,{...f.options,resolveParties}));
   const provider:any={upload:async()=>{calls.push('UPLOAD');return{evidenceHash:sha('b')};},manualUrl:async(_d:any,p:any)=>{calls.push('MANUAL:'+p.role);return{url:'https://textapi17.fadada.com/api2/extsign.api',expiresAt:new Date(Date.now()+60000).toISOString()};},autoSign:async(_d:any,p:any)=>{calls.push('AUTO:'+p.role);signed.add(p.role);return{evidenceHash:sha('c')};},querySigner:async(_d:any,p:any)=>({...syntheticSigningTime(new Date()),status:signed.has(p.role)?'SIGNED':'ABSENT',evidenceHash:sha('d')}),fileContract:async()=>({evidenceHash:sha('e')}),downloadFinal:async()=>({bytes:Buffer.from('%PDF-1.7\nSYNTHETIC signed two-party file.\n'+sha('a')+'\n%%EOF')}),verifyFinalFile:async(task:any,bytes:Buffer)=>syntheticFinalVerification(task,require('node:crypto').createHash('sha256').update(bytes).digest('hex'))};
   const service=new ElectronicDocumentService(db,provider,f.writer,{resolveParties,refreshAuthorities:async()=>{queries++;fresh=true;},requireOwnerActor:async(_tx:any,id:string)=>{assert.equal(id,'synthetic-owner-person');return{} as any;},afterArchive:activateElectronicCooperation});
+  const operator={kind:'ADMIN' as const,...f.actor};
   const command=async(extra:any={})=>({revision:(await db.electronicSigningTask.findUniqueOrThrow({where:{id:prepared.taskId}})).revision,idempotencyKey:randomUUID(),...extra});
-  await service.start({kind:'ADMIN',id:f.actor.id},prepared.taskId,await command());
+  await service.start(operator,prepared.taskId,await command());
   let task=await db.electronicSigningTask.findUniqueOrThrow({where:{id:prepared.taskId},include:{parties:true}});
   assert.equal(task.orderId,null);assert.ok(queries>0);assert.equal(task.parties.find(p=>p.role==='OWNER')?.mode,'MANUAL');assert.equal(task.parties.find(p=>p.role==='PLATFORM')?.mode,'AUTO');assert.deepEqual(calls,['UPLOAD']);
+  const signing=await service.cooperationWorkspace(operator,f.owner.id,f.input.resourceId);
+  assert.equal(signing.task?.id,task.id);assert.equal(signing.task?.allowedActions.sync,true);
+  assert.equal(signing.task?.allowedActions.readArchive,false);assert.equal(signing.scope?.boundVehicleCount,0);
   const actor={kind:'OWNER' as const,id:'synthetic-owner-person',ownerId:f.owner.id};
   fresh=false; // The partner may read the PDF for longer than the provider-status freshness interval.
   await service.sign(actor,task.id,await command({accepted:true,sourceSha256:task.sourceSha256}));assert.ok(queries>=2,'refresh the original grant before personal consent can downgrade Ningda');signed.add('OWNER');await service.sync(actor,task.id,await command());
   task=await db.electronicSigningTask.findUniqueOrThrow({where:{id:task.id},include:{parties:true}});
   assert.equal(task.status,'ARCHIVED');assert.deepEqual(calls,['UPLOAD','MANUAL:OWNER','AUTO:PLATFORM']);assert.ok(task.parties.every(p=>p.status==='SIGNED'));assert.ok(await readSimpleAgreementSnapshot(db,f.vehicle.id));
+  const archive=await service.cooperationWorkspace(operator,f.owner.id,f.input.resourceId);
+  assert.equal(archive.task?.allowedActions.readArchive,true);assert.equal(archive.task?.allowedActions.sync,false);
+  assert.equal(archive.task?.template?.id,f.template.id);assert.equal(archive.scope?.status,'ACTIVE');
+  assert.equal(archive.scope?.boundVehicleCount,1);assert.deepEqual(calls,['UPLOAD','MANUAL:OWNER','AUTO:PLATFORM']);
  }finally{for(const [key,value]of Object.entries({OWNER_AUTHORIZATION_SCOPE_VERSION:previous.scope,OWNER_AUTO_SIGNING_ENABLED:previous.auto,FADADA_PLATFORM_CUSTOMER_ID:previous.platform})){if(value===undefined)delete process.env[key];else process.env[key]=value;}await db.$disconnect();}
 }));

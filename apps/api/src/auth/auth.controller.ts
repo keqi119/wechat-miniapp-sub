@@ -4,7 +4,8 @@ import { Db } from '../common/db';
 import { IdentityGateway } from '../common/gateways';
 import { ensure } from '../common/errors';
 import { mobile, audit } from '../common/data';
-import { passwordHash, passwordMatches, token, tokenHash } from './auth.service';
+import { passwordHash, passwordMatches, token, tokenHash, bindWechatIdentity } from './auth.service';
+import {miniappRegistry,resolveMiniappAppId} from '../integrations/miniapp-config';
 import { acceptConsents, consentInput } from './consents';
 import { permissions } from './access';
 import {getPartnerCapabilities} from '../partners/capabilities';
@@ -45,22 +46,23 @@ export class AuthController {
     response.clearCookie('admin_session',{path:'/api/admin'});return{success:true,loginRequired:true};
   }
   @Post('admin/auth/logout') async adminLogout(@Req() request: any, @Res({ passthrough: true }) response: any) { await this.db.adminSession.deleteMany({ where: { id: request.session.id } }); response.clearCookie('admin_session', { path: '/api/admin' }); return { success: true }; }
-  private async login(identity: { mobile: string; openId?: string }, consents: {documentId:string;version:number}[]) {
+  private async login(identity: { mobile: string; openId?: string }, consents: {documentId:string;version:number}[],appId:string) {
     mobile.parse(identity.mobile);
     return this.db.serial(async tx => {
-      const existing = await tx.customer.findUnique({ where: { mobile: identity.mobile } });
-      ensure(!existing?.openId || !identity.openId || existing.openId === identity.openId, 409, 'IDENTITY_CONFLICT', '手机号与微信身份不匹配');
-      const customer = await tx.customer.upsert({ where: { mobile: identity.mobile }, update: identity.openId ? { openId: identity.openId } : {}, create: identity });
+      const customer = await tx.customer.upsert({ where: { mobile: identity.mobile }, update: {}, create: {mobile:identity.mobile} });
+      const legacyAppId=miniappRegistry().legacyAppId;
+      if(identity.openId)await bindWechatIdentity(tx,customer,appId,identity.openId,legacyAppId);
+      const bound=identity.openId || (appId?await tx.wechatIdentity.findUnique({where:{customerId_appId:{customerId:customer.id,appId}}}):null)?.openId || (appId===legacyAppId?customer.openId:null);
       await acceptConsents(tx, customer.id, consents, ['terms','privacy'], 'LOGIN');
       const raw = token(); const expiresAt = new Date(Date.now() + 30 * 86400_000);
-      await tx.customerSession.create({ data: { id: tokenHash(raw), customerId: customer.id, expiresAt } });
-      return { token: raw, expiresAt, customer: { id: customer.id, mobile: customer.mobile, name: customer.name, drivingYears: customer.drivingYears, wechatBound: !!customer.openId } };
+      await tx.customerSession.create({ data: { id: tokenHash(raw), customerId: customer.id, appId:appId||null, expiresAt } });
+      return { token: raw, expiresAt, customer: { id: customer.id, mobile: customer.mobile, name: customer.name, drivingYears: customer.drivingYears, wechatBound: !!bound } };
     });
   }
-  @Post('customer/auth/wechat') async wechat(@Body() body: any) { const input = z.object({ loginCode: z.string().min(1), phoneCode: z.string().min(1), consents: consentInput }).parse(body); return this.login(await this.identity.wechat(input), input.consents); }
-  @Post('customer/auth/sms/request') async sms(@Body() body: any) { const input = z.object({ mobile }).parse(body); await this.identity.requestSms(input.mobile); return { sent: true }; }
-  @Post('customer/auth/sms/login') async smsLogin(@Body() body: any) { const input = z.object({ mobile, code: z.string().min(4).max(10), loginCode: z.string().optional(), consents: consentInput }).parse(body); return this.login(await this.identity.verifySms(input), input.consents); }
+  @Post('customer/auth/wechat') async wechat(@Body() body: any,@Req()request?:any) { const appId=resolveMiniappAppId(request,body?.appId);const input = z.object({ loginCode: z.string().min(1), phoneCode: z.string().min(1), consents: consentInput }).parse(body); return this.login(await this.identity.wechat({...input,appId}), input.consents,appId); }
+  @Post('customer/auth/sms/request') async sms(@Body() body: any,@Req()request?:any) { resolveMiniappAppId(request,body?.appId);const input = z.object({ mobile }).parse(body); await this.identity.requestSms(input.mobile); return { sent: true }; }
+  @Post('customer/auth/sms/login') async smsLogin(@Body() body: any,@Req()request?:any) { const appId=resolveMiniappAppId(request,body?.appId);const input = z.object({ mobile, code: z.string().min(4).max(10), loginCode: z.string().optional(), consents: consentInput }).parse(body); return this.login(await this.identity.verifySms({...input,appId}), input.consents,appId); }
   @Post('customer/consents') accept(@Body() body: any, @Req() request: any) { const input = z.object({consents: consentInput}).parse(body); return this.db.serial(async tx => { await acceptConsents(tx, request.customer.id, input.consents, ['terms','privacy'], 'UPDATE'); return {accepted:true}; }); }
-  @Post('customer/auth/bind-wechat') async bind(@Body() body: any, @Req() request: any) { const identity = await this.identity.wechat(z.object({ loginCode: z.string().min(1), phoneCode: z.string().min(1) }).parse(body)); ensure(identity.mobile === request.customer.mobile, 409, 'IDENTITY_CONFLICT', '请使用当前账号手机号授权'); await this.db.customer.update({ where: { id: request.customer.id }, data: { openId: identity.openId } }); return { wechatBound: true }; }
+  @Post('customer/auth/bind-wechat') async bind(@Body() body: any, @Req() request: any) { const appId=resolveMiniappAppId(request,body?.appId);ensure((request.session.appId||miniappRegistry().legacyAppId)===appId,403,'MINIAPP_SESSION_MISMATCH','请在当前小程序重新登录');const identity = await this.identity.wechat({...z.object({ loginCode: z.string().min(1), phoneCode: z.string().min(1) }).parse(body),appId}); ensure(identity.mobile === request.customer.mobile, 409, 'IDENTITY_CONFLICT', '请使用当前账号手机号授权'); await this.db.serial(async tx=>{const customer=await tx.customer.findUniqueOrThrow({where:{id:request.customer.id}});await bindWechatIdentity(tx,customer,appId,identity.openId,miniappRegistry().legacyAppId);}); return { wechatBound: true }; }
   @Post('customer/auth/logout') async logout(@Req() request: any) { await this.db.customerSession.delete({ where: { id: request.session.id } }); return { success: true }; }
 }

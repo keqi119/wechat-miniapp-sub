@@ -13,6 +13,17 @@ function fixture(){
 }
 const error=(code:string)=>(e:any)=>e.getResponse?.().error?.code===code;
 
+test('segmented redelivery has a new batch and cannot borrow a previous or foreign segment',()=>{
+ const f=fixture(),old=f.delivered();
+ old.assignment.status='CLOSED';f.facts.order.currentAssignmentId=null;
+ old.handover.luxurySegmentId='segment-1';
+ f.facts.luxurySegments=[{id:'segment-1',orderId:'order',customerId:'customer',vehicleId:'car-1',status:'RETURNED',deliveryHandoverId:old.handover.id},{id:'segment-2',orderId:'order',customerId:'customer',vehicleId:'car-1',status:'CONFIRMED'}];
+ f.facts.tasks.push({id:'task-1',orderId:'order',type:'DELIVERY',status:'COMPLETED',batchKey:'DELIVERY:SEGMENT:segment-1',vehicleId:'car-1',currentHandoverId:old.handover.id});
+ const next=f.batch('DELIVERY');assert.equal(next.batchKey,'DELIVERY:SEGMENT:segment-2');assert.equal(next.currentHandoverId,null);
+ assert.equal(fieldBatchOccupancy(next,f.facts).canCreate,true);
+ f.facts.luxurySegments[1].customerId='foreign';assert.throws(()=>f.batch('DELIVERY'),error('FIELD_BATCH_SEGMENT_INVALID'));
+});
+
 test('task batch input accepts only service-selected identifiers and maps all four physical types explicitly',()=>{
  for(const type of ['DELIVERY','RETURN','SWAP_RETURN','SWAP_DELIVERY']){assert.equal(fieldReceiptKind(type),type.endsWith('RETURN')?'RETURN_RECEIPT':'DELIVERY_RECEIPT');assert.equal(isReturnFieldHandover(type),type.endsWith('RETURN'));}
  assert.throws(()=>fieldReceiptKind('OTHER'));for(const extra of [{batchKey:'arbitrary'},{vehicleId:'foreign'},{vehicleAssignmentId:'foreign'},{termsVersionId:'other'},{quoteId:'old'}])assert.equal(fieldBatchInput.safeParse({orderId:'order',type:'DELIVERY',...extra}).success,false);

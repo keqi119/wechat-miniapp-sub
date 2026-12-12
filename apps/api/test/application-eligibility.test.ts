@@ -1,3 +1,4 @@
+import {standardCustomerRequest} from './business-scope-fixture';
 import {test} from 'node:test';
 import {trustedProfileFixture} from './customer-profile-fixture';
 import assert from 'node:assert/strict';
@@ -14,7 +15,7 @@ process.env.NEW_ORDER_CONTRACT_MODE='OFFLINE';
 function fixture(){
  const profileFacts=trustedProfileFixture({id:'customer',name:'合成申请人'});
  const owner:any={id:'owner-private',subjectType:'INDIVIDUAL',name:'合成出租方',creditCode:null,address:'合成地址',contactPhone:'00000000000',revision:2,status:'DRAFT'};
- const vehicle:any={id:'vehicle',title:'合成纯电车',brand:'合成',model:'EV',year:2024,mileageKm:10000,modelDefinitionId:'model',status:'PUBLISHED',reservedOrderId:null,holdId:null};
+ const vehicle:any={id:'vehicle',title:'合成纯电车',brand:'合成',model:'EV',year:2024,mileageKm:10000,modelDefinitionId:'model',status:'PUBLISHED',catalogPublished:true,reservedOrderId:null,holdId:null};
  const product:any={id:'product-version',productId:'product',version:1,status:'PUBLISHED',name:'合成十二月产品',months:12,monthlyFeeAmount:399900,mileagePerMonthKm:1500,excessMileagePriceAmount:150,energyDescription:'含电池租金，充换电自理',conditions:'合成条件',vehicleIds:['vehicle'],modelDefinitionIds:[],items:[{kind:'BASE_SUBSCRIPTION'}]};
  const plan:any={id:'plan',vehicleId:'vehicle',productVersionId:product.id,active:true,productVersion:product,vehicle:{...vehicle},listing:{id:'legacy-listing',revision:1,vehicleId:vehicle.id,productVersionId:product.id,subscriptionPlanId:'plan',status:'PUBLISHED',visible:true,source:'LEGACY_MIGRATED'},...Object.fromEntries(['name','months','monthlyFeeAmount','mileagePerMonthKm','excessMileagePriceAmount','energyDescription','conditions'].map(k=>[k,product[k]]))};vehicle.plans=[plan];
  const binding:any={id:'binding',ownerId:owner.id,vehicleId:vehicle.id,owner,status:'APPROVED',reviewedBy:'independent-reviewer',reviewedAt:new Date(),revision:1,evidenceFileId:'private-proof'};
@@ -29,7 +30,7 @@ function fixture(){
  const facts={binding:binding as any,owner:owner as any,verification:verification as any,identity:identity as any,archive:archive as any,rules:[rule] as any[],feedbackOpen:false};
  const writes:string[]=[],locks:unknown[][]=[],eligibilityReads:{delegate:string;serial:boolean}[]=[];let serial=false,existing:any=null;
  const read=(delegate:string)=>{eligibilityReads.push({delegate,serial});};
- const tx:any={vehicleOperationalRestriction:{count:async()=>0},vehicleDocumentFile:{count:async()=>0},assetPrivateFile:{count:async()=>0},
+ const tx:any={luxuryPackageVersion:{findMany:async()=>[]},vehicleOperationalRestriction:{count:async()=>0},vehicleDocumentFile:{count:async()=>0},assetPrivateFile:{count:async()=>0},
   $queryRaw:async(...args:unknown[])=>{locks.push(args);return[];},
   vehicle:{findMany:async({distinct}:any)=>distinct?[{brand:vehicle.brand}]:[vehicle],count:async()=>1,findFirst:async()=>vehicle,findUnique:async()=>vehicle},
   subscriptionPlan:{findFirst:async()=>plan,findUnique:async()=>plan},
@@ -45,18 +46,25 @@ function fixture(){
   legalDocument:{findFirst:async({where}:any)=>({id:where.type,type:where.type,version:1,confirmedAt:new Date(),confirmedBy:'reviewer'})},
   customerConsent:{count:async()=>1,findMany:async()=>[],createMany:async()=>{writes.push('consent');return{count:1};}},
   customer:{findUnique:async()=>profileFacts.customer,update:async()=>{writes.push('customer');return{id:'customer'};}},eSignAccount:{findUnique:async()=>profileFacts.account},
-  application:{findUnique:async()=>existing,findFirst:async()=>null,count:async()=>0,create:async({data}:any)=>{writes.push('application');existing={...data,id:'application',status:'SUBMITTED',revision:0,createdAt:new Date(),vehicle,subscriptionPlan:plan,finalPlans:[],order:null};return existing;}},
-  order:{findFirst:async()=>null},
-  auditLog:{create:async()=>{writes.push('audit');return{};}},
+  application:{findMany:async()=>existing?[existing]:[],findUnique:async()=>existing,findFirst:async()=>existing,count:async()=>0,create:async({data}:any)=>{writes.push('application');existing={...data,id:'application',status:'SUBMITTED',revision:0,createdAt:new Date(),vehicle,subscriptionPlan:plan,finalPlans:[],order:null};return existing;}},
+  order:{findMany:async()=>[],findFirst:async()=>null},
+  auditLog:{findMany:async()=>[],create:async()=>{writes.push('audit');return{};}},
   insurancePolicy:{findMany:async()=>{throw Error('Insurance must remain a delivery gate');}},
   coverageRequirement:{findMany:async()=>{throw Error('Insurance must remain a delivery gate');}},
  };
  const db={...tx,serial:async(work:any)=>{serial=true;try{return await work(tx);}finally{serial=false;}}} as any;
  const input={vehicleId:vehicle.id,subscriptionPlanId:plan.id,profile:{name:'合成申请人',fileIds:[]},consents:[{documentId:'application',version:1}],idempotencyKey:'application-eligibility-key'};
- const catalog=new CatalogController(db),applications=new ApplicationsController(db),request={customer:{id:'customer'}};
+ const catalog=new CatalogController(db),applications=new ApplicationsController(db),request=standardCustomerRequest('customer');
  return{facts,owner,vehicle,product,plan,scope,archiveVersion,rule,writes,locks,eligibilityReads,input,request,catalog,applications,tx,db,updateArchiveHash:()=>{archiveVersion.businessSnapshotHash=cooperationBusinessHash(owner.id,owner.revision,scope);}};
 }
 
+test('ordinary public and submission endpoints reject a legacy-linked product despite a valid ordinary listing',async()=>{
+ const f=fixture();f.tx.luxuryPackageVersion.findMany=async()=>[{productVersionId:f.product.id,snapshot:{}}];
+ const response=await f.catalog.vehicles({});assert.equal(response.total,0);
+ await assert.rejects(f.catalog.vehicle(f.vehicle.id),(e:any)=>e.getStatus()===404);
+ await assert.rejects(f.applications.submit(f.input,f.request),(e:any)=>e.getResponse().error.code==='PLAN_UNAVAILABLE');
+ assert.deepEqual(f.writes,[]);
+});
 const cases:[string,(f:ReturnType<typeof fixture>)=>void][]=[
  ['missing ownership',f=>{f.facts.binding=null;}],
  ['unreviewed ownership',f=>{f.facts.binding.status='SUBMITTED';}],
@@ -122,7 +130,7 @@ test('unexpected eligibility read errors never become available and never write 
 });
 
 test('home recommendations use the same published product and current cooperation gate as the public catalogue',async()=>{
- const f=fixture(),customer=new CustomerController(f.db),request={customer:{id:'customer',name:'合成客户',profile:{},mobile:'00000000000',drivingYears:1}};
+ const f=fixture(),customer=new CustomerController(f.db),request={...standardCustomerRequest('customer'),customer:{id:'customer',name:'合成客户',profile:{},mobile:'00000000000',drivingYears:1}};
  assert.equal((await customer.home(request)).vehicles[0].available,true);assert.equal((await customer.home(request)).vehicles[0].minFeeAmount,399900);
  f.facts.binding=null;assert.equal((await customer.home(request)).vehicles[0].available,false);assert.deepEqual(f.writes,[]);
 });

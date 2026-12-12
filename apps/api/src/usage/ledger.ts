@@ -1,3 +1,5 @@
+import {isQuarterPolicy} from './policy';
+import {blindBoxR4RuleVersion} from '../luxury-blindbox/r4-documents';
 import { hash, audit } from '../common/data';
 import { ensure } from '../common/errors';
 import { lockAccount, PACK_TERMS } from './rules';
@@ -7,6 +9,9 @@ import {currentPhysicalReceipt} from '../offline-documents/vehicle-receipt';
 export async function guardPackPayment(tx:any,bill:any,now:Date=new Date()){
   if(bill.type!=='MILEAGE_PACK')return;
   const account=await lockAccount(tx,bill.orderId),purchase=await tx.mileagePurchase.findUnique({where:{billId:bill.id}});
+  ensure(!isQuarterPolicy(account.policyVersion),409,'QUARTERLY_PACK_UNSUPPORTED','季度产品尚未开放独立里程包');
+  ensure(account.policyVersion!=='LUXURY_MAINCAR_MONTHLY_V1',409,'MONTHLY_MAINCAR_PACK_UNSUPPORTED');
+  ensure(account.policyVersion!==blindBoxR4RuleVersion,409,'BLIND_BOX_PACK_UNSUPPORTED');
   ensure(account.packStatus==='ACTIVE'&&purchase?.status==='PENDING_PAYMENT',409,'PACK_NOT_PAYABLE','里程包已失效或订阅已交还，请查询已有支付结果');
   if(isMonthlyPack(purchase)){
    const period=await validateMonthlyPack(tx,purchase,account,bill),order=await tx.order.findUniqueOrThrow({where:{id:bill.orderId}});
@@ -16,6 +21,9 @@ export async function guardPackPayment(tx:any,bill:any,now:Date=new Date()){
 export async function grantPaidPack(tx:any,bill:any,paymentId:string,now:Date=new Date(),successAt?:Date,inheritedBlocker?:string|null):Promise<string|null|undefined>{
   if(bill.type!=='MILEAGE_PACK')return;
   const account=await lockAccount(tx,bill.orderId),p=await tx.mileagePurchase.findUnique({where:{billId:bill.id}});
+  if(isQuarterPolicy(account.policyVersion))return 'QUARTERLY_PACK_UNSUPPORTED';
+  if(account.policyVersion==='LUXURY_MAINCAR_MONTHLY_V1')return 'MONTHLY_MAINCAR_PACK_UNSUPPORTED';
+  if(account.policyVersion===blindBoxR4RuleVersion)return 'BLIND_BOX_PACK_UNSUPPORTED';
   if(p&&isMonthlyPack(p)){
    let blocker=inheritedBlocker||null;
    try{const period=await validateMonthlyPack(tx,p,account,bill);blocker=blocker||monthlyReceiptBlocker(p,period,await tx.order.findUniqueOrThrow({where:{id:bill.orderId}}),account,successAt,!!await currentPhysicalReceipt(tx,bill.orderId));}

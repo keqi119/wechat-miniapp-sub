@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {AdminController} from '../src/operations/admin';
+import {fileReadStore} from './file-store-fixture';
 
 const request={admin:{id:'operator',role:'OPERATIONS',authVersion:0}};
 const existingVehicle={
@@ -29,11 +30,12 @@ function memoryAdmin(resource:'vehicles'|'model-definitions',initial:Record<stri
    return structuredClone(row);
   },
  };
- const tx:any={
+ const tx:any={...fileReadStore(),
   [resource==='vehicles'?'vehicle':'modelDefinition']:model,
   adminUser:{findUnique:async()=>({...request.admin,active:true})},
   $queryRaw:async()=>[],
   $executeRaw:async()=>0,
+  assetPrivateFile:{count:async()=>0},
   storedFile:{count:async({where}:any)=>new Set(where.id.in.filter((id:string)=>['photo-1','photo-2','photo-3','photo-4'].includes(id))).size},
   productVersion:{findMany:async()=>[]},
   auditLog:{create:async({data}:any)=>{audits.push(data);return data;}},
@@ -98,8 +100,8 @@ test('vehicle CREATE still supplies omitted description, disclosure and media de
 
 test('model-definition CREATE still supplies omitted body type and description defaults',async()=>{
  const db=memoryAdmin('model-definitions',null);
- await db.controller.create('model-definitions',{brand:'蔚来',name:'ET5',revision:0,idempotencyKey:'new-model-defaults'},request);
- assert.deepEqual(db.writes,[{brand:'蔚来',name:'ET5',bodyType:'',description:''}]);
+ await db.controller.create('model-definitions',{brand:'蔚来',name:'ET5',powertrainType:'PURE_ELECTRIC',revision:0,idempotencyKey:'new-model-defaults'},request);
+ assert.deepEqual(db.writes,[{brand:'蔚来',name:'ET5',powertrainType:'PURE_ELECTRIC',bodyType:'',description:''}]);
 });
 
 test('PATCH still rejects unknown properties and invalid supplied fields before writing',async()=>{

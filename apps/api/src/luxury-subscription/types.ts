@@ -1,0 +1,11 @@
+import {z} from 'zod';
+import {commandInput} from '../luxury-maincar/types';
+import {fileIds,money,text} from '../common/data';
+export const segmentRequestInput=commandInput.extend({requestedStartDate:z.iso.date(),months:z.number().int().min(1).max(12)}).strict();
+export const monthlyResumeInput=commandInput.extend({requestedStartDate:z.iso.date()}).strict();
+export const monthlyPauseApprovalInput=commandInput;
+export const segmentConfirmInput=commandInput.extend({vehicleId:text,vehicleRevision:z.number().int().nonnegative()}).strict();
+export const segmentCancelInput=commandInput.extend({reason:text}).strict();
+export const segmentReturnRequestInput=commandInput.extend({requestedReturnDate:z.iso.date(),reason:text}).strict();
+export const segmentReturnReasonInput=z.enum(['CUSTOMER_VOLUNTARY','PROVIDER_FAULT','LEGAL_TERMINATION','NORMAL_SEGMENT_END']);
+export const segmentAdminCancelInput=segmentCancelInput.extend({costAmount:money.optional().default(0),evidenceFileIds:fileIds.optional().default([])}).strict();

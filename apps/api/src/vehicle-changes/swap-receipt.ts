@@ -1,3 +1,4 @@
+import {resolvedReceiptRequest,supplementalRequest} from './receipt-supplements';
 import {assertOrdinaryReview} from '../auth/ordinary-review';
 import {z} from 'zod';
 import {ensure} from '../common/errors';
@@ -23,8 +24,10 @@ export async function currentSwapReceipt(tx:any,changeId:string,projected=false)
 }
 async function sources(tx:any,h:any){
  const change=await tx.orderChange.findUnique({where:{id:h.changeId}}),order=await tx.order.findUniqueOrThrow({where:{id:h.orderId}}),q=change?.activeQuoteId?await tx.delayQuote.findUnique({where:{id:change.activeQuoteId}}):null;
- ensure(order.contractMode==='ELECTRONIC'&&h.executionMode==='ELECTRONIC'&&h.confirmationMode==='ONLINE_RECORD'&&h.type==='SWAP_RETURN'&&change?.kind==='VEHICLE_CHANGE'&&change.orderId===order.id&&change.customerId===order.customerId&&h.customerId===order.customerId&&q?.changeId===change.id&&q.status==='CONFIRMED'&&q.confirmedAt,409,'SWAP_RECEIPT_SOURCE_CHANGED','须为已确认电子换车的真实归还来源');
- assertElectronicSwapCommercial(change,q);assertOfflineSwapHandoverSource(h,change,q);await requireOnlineEvidence(tx,h);
+ ensure(order.contractMode==='ELECTRONIC'&&h.executionMode==='ELECTRONIC'&&h.confirmationMode==='ONLINE_RECORD'&&h.type==='SWAP_RETURN'&&(change?.kind==='VEHICLE_CHANGE'||change?.kind==='LUXURY_SCENE')&&change.orderId===order.id&&change.customerId===order.customerId&&h.customerId===order.customerId&&q?.changeId===change.id&&q.status==='CONFIRMED'&&q.confirmedAt,409,'SWAP_RECEIPT_SOURCE_CHANGED','须为已确认电子换车的真实归还来源');
+ if(change.kind==='LUXURY_SCENE')await (await import('../luxury-scenarios/source')).requireScenarioLegSource(tx,change.id);
+ else assertElectronicSwapCommercial(change,q);
+ assertOfflineSwapHandoverSource(h,change,q);await requireOnlineEvidence(tx,h);
  const assignment=await tx.vehicleAssignment.findUnique({where:{id:h.assignmentId}});
  ensure(assignment?.id===q.snapshot.originalAssignmentId&&assignment.orderId===order.id&&assignment.customerId===order.customerId&&assignment.vehicleId===h.vehicleId&&change.returnHandoverId===h.id,409,'SWAP_RECEIPT_SOURCE_CHANGED','原分配、报价或查验版本已变化');
  return{change,order,q,assignment};
@@ -70,10 +73,13 @@ export async function recordSwapReceipt(tx:any,actor:any,handoverId:string,raw:u
  const data={orderId:order.id,customerId:order.customerId,changeId:change.id,quoteId:q.id,assignmentId:assignment.id,vehicleId:assignment.vehicleId,handoverId:h.id,handoverRevision:h.revision,manifestHash:h.manifestHash,fieldTaskId:task?.id??null,materialGeneration:task?.materialGeneration??null,revision:(latest?.revision??0)+1,previousEventId:current?.id??null,receivedAt,readingKm:input.readingKm,storageLocation:input.storageLocation,evidenceFileIds:input.evidenceFileIds,evidence:proof,correctionReason:input.correctionReason??null,createdBy:actor.id,idempotencyKey:input.idempotencyKey,requestHash};
  const event=await tx.swapReceiptEvent.create({data:{...data,factHash:canonicalHash(data)}});
  if(!current){await closeAssignment(tx,assignment,h);await tx.orderChange.update({where:{id:change.id},data:{status:'SWAP_RETURNED',revision:{increment:1}}});}
+ if(!current&&order.businessKind==='LUXURY_BLIND_BOX'&&await tx.luxuryBlindBoxCustody.findFirst({where:{orderId:order.id,assignmentId:assignment.id}})){
+  await (await import('../luxury-blindbox/custody-service')).reconcileBlindBoxHandover(tx,order.id,h.id,actor.id);
+ }
  await audit(tx,actor.id,current?'PROPOSE_SWAP_RECEIPT_CORRECTION':'RECORD_SWAP_RECEIPT','order-changes',change.id,{eventId:event.id,factHash:event.factHash});return event;
 }
 
-export const receiptReviewInput=z.object({eventId:id,revision:z.number().int().positive(),factHash:z.string().regex(/^[a-f0-9]{64}$/),decision:z.enum(['APPROVE','REJECT','REQUEST_EVIDENCE']),reason:z.string().trim().min(1).max(2000),idempotencyKey:key}).strict();
+export const receiptReviewInput=z.object({eventId:id,revision:z.number().int().positive(),factHash:z.string().regex(/^[a-f0-9]{64}$/),decision:z.enum(['APPROVE','REJECT','REQUEST_EVIDENCE']),evidenceRequestEventIds:z.array(id).min(1).max(20).refine(ids=>new Set(ids).size===ids.length).optional(),reason:z.string().trim().min(1).max(2000),idempotencyKey:key}).strict();
 export async function reviewSwapReceipt(tx:any,actor:any,changeId:string,raw:unknown){
  const input=receiptReviewInput.parse(raw),change=await tx.orderChange.findUnique({where:{id:changeId}});ensure(change,404,'NOT_FOUND');await lockOrder(tx,change.orderId);await requireCurrentStaff(tx,actor,'handovers');ensure(['ADMIN','OPERATIONS'].includes(actor.role),403,'FORBIDDEN');
  const event=await tx.swapReceiptEvent.findUnique({where:{id:input.eventId}});ensure(event?.changeId===changeId&&event.previousEventId&&event.revision===input.revision&&event.factHash===input.factHash,409,'RECEIPT_SOURCE_CHANGED');
@@ -88,7 +94,7 @@ export async function reviewSwapReceipt(tx:any,actor:any,changeId:string,raw:unk
  const assignment=await tx.vehicleAssignment.findUniqueOrThrow({where:{id:event.assignmentId}});if(input.decision==='APPROVE')await chronology(tx,assignment,event.receivedAt,event.readingKm,current);
  const segments=await tx.usageSegment.findMany({where:{assignmentId:assignment.id},include:{period:true}}),bills=await tx.bill.findMany({where:{orderId:event.orderId}}),allocations=await tx.paymentAllocation.findMany({where:{obligation:{orderId:event.orderId}},include:{payment:true}}),response=await tx.swapReceiptResponse.findUnique({where:{eventId:event.id}});
  const originalFinance=await tx.swapFactFinance.findUnique({where:{quoteId:event.quoteId}});
- const immutable=segments.some((s:any)=>s.period.status==='SETTLED'||s.endHandoverId===current.handoverId&&(event.receivedAt<s.startAt||event.receivedAt>boundaryAt(s.period.effectiveEndDate)))||change.status==='APPLIED'||!!originalFinance;
+ const immutable=segments.some((s:any)=>s.period.status==='SETTLED'||s.endHandoverId===current.handoverId&&(event.receivedAt<s.startAt||event.receivedAt>boundaryAt(s.period.effectiveEndDate)))||change.status==='APPLIED'||change.kind==='LUXURY_SCENE'&&change.status==='CANCELLED'&&!!change.returnHandoverId||!!originalFinance;
  let financialSource:any=null;
  if(originalFinance&&input.decision==='APPROVE'){
   const settlement=await tx.swapFactSettlement.findUniqueOrThrow({where:{id:originalFinance.settlementId}}),plan=originalFinance.plan,s=settlement.sourceSnapshot;
@@ -99,7 +105,18 @@ export async function reviewSwapReceipt(tx:any,actor:any,changeId:string,raw:unk
  const meteringAudit=await tx.auditLog.findMany({where:{resourceType:'usage-segments',resourceId:{in:segments.map((s:any)=>s.id)},action:'FREEZE_SWAP_RECEIPT_METERING'},select:{id:true,action:true,resourceId:true,createdAt:true,data:true}});
  const payments=await tx.payment.findMany({where:{bill:{orderId:event.orderId}},select:{id:true,billId:true,customerId:true,amount:true,status:true,succeededAt:true,refunds:{select:{id:true,amount:true,status:true,succeededAt:true}}}});
  const disposition=input.decision==='REJECT'?'REJECTED':input.decision==='REQUEST_EVIDENCE'?'NEEDS_EVIDENCE':immutable?'REQUIRES_FINANCIAL_REVIEW':'APPLIED';
- const sourceSnapshot={version:1,changeId,eventId:event.id,factHash:event.factHash,previousEventId:current.id,previousFactHash:current.factHash,oldFacts:{receivedAt:current.receivedAt,readingKm:current.readingKm},newFacts:{receivedAt:event.receivedAt,readingKm:event.readingKm},assignment,segments,meteringAudit,financialSource,payments,bills:bills.map((b:any)=>({id:b.id,orderId:b.orderId,customerId:b.customerId,type:b.type,sequence:b.sequence,amount:b.amount,paidAmount:b.paidAmount,dueDate:b.dueDate,status:b.status,serviceStageId:b.serviceStageId})),allocations:allocations.map((a:any)=>({id:a.id,obligationId:a.obligationId,paymentId:a.paymentId,amount:a.amount,releasedAt:a.releasedAt,payment:{id:a.payment.id,billId:a.payment.billId,customerId:a.payment.customerId,amount:a.payment.amount,status:a.payment.status,succeededAt:a.payment.succeededAt}})),customerResponse:response?{id:response.id,decision:response.decision,factHash:response.factHash}:null,confirmedDifferences:input.decision==='APPROVE'?['RECEIPT_TIME','RECEIPT_READING']:[],amountsConfirmed:false};
+ const resolvedEvidenceRequests=[];
+ if(input.evidenceRequestEventIds){
+  ensure(input.decision==='REJECT',400,'RECEIPT_SUPPLEMENT_SOURCE');
+  const siblings=await tx.swapReceiptEvent.findMany({where:{changeId,previousEventId:current.id}}),reviews=await tx.swapReceiptReview.findMany({where:{changeId}});
+  for(const id of input.evidenceRequestEventIds){
+   const previous=siblings.find((r:any)=>r.id===id),review=reviews.find((r:any)=>r.eventId===id);
+   const pin=previous&&supplementalRequest(current,event,previous,review);
+   ensure(pin&&!resolvedReceiptRequest(current,previous,review,siblings,reviews),409,'RECEIPT_SUPPLEMENT_SOURCE','请核对原补证要求、本次新增材料及审核版本');
+   resolvedEvidenceRequests.push(pin);
+  }
+ }
+ const sourceSnapshot={version:1,...(resolvedEvidenceRequests.length?{resolvedEvidenceRequests}:{}),changeId,eventId:event.id,factHash:event.factHash,previousEventId:current.id,previousFactHash:current.factHash,oldFacts:{receivedAt:current.receivedAt,readingKm:current.readingKm},newFacts:{receivedAt:event.receivedAt,readingKm:event.readingKm},assignment,segments,meteringAudit,financialSource,payments,bills:bills.map((b:any)=>({id:b.id,orderId:b.orderId,customerId:b.customerId,type:b.type,sequence:b.sequence,amount:b.amount,paidAmount:b.paidAmount,dueDate:b.dueDate,status:b.status,serviceStageId:b.serviceStageId})),allocations:allocations.map((a:any)=>({id:a.id,obligationId:a.obligationId,paymentId:a.paymentId,amount:a.amount,releasedAt:a.releasedAt,payment:{id:a.payment.id,billId:a.payment.billId,customerId:a.payment.customerId,amount:a.payment.amount,status:a.payment.status,succeededAt:a.payment.succeededAt}})),customerResponse:response?{id:response.id,decision:response.decision,factHash:response.factHash}:null,confirmedDifferences:input.decision==='APPROVE'?['RECEIPT_TIME','RECEIPT_READING']:[],amountsConfirmed:false};
  const review=await tx.swapReceiptReview.create({data:{eventId:event.id,changeId,decision:input.decision,disposition,reason:input.reason,sourceSnapshot:JSON.parse(JSON.stringify(sourceSnapshot)),sourceHash:canonicalHash(sourceSnapshot),reviewedBy:actor.id,idempotencyKey:input.idempotencyKey,requestHash}});
  if(disposition==='APPLIED'){
   // Only mutable projections move. The original handover and receipt remain unchanged.
@@ -126,7 +143,15 @@ export async function swapReceiptView(tx:any,changeId:string,actor?:any,customer
  const change=await tx.orderChange.findFirst({where:{id:changeId,...(customerId?{customerId}:{})}});ensure(change,404,'NOT_FOUND');
  const events=await tx.swapReceiptEvent.findMany({where:{changeId},orderBy:{revision:'asc'}}),reviews=await tx.swapReceiptReview.findMany({where:{changeId}}),responses=await tx.swapReceiptResponse.findMany({where:{eventId:{in:events.map((e:any)=>e.id)}}});
  await assertNotAssetFiles(tx,[...events.flatMap((e:any)=>e.evidenceFileIds),...responses.flatMap((r:any)=>r.evidenceFileIds)]);
- return{changeId,currentEventId:(await currentSwapReceipt(tx,changeId))?.id??null,events:events.map(({requestHash,idempotencyKey,...e}:any)=>({...e,review:reviews.find((r:any)=>r.eventId===e.id)?(()=>{const r=reviews.find((r:any)=>r.eventId===e.id);return{id:r.id,decision:r.decision,disposition:r.disposition,reason:r.reason,reviewedAt:r.reviewedAt,sourceHash:r.sourceHash,...(actor?{sourceSnapshot:r.sourceSnapshot,reviewedBy:r.reviewedBy}:{})};})():null,response:responses.find((r:any)=>r.eventId===e.id)??null})),pendingReviewIds:events.filter((e:any)=>e.previousEventId&&!reviews.some((r:any)=>r.eventId===e.id)).map((e:any)=>e.id),financialReviewSourceIds:reviews.filter((r:any)=>r.disposition==='REQUIRES_FINANCIAL_REVIEW').map((r:any)=>r.id)};
+ const current=await currentSwapReceipt(tx,changeId);
+ function resolvable(e:any){
+  if(!current||e.previousEventId!==current.id||reviews.some((r:any)=>r.eventId===e.id))return [];
+  return events.flatMap((requested:any)=>{
+   const r=reviews.find((r:any)=>r.eventId===requested.id);
+   return supplementalRequest(current,e,requested,r)&&!resolvedReceiptRequest(current,requested,r,events,reviews)?[{eventId:requested.id,revision:requested.revision,reviewId:r.id,reason:r.reason}]:[];
+  });
+ }
+ return{changeId,currentEventId:current?.id??null,events:events.map(({requestHash,idempotencyKey,...e}:any)=>({...e,...(actor?{resolvableEvidenceRequests:resolvable(e)}:{}),review:reviews.find((r:any)=>r.eventId===e.id)?(()=>{const r=reviews.find((r:any)=>r.eventId===e.id);return{id:r.id,decision:r.decision,disposition:r.disposition,reason:r.reason,reviewedAt:r.reviewedAt,sourceHash:r.sourceHash,...(actor?{sourceSnapshot:r.sourceSnapshot,reviewedBy:r.reviewedBy}:{})};})():null,response:responses.find((r:any)=>r.eventId===e.id)??null})),pendingReviewIds:events.filter((e:any)=>e.previousEventId&&!reviews.some((r:any)=>r.eventId===e.id)).map((e:any)=>e.id),financialReviewSourceIds:reviews.filter((r:any)=>r.disposition==='REQUIRES_FINANCIAL_REVIEW').map((r:any)=>r.id)};
 }
 export async function readSwapReceiptFile(tx:any,changeId:string,eventId:string,fileId:string,actor?:any,customerId?:string){
  if(actor){await requireCurrentStaff(tx,actor,'handovers',false);ensure(['ADMIN','OPERATIONS'].includes(actor.role),403,'HANDOVER_FILE_PERMISSION');}else ensure(customerId,403,'FORBIDDEN');

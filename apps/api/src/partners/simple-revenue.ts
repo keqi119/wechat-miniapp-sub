@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import type {PartnerAgreementVersion} from '@prisma/client';
 import {isVirtualVehicle} from '../virtual-acceptance/scope';
 import {ensure} from '../common/errors';
 import {lockOrder} from '../offline-documents/readiness';
@@ -11,18 +12,21 @@ const validDate=(v:unknown):v is Date=>v instanceof Date&&Number.isFinite(v.getT
 const rounded=(amount:bigint,rate:number)=>(amount*BigInt(rate)+5000n)/10000n;
 function safeNumber(n:bigint){ensure(n<=BigInt(Number.MAX_SAFE_INTEGER)&&n>=BigInt(Number.MIN_SAFE_INTEGER),409,'REVENUE_AMOUNT_RANGE','金额合计超出可安全展示范围，请缩小查询范围');return Number(n);}
 const snapshotInput=z.object({mode:z.literal('SIMPLE_AGREEMENT'),ownerId:z.string().min(1),agreementId:z.string().min(1),agreementVersionId:z.string().min(1),versionId:z.string().min(1),contentHash:z.string().regex(/^[a-f0-9]{64}$/i),title:z.string(),partnerRateBps:z.number().int().min(0).max(10000),vehicleId:z.string().min(1),modelId:z.string().nullable(),modelName:z.string(),plateNumber:z.string(),validFrom:z.string().nullable(),validUntil:z.string().nullable()});
-async function verifiedSnapshot(tx:any,payment:any){
- const source=await readBillRevenueSource(tx,payment.bill);
+type RevenueSnapshot=z.infer<typeof snapshotInput>;
+type RevenueVersion=Pick<PartnerAgreementVersion,'ownerId'|'agreementId'|'contentHash'|'partnerRateBps'|'vehicleIds'>;
+function paymentSnapshot(source:BillRevenueSource,payment:any){
  if(!source.verified||source.staged&&(payment.billId!==payment.bill.id||payment.customerId!==payment.bill.customerId||payment.amount!==payment.bill.amount))return null;
- const parsed=snapshotInput.safeParse(source.snapshot);if(!parsed.success)return null;
- const s=parsed.data;if(s.versionId!==s.agreementVersionId)return null;
- const version=await tx.partnerAgreementVersion.findUnique({where:{id:s.agreementVersionId}});
- if(!version||version.ownerId!==s.ownerId||version.agreementId!==s.agreementId||version.contentHash!==s.contentHash||version.partnerRateBps!==s.partnerRateBps||!version.vehicleIds.includes(s.vehicleId))return null;
- return s;
+ const parsed=snapshotInput.safeParse(source.snapshot);
+ if(!parsed.success||parsed.data.ownerId!==source.ownerId||parsed.data.versionId!==parsed.data.agreementVersionId)return null;
+ return parsed.data;
+}
+function versionMatchesSnapshot(version:RevenueVersion|undefined|null,snapshot:RevenueSnapshot){
+ return !!version&&version.ownerId===snapshot.ownerId&&version.agreementId===snapshot.agreementId&&
+  version.contentHash===snapshot.contentHash&&version.partnerRateBps===snapshot.partnerRateBps&&version.vehicleIds.includes(snapshot.vehicleId);
 }
 const paymentInclude={bill:{include:{order:true}}};
 function paymentEligible(p:any){return p?.status==='SUCCEEDED'&&(p.bill?.type==='SUBSCRIPTION'||p.bill?.type==='SWAP_ADJUSTMENT'&&p.bill.serviceStageId!=null)&&!p.reconciliationRequired&&!!p.providerTransactionId&&cents(p.amount)&&validDate(p.succeededAt);}
-function eventData(p:any,s:z.infer<typeof snapshotInput>){return{paymentId:p.id,orderId:p.bill.orderId,ownerId:s.ownerId,agreementId:s.agreementId,agreementVersionId:s.agreementVersionId,vehicleId:s.vehicleId,modelId:s.modelId,modelName:s.modelName,plateNumber:s.plateNumber,partnerRateBps:s.partnerRateBps};}
+function eventData(p:any,s:RevenueSnapshot){return{paymentId:p.id,orderId:p.bill.orderId,ownerId:s.ownerId,agreementId:s.agreementId,agreementVersionId:s.agreementVersionId,vehicleId:s.vehicleId,modelId:s.modelId,modelName:s.modelName,plateNumber:s.plateNumber,partnerRateBps:s.partnerRateBps};}
 
 /** Called only inside a verified success/reconciliation transaction. GET never repairs history. */
 export async function recordSimpleRevenuePayment(tx:any,paymentId:string){
@@ -31,9 +35,20 @@ export async function recordSimpleRevenuePayment(tx:any,paymentId:string){
  if(await isVirtualVehicle(tx,reference.bill.order.vehicleId))return null;
  await lockOrder(tx,reference.bill.orderId);
  const p=await tx.payment.findUnique({where:{id:paymentId},include:paymentInclude});if(!paymentEligible(p))return null;
- const existing=await tx.partnerRevenueEvent.findUnique({where:{sourceType_sourceId:{sourceType:'PAYMENT',sourceId:paymentId}}});
- const s=existing?null:await verifiedSnapshot(tx,p);if(!existing&&!s)return null;
- const receipt=existing||await tx.partnerRevenueEvent.create({data:{...eventData(p,s!),sourceType:'PAYMENT',sourceId:paymentId,amount:p.amount,partnerAmount:safeNumber(rounded(BigInt(p.amount),s!.partnerRateBps)),occurredAt:p.succeededAt}});
+ let receipt=await tx.partnerRevenueEvent.findUnique({where:{sourceType_sourceId:{sourceType:'PAYMENT',sourceId:paymentId}}});
+ if(!receipt){
+  const snapshot=paymentSnapshot(await readBillRevenueSource(tx,p.bill),p);
+  if(!snapshot||!versionMatchesSnapshot(await tx.partnerAgreementVersion.findUnique({where:{id:snapshot.agreementVersionId}}),snapshot))return null;
+  // Exits update this agreement row in the same transaction as the release history.
+  await tx.$queryRaw`SELECT id FROM "PartnerAgreement" WHERE id = ${snapshot.agreementId} AND "ownerId" = ${snapshot.ownerId} FOR SHARE`;
+  const exit=await tx.partnerCooperationExit.findFirst({
+   where:{ownerId:snapshot.ownerId,agreementId:snapshot.agreementId,releasedAt:{lte:p.succeededAt},
+    OR:[{vehicleId:null},{vehicleId:snapshot.vehicleId}]},
+   select:{id:true},
+  });
+  if(exit)return null;
+  receipt=await tx.partnerRevenueEvent.create({data:{...eventData(p,snapshot),sourceType:'PAYMENT',sourceId:paymentId,amount:p.amount,partnerAmount:safeNumber(rounded(BigInt(p.amount),snapshot.partnerRateBps)),occurredAt:p.succeededAt}});
+ }
  // Resolved anomalies may already have refunds. Replay only their immutable
  // successful facts, never reconciliation/update time or old settlement nets.
  const refunds=await tx.refund.findMany({where:{paymentId,status:'SUCCEEDED'},orderBy:[{succeededAt:'asc'},{id:'asc'}]});
@@ -74,11 +89,20 @@ export async function readSimpleRevenue(tx:any,ownerId:string,raw:unknown={}){
  ensure(from<=to,400,'REVENUE_DATE_RANGE','结束日期不可早于开始日期');
  const start=new Date(from+'T00:00:00+08:00'),end=new Date(new Date(to+'T00:00:00+08:00').getTime()+86400000);
  ensure(await tx.vehicleOwner.findUnique({where:{id:ownerId},select:{id:true}}),404,'NOT_FOUND','合作商不存在');
- const [events,versions,bindings]=await Promise.all([
+ const [events,versions,bindings,exits]=await Promise.all([
   tx.partnerRevenueEvent.findMany({where:{ownerId},orderBy:[{occurredAt:'desc'},{id:'desc'}]}),
-  tx.partnerAgreementVersion.findMany({where:{ownerId},select:{id:true,agreementId:true,title:true,vehicleIds:true}}),
+  tx.partnerAgreementVersion.findMany({where:{ownerId},select:{id:true,ownerId:true,agreementId:true,title:true,vehicleIds:true,contentHash:true,partnerRateBps:true}}),
   tx.partnerAgreementVehicle.findMany({where:{ownerId},select:{vehicleId:true}}),
+  tx.partnerCooperationExit.findMany({where:{ownerId},select:{agreementId:true,vehicleId:true,releasedAt:true}}),
  ]);
+ const exitCutoffs=new Map<string,Map<string|null,Date>>();
+ for(const exit of exits){
+  const dates=exitCutoffs.get(exit.agreementId)??new Map<string|null,Date>();
+  const previous=dates.get(exit.vehicleId);
+  if(!previous||exit.releasedAt<previous)dates.set(exit.vehicleId,exit.releasedAt);
+  exitCutoffs.set(exit.agreementId,dates);
+ }
+ const versionsById=new Map<string,RevenueVersion>(versions.map((version:RevenueVersion&{id:string})=>[version.id,version]));
  const paymentIds=Array.from(new Set<string>(events.map((e:any)=>e.paymentId)));
  const payments=await tx.payment.findMany({where:{status:'SUCCEEDED',bill:{OR:[{type:'SUBSCRIPTION'},{type:'SWAP_ADJUSTMENT',serviceStageId:{not:null}}]},OR:[{id:{in:paymentIds}},{bill:{serviceStageId:null,order:{OR:[{finalPlanSnapshot:{path:['revenueRuleSnapshot','ownerId'],equals:ownerId}},{finalPlanSnapshot:{path:['lessorSnapshot','ownerId'],equals:ownerId}}]}}},{bill:{serviceStage:{ownerId}}}]},include:{...paymentInclude,refunds:{where:{status:'SUCCEEDED'}}}});
  const sources=new Map<string,BillRevenueSource>(await Promise.all(payments.map(async(p:any)=>[p.id,await readBillRevenueSource(tx,p.bill)] as const)));
@@ -97,6 +121,13 @@ export async function readSimpleRevenue(tx:any,ownerId:string,raw:unknown={}){
   if(p.reconciliationRequired&&(!source.staged||p.status!=='SUCCEEDED'||!p.providerTransactionId||!cents(p.amount)||!validDate(p.succeededAt)))continue;
   const snapshot=source.snapshot;
   if(!match(snapshot,true))continue;
+  if(!recordedKeys.has(`PAYMENT:${p.id}`)&&p.providerTransactionId&&cents(p.amount)&&validDate(p.succeededAt)){
+   const dates=exitCutoffs.get(snapshot?.agreementId);
+   const agreementCutoff=dates?.get(null),vehicleCutoff=dates?.get(snapshot?.vehicleId);
+   const closed=(agreementCutoff&&p.succeededAt>=agreementCutoff)||(vehicleCutoff&&p.succeededAt>=vehicleCutoff);
+   const verified=closed?paymentSnapshot(source,p):null;
+   if(verified&&versionMatchesSnapshot(versionsById.get(verified.agreementVersionId),verified))continue;
+  }
   const known=p.reconciliationRequired?recordedKeys:eventKeys;
   for(const source of [{type:'PAYMENT',row:p},...p.refunds.map((row:any)=>({type:'REFUND',row}))])if(!known.has(`${source.type}:${source.row.id}`)&&(!validDate(source.row.succeededAt)||inPeriod(source.row.succeededAt)))incompleteCount++;
  }

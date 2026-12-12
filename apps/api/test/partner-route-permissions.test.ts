@@ -19,6 +19,12 @@ test('an operations employee with the account read capability can reach the acco
  assert.equal(await guard('OPERATIONS',['partner.accounts.read'],'/admin/partner-settlements/accounts/owner'),true);
  await assert.rejects(guard('OPERATIONS',['partner.settlements.read'],'/admin/partner-settlements/accounts/owner'),forbidden);
 });
+test('only direct partner operators can discard the exact electronic draft route',async()=>{
+ const path='/admin/partners/p/agreements/a/drafts/v/discard';
+ for(const role of ['ADMIN','OPERATIONS'])assert.equal(await guard(role,[],path,'POST'),true);
+ for(const role of ['FINANCE','SUPPORT','FIELD'])await assert.rejects(guard(role,['partner.cooperation.write'],path,'POST'),forbidden);
+ await assert.rejects(guard('OPERATIONS',[],path,'GET'),forbidden);
+});
 test('cooperation write does not allow review or managing the external viewing phone',async()=>{
  await assert.rejects(guard('OPERATIONS',['partner.cooperation.write'],'/admin/partners/p/review','POST'),forbidden);
  await assert.rejects(guard('OPERATIONS',['partner.cooperation.write'],'/admin/partners/p/portal-access','POST'),forbidden);

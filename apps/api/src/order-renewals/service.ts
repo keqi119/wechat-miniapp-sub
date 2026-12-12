@@ -86,5 +86,5 @@ export class OrderRenewalsService{
   await changed(tx,id,input.revision);await bumpOrder(tx,c.orderId);await audit(tx,customerId,'RENEWAL_'+action.toUpperCase(),'order-changes',id,{quoteId:q.id,reason:(input as any).reason??null},'CUSTOMER');return receipt(tx,id);
  });});}
  detail(id:string,actor?:any,customerId?:string){return this.db.serial(tx=>readRenewalWorkspace(tx,id,{actor,customerId},this.clock()));}
- list(query:unknown,actor?:any,customerId?:string){return this.db.serial(tx=>listRenewalWorkspaces(tx,query,{actor,customerId},this.clock()));}
+ list(query:unknown,actor?:any,customerId?:string,orders?:string[]){return this.db.serial(tx=>listRenewalWorkspaces(tx,query,{actor,customerId,orders},this.clock()));}
 }

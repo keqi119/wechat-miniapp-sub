@@ -27,7 +27,7 @@ function matches(row:any,where:any):boolean{
  });
 }
 export function assetFixture(){
- let sequence=0,tables:Record<string,any[]>={adminUser:[assetActor,financeActor,assetAdmin,{id:'support',role:'SUPPORT',authVersion:1},{id:'field',role:'FIELD',authVersion:1}].map(actor=>({...actor,active:true})),vehicle:[{id:'vehicle',title:'合成资产车辆',brand:'合成',model:'EV',vin:'SYNTHETIC000000001',plateNumber:'合成牌照',year:2026,revision:3,status:'DRAFT'}]};
+ let sequence=0,tables:Record<string,any[]>={adminUser:[assetActor,financeActor,assetAdmin,{id:'support',role:'SUPPORT',authVersion:1},{id:'field',role:'FIELD',authVersion:1}].map(actor=>({...actor,active:true})),vehicle:[{id:'vehicle',title:'合成资产车辆',brand:'合成',model:'EV',powertrainType:'PURE_ELECTRIC',vin:'SYNTHETIC000000001',plateNumber:'合成牌照',year:2026,revision:3,status:'DRAFT'}]};
  const writes:{table:string;action:string;data:any}[]=[],locks:string[]=[],tx:any={};
  const names=['adminUser','vehicle','vehicleOwner','partnerAgreement','partnerAgreementVersion','partnerAgreementVehicle','ownerVehicle','vehicleAssetProfile','vehicleBaasContract','vehicleBaasContractRevision','vehicleDepreciationPolicy','assetCostPlan','assetCostEntry','assetManualPaymentRecord','vehicleDocumentFile','assetPrivateFile','storedFile','archiveCommand','auditLog'];
  const view=(table:string,row:any,select?:any,include?:any)=>{

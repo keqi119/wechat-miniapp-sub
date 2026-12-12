@@ -1,5 +1,6 @@
 import {Inject,Injectable,OnModuleDestroy} from '@nestjs/common';
 import {Db} from '../common/db';
+import {scanMonthlyRent} from './monthly-rent-scan';
 import {scanAutomaticBills,type AutomaticBillScan} from './auto-publication';
 
 export type BillAutoPublicationScanReport=AutomaticBillScan&{startedAt:string;finishedAt:string;stopped:boolean};
@@ -14,7 +15,7 @@ type SchedulerOptions={
 };
 
 /** Only local bill state and in-app notifications change; no payment/provider requests. */
-export function startBillAutoPublicationScheduler(db:Pick<Db,'serial'|'bill'>,options:SchedulerOptions={}):()=>Promise<void>{
+export function startBillAutoPublicationScheduler(db:Pick<Db,'serial'|'bill'>&Partial<Pick<Db,'order'>>,options:SchedulerOptions={}):()=>Promise<void>{
  if((options.env||process.env).BILL_AUTO_PUBLISH_ENABLED!=='true')return()=>Promise.resolve();
  const now=options.now||(()=>new Date()),schedule=options.schedule||setInterval,cancel=options.cancel||clearInterval;
  const reportError=options.reportError||((message:string)=>console.error(message));
@@ -26,6 +27,12 @@ export function startBillAutoPublicationScheduler(db:Pick<Db,'serial'|'bill'>,op
   pending=Promise.resolve().then(async()=>{
    if(stopped)return;
    const startedAt=now(),result=await scanAutomaticBills(db,startedAt,{shouldStop:()=>stopped});
+   if(!stopped&&db.order){
+    try{
+     const monthly=await scanMonthlyRent(db as Pick<Db,'serial'|'order'>,startedAt,()=>stopped);
+     if(monthly.failed)report();
+    }catch{report();}
+   }
    // Keep this projection explicit: logs must never acquire bill IDs or exception details.
    const summary:BillAutoPublicationScanReport={scanned:result.scanned,published:result.published,blocked:result.blocked,failed:result.failed,startedAt:startedAt.toISOString(),finishedAt:now().toISOString(),stopped};
    try{reportScan(summary);}catch{report();}

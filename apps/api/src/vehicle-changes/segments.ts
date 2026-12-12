@@ -30,7 +30,18 @@ export async function noVehicleUsage(tx:any,p:any){
  const order=await tx.order.findUnique({where:{id:p.orderId}});
  if(order?.contractMode==='ELECTRONIC'){
   if(!ret||!delivery||ret.type!=='SWAP_RETURN'||delivery.type!=='SWAP_DELIVERY'||!ret.changeId||ret.changeId!==delivery.changeId||after.changeId!==ret.changeId||delivery.status!=='COMPLETED')return null;
-  const change=await tx.orderChange.findUnique({where:{id:ret.changeId}}),posted=change?.activeQuoteId?await tx.swapFactFinance.findUnique({where:{quoteId:change.activeQuoteId}}):null;if(!posted)return null;
+  const change=await tx.orderChange.findUnique({where:{id:ret.changeId}});
+  if(change?.kind==='LUXURY_SCENE'){
+   const src=await (await import('../luxury-scenarios/source')).requireScenarioLegSource(tx,change.id);
+   if(change.status!=='APPLIED'||src.assignment.id!==before.id||change.deliveryHandoverId!==delivery.id||delivery.assignmentId!==after.id)return null;
+   const {stage}=await(await import('../luxury-scenarios/service-source')).readSceneServiceSource(tx,order,src.booking.termsSourceId);
+   ensure(stage?.orderId===p.orderId&&stage.customerId===order.customerId&&(src.s.serviceScope==='SEGMENT'?p.luxurySegmentId===stage.id:stage.firstPeriodSequence<=p.sequence&&stage.lastPeriodSequence>=p.sequence&&(p.serviceStageId===stage.id||stage.kind==='INITIAL'&&!p.serviceStageId)),409,'SCENE_USAGE_SCOPE_CHANGED');
+   await (await import('./electronic-source')).requireElectronicSwapChain(tx,order);
+   const proof=await swapReceiptMeteringSource(tx,{assignment:before,vehicleId:before.vehicleId,endHandoverId:ret.id,endAt:before.endAt,endReadingKm:before.endReadingKm});
+   ensure(proof,409,'SWAP_METERING_SOURCE_CHANGED');
+   return {used:0,start:null,evidence:[...new Set<string>([...proof.fileIds,...delivery.fileIds])],returnHandoverId:ret.id,deliveryHandoverId:delivery.id,receiptEventId:proof.receipt.eventId,receiptFactHash:proof.receipt.factHash,scenarioId:src.booking.id,quoteId:src.q.id,commercialHash:src.q.commercialHash};
+  }
+  const posted=change?.activeQuoteId?await tx.swapFactFinance.findUnique({where:{quoteId:change.activeQuoteId}}):null;if(!posted)return null;
   const source=await requireSwapSettlement(tx,posted.settlementId),receiptSource=await swapReceiptMeteringSource(tx,{assignment:before,vehicleId:before.vehicleId,endHandoverId:ret.id,endAt:before.endAt,endReadingKm:before.endReadingKm});
   ensure(receiptSource,409,'SWAP_METERING_SOURCE_CHANGED');
   if(source.serviceStageScope){const scope=source.serviceStageScope,period=source.q.snapshot.electronicTerms.snapshot.periods.find((r:any)=>r.sequence===p.sequence);ensure(p.serviceStageId===scope.serviceStageId&&p.stageSequence===p.sequence-scope.firstPeriodSequence+1&&period?.startDate===day(p.startDate)&&period?.endDate===day(p.endDate),409,'SWAP_METERING_SOURCE_CHANGED');}
@@ -44,7 +55,19 @@ export async function noVehicleUsage(tx:any,p:any){
  }else if(order?.contractMode!=='ESIGN'||[ret,delivery].some(h=>h.executionMode!=='ESIGN'||h.signatureStatus!=='SIGNED'||!h.signedFileId))return null;
  return{used:0,start:null,evidence:[...new Set([...ret.fileIds,...delivery.fileIds])],returnHandoverId:ret.id,deliveryHandoverId:delivery.id};
 }
-export async function refreshSegmentPeriods(tx:any,orderId:string,scope?:{serviceStageId:string}){
- if(scope!==undefined)ensure(scope&&typeof scope.serviceStageId==='string'&&scope.serviceStageId.length>0&&scope.serviceStageId.length<=500&&scope.serviceStageId.trim()===scope.serviceStageId&&!scope.serviceStageId.includes('\0'),409,'USAGE_STAGE_SCOPE','用量分段刷新须指定明确的服务租期');
- const ps=await tx.usagePeriod.findMany({where:{orderId,...(scope===undefined?{}:{serviceStageId:scope.serviceStageId}),status:{notIn:['SETTLED','CANCELLED']}}});for(const p of ps){const rows=await tx.usageSegment.findMany({where:{periodId:p.id},orderBy:{startAt:'asc'}});if(rows.length&&rows.every((s:any)=>s.status==='READY'))await tx.usagePeriod.update({where:{id:p.id},data:{status:'READY',endReadingKm:rows.at(-1).endReadingKm,revision:{increment:1}}});else if(!rows.length&&await noVehicleUsage(tx,p))await tx.usagePeriod.update({where:{id:p.id},data:{status:'READY',startReadingKm:null,endReadingKm:null,reviewNote:'完整无车期由已签旧车归还与新车交付事实固定，用量为零；费用仍以逐单协议为准',revision:{increment:1}}});}
+export async function refreshSegmentPeriods(tx:any,orderId:string,scope?:{serviceStageId?:string;luxurySegmentId?:string;scenarioChangeId?:string}){
+ if(scope!==undefined&&!scope.luxurySegmentId)ensure(scope&&typeof scope.serviceStageId==='string'&&scope.serviceStageId.length>0&&scope.serviceStageId.length<=500&&scope.serviceStageId.trim()===scope.serviceStageId&&!scope.serviceStageId.includes('\0'),409,'USAGE_STAGE_SCOPE','用量分段刷新须指定明确的服务租期');
+ let filter:Record<string,unknown>=scope===undefined?{}:{serviceStageId:scope.serviceStageId};
+ if(scope?.luxurySegmentId){
+  ensure(!scope.serviceStageId&&scope.scenarioChangeId,409,'USAGE_STAGE_SCOPE');
+  const src=await(await import('../luxury-scenarios/source')).requireScenarioLegSource(tx,scope.scenarioChangeId),source=await(await import('../luxury-scenarios/service-source')).readSceneServiceSource(tx,src.order,scope.luxurySegmentId);
+  ensure(src.s.serviceScope==='SEGMENT'&&src.order.id===orderId&&src.booking.termsSourceId===source.stage.id&&source.stage.snapshotHash===src.s.termsSourceHash,409,'SCENE_USAGE_SCOPE_CHANGED');
+  filter={luxurySegmentId:source.stage.id};
+ }else if(scope?.scenarioChangeId){
+  const src=await (await import('../luxury-scenarios/source')).requireScenarioLegSource(tx,scope.scenarioChangeId);
+  const stage=await tx.orderServiceStage.findUnique({where:{id:scope.serviceStageId}});
+  ensure(stage?.orderId===orderId&&stage.customerId===src.order.customerId&&src.booking.termsSourceId===stage.id&&stage.snapshotHash===src.s.termsSourceHash,409,'SCENE_USAGE_SCOPE_CHANGED');
+  if(stage.kind==='INITIAL')filter={sequence:{gte:stage.firstPeriodSequence,lte:stage.lastPeriodSequence},OR:[{serviceStageId:null},{serviceStageId:stage.id}]};
+ }
+ const ps=await tx.usagePeriod.findMany({where:{orderId,...filter,status:{notIn:['SETTLED','CANCELLED']}}});for(const p of ps){const rows=await tx.usageSegment.findMany({where:{periodId:p.id},orderBy:{startAt:'asc'}});if(rows.length&&rows.every((s:any)=>s.status==='READY'))await tx.usagePeriod.update({where:{id:p.id},data:{status:'READY',endReadingKm:rows.at(-1).endReadingKm,revision:{increment:1}}});else if(!rows.length&&await noVehicleUsage(tx,p))await tx.usagePeriod.update({where:{id:p.id},data:{status:'READY',startReadingKm:null,endReadingKm:null,reviewNote:'完整无车期由已签旧车归还与新车交付事实固定，用量为零；费用仍以逐单协议为准',revision:{increment:1}}});}
 }

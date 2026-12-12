@@ -1,3 +1,7 @@
+import {retentionBody} from '../luxury-blindbox/retention-policy';
+import {sceneBody,type SceneTemplateRef} from '../luxury-scenarios/fulfillment-template';
+import {isSceneTemplateType} from '../luxury-scenarios/scene-template';
+import {isMainCarTemplateType,mainCarBody,type MainCarTemplateReference} from '../luxury-maincar/contracts';
 import PDFDocument from 'pdfkit';
 import {hash} from '../common/data';
 import {ensure} from '../common/errors';
@@ -12,9 +16,28 @@ import {paragraphs,validateV31Template,v31TemplateType} from '../contract-terms/
 import {renderV31Nodes} from '../contract-terms/pdf-layout';
 import {validateVirtualPrintProof,VIRTUAL_PRECEDENCE,VIRTUAL_WRAPPER_VERSION,type VirtualPrintProof} from '../virtual-acceptance/wrapper';
 import {VIRTUAL_NOTICE} from '../virtual-acceptance/scope';
+import {blindBoxDocumentTypes} from '../luxury-blindbox/package-documents';
+import {fillBlindBoxSubscription,type BlindBoxR4PrintFacts} from '../luxury-blindbox/r4-order-terms';
+import {blindBoxR4Texts,matchesBlindBoxR4Document,matchesBlindBoxR4Ref} from '../luxury-blindbox/r4-documents';
+import {blindBoxSubscriptionDocumentBody,type BlindBoxSubscriptionTemplate} from '../luxury-blindbox/initial-signing-source';
 
+import {allocationDocumentKind,allocationDocumentLabels} from '../luxury-blindbox/allocation-document-kinds';
+import type {AllocationFacts} from '../luxury-blindbox/allocation-signing';
+import {fillAllocationDocument} from '../luxury-blindbox/allocation-sheets';
+
+import type {MainCarForm} from '../luxury-maincar/r4-form';
+import {mainCarSigningBody} from '../luxury-maincar/r4-documents';
 export type ElectronicSection={title:string;rows:{label:string;value:string}[]};
 export interface ElectronicPrintInput{
+ allocationFacts?:AllocationFacts;
+ mainCarR4Form?:MainCarForm;
+ otherMainCarScene?:boolean;
+ retention?:boolean;
+ mainCarTemplate?:MainCarTemplateReference;
+ sceneTemplate?:SceneTemplateRef;
+ blindBoxTemplate?:BlindBoxSubscriptionTemplate;
+ blindBoxPrintFacts?:BlindBoxR4PrintFacts;
+ blindBoxBaseAttachments?:{drawRules:BlindBoxSubscriptionTemplate;handoverRules:BlindBoxSubscriptionTemplate};
  kind:ElectronicDocumentKind;number:string;version:number;businessHash:string;template:any;
  parties:ArchiveParty[];sections:ElectronicSection[];variables:Record<string,string>;usageAppendix?:string;v31Snapshot?:V31RenderSnapshot;virtualAcceptance?:VirtualPrintProof;
 }
@@ -24,7 +47,19 @@ export function electronicTemplateType(kind:ElectronicDocumentKind){
  if(['PRE_DELIVERY_CANCELLATION','EARLY_TERMINATION'].includes(kind))return'ELECTRONIC_TERMINATION';
  return`ELECTRONIC_${kind}`;
 }
-export function approvedElectronicBody(template:any,kind:ElectronicDocumentKind){
+export function approvedElectronicBody(template:any,kind:ElectronicDocumentKind,frozenMainCarTemplate?:MainCarTemplateReference,sceneTemplate?:SceneTemplateRef,blindBoxTemplate?:BlindBoxSubscriptionTemplate,retention=false){
+ if(allocationDocumentKind(kind)){
+  const role=allocationDocumentLabels[kind].role;
+  ensure(template?.type===blindBoxDocumentTypes[role]&&template.status==='PUBLISHED'&&template.confirmedBy&&template.confirmedAt&&matchesBlindBoxR4Document(role,template),409,'BLIND_BOX_ALLOCATION_DOCUMENT_TEMPLATE','本次配车须使用已启用的R4正文');
+  return template.content as string;
+ }
+ if(template?.type===blindBoxDocumentTypes.designated)return retentionBody(template,kind,retention);
+ if(template?.type===blindBoxDocumentTypes.subscription){
+  ensure(kind==='SUBSCRIPTION',409,'BLIND_BOX_SUBSCRIPTION_TEMPLATE_CHANGED','盲盒订阅正文仅用于订阅协议');
+  return blindBoxSubscriptionDocumentBody(template,blindBoxTemplate);
+ }
+ if(isSceneTemplateType(template?.type))return sceneBody(template,kind,sceneTemplate);
+ if(isMainCarTemplateType(template?.type)){ensure(kind==='SUBSCRIPTION',409,'MAINCAR_TEMPLATE_INVALID','主驾专用正文仅用于主合同');return mainCarBody(template,frozenMainCarTemplate);}
  if(template?.type?.startsWith('ELECTRONIC_V31_')){
   ensure(template.type===v31TemplateType(kind)&&template.status==='PUBLISHED'&&template.confirmedBy&&template.confirmedAt&&Number.isInteger(template.version)&&template.version>0,409,'LEGAL_NOT_APPROVED','请先审定并启用对应 V3.1 正文');
   const parsed=validateV31Template(JSON.parse(template.content));ensure(parsed.kind===kind,409,'V31_TEMPLATE_INVALID','模板种类不匹配');return paragraphs(parsed.nodes).map(p=>p.runs.map(r=>r.text).join('')).join('\n');
@@ -42,12 +77,22 @@ export function buildElectronicPrintModel(input:ElectronicPrintInput){
  const byRole=(role:string)=>input.parties.find(p=>p.role===role)!.name!;
  const variables={...input.variables,contractNumber:input.number,customerName:roles.includes('CUSTOMER')?byRole('CUSTOMER'):'',ownerName:byRole('OWNER'),lessorName:byRole('OWNER'),platformName:byRole('PLATFORM')};
  const v31=input.template?.type?.startsWith('ELECTRONIC_V31_')?buildV31Document({kind:input.kind},input.v31Snapshot??{values:{}},input.template):null;
- const body=v31?paragraphs(v31.sections).map(p=>p.runs.map(r=>r.text).join('')).join('\n'):approvedElectronicBody(input.template,input.kind).replace(/\{\{(\w+)\}\}/g,(match,key)=>variables[key as keyof typeof variables]??match);
+ const templateBody=v31?paragraphs(v31.sections).map(p=>p.runs.map(r=>r.text).join('')).join('\n'):approvedElectronicBody(input.template,input.kind,input.mainCarTemplate,input.sceneTemplate,input.blindBoxTemplate,input.retention).replace(/\{\{(\w+)\}\}/g,(match,key)=>variables[key as keyof typeof variables]??match);
+ const isR4=input.template?.type===blindBoxDocumentTypes.subscription&&matchesBlindBoxR4Document('subscription',input.template);
+ const allocation=allocationDocumentKind(input.kind);
+ ensure(!allocation||input.allocationFacts,409,'BLIND_BOX_ALLOCATION_DOCUMENT_SOURCE','本次配车文书缺少冻结来源');
+ const body=allocationDocumentKind(input.kind)?fillAllocationDocument(input.kind,templateBody,input.allocationFacts!,input.number,input.parties):isR4?fillBlindBoxSubscription(templateBody,input.blindBoxPrintFacts,input.number,input.parties):mainCarSigningBody(input.template,templateBody,input.number,Number(input.variables.contractDepositFen),input.parties,input.mainCarR4Form,input.otherMainCarScene);
+ ensure(!isR4||input.blindBoxBaseAttachments,409,'BLIND_BOX_R4_ATTACHMENTS','R4 主合同须附本版抽取及实际交还规则');
+ if(input.blindBoxBaseAttachments){
+  ensure(input.kind==='SUBSCRIPTION'&&input.blindBoxTemplate&&matchesBlindBoxR4Document('subscription',input.template)&&
+   matchesBlindBoxR4Ref('drawRules',input.blindBoxBaseAttachments.drawRules)&&matchesBlindBoxR4Ref('handoverRules',input.blindBoxBaseAttachments.handoverRules),
+   409,'BLIND_BOX_R4_ATTACHMENTS','随机抽卡基础合同附件与签约版本不一致');
+ }
  const ownerName=input.parties.find(p=>p.role==='OWNER')?.name;
- const checkedText=virtualAcceptance&&ownerName? (body+JSON.stringify(input.sections)).split(ownerName).join(''):body+JSON.stringify(input.sections);
+ const checkedText=allocation?input.parties.reduce((s,p)=>p.name?s.split(p.name).join(''):s,body+JSON.stringify(input.sections)):(virtualAcceptance||isR4||input.retention||input.mainCarR4Form)&&ownerName?(body+JSON.stringify(input.sections)).split(ownerName).join(''):body+JSON.stringify(input.sections);
  ensure(!/\{\{|\}\}/.test(body)&&!/晓浪/.test(checkedText),409,'ELECTRONIC_TEMPLATE_INCOMPLETE','电子协议含未填内容或不符的业务主体');
  ensure(input.number&&input.number.length<=100&&Number.isInteger(input.version)&&input.version>0&&/^[a-f0-9]{64}$/.test(input.businessHash),409,'ELECTRONIC_DOCUMENT_INVALID','电子协议编号或冻结版本不完整');
- const labels:Record<string,string>={CUSTOMER:'承租人',OWNER:input.kind.startsWith('COOPERATION')?'合作方':'实际出租方',PLATFORM:'平台服务方'};
+ const labels:Record<string,string>={CUSTOMER:'承租人',OWNER:input.kind.startsWith('COOPERATION')?'合作方':input.blindBoxTemplate||allocation?'订阅出租方':'实际出租方',ACTUAL_OWNER:'本次实际出租方',PLATFORM:'平台服务方'};
  return{...input,virtualAcceptance,body:virtualAcceptance?VIRTUAL_NOTICE+'\n'+VIRTUAL_PRECEDENCE+'\n'+body:body,structuredNodes:v31?.sections,signatureNotes:v31?.signatureNotes,signers:roles.map(role=>{const party=input.parties.find(p=>p.role===role)!;return{...party,role,label:v31?.roleLabels[role]??labels[role],details:partyPrintValue(party)};})};
 }
 /** Private formal PDF. Identity numbers are render inputs, never an electronic task JSON field. */
@@ -86,6 +131,13 @@ export async function renderElectronicDocument(input:ElectronicPrintInput,fontPa
  heading('当事人信息');for(const signer of model.signers)doc.fontSize(10).fillColor('#222222').text(`${signer.label}：${signer.details}`,{width,lineGap:4,paragraphGap:7});
  for(const section of model.sections){heading(section.title);for(const row of section.rows)doc.fontSize(10).fillColor('#222222').text(`${row.label}：${row.value}`,{width,lineGap:4,paragraphGap:7});}
  heading('协议正文');prose(model.body);
+ if(model.blindBoxBaseAttachments){
+  for(const role of ['drawRules','handoverRules'] as const){
+   doc.addPage();
+   heading(`签约附件 ${blindBoxR4Texts[role].code} · 第 ${model.blindBoxBaseAttachments[role].version} 版`);
+   prose(blindBoxR4Texts[role].content);
+  }
+ }
  if(model.usageAppendix){heading('里程使用规则附件');prose(model.usageAppendix);}
  }
  // A dedicated page guarantees three large, non-overlapping, fully visible seal areas.

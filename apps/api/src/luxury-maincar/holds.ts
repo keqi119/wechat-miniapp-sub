@@ -1,0 +1,50 @@
+import {ensure} from '../common/errors';
+import {holdLuxuryFirstVehicle} from '../luxury/holds';
+import {applicationCooperationEligible} from '../vehicles/application-eligibility';
+import {requireVehicleUnrestricted} from '../vehicles/operational-restrictions';
+import {snapshotProduct} from '../products/snapshot';
+import {readSimpleAgreementSnapshot} from '../partners/simple-agreements';
+import {leaseRange} from '../orders/business-gates';
+import {newOrderContractMode} from '../offline-documents/mode';
+import {canonicalHash} from '../customers/types';
+import {assertMainCarVehicle,MainCarSnapshot,isSegmentedMainCar} from './policy';
+
+export function readMainCarStockVehicle(tx:any,vehicleId:string){
+ return tx.vehicle.findUnique({where:{id:vehicleId},include:{conditionAssessment:true,modelDefinition:{select:{id:true,brand:true,name:true,modelYear:true}}}});
+}
+
+export async function requireMainCarStockPlan(tx:any,vehicleId:string,productVersionId:string,subscriptionPlanId?:string){
+ const plan=await tx.subscriptionPlan.findFirst({where:{vehicleId,productVersionId,active:true,listing:{status:'PUBLISHED',visible:true},...(subscriptionPlanId!==undefined?{id:subscriptionPlanId}:{})}});
+ ensure(plan,409,'PLAN_UNAVAILABLE','须选择该实车已发布的主驾商品');
+ return plan;
+}
+
+export async function checkMainCarStockPlan(tx:any,planId:string,productHash:string){
+ const {listingId,listingRevision,sourceHash,...product}=await snapshotProduct(tx,planId);
+ ensure(canonicalHash(product)===productHash,409,'MAINCAR_PRODUCT_CHANGED','已发布商品与主驾产品版本不一致');
+ return {listingId,listingRevision,sourceHash};
+}
+
+export async function requireMainCarStockAgreement(tx:any,vehicleId:string,startDay:string,months:number,segmented:boolean){
+ const start=new Date(startDay+'T00:00:00+08:00');
+ // Legacy ESIGN eligibility intentionally skips cooperation preflight. Main-car always needs a real source.
+ const eligible=segmented||newOrderContractMode()==='ESIGN'
+  ? !!await readSimpleAgreementSnapshot(tx,vehicleId,leaseRange(startDay,months))
+  : await applicationCooperationEligible(tx,vehicleId,months,start);
+ ensure(eligible,409,'VEHICLE_UNAVAILABLE','缺少覆盖实际租期的合作授权');
+}
+
+export async function eligibleMainCarStock(tx:any,snapshot:MainCarSnapshot,vehicleId:string,startDay:string,selection?:{vehicleRevision:number;subscriptionPlanId:string},requestedMonths?:number){
+ const vehicle=await readMainCarStockVehicle(tx,vehicleId);
+ assertMainCarVehicle(snapshot,vehicle);
+ if(selection)ensure(vehicle.revision===selection.vehicleRevision,409,'REVISION_CONFLICT','车辆版本已变化');
+ ensure(vehicle.status==='PUBLISHED'&&vehicle.catalogPublished&&!vehicle.holdId&&!vehicle.reservedOrderId,409,'VEHICLE_UNAVAILABLE','首车当前不可预留');
+ await requireVehicleUnrestricted(tx,vehicle.id,'ALLOCATION');
+ const plan=await requireMainCarStockPlan(tx,vehicleId,snapshot.productVersionId,selection?.subscriptionPlanId);
+ const listing=await checkMainCarStockPlan(tx,plan.id,snapshot.productHash);
+ const segmented=isSegmentedMainCar(snapshot),months=segmented?requestedMonths??1:snapshot.months;
+ ensure(Number.isInteger(months)&&months>=1&&months<=snapshot.months,409,'MAINCAR_SEGMENT_MONTHS_REQUIRED','本次启用月数超出已核定时长');
+ await requireMainCarStockAgreement(tx,vehicle.id,startDay,months,segmented);
+ return {vehicle,plan,...listing};
+}
+export const claimMainCarHold=holdLuxuryFirstVehicle;

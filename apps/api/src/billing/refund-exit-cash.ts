@@ -16,7 +16,16 @@ export async function exitCashLines(tx:any,order:any,statement:any,money:any){
  let capacity=p.net;
  if(o?.swapSettlementId){const allocations=o.allocations.filter((a:any)=>a.paymentId===p.paymentId);capacity=Math.min(capacity,allocations.reduce((n:number,a:any)=>n+a.amount,0));}
  const used=Math.min(earned,capacity);earned-=used;const amount=capacity-used;
- if(amount)lines.push({payment:p,amount,confirmed:false,refs});
+ let covered=0;
+ if(amount&&order.businessKind==='LUXURY_MAINCAR'){
+  const baseline=new Set(observed.find((x:any)=>x.paymentId===p.paymentId)?.refunds.filter((r:any)=>r.status==='SUCCEEDED').map((r:any)=>r.id));
+  const obligations=await tx.refundObligation.findMany({where:{orderId:order.id,paymentId:p.paymentId,sourceKind:'LUXURY_REDUCTION'},include:{refunds:true}});
+  for(const o of obligations){
+   const line=await tx.luxurySettlementLine.findFirst({where:{id:o.sourceId,kind:'UNPERFORMED_SERVICE_REDUCTION',orderId:order.id}});
+   if(line)covered+=o.amount-o.refunds.filter((r:any)=>baseline.has(r.id)).reduce((n:number,r:any)=>n+r.amount,0);
+  }
+ }
+ if(amount>covered)lines.push({payment:p,amount:amount-covered,confirmed:false,refs});
  }
  }
  return lines;

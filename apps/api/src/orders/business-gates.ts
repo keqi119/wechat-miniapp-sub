@@ -1,3 +1,11 @@
+import {isSimpleElectronicCooperation,assertSimpleCooperationFilesCurrent} from '../electronic-documents/simple-cooperation-files';
+import {mainCarSigningKind} from '../luxury-maincar/segmented-policy';
+import {mainCarApplication} from '../luxury-maincar/contracts';
+import {isSegmentedMainCar,segmentedMainCarSchema} from '../luxury-maincar/segmented-policy';
+import {isSegmentedOrder,dayValue} from '../luxury-subscription/rules';
+import {currentSegment} from '../luxury-subscription/read';
+import {requireMainCarHold} from '../luxury-maincar/lifecycle-hold';
+import {readMainCarReadiness} from '../luxury-maincar/readiness';
 import {readVirtualScope} from '../virtual-acceptance/scope';
 import {requireVirtualQuoteReview} from '../virtual-acceptance/quotes';
 import {guardCancellation04Delivery} from './cancellation04-gates';
@@ -54,14 +62,19 @@ export async function quoteReady(tx:any,applicationId:string,planRevision:number
  try{ensure(app.status==='AWAITING_CONFIRMATION',409,'RISK_REVIEW_REQUIRED','候选方案须通过本申请风险审核后再确认');riskSnapshot=await requireCurrentRisk(tx,applicationId,planRevision);}catch(error){blockers.push(gateError(error,'applications',applicationId));}
  try{
   await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id = ${app.vehicleId} FOR UPDATE`;
-  const vehicle=await tx.vehicle.findUnique({where:{id:app.vehicleId}});ensure(vehicle?.status==='PUBLISHED'&&!vehicle.reservedOrderId&&!vehicle.holdId,409,'VEHICLE_UNAVAILABLE','车辆已被占用或不可申请');
+  const vehicle=await tx.vehicle.findUnique({where:{id:app.vehicleId}});if(mainCarApplication(app))await requireMainCarHold(tx,app,vehicle);else ensure(vehicle?.status==='PUBLISHED'&&!vehicle.reservedOrderId&&!vehicle.holdId,409,'VEHICLE_UNAVAILABLE','车辆已被占用或不可申请');
   await requireVehicleUnrestricted(tx,app.vehicleId,'ALLOCATION');
   productSnapshot=await snapshotProduct(tx,app.subscriptionPlanId);
   ensure(plan.productSnapshot&&canonicalHash(plan.productSnapshot)===canonicalHash(productSnapshot),409,'PRODUCT_VERSION_CHANGED','产品版本或适用范围已变化，请重新出具方案');
-  if(!plan.acceptancePricing)assertProductQuote(productSnapshot,plan);if(plan.contractMode==='ELECTRONIC'){ensure(plan.months===productSnapshot.months&&productSnapshot.minimumTermMonths!=null&&validTermMonths(plan.months,productSnapshot.minimumTermMonths),409,'PRODUCT_TERMS_CHANGED','实际期限须满足最短期限');assertAgreedFeeComponents(productSnapshot,plan);}
+  if(!plan.acceptancePricing)assertProductQuote(productSnapshot,plan,app.mainCarSnapshot);if(plan.contractMode==='ELECTRONIC'){ensure(isSegmentedMainCar(app.mainCarSnapshot)?plan.months===app.mainCarRequestedMonths&&Number.isInteger(plan.months)&&plan.months>=1&&(app.mainCarSnapshot.billingPolicy?plan.months===app.mainCarSnapshot.months:plan.months<=productSnapshot.months):plan.months===productSnapshot.months&&productSnapshot.minimumTermMonths!=null&&validTermMonths(plan.months,productSnapshot.minimumTermMonths),409,'PRODUCT_TERMS_CHANGED','实际期限须匹配已确认的产品及本次启用月份');assertAgreedFeeComponents(productSnapshot,plan,app.mainCarSnapshot);}
  }catch(error){blockers.push(gateError(error,'products',obj(plan.productSnapshot).productId||app.subscriptionPlanId));}
  try{
-  const range=leaseRange(plan.startDate,plan.months);lessorSnapshot=plan.contractMode==='ELECTRONIC'?await buildElectronicLessorSnapshot(tx,app.vehicleId,range):await buildOfflineLessorSnapshot(tx,app.vehicleId,range);
+  const range=leaseRange(plan.startDate,plan.months);lessorSnapshot=plan.contractMode==='ELECTRONIC'?await buildElectronicLessorSnapshot(tx,app.vehicleId,range,mainCarSigningKind(app)):await buildOfflineLessorSnapshot(tx,app.vehicleId,range);
+  if(mainCarApplication(app)){
+   const gate=await readMainCarReadiness(tx,{application:app,plan,mainCarSnapshot:app.mainCarSnapshot});
+   ensure(gate.ready,409,gate.blockers[0]?.code||'MAINCAR_NOT_READY',gate.blockers[0]?.message);
+   lessorSnapshot={...lessorSnapshot,mainCarContractSource:plan.lessorSnapshot.mainCarContractSource} as any;
+  }
   ensure(plan.lessorSnapshot&&lessorIdentityHash(plan.lessorSnapshot)===lessorIdentityHash(lessorSnapshot),409,'OWNER_LESSOR_CHANGED','出租方资格、合作范围或告知已变化，请重新出具方案');
   revenueRuleSnapshot=await snapshotRevenueRule(tx,lessorSnapshot.ownerId,app.vehicleId,range.startDate,range.endDate);
   ensure(plan.revenueRuleSnapshot&&plan.revenueRuleSnapshot.versionId===revenueRuleSnapshot.versionId&&plan.revenueRuleSnapshot.contentHash===revenueRuleSnapshot.contentHash,409,'REVENUE_RULE_CHANGED','适用合作约定已变化，请重新出具方案');
@@ -86,7 +99,9 @@ async function inspectDeliveryBusiness(tx:any,orderId:string,at:Date,locking:boo
  if(order.contractMode==='ELECTRONIC'&&!order.serviceAnchor)try{await guardCancellation04Delivery(tx,orderId);}catch(error){blockers.push(gateError(error,'orders',orderId));}
  const original=obj(order.finalPlanSnapshot);let terms=original,currentTerms:any=null;
  if(order.effectiveTermsVersionId){const current=await tx.orderTermsVersion.findUnique({where:{id:order.effectiveTermsVersionId}});if(!current||current.orderId!==order.id)return{ready:false,blockers:[{code:'TERMS_MISSING',label:'当前有效条款缺失或归属不符',resourceType:'orders',resourceId:orderId}]};terms=obj(current.snapshot);currentTerms=current;}
- const swapped=Object.hasOwn(terms,'currentVehicleProductSnapshot'),risk=obj(terms.riskSnapshot),lessor=obj(terms.lessorSnapshot);let product=swapped?{}:obj(terms.productSnapshot),currentRange:{startDate:string;endDate:string}|null=null;
+ const segment=isSegmentedOrder(order)?await currentSegment(tx,orderId,'DELIVERY'):null;
+ if(segment)terms={...original,months:segment.months,startDate:dayValue(segment.startDate),lessorSnapshot:segment.snapshot.lessorSnapshot,revenueRuleSnapshot:segment.snapshot.revenueRuleSnapshot,commercialTerms:segment.snapshot.commercialTerms??original.commercialTerms};
+ const swapped=Object.hasOwn(terms,'currentVehicleProductSnapshot'),risk=obj(terms.riskSnapshot),lessor=obj(terms.lessorSnapshot);let product=swapped?{}:obj(terms.productSnapshot),currentRange:{startDate:string;endDate:string}|null=segment?{startDate:dayValue(segment.startDate),endDate:new Date(+segment.endDate-86400000).toISOString().slice(0,10)}:null;
  try{
   if(swapped){const source=await readCurrentRenewalVehicleSource(tx,order,currentTerms)??await readCurrentOfflineVehicleSource(tx,order,currentTerms);product=obj(source.product);currentRange=source.range;}
   ensure(hasText(product.productVersionId)&&Array.isArray(product.benefits)&&hasText(risk.reviewId)&&risk.applicationId===order.applicationId&&risk.customerId===order.customerId&&hasText(risk.qualificationId),409,'ORDER_BUSINESS_SNAPSHOT_REQUIRED','已确认订单缺少产品或风险审核凭据');
@@ -104,9 +119,10 @@ async function inspectDeliveryBusiness(tx:any,orderId:string,at:Date,locking:boo
    if(order.contractMode==='ELECTRONIC'){
     const binding=await tx.partnerAgreementVehicle.findUnique({where:{vehicleId:order.vehicleId}}),agreement=await tx.partnerAgreement.findUnique({where:{id:version.agreementId}}),owner=await tx.vehicleOwner.findUnique({where:{id:lessor.ownerId}});
     ensure(owner&&owner.status!=='SUSPENDED'&&owner.name===lessor.name&&owner.subjectType===lessor.subjectType&&owner.creditCode===lessor.creditCode,409,'OWNER_LESSOR_CHANGED','实际出租主体已变化或停止合作');
-    ensure(binding?.ownerId===lessor.ownerId&&binding.agreementVersionId===version.id&&agreement?.status==='ACTIVE'&&agreement.currentVersionId===version.id,409,'ELECTRONIC_DELIVERY_SCOPE_REQUIRED','当前有效合作协议与车辆关联已变化');
+    ensure(binding&&!binding.releasedAt&&binding.ownerId===lessor.ownerId&&binding.agreementVersionId===version.id&&agreement?.status==='ACTIVE'&&agreement.currentVersionId===version.id,409,'ELECTRONIC_DELIVERY_SCOPE_REQUIRED','当前有效合作协议与车辆关联已变化');
     // Historical paper evidence was checked above; electronic cooperation retains its additional signed scope checks.
-    if(version.executionMode==='ELECTRONIC'){
+    if(isSimpleElectronicCooperation(version))await assertSimpleCooperationFilesCurrent(tx,version);
+    else if(version.executionMode==='ELECTRONIC'){
      const scope=version.electronicTerms?.v31Sources?.vehicleScopes?.find((s:any)=>s.vehicleId===order.vehicleId),evidenceIds=scope?.authorityEvidenceFileIds??[];
      ensure(evidenceIds.length>0&&await tx.storedFile.count({where:{id:{in:evidenceIds},adminId:{not:null},customerId:null}})===new Set(evidenceIds).size,409,'ELECTRONIC_DELIVERY_SCOPE_REQUIRED','当前出租授权证据不完整');
      ensure(scope&&scope.validFrom<=range.startDate&&scope.validUntil>=range.endDate&&scope.rightsRestrictions?.status!=='UNKNOWN',409,'ELECTRONIC_DELIVERY_SCOPE_REQUIRED','实际完整服务期间不在当前出租授权及合作车辆范围内');

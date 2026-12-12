@@ -17,7 +17,7 @@ import {assignmentInput,fieldActor,fieldId,fieldNote,loadFieldFacts,lockFieldOrd
 import {fieldTaskTransaction} from './transaction';
 const include={assignee:{select:{id:true,name:true,username:true}},order:{include:{customer:{select:{name:true}}}}};
 const safeDraft=draftInput.refine(d=>Object.values(d).every(v=>typeof v==='string'?!v.includes('\0'):!Array.isArray(v)||v.every(id=>!id.includes('\0'))),'材料不得含空字符');
-const frozen=(b:FieldHandoverBatch)=>({batchKey:b.batchKey,changeId:b.changeId,quoteId:b.quoteId,termsVersionId:b.termsVersionId,vehicleId:b.vehicleId,vehicleAssignmentId:b.vehicleAssignmentId});
+const frozen=(b:FieldHandoverBatch)=>({...(b.batchKey.startsWith('DELIVERY:SEGMENT:')?{luxurySegmentId:b.batchKey.slice('DELIVERY:SEGMENT:'.length)}:{}),batchKey:b.batchKey,changeId:b.changeId,quoteId:b.quoteId,termsVersionId:b.termsVersionId,vehicleId:b.vehicleId,vehicleAssignmentId:b.vehicleAssignmentId});
 @Injectable()
 export class FieldHandoverService {
  constructor(@Inject(Db) private db:Db){}
@@ -49,7 +49,7 @@ export class FieldHandoverService {
   await assertNotAssetFiles(tx,[...ids,...(paper?.files||[]).map((f:any)=>f.fileId),...(paper?.sourceFileId?[paper.sourceFileId]:[])]);
   const terms:any=t.termsVersionId?facts.termsVersions.find(v=>v.id===t.termsVersionId):null,quote:any=t.quoteId?facts.quotes.find(v=>v.id===t.quoteId):null;
   const arrangement=quote?.snapshot.handoverArrangement||terms?.snapshot?.commercialTerms?.handoverArrangement||t.order.finalPlanSnapshot?.commercialTerms?.handoverArrangement||'';
-  return {id:t.id,orderId:t.orderId,type:t.type,batchKey:t.batchKey,changeId:t.changeId??null,quoteId:t.quoteId??null,termsVersionId:t.termsVersionId??null,vehicleId:t.vehicleId,vehicleAssignmentId:t.vehicleAssignmentId??null,status:t.status,version:t.version,note:t.note,draft:d,files:files.map((f:any)=>({id:f.id,name:f.name,size:f.size,mimeType:f.mimeType})),
+  return {id:t.id,orderId:t.orderId,mainCarSchema:t.order.finalPlanSnapshot?.mainCarSnapshot?.schema??null,type:t.type,batchKey:t.batchKey,changeId:t.changeId??null,quoteId:t.quoteId??null,termsVersionId:t.termsVersionId??null,vehicleId:t.vehicleId,vehicleAssignmentId:t.vehicleAssignmentId??null,status:t.status,version:t.version,note:t.note,draft:d,files:files.map((f:any)=>({id:f.id,name:f.name,size:f.size,mimeType:f.mimeType})),
    assigneeId:t.assigneeId,assignee:t.assignee?{id:t.assignee.id,name:t.assignee.name}:null,createdAt:t.createdAt,updatedAt:t.updatedAt,vehicleTitle:vehicle.title,plateNumber:vehicle.plateNumber,customerName:t.order.customer.name,contextChanged,sourceBlockers:source.blockers,
    orderStatus:t.order.status,handoverId:t.currentHandoverId,handoverArrangement:typeof arrangement==='string'?arrangement:'',minReadingKm:await taskMinimumReading(tx,t,t.order,vehicle),canEdit:t.status==='ASSIGNED'&&!contextChanged&&(!h||h.status==='OBJECTION_SUBMITTED'),
    contractMode:t.order.contractMode,physicalReceipt:receipt?{id:receipt.id,revision:receipt.revision,receivedAt:receipt.receivedAt,readingKm:receipt.readingKm,storageLocation:receipt.storageLocation}:null,

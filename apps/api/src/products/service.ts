@@ -8,6 +8,7 @@ import {ensure} from '../common/errors';
 import {benefitInput,commandInput,draftCommandInput,productVersionInclude,ProductActor,ProductVersionView} from './types';
 import {validatePublishedVersion,validateListingSource,versionSnapshot} from './snapshot';
 import {productDraftData} from './configuration';
+import {currentLuxuryPricingVersionId,mainCarPricingModel,registerExistingMainCarFamily} from './model-pricing';
 export function assertDraftMutable(version:any){ensure(version?.status==='DRAFT',409,'IMMUTABLE_PRODUCT_VERSION','已发布版本不可修改，请新建版本');}
 export function validateCombination(version:any){validatePublishedVersion(version);ensure(version.vehicleIds.length+version.modelDefinitionIds.length>0,409,'PRODUCT_SCOPE_REQUIRED','发布前必须明确适用车辆或车型');}
 export function legacyBenefit(name:string){return {name,description:name,provider:'待运营核对',conditions:'待运营核对',kind:'DESCRIPTION' as const,unit:null,totalQuantity:null,validity:'ORDER' as const};}
@@ -23,46 +24,83 @@ async function resolveItems(tx:any,items:any[]){
  ensure(await tx.benefitDefinitionVersion.count({where:{id:{in:ids}}})===ids.length,409,'BENEFIT_VERSION_MISSING','权益版本不存在');
  return items.map((i,position)=>({...i,position}));
 }
+const productBusinessKinds=['STANDARD_SUBSCRIPTION','LUXURY_MAINCAR','LUXURY_LEGACY'] as const;
+const warehouseBusinessFilter=z.enum([...productBusinessKinds,'LUXURY','UNCLASSIFIED']);
+function allVersionsOf(kind:typeof productBusinessKinds[number]):Prisma.ProductWhereInput{
+ return {versions:{some:{businessKind:kind},none:{OR:[{businessKind:null},{businessKind:{not:kind}}]}}};
+}
+function warehouseBusinessScope(kind:z.infer<typeof warehouseBusinessFilter>):Prisma.ProductWhereInput{
+ if(kind==='UNCLASSIFIED')return {NOT:{OR:productBusinessKinds.map(allVersionsOf)}};
+ if(kind==='LUXURY')return {OR:[allVersionsOf('LUXURY_MAINCAR'),allVersionsOf('LUXURY_LEGACY')]};
+ return allVersionsOf(kind);
+}
+function presentPricingFamily(product:any){
+ return product.luxuryPricingModelId?{...product,currentPricingVersionId:currentLuxuryPricingVersionId(product.versions)}:product;
+}
 @Injectable()
 export class ProductService {
  async list(tx:any,actor:ProductActor,query:any){
   await requireCurrentStaff(tx,actor,'products',false);const raw=query??{},p=pagination(raw);
-  const filter=z.object({keyword:z.string().trim().max(200).refine(v=>!v.includes('\0')),latestStatus:z.enum(['DRAFT','PUBLISHED','SUSPENDED','RETIRED']).optional()}).parse({keyword:raw.keyword??raw.search??raw.q??'',latestStatus:raw.latestStatus});
-  const where=filter.keyword?{name:{contains:filter.keyword,mode:'insensitive'}}:{};
+  const filter=z.object({keyword:z.string().trim().max(200).refine(v=>!v.includes('\0')),latestStatus:z.enum(['DRAFT','PUBLISHED','SUSPENDED','RETIRED']).optional(),businessKind:warehouseBusinessFilter.optional(),modelDefinitionId:z.string().trim().min(1).max(100).optional()}).parse({keyword:raw.keyword??raw.search??raw.q??'',latestStatus:raw.latestStatus,businessKind:raw.businessKind,modelDefinitionId:raw.modelDefinitionId});
+  const where:Prisma.ProductWhereInput={...(filter.keyword?{name:{contains:filter.keyword,mode:'insensitive'}}:{})};
+  const scope:Prisma.ProductWhereInput[]=[];
+  if(filter.businessKind)scope.push(warehouseBusinessScope(filter.businessKind));
+  if(filter.modelDefinitionId)scope.push({OR:[
+   {luxuryPricingModelId:filter.modelDefinitionId},
+   {versions:{some:{businessKind:'LUXURY_MAINCAR',modelDefinitionIds:{has:filter.modelDefinitionId}}}},
+  ]});
+  if(scope.length)where.AND=scope;
   const orderBy=[{createdAt:'desc'},{id:'asc'}],include={versions:{orderBy:{version:'desc'}}};
   if(filter.latestStatus){
    // Select candidates using indexed relations, then inspect the actual latest
    // version before pagination. An older published version is not a latest-state match.
    const candidates=await tx.product.findMany({where:{...where,versions:{some:{status:filter.latestStatus}}},orderBy,include});
    const matching=candidates.filter((row:any)=>row.versions.reduce((latest:any,v:any)=>!latest||v.version>latest.version?v:latest,null)?.status===filter.latestStatus);
-   return{items:matching.slice(p.skip,p.skip+p.take),total:matching.length,page:p.page,pageSize:p.pageSize};
+   return{items:matching.slice(p.skip,p.skip+p.take).map(presentPricingFamily),total:matching.length,page:p.page,pageSize:p.pageSize};
   }
-  const [items,total]=await Promise.all([tx.product.findMany({where,skip:p.skip,take:p.take,orderBy,include}),tx.product.count({where})]);return{items,total,page:p.page,pageSize:p.pageSize};
+  const [items,total]=await Promise.all([tx.product.findMany({where,skip:p.skip,take:p.take,orderBy,include}),tx.product.count({where})]);return{items:items.map(presentPricingFamily),total,page:p.page,pageSize:p.pageSize};
  }
- async detail(tx:any,actor:ProductActor,id:string){await requireCurrentStaff(tx,actor,'products',false);const product=await tx.product.findUnique({where:{id},include:{versions:{orderBy:{version:'desc'},include:productVersionInclude}}});ensure(product,404,'NOT_FOUND','产品不存在');return product;}
+ async detail(tx:any,actor:ProductActor,id:string){await requireCurrentStaff(tx,actor,'products',false);const product=await tx.product.findUnique({where:{id},include:{versions:{orderBy:{version:'desc'},include:productVersionInclude}}});ensure(product,404,'NOT_FOUND','产品不存在');return presentPricingFamily(product);}
  async createDraft(tx:any,actor:ProductActor,raw:any,productId?:string){const input=draftCommandInput.parse(raw);return productCommand(tx,actor,productId||'NEW','CREATE_DRAFT',input,async()=>{
   let product=productId?await tx.product.findUnique({where:{id:productId}}):null;
   if(productId)ensure(product&&product.revision===input.revision,409,'REVISION_CONFLICT','产品已更新，请刷新');else ensure(input.revision===0,409,'REVISION_CONFLICT','新产品版本必须为0');
+  const modelId=await mainCarPricingModel(tx,product,input);
   const items=await resolveItems(tx,input.items);ensure(items.filter(i=>i.kind==='BASE_SUBSCRIPTION').length===1,400,'PRODUCT_COMBINATION_INVALID','产品必须恰好包含一个基础订阅');
-  if(!product)product=await tx.product.create({data:{name:input.name,createdBy:actor.id}});
+  if(!product)product=await tx.product.create({data:{name:input.name,createdBy:actor.id,...(modelId?{luxuryPricingModelId:modelId}:{})}});
   const last=await tx.productVersion.findFirst({where:{productId:product.id},orderBy:{version:'desc'}});
-  const changed=await tx.product.updateMany({where:{id:product.id,revision:input.revision},data:{revision:{increment:1},name:input.name}});ensure(changed.count===1,409,'REVISION_CONFLICT','产品已更新，请刷新');
+  const changed=await tx.product.updateMany({where:{id:product.id,revision:input.revision},data:{revision:{increment:1},name:input.name,...(modelId?{luxuryPricingModelId:modelId}:{})}});ensure(changed.count===1,409,'REVISION_CONFLICT','产品已更新，请刷新');
   const version=await tx.productVersion.create({data:{...draftData(input),productId:product.id,version:(last?.version||0)+1,createdBy:actor.id,items:{create:items}},include:productVersionInclude});
   await audit(tx,actor.id,'CREATE_DRAFT','products',product.id,{productVersionId:version.id});return version;
  });}
  async updateDraft(tx:any,actor:ProductActor,versionId:string,raw:any){const input=draftCommandInput.parse(raw);return productCommand(tx,actor,versionId,'UPDATE_DRAFT',input,async()=>{
   const version=await tx.productVersion.findUnique({where:{id:versionId}});ensure(version,404,'NOT_FOUND','产品版本不存在');assertDraftMutable(version);
+  if(version.termMonthlyFees!=null)ensure(input.configurationVersion===3&&input.termMonthlyFees,400,'TERM_FEES_REQUIRED','请保留本车型全部三档主驾月费');
   ensure(validTermMonths(input.months,input.minimumTermMonths??version.minimumTermMonths),409,'PRODUCT_TERM_INVALID','实际期限不得小于已确认最短期限');
+  if(version.businessKind==='LUXURY_MAINCAR'||input.businessKind==='LUXURY_MAINCAR'){
+   const family=await tx.product.findUnique({where:{id:version.productId}});ensure(family,404,'NOT_FOUND','产品不存在');
+   ensure(input.businessKind==='LUXURY_MAINCAR',409,'LUXURY_PRICING_MODEL_IMMUTABLE','豪车车型定价不可改为其他产品类型');
+   const modelId=await mainCarPricingModel(tx,family,input);
+   if(modelId)await registerExistingMainCarFamily(tx,family,modelId);
+  }
   const items=await resolveItems(tx,input.items);ensure(items.filter(i=>i.kind==='BASE_SUBSCRIPTION').length===1,400,'PRODUCT_COMBINATION_INVALID','产品必须恰好包含一个基础订阅');
   const changed=await tx.productVersion.updateMany({where:{id:versionId,status:'DRAFT',revision:input.revision},data:{...draftData(input),revision:{increment:1}}});ensure(changed.count===1,409,'REVISION_CONFLICT','草稿已更新');
   await tx.productCombinationItem.deleteMany({where:{productVersionId:versionId}});await tx.productCombinationItem.createMany({data:items.map(i=>({...i,productVersionId:versionId}))});
   await audit(tx,actor.id,'UPDATE_DRAFT','products',version.productId,{versionId});return tx.productVersion.findUnique({where:{id:versionId},include:productVersionInclude});
  });}
- async deleteDraft(tx:any,actor:ProductActor,versionId:string,raw:any,productId?:string){const input=commandInput.parse(raw);return productCommand(tx,actor,`${productId||""}/${versionId}`,'DELETE_DRAFT',input,async()=>{const version=await tx.productVersion.findUnique({where:{id:versionId}});ensure(version,404,'NOT_FOUND','产品版本不存在');ensure(!productId||version.productId===productId,404,'NOT_FOUND','产品版本不存在');assertDraftMutable(version);ensure(!await tx.subscriptionPlan.count({where:{productVersionId:versionId}}),409,'PRODUCT_DRAFT_REFERENCED','兼容套餐已关联此草稿，请编辑核对后发布');const changed=await tx.productVersion.deleteMany({where:{id:versionId,revision:input.revision,status:'DRAFT'}});ensure(changed.count===1,409,'REVISION_CONFLICT','草稿已更新');await audit(tx,actor.id,'DELETE_DRAFT','products',version.productId,{versionId});return {id:versionId,deleted:true};});}
+ async deleteDraft(tx:any,actor:ProductActor,versionId:string,raw:any,productId?:string){const input=commandInput.parse(raw);return productCommand(tx,actor,`${productId||""}/${versionId}`,'DELETE_DRAFT',input,async()=>{const version=await tx.productVersion.findUnique({where:{id:versionId}});ensure(version,404,'NOT_FOUND','产品版本不存在');ensure(!productId||version.productId===productId,404,'NOT_FOUND','产品版本不存在');assertDraftMutable(version);ensure(!await tx.subscriptionPlan.count({where:{productVersionId:versionId}}),409,'PRODUCT_DRAFT_REFERENCED','兼容套餐已关联此草稿，请编辑核对后发布');const changed=await tx.productVersion.deleteMany({where:{id:versionId,revision:input.revision,status:'DRAFT'}});ensure(changed.count===1,409,'REVISION_CONFLICT','草稿已更新');if(version.businessKind==='LUXURY_MAINCAR')await tx.product.updateMany({where:{id:version.productId,luxuryPricingModelId:{not:null},versions:{none:{}}},data:{luxuryPricingModelId:null,revision:{increment:1}}});await audit(tx,actor.id,'DELETE_DRAFT','products',version.productId,{versionId});return {id:versionId,deleted:true};});}
  async publish(tx:any,actor:ProductActor,productId:string,raw:any):Promise<ProductVersionView>{const input=commandInput.extend({versionId:text}).strict().parse(raw);return productCommand(tx,actor,productId,'PUBLISH',input,async()=>{
   const version=await tx.productVersion.findFirst({where:{id:input.versionId,productId},include:productVersionInclude});ensure(version,404,'NOT_FOUND','产品版本不存在');assertDraftMutable(version);validateCombination(version);validatePublishedVersion(version,true);
-  const vehicles=await tx.vehicle.findMany({where:{OR:[{id:{in:version.vehicleIds}},{modelDefinitionId:{in:version.modelDefinitionIds}}]},select:{id:true}});
-  const [vehicleCount,modelCount]=await Promise.all([tx.vehicle.count({where:{id:{in:version.vehicleIds}}}),tx.modelDefinition.count({where:{id:{in:version.modelDefinitionIds}}})]);ensure(vehicleCount===version.vehicleIds.length&&modelCount===version.modelDefinitionIds.length&&vehicles.length,409,'PRODUCT_SCOPE_INVALID','适用车辆或车型不存在');
+  if(version.businessKind==='LUXURY_MAINCAR'){
+   const family=await tx.product.findUnique({where:{id:productId}});ensure(family,404,'NOT_FOUND','产品不存在');
+   const modelId=await mainCarPricingModel(tx,family,version);
+   ensure(!await tx.productVersion.count({where:{productId,version:{gt:version.version}}}),
+    409,'LUXURY_PRICING_NOT_CURRENT','仅可发布该车型最新的定价草稿');
+   if(modelId)await registerExistingMainCarFamily(tx,family,modelId);
+  }else{
+   const vehicles=await tx.vehicle.findMany({where:{OR:[{id:{in:version.vehicleIds}},{modelDefinitionId:{in:version.modelDefinitionIds}}]},select:{id:true}});
+   const [vehicleCount,modelCount]=await Promise.all([tx.vehicle.count({where:{id:{in:version.vehicleIds}}}),tx.modelDefinition.count({where:{id:{in:version.modelDefinitionIds}}})]);
+   ensure(vehicleCount===version.vehicleIds.length&&modelCount===version.modelDefinitionIds.length&&vehicles.length,409,'PRODUCT_SCOPE_INVALID','适用车辆或车型不存在');
+  }
   const changed=await tx.productVersion.updateMany({where:{id:version.id,status:'DRAFT',revision:input.revision},data:{status:'PUBLISHED',revision:{increment:1},publishedBy:actor.id,publishedAt:new Date()}});ensure(changed.count===1,409,'REVISION_CONFLICT','产品版本已更新');
   // Warehouse publication does not authorize any vehicle/product combination for sale.
   // Compatibility plans are created inactive by GoodsService and activated explicitly.

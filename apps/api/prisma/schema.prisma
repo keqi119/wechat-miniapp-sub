@@ -101,6 +101,11 @@ enum VehicleStatus {
  RESERVED
  IN_USE
 }
+enum VehiclePowertrainType {
+ FUEL
+ RANGE_EXTENDED
+ PURE_ELECTRIC
+}
 enum DocumentStatus {
  DRAFT
  PUBLISHED
@@ -170,6 +175,10 @@ model AdminSession {
  createdAt DateTime @default(now())
 }
 model Customer {
+ blindBoxRequests LuxuryBlindBoxRequest[]
+ blindBoxReservations LuxuryBlindBoxReservation[]
+ luxuryPointsAccount LuxuryPointsAccount?
+ mainCarRequests MainCarRequest[]
  qualificationConfirmations OrderQualificationConfirmation[]
  sourceChannel String?
  sourceRevision Int @default(0)
@@ -179,6 +188,7 @@ model Customer {
  id String @id @default(cuid())
  mobile String @unique
  openId String? @unique
+ wechatIdentities WechatIdentity[]
  providerCustomerId String? @unique
  legalIdentityFileId String?
  name String @default("")
@@ -247,10 +257,22 @@ model TechnicalAcceptanceAction {
  createdAt DateTime @default(now())
  @@unique([actorId,key])
 }
+model WechatIdentity {
+ id String @id @default(cuid())
+ customerId String
+ customer Customer @relation(fields:[customerId],references:[id],onDelete:Restrict)
+ appId String
+ openId String
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@unique([appId,openId])
+ @@unique([customerId,appId])
+}
 model CustomerSession {
  id String @id
  customerId String
  customer Customer @relation(fields:[customerId],references:[id])
+ appId String?
  expiresAt DateTime
  createdAt DateTime @default(now())
 }
@@ -583,12 +605,14 @@ model PlateVehicleBinding {
 }
 
 model ModelDefinition {
+  luxuryPricingProduct Product? @relation("LuxuryPricingModel")
  residualObservations MarketPriceObservation[]
  residualCurves VehicleResidualCurve[]
  id String @id @default(cuid())
   revision Int @default(0)
  brand String
  name String
+ powertrainType VehiclePowertrainType?
   modelYear Int?
  bodyType String @default("")
  description String @default("")
@@ -596,6 +620,7 @@ model ModelDefinition {
  vehicles Vehicle[]
 }
 model Vehicle {
+ mainCarRequests MainCarRequest[]
  virtualAcceptanceScopeId String? @unique
  virtualAcceptanceScope VirtualAcceptanceScope? @relation(fields:[virtualAcceptanceScopeId],references:[id],onDelete:Restrict)
  conditionAssessment VehicleConditionAssessment?
@@ -632,6 +657,7 @@ model Vehicle {
  year Int
  city String
  mileageKm Int
+ powertrainType VehiclePowertrainType?
  batteryHealthPercent Int?
  description String @default("")
  conditionDisclosure String @default("")
@@ -720,6 +746,7 @@ model LegalDocument {
  @@unique([type,version])
 }
 model StoredFile {
+ originAppId String?
  ownerPlatformAuthorities OwnerPlatformAuthority[]
  electronicQuarantines ElectronicFileQuarantine[]
  vehicleInspectionFile VehicleInspectionFile?
@@ -806,13 +833,22 @@ model VehicleInspectionFile {
 }
 
 model Application {
+ blindBoxPackageSnapshot Json?
+ blindBoxRequest LuxuryBlindBoxRequest?
+ mainCarRequestedMonths Int?
+ heldMainCarVehicles VehicleHold[] @relation("MainCarApplicationHold")
+ businessKind String?
+ originAppId String?
+ mainCarSnapshot Json?
+ mainCarRequest MainCarRequest?
+  luxuryPackageSnapshot Json?
  id String @id @default(cuid())
  customerId String
  customer Customer @relation(fields:[customerId],references:[id])
  vehicleId String
  vehicle Vehicle @relation(fields:[vehicleId],references:[id])
- subscriptionPlanId String
- subscriptionPlan SubscriptionPlan @relation(fields:[subscriptionPlanId],references:[id])
+ subscriptionPlanId String?
+ subscriptionPlan SubscriptionPlan? @relation(fields:[subscriptionPlanId],references:[id],onDelete:Restrict)
  status ApplicationStatus @default(SUBMITTED)
  profile Json
  consents Json
@@ -828,9 +864,14 @@ model Application {
  finalPlans FinalPlan[]
  order Order?
  @@unique([customerId,idempotencyKey])
+ @@unique([id,customerId])
+ @@unique([id,vehicleId],map:"Application_maincar_initial_vehicle_key")
  @@index([customerId,status])
+ @@index([customerId,businessKind,status],map:"Application_customer_business_status_idx")
 }
 model FinalPlan {
+ mainCarSnapshot Json?
+  luxuryPackageSnapshot Json?
  agreedFeeComponents Json?
   revenueRuleSnapshot Json?
  productSnapshot Json?
@@ -914,6 +955,16 @@ model CreditVerification {
  @@unique([applicationId,revision])
 }
 model Order {
+ blindBoxReservations LuxuryBlindBoxReservation[]
+ blindBoxAllocations LuxuryBlindBoxAllocation[]
+ luxuryCustomerCharges LuxuryCustomerChargeClaim[]
+ luxuryRecoveryCompletions LuxuryRecoveryCompletion[]
+ luxurySubscription LuxurySubscription?
+ luxuryServiceSegments LuxuryServiceSegment[]
+ luxuryScenarios LuxuryScenarioBooking[]
+ consumedMainCarHolds VehicleHold[] @relation("MainCarConsumedHold")
+ businessKind String?
+ originAppId String?
  // Populated only by verified V31 first delivery (Task 5); historical orders remain null.
  serviceAnchor Json?
  qualificationConfirmations OrderQualificationConfirmation[]
@@ -952,8 +1003,12 @@ model Order {
  entitlements Entitlement[]
  usageAccount UsageAccount?
  @@unique([id,customerId])
+ @@unique([id,applicationId,vehicleId],map:"Order_maincar_hold_scope_key")
+ @@unique([id,applicationId],map:"Order_maincar_application_scope_key")
+ @@index([customerId,businessKind,status],map:"Order_customer_business_status_idx")
 }
 model Contract {
+ blindBoxAllocations LuxuryBlindBoxAllocation[]
  electronicTask ElectronicSigningTask?
  executionMode String @default("ESIGN")
  offlineArchiveId String?
@@ -978,6 +1033,22 @@ model Contract {
  @@unique([id,orderId,customerId],map:"Contract_electronic_scope_key")
 }
 model Bill {
+ luxuryCustomerCharge LuxuryCustomerChargeClaim?
+ sceneEarlyReturnSettlement LuxurySceneEarlyReturnSettlement?
+ segmentReductions LuxurySegmentBillReduction[]
+ depositApplications DepositApplication[] @relation("DepositApplicationTarget")
+ depositSourceApplications DepositApplication[] @relation("DepositApplicationSource")
+ subscriptionSettlement LuxurySubscriptionSettlement?
+ luxurySegmentId String?
+ luxurySegment LuxuryServiceSegment? @relation(fields:[luxurySegmentId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ scenarioId String?
+ scenarioQuoteId String? @unique
+ scenario LuxuryScenarioBooking? @relation(fields:[scenarioId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ scenarioQuote DelayQuote? @relation("ScenarioChargeQuote",fields:[scenarioQuoteId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ luxuryChargeLine LuxurySettlementLine? @relation("LuxuryLineChargeBill")
+ adjustments BillAdjustment[]
+ credits BillCredit[]
+ quarterUsageSettlement UsageQuarterSettlement?
  renewalCancellationRefunds Refund[] @relation("CancellationRefundBill")
  serviceStageId String?
  serviceStage OrderServiceStage? @relation(fields:[serviceStageId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
@@ -1008,6 +1079,10 @@ model Bill {
   @@unique([id,orderId,customerId,serviceStageId],map:"Bill_cancellation_source_key")
 }
 model Payment {
+ depositApplications DepositApplication[]
+ appId String?
+ merchantId String?
+ payerOpenId String?
  renewalCancellationRefunds Refund[] @relation("CancellationRefundPayment")
  succeededAt DateTime?
  revision Int @default(0)
@@ -1091,6 +1166,18 @@ model DepositEntry {
  @@unique([refundId,type])
 }
 model Handover {
+ blindBoxAllocationId String?
+ blindBoxAllocation LuxuryBlindBoxAllocation? @relation(fields:[blindBoxAllocationId,orderId],references:[id,orderId],onDelete:Restrict,onUpdate:Restrict)
+ blindBoxLeg String?
+ blindBoxRequestKey String?
+ blindBoxRequestHash String?
+ blindBoxDeliveries LuxuryBlindBoxCustody[] @relation("BlindBoxCustodyDelivery")
+ blindBoxReturns LuxuryBlindBoxCustody[] @relation("BlindBoxCustodyReturn")
+ luxuryRecoveryCompletion LuxuryRecoveryCompletion?
+ segmentReturnReason String?
+ luxurySegmentId String?
+ luxurySegment LuxuryServiceSegment? @relation(fields:[luxurySegmentId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ finalLuxuryScenarios LuxuryScenarioBooking[]
  confirmationMode String @default("SEPARATE_DOCUMENT")
  onlineRecordSnapshot Json?
  onlineConfirmation Json?
@@ -1127,6 +1214,7 @@ model Handover {
  signedFileId String?
  completedAt DateTime?
  createdAt DateTime @default(now())
+ @@unique([id,orderId,customerId],map:"Handover_segment_evidence_scope_key")
 }
 model CustomerConsent {
  id String @id @default(cuid())
@@ -1188,6 +1276,7 @@ enum ReturnSettlementStatus {
  COMPLETED
 }
 model UsageAccount {
+ quarterSettlements UsageQuarterSettlement[]
  pricingSnapshot Json?
  id String @id @default(cuid())
  orderId String @unique
@@ -1203,8 +1292,12 @@ model UsageAccount {
  purchases MileagePurchase[]
  ledger MileageLedger[]
  settlement ReturnSettlement?
+ @@unique([id,orderId,customerId])
 }
 model UsagePeriod {
+ luxurySegmentId String?
+ segmentSequence Int?
+ luxurySegment LuxuryServiceSegment? @relation(fields:[luxurySegmentId,orderId],references:[id,orderId],onDelete:Restrict,onUpdate:Restrict)
  serviceStageId String?
  stageSequence Int?
  serviceStage OrderServiceStage? @relation(fields:[serviceStageId,orderId],references:[id,orderId],onDelete:Restrict,onUpdate:Restrict)
@@ -1790,6 +1883,12 @@ enum DelayQuoteStatus {
  SUPERSEDED
 }
 model OrderChange {
+ scenarioId String?
+ leg String?
+ originalAssignmentId String?
+ scenario LuxuryScenarioBooking? @relation(fields:[scenarioId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ originalAssignment VehicleAssignment? @relation("ScenarioOriginalAssignment",fields:[originalAssignmentId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ scenarioHolds VehicleHold[] @relation("ScenarioHoldChange")
  renewalCancellations OrderRenewalCancellation[]
  serviceStage OrderServiceStage? @relation("StageChange")
  fieldTasks FieldHandoverTask[] @relation("FieldTaskChange")
@@ -1821,10 +1920,15 @@ model OrderChange {
  quotes DelayQuote[]
  @@unique([orderId,idempotencyKey])
  @@unique([id,orderId])
+ @@unique([scenarioId,leg])
+ @@unique([id,scenarioId,orderId])
   @@unique([id,orderId,customerId],map:"OrderChange_cancellation_source_key")
  @@index([customerId,createdAt])
 }
 model DelayQuote {
+ scenarioCharge Bill? @relation("ScenarioChargeQuote")
+ confirmedOutboundBooking LuxuryScenarioBooking? @relation("ScenarioOutboundQuote")
+ scenarioHolds VehicleHold[] @relation("ScenarioHoldQuote")
  renewalCancellations OrderRenewalCancellation[]
  serviceStage OrderServiceStage? @relation("StageQuote")
  fieldTasks FieldHandoverTask[] @relation("FieldTaskQuote")
@@ -1850,6 +1954,7 @@ model DelayQuote {
  termsVersion OrderTermsVersion?
  @@unique([changeId,revision])
  @@unique([id,changeId])
+ @@unique([id,commercialHash])
 }
 model ServiceObligation {
  swapSettlementId String?
@@ -2089,6 +2194,7 @@ model PreDeliveryCancellationFact {
 }
 
 model OrderTermination {
+ luxuryRecoveryCompletions LuxuryRecoveryCompletion[]
  id String @id
  orderId String
  customerId String
@@ -2108,6 +2214,7 @@ model OrderTermination {
  createdBy String
  createdAt DateTime @default(now())
  @@unique([orderId,version])
+ @@unique([id,orderId,customerId])
 }
 model TerminationFact {
  id String @id
@@ -2215,6 +2322,8 @@ enum SwapReservationStatus {
  CONSUMED
 }
 model VehicleAssignment {
+ blindBoxCustodies LuxuryBlindBoxCustody[]
+ scenarioOriginalChanges OrderChange[] @relation("ScenarioOriginalAssignment")
  serviceStages OrderServiceStage[]
  id String @id @default(cuid())
  orderId String
@@ -2234,6 +2343,7 @@ model VehicleAssignment {
  segments UsageSegment[]
  @@index([orderId,startAt])
  @@unique([id,orderId,customerId,vehicleId])
+ @@unique([id,orderId,customerId])
 }
 model UsageSegment {
  id String @id @default(cuid())
@@ -2255,17 +2365,222 @@ model UsageSegment {
  @@unique([periodId,assignmentId])
 }
 model VehicleHold {
+ blindBoxReservationId String?
+ blindBoxReservation LuxuryBlindBoxReservation? @relation(fields:[blindBoxReservationId,vehicleId],references:[id,vehicleId],onDelete:Restrict,onUpdate:Restrict,map:"VehicleHold_blind_box_reservation_scope_fkey")
+ blindBoxAllocationId String?
+ blindBoxAllocation LuxuryBlindBoxAllocation? @relation(fields:[blindBoxAllocationId,orderId],references:[id,orderId],onDelete:Restrict,onUpdate:Restrict,map:"VehicleHold_blind_box_scope_fkey")
+ blindBoxDraws LuxuryBlindBoxDraw[]
+ scenarioId String?
+ capacityRole String?
+ scenario LuxuryScenarioBooking? @relation(fields:[scenarioId,orderId],references:[id,orderId],onDelete:Restrict,onUpdate:Restrict)
+ scenarioChange OrderChange? @relation("ScenarioHoldChange",fields:[changeId,scenarioId,orderId],references:[id,scenarioId,orderId],onDelete:Restrict,onUpdate:Restrict)
+ scenarioQuote DelayQuote? @relation("ScenarioHoldQuote",fields:[quoteId,changeId],references:[id,changeId],onDelete:Restrict,onUpdate:Restrict)
  id String @id @default(cuid())
  vehicleId String
- orderId String
- changeId String
- quoteId String
+ kind String @default("ORDER_CHANGE")
+ applicationId String? @unique
+ orderId String?
+ consumedMainCarOrder Order? @relation("MainCarConsumedHold",fields:[orderId,applicationId],references:[id,applicationId],onDelete:Restrict,onUpdate:Restrict,map:"VehicleHold_maincar_order_scope_fkey")
+ mainCarApplication Application? @relation("MainCarApplicationHold",fields:[applicationId,vehicleId],references:[id,vehicleId],onDelete:Restrict,onUpdate:Restrict,map:"VehicleHold_application_vehicle_scope_fkey")
+ changeId String?
+ quoteId String?
  status HoldStatus @default(HELD)
- expiresAt DateTime
+ expiresAt DateTime?
  createdAt DateTime @default(now())
  releasedAt DateTime?
  @@index([changeId,status])
+ @@unique([id,blindBoxAllocationId,vehicleId],map:"VehicleHold_blind_box_vehicle_key")
+ @@index([blindBoxAllocationId,status],map:"VehicleHold_blind_box_status_idx")
+ @@index([blindBoxReservationId,status],map:"VehicleHold_blind_box_reservation_status_idx")
 }
+
+model LuxuryBlindBoxPackageVersion {
+ requests LuxuryBlindBoxRequest[]
+ id String @id @default(cuid())
+ packageKey String
+ version Int
+ revision Int @default(0)
+ status String @default("DRAFT")
+ configuration Json
+ snapshot Json?
+ snapshotHash String?
+ createdBy String
+ publishedBy String?
+ publishedAt DateTime?
+ retiredAt DateTime?
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ reservations LuxuryBlindBoxReservation[]
+ @@unique([packageKey,version],map:"LuxuryBlindBoxPackageVersion_package_version_key")
+}
+
+model LuxuryBlindBoxReservation {
+ custodies LuxuryBlindBoxCustody[]
+ request LuxuryBlindBoxRequest?
+ id String @id @default(cuid())
+ customerId String
+ customer Customer @relation(fields:[customerId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ appId String
+ poolVersionId String
+ packageVersion LuxuryBlindBoxPackageVersion @relation(fields:[poolVersionId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ packageSnapshot Json
+ packageHash String
+ ruleVersionId String
+ idempotencyKey String
+ requestHash String
+ segmentMonths Int
+ startsAt DateTime
+ endsAt DateTime
+ expiresAt DateTime
+ status String @default("HELD")
+ revision Int @default(0)
+ vehicleId String
+ holdId String @unique
+ supplySnapshot Json
+ orderId String? @unique
+ order Order? @relation(fields:[orderId,customerId],references:[id,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LuxuryBlindBoxReservation_order_scope_fkey")
+ allocationId String? @unique
+ allocation LuxuryBlindBoxAllocation? @relation(fields:[allocationId,orderId],references:[id,orderId],onDelete:Restrict,onUpdate:Restrict,map:"LuxuryBlindBoxReservation_allocation_scope_fkey")
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ holds VehicleHold[]
+ @@unique([customerId,appId,idempotencyKey],map:"LuxuryBlindBoxReservation_request_key")
+ @@unique([id,vehicleId],map:"LuxuryBlindBoxReservation_vehicle_scope_key")
+ @@index([status,expiresAt],map:"LuxuryBlindBoxReservation_expiry_idx")
+}
+
+model LuxuryBlindBoxRequest {
+ id String @id @default(cuid())
+ customerId String
+ customer Customer @relation(fields:[customerId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ appId String
+ poolVersionId String
+ packageVersion LuxuryBlindBoxPackageVersion @relation(fields:[poolVersionId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ packageSnapshot Json
+ packageHash String
+ requestedStartDate String
+ segmentMonths Int
+ consents Json
+ status String @default("SUBMITTED")
+ note String @default("")
+ revision Int @default(0)
+ applicationId String? @unique
+ application Application? @relation(fields:[applicationId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ reservationId String? @unique
+ reservation LuxuryBlindBoxReservation? @relation(fields:[reservationId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ quote Json?
+ quoteHash String?
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@index([appId,customerId,status])
+ @@index([appId,status,createdAt])
+}
+
+model LuxuryBlindBoxAllocation {
+ handovers Handover[]
+ custodies LuxuryBlindBoxCustody[]
+ reservations LuxuryBlindBoxReservation[]
+ id String @id @default(cuid())
+ orderId String
+ customerId String
+ appId String
+ order Order @relation(fields:[orderId,customerId],references:[id,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LuxuryBlindBoxAllocation_order_scope_fkey")
+ contractId String
+ contract Contract @relation(fields:[contractId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LuxuryBlindBoxAllocation_contract_scope_fkey")
+ poolVersionId String
+ ruleVersionId String
+ sourceKey String @unique
+ poolSnapshot Json
+ readinessSnapshot Json
+ startsAt DateTime
+ endsAt DateTime
+ status String
+ revision Int @default(0)
+ redrawCount Int @default(0)
+ currentVehicleId String?
+ currentHoldId String?
+ currentModelKey String?
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ holds VehicleHold[]
+ draws LuxuryBlindBoxDraw[]
+ @@unique([id,orderId],map:"LuxuryBlindBoxAllocation_order_scope_key")
+ @@index([customerId,appId,status],map:"LuxuryBlindBoxAllocation_customer_app_status_idx")
+}
+
+model LuxuryBlindBoxCustody {
+ id String @id @default(cuid())
+ orderId String
+ customerId String
+ contractId String
+ allocationId String @unique
+ allocation LuxuryBlindBoxAllocation @relation(fields:[allocationId,orderId],references:[id,orderId],onDelete:Restrict,onUpdate:Restrict)
+ segmentReservationId String
+ reservation LuxuryBlindBoxReservation @relation(fields:[segmentReservationId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ vehicleId String
+ vin String
+ assignmentId String @unique
+ assignment VehicleAssignment @relation(fields:[assignmentId,orderId,customerId,vehicleId],references:[id,orderId,customerId,vehicleId],onDelete:Restrict,onUpdate:Restrict)
+ deliveryHandoverId String @unique
+ delivery Handover @relation("BlindBoxCustodyDelivery",fields:[deliveryHandoverId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ deliveredAt DateTime
+ segmentEndAt DateTime
+ rotationDueAt DateTime
+ noticeDueAt DateTime?
+ returnHandoverId String? @unique
+ returned Handover? @relation("BlindBoxCustodyReturn",fields:[returnHandoverId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ returnedAt DateTime?
+ returnKind String?
+ receiptEventId String?
+ createdAt DateTime @default(now())
+ @@index([orderId,deliveredAt])
+}
+
+model LuxuryBlindBoxDraw {
+ id String @id @default(cuid())
+ allocationId String
+ allocation LuxuryBlindBoxAllocation @relation(fields:[allocationId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ round String
+ idempotencyKey String
+ requestHash String
+ vehicleId String
+ vehicleModelId String
+ modelKey String
+ agreementVersionId String
+ holdId String
+ hold VehicleHold @relation(fields:[holdId,allocationId,vehicleId],references:[id,blindBoxAllocationId,vehicleId],onDelete:Restrict,onUpdate:Restrict,map:"LuxuryBlindBoxDraw_hold_scope_fkey")
+ revision Int
+ modelYear Int
+ pointsSpent Int
+ candidateSnapshot Json
+ createdAt DateTime @default(now())
+ @@unique([allocationId,idempotencyKey],map:"LuxuryBlindBoxDraw_request_key")
+ @@unique([allocationId,round],map:"LuxuryBlindBoxDraw_round_key")
+}
+
+model LuxuryPointsAccount {
+ customerId String @id
+ customer Customer @relation(fields:[customerId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ revision Int @default(0)
+ state Json
+ nextExpiryAt DateTime?
+ journal LuxuryPointsJournal[]
+ @@index([nextExpiryAt,customerId])
+}
+
+model LuxuryPointsJournal {
+ customerId String
+ account LuxuryPointsAccount @relation(fields:[customerId],references:[customerId],onDelete:Restrict,onUpdate:Restrict)
+ revision Int
+ commandKey String
+ requestHash String
+ postedAt DateTime
+ command Json
+ events Json
+ @@id([customerId,revision])
+ @@unique([customerId,commandKey])
+}
+
 model SwapCredit {
  serviceStageId String?
  serviceStage OrderServiceStage? @relation(fields:[serviceStageId,orderId],references:[id,orderId],onDelete:Restrict,onUpdate:Restrict)
@@ -2357,6 +2672,8 @@ model SwapCreditPurchase {
  @@index([customerId,status])
 }
 model FieldHandoverTask {
+ luxurySegmentId String?
+ luxurySegment LuxuryServiceSegment? @relation(fields:[luxurySegmentId,orderId],references:[id,orderId],onDelete:Restrict,onUpdate:Restrict)
  batchKey String
  changeId String?
  change OrderChange? @relation("FieldTaskChange",fields:[changeId,orderId],references:[id,orderId],onDelete:Restrict,onUpdate:Restrict)
@@ -2592,6 +2909,8 @@ model PartnerVehicleBindingProposal {
 // productVersion ProductVersion? @relation(fields:[productVersionId],references:[id])
 // Keep all legacy fields as read-only compatibility projection. Legacy rows remain inactive until verified.
 model Product {
+ luxuryPricingModelId String? @unique
+ luxuryPricingModel ModelDefinition? @relation("LuxuryPricingModel",fields:[luxuryPricingModelId],references:[id],onDelete:Restrict)
  id String @id @default(cuid())
  name String
  revision Int @default(0)
@@ -2601,6 +2920,12 @@ model Product {
  versions ProductVersion[]
 }
 model ProductVersion {
+ businessKind String?
+ // Main-car only. Immutable price ladder in fen, keyed by subscription months.
+ termMonthlyFees Json?
+ // Historic pricing versions retain an unknown scarcity choice.
+ scarceVehicle Boolean?
+ mainCarOffers MainCarOfferVersion[]
  customerBaas Json?
  // No backfill/default: historic frozen products did not agree an independent minimum.
  minimumTermMonths Int?
@@ -3582,6 +3907,20 @@ model PartnerAgreementVehicle {
  revision Int @default(1)
  assignedBy String
  assignedAt DateTime @default(now())
+ releasedAt DateTime?
+ @@index([ownerId,agreementId])
+}
+model PartnerCooperationExit {
+ id String @id @default(cuid())
+ ownerId String
+ agreementId String
+ agreementVersionId String
+ vehicleId String?
+ scopeKey String
+ releasedAt DateTime
+ actorId String
+ reason String
+ @@unique([agreementId,scopeKey])
  @@index([ownerId,agreementId])
 }
 model PartnerPortalInvitation {
@@ -3638,6 +3977,7 @@ model PartnerRevenueEvent {
 
 
 model AssetWorkOrder {
+ luxuryReplacements LuxuryScenarioBooking[]
  id String @id @default(cuid())
  revision Int @default(0)
  eventSequence Int @default(0)
@@ -4290,4 +4630,665 @@ model PricingReferenceCommand {
  resultSnapshot Json
  createdAt DateTime @default(now())
  @@unique([actorId,resourceId,action,key])
+}
+
+model MainCarOfferVersion {
+ scenarioBookings LuxuryScenarioBooking[]
+ id String @id @default(cuid())
+ offerId String
+ version Int
+ revision Int @default(0)
+ status String @default("DRAFT")
+ title String
+ description String
+ category String
+ productVersionId String
+ productVersion ProductVersion @relation(fields:[productVersionId],references:[id],onDelete:Restrict)
+ modelDefinitionIds String[]
+ yearMin Int
+ yearMax Int
+ conditionStandard String
+ vehicleIds String[]
+ policyDraft Json
+ snapshot Json?
+ createdBy String
+ publishedBy String?
+ publishedAt DateTime?
+ createdAt DateTime @default(now())
+ requests MainCarRequest[]
+ @@unique([offerId,version])
+ @@index([status,createdAt])
+}
+
+model LuxuryScenarioBooking {
+ earlyReturnSettlement LuxurySceneEarlyReturnSettlement?
+ chargeBills Bill[]
+ fulfillmentCase LuxuryFulfillmentCase?
+ id String @id @default(cuid())
+ orderId String
+ customerId String
+ order Order @relation(fields:[orderId,customerId],references:[id,customerId],onDelete:Restrict,onUpdate:Restrict)
+ reason String
+ workOrderId String?
+ workOrder AssetWorkOrder? @relation(fields:[workOrderId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ sceneOfferVersionId String
+ sceneOfferVersion MainCarOfferVersion @relation(fields:[sceneOfferVersionId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ mainCarSnapshotHash String
+ mainCarSnapshotJson Json
+ requestedAt DateTime @default(now())
+ startAt DateTime
+ endAt DateTime
+ address String
+ returnDisposition String
+ serviceEndAt DateTime
+ termsSourceId String
+ revision Int @default(0)
+ confirmedOutboundQuoteId String? @unique
+ confirmedOutboundQuoteHash String?
+ confirmedOutboundQuote DelayQuote? @relation("ScenarioOutboundQuote",fields:[confirmedOutboundQuoteId,confirmedOutboundQuoteHash],references:[id,commercialHash],onDelete:Restrict,onUpdate:Restrict)
+ finalHandoverId String?
+ finalHandover Handover? @relation(fields:[finalHandoverId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ closedAt DateTime?
+ createdAt DateTime @default(now())
+ changes OrderChange[]
+ holds VehicleHold[]
+ @@unique([id,orderId,customerId])
+ @@unique([id,orderId])
+ @@unique([confirmedOutboundQuoteId,confirmedOutboundQuoteHash])
+ @@index([customerId,createdAt])
+ @@index([orderId,closedAt])
+}
+
+model LuxuryFulfillmentCase {
+ id String @id @default(cuid())
+ bookingId String @unique
+ orderId String
+ customerId String
+ booking LuxuryScenarioBooking @relation(fields:[bookingId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ revision Int @default(0)
+ createdAt DateTime @default(now())
+ facts LuxuryExceptionFact[]
+ settlements LuxurySettlement[]
+ @@unique([bookingId,orderId,customerId])
+ @@unique([id,orderId,customerId])
+}
+
+model LuxuryExceptionFact {
+ id String @id @default(cuid())
+ caseId String
+ fulfillmentCase LuxuryFulfillmentCase @relation(fields:[caseId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ revision Int
+ kind String
+ sourceJson Json
+ sourceHash String
+ actorId String
+ createdAt DateTime @default(now())
+ @@unique([caseId,revision])
+ @@unique([caseId,sourceHash])
+}
+
+model LuxurySettlement {
+ lines LuxurySettlementLine[]
+ id String @id @default(cuid())
+ caseId String
+ orderId String
+ customerId String
+ fulfillmentCase LuxuryFulfillmentCase @relation(fields:[caseId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ revision Int @default(0)
+ factRevision Int
+ sourceHash String
+ sourceJson Json
+ calculationJson Json
+ status String @default("PROPOSED")
+ createdBy String
+ reviewedBy String?
+ reviewedAt DateTime?
+ customerResponse String?
+ customerRespondedAt DateTime?
+ disputedLineKeys String[] @default([])
+ recoveryAcceptanceJson Json?
+ confirmedAt DateTime?
+ executedAt DateTime?
+ createdAt DateTime @default(now())
+ @@unique([caseId,sourceHash])
+ @@unique([id,orderId,customerId])
+ @@index([orderId,status])
+}
+
+model LuxurySettlementLine {
+ id String @id @default(cuid())
+ settlementId String
+ orderId String
+ customerId String
+ settlement LuxurySettlement @relation(fields:[settlementId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ lineKey String
+ kind String
+ amount Int
+ direction Int @default(1)
+ sourceJson Json?
+ chargeBillId String? @unique
+ chargeBill Bill? @relation("LuxuryLineChargeBill",fields:[chargeBillId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ createdAt DateTime @default(now())
+ adjustments BillAdjustment[]
+ credits BillCredit[]
+ payouts CompensationPayout[]
+ creditReleases BillCreditRelease[]
+ payoutCancellations CompensationPayoutCancellation[]
+ @@unique([settlementId,lineKey])
+ @@unique([id,orderId,customerId])
+ @@unique([chargeBillId,orderId,customerId])
+}
+
+model BillAdjustment {
+ id String @id @default(cuid())
+ lineId String
+ billId String
+ orderId String
+ customerId String
+ line LuxurySettlementLine @relation(fields:[lineId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ bill Bill @relation(fields:[billId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ amount Int
+ direction Int @default(1)
+ createdAt DateTime @default(now())
+ @@unique([lineId,billId])
+ @@index([billId])
+}
+
+model BillCredit {
+ id String @id @default(cuid())
+ lineId String
+ billId String
+ orderId String
+ customerId String
+ line LuxurySettlementLine @relation(fields:[lineId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ bill Bill @relation(fields:[billId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ amount Int
+ sourceKey String @unique
+ creditReleaseId String?
+ creditRelease BillCreditRelease? @relation("CreditReallocation",fields:[creditReleaseId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ releases BillCreditRelease[] @relation("CreditReleases")
+ createdAt DateTime @default(now())
+ @@unique([id,orderId,customerId])
+ @@index([billId])
+}
+
+model BillCreditRelease {
+ id String @id @default(cuid())
+ creditId String
+ lineId String
+ orderId String
+ customerId String
+ amount Int
+ credit BillCredit @relation("CreditReleases",fields:[creditId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ line LuxurySettlementLine @relation(fields:[lineId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ reallocatedCredits BillCredit[] @relation("CreditReallocation")
+ payout CompensationPayout?
+ createdAt DateTime @default(now())
+ @@unique([creditId,lineId])
+ @@unique([id,orderId,customerId])
+}
+
+model CompensationPayout {
+ id String @id @default(cuid())
+ lineId String
+ orderId String
+ customerId String
+ line LuxurySettlementLine @relation(fields:[lineId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ amount Int
+ cancelledAmount Int @default(0)
+ sourceKey String @unique
+ creditReleaseId String? @unique
+ creditRelease BillCreditRelease? @relation(fields:[creditReleaseId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ cancellations CompensationPayoutCancellation[]
+ status String @default("RESERVED")
+ revision Int @default(0)
+ createdBy String?
+ recordedBy String?
+ recordedAt DateTime?
+ reviewedBy String?
+ evidenceFileId String?
+ receiptKey String? @unique
+ receiptJson Json?
+ recipientJson Json?
+ recipientHash String?
+ paidAt DateTime?
+ createdAt DateTime @default(now())
+ @@unique([id,orderId,customerId])
+ @@unique([creditReleaseId,orderId,customerId])
+ @@index([lineId])
+ @@index([orderId,status])
+}
+
+model CompensationPayoutCancellation {
+ id String @id @default(cuid())
+ payoutId String
+ lineId String
+ orderId String
+ customerId String
+ amount Int
+ payout CompensationPayout @relation(fields:[payoutId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ line LuxurySettlementLine @relation(fields:[lineId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ createdAt DateTime @default(now())
+ @@unique([payoutId,lineId])
+}
+
+model MainCarRequest {
+ requestedMonths Int?
+ id String @id @default(cuid())
+ customerId String
+ customer Customer @relation(fields:[customerId],references:[id],onDelete:Restrict)
+ offerVersionId String
+ offerVersion MainCarOfferVersion @relation(fields:[offerVersionId],references:[id],onDelete:Restrict)
+ status String @default("SUBMITTED")
+ revision Int @default(0)
+ offerSnapshot Json
+ consents Json
+ requestedStartDate String
+ originAppId String
+ note String @default("")
+ applicationId String? @unique
+ application Application? @relation(fields:[applicationId,customerId],references:[id,customerId],onDelete:Restrict,map:"MainCarRequest_application_scope_fkey")
+ assignedVehicleId String?
+ assignedVehicle Vehicle? @relation(fields:[assignedVehicleId],references:[id],onDelete:Restrict)
+ assignedBy String?
+ assignedAt DateTime?
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@unique([applicationId,customerId])
+ @@index([customerId,status])
+ @@index([status,createdAt])
+}
+
+model LuxuryPackageVersion {
+ id String @id @default(cuid())
+ packageId String
+ version Int
+ revision Int @default(0)
+ status String @default("DRAFT")
+ title String
+ description String
+ productVersionId String
+ vehicleIds String[]
+ snapshot Json
+ createdBy String
+ publishedBy String?
+ publishedAt DateTime?
+ createdAt DateTime @default(now())
+ @@unique([packageId,version])
+ @@index([status,createdAt])
+}
+model LuxuryApplication {
+ id String @id @default(cuid())
+ customerId String
+ packageVersionId String
+ status String @default("SUBMITTED")
+ revision Int @default(0)
+ packageSnapshot Json
+ preferredVehicleIds String[]
+ preferencesNonbindingAccepted Boolean
+ consents Json
+ applicationId String? @unique
+ assignedVehicleId String?
+ assignedBy String?
+ assignedAt DateTime?
+ note String @default("")
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@index([customerId,status])
+ @@index([status,createdAt])
+}
+
+// Cross-ledger bank evidence identity. Triggers reserve immutable reference/file
+// claims for one Refund or CompensationPayout; the owner is deliberately polymorphic.
+model LuxuryBankReceiptClaim {
+ identity String @id
+ ownerKind String @map("owner_kind")
+ ownerId String @map("owner_id")
+}
+
+model UsageQuarterSettlement {
+ id String @id @default(cuid())
+ accountId String
+ account UsageAccount @relation(fields:[accountId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,map:"UsageQuarterSettlement_account_scope_fkey")
+ orderId String
+ customerId String
+ quarterSequence Int
+ firstPeriodSequence Int
+ lastPeriodSequence Int
+ startDate DateTime @db.Date
+ endDate DateTime @db.Date
+ effectiveEndDate DateTime @db.Date
+ usedKm Int
+ baseUsedKm Int
+ excessKm Int
+ excessAmount Int
+ billId String? @unique
+ bill Bill? @relation(fields:[billId],references:[id],onDelete:Restrict)
+ pricingSnapshot Json
+ sourceSnapshot Json
+ sourceHash String
+ settlementKey String
+ settledAt DateTime @default(now())
+ @@unique([accountId,quarterSequence])
+ @@index([orderId])
+}
+model LuxurySubscription {
+ settlements LuxurySubscriptionSettlement[]
+ id String @id @default(cuid())
+ orderId String @unique
+ customerId String
+ order Order @relation(fields:[orderId,customerId],references:[id,customerId],onDelete:Restrict,onUpdate:Restrict)
+ status String @default("PAUSED")
+ revision Int @default(0)
+ contractEffectiveAt DateTime
+ validUntil DateTime
+ monthlyFeeAmount Int
+ minimumPaidMonths Int
+ availableMonths Int
+ depositRequiredAmount Int
+ snapshot Json
+ snapshotHash String
+ closedAt DateTime?
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ segments LuxuryServiceSegment[]
+ @@unique([orderId,customerId])
+ @@unique([id,orderId,customerId])
+ @@index([status,validUntil])
+}
+
+model LuxuryServiceSegment {
+ pauseApprovedAt DateTime?
+ pauseApprovedBy String?
+ recoveryCompletion LuxuryRecoveryCompletion?
+ fieldTasks FieldHandoverTask[]
+ responsibilitySettlement LuxurySegmentResponsibilitySettlement?
+ billReductions LuxurySegmentBillReduction[]
+ responsibilitySettlementRequired Boolean @default(false)
+ requestedReturnDate DateTime? @db.Date
+ returnRequestReason String?
+ returnRequestedAt DateTime?
+ id String @id @default(cuid())
+ subscriptionId String
+ orderId String
+ customerId String
+ subscription LuxurySubscription @relation(fields:[subscriptionId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ order Order @relation(fields:[orderId,customerId],references:[id,customerId],onDelete:Restrict,onUpdate:Restrict)
+ sequence Int
+ status String @default("REQUESTED")
+ revision Int @default(0)
+ requestedStartDate DateTime @db.Date
+ startDate DateTime @db.Date
+ endDate DateTime @db.Date
+ months Int
+ chargedMonths Int @default(0)
+ vehicleId String?
+ snapshot Json
+ snapshotHash String
+ actualDeliveryAt DateTime?
+ actualReturnAt DateTime?
+ deliveryHandoverId String? @unique
+ returnHandoverId String? @unique
+ createdBy String?
+ confirmedBy String?
+ confirmedAt DateTime?
+ cancellationReason String?
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ bills Bill[]
+ periods UsagePeriod[]
+ handovers Handover[]
+ @@unique([orderId,sequence])
+ @@unique([id,orderId])
+ @@unique([id,orderId,customerId])
+ @@index([subscriptionId,status])
+}
+
+// Root merge instructions: add these backrelations:
+// LuxurySubscription: settlements LuxurySubscriptionSettlement[]
+// Bill: depositApplications DepositApplication[] @relation("DepositApplicationTarget")
+// Bill: depositSourceApplications DepositApplication[] @relation("DepositApplicationSource")
+// Bill: subscriptionSettlement LuxurySubscriptionSettlement?
+// Payment: depositApplications DepositApplication[]
+// Order composite [id,customerId] and Bill [id,orderId,customerId] already exist.
+
+model LuxuryCustomerChargeClaim {
+ id String @id @default(cuid())
+ orderId String
+ customerId String
+ order Order @relation(fields:[orderId,customerId],references:[id,customerId],onDelete:Restrict,onUpdate:Restrict)
+ kind String
+ eventKey String
+ revision Int @default(0)
+ status String @default("PROPOSED")
+ source Json
+ sourceHash String
+ createdBy String
+ reviewedBy String?
+ reviewedAt DateTime?
+ customerDecision String?
+ customerReason String?
+ customerRespondedAt DateTime?
+ resolution Json?
+ resolutionHash String?
+ resolutionCreatedBy String?
+ resolutionReviewedBy String?
+ resolutionReviewedAt DateTime?
+ billId String? @unique
+ bill Bill? @relation(fields:[billId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@unique([orderId,sourceHash])
+ @@unique([orderId,kind,eventKey])
+ @@unique([id,orderId,customerId])
+ @@unique([billId,orderId,customerId])
+ @@index([orderId,status])
+}
+
+model LuxuryRecoveryCompletion {
+ id String @id @default(cuid())
+ orderId String
+ customerId String
+ order Order @relation(fields:[orderId,customerId],references:[id,customerId],onDelete:Restrict,onUpdate:Restrict)
+ segmentId String @unique
+ segment LuxuryServiceSegment @relation(fields:[segmentId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ handoverId String @unique
+ handover Handover @relation(fields:[handoverId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ terminationId String
+ termination OrderTermination @relation(fields:[terminationId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ source Json
+ sourceHash String
+ createdBy String
+ reviewedBy String?
+ reviewedAt DateTime?
+ status String @default("PROPOSED")
+ revision Int @default(0)
+ createdAt DateTime @default(now())
+ @@unique([id,orderId,customerId])
+ @@unique([segmentId,orderId,customerId])
+ @@unique([handoverId,orderId,customerId])
+ @@index([orderId,status])
+}
+
+model LuxurySubscriptionSettlement {
+ id String @id @default(cuid())
+ subscriptionId String
+ orderId String
+ customerId String
+ subscription LuxurySubscription @relation(fields:[subscriptionId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ kind String
+ status String @default("PROPOSED")
+ revision Int @default(0)
+ terminalKey String? @unique
+ source Json
+ sourceHash String
+ createdBy String
+ reviewedBy String?
+ customerConfirmedAt DateTime?
+ customerDecision String?
+ customerReason String?
+ customerRespondedAt DateTime?
+ resolution Json?
+ resolutionHash String?
+ resolutionCreatedBy String?
+ resolutionReviewedBy String?
+ resolutionReviewedAt DateTime?
+ reviewedAt DateTime?
+ executedAt DateTime?
+ chargeBillId String? @unique
+ chargeBill Bill? @relation(fields:[chargeBillId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ @@unique([chargeBillId,orderId,customerId])
+ createdAt DateTime @default(now())
+ applications DepositApplication[]
+ @@unique([id,orderId,customerId])
+ @@unique([subscriptionId,sourceHash])
+ @@index([orderId,status])
+}
+
+model DepositApplication {
+ id String @id @default(cuid())
+ settlementId String
+ orderId String
+ customerId String
+ settlement LuxurySubscriptionSettlement @relation(fields:[settlementId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ targetBillId String
+ targetBill Bill @relation("DepositApplicationTarget",fields:[targetBillId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ sourceDepositBillId String
+ sourceDepositBill Bill @relation("DepositApplicationSource",fields:[sourceDepositBillId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ sourcePaymentId String
+ sourcePayment Payment @relation(fields:[sourcePaymentId,sourceDepositBillId,customerId],references:[id,billId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ amount Int
+ sourceHash String
+ source Json
+ createdAt DateTime @default(now())
+ releases DepositApplicationRelease[]
+ @@unique([settlementId,targetBillId,sourcePaymentId])
+ @@unique([id,orderId,customerId])
+ @@index([sourcePaymentId])
+ @@index([targetBillId])
+}
+
+model DepositApplicationRelease {
+ id String @id @default(cuid())
+ applicationId String
+ orderId String
+ customerId String
+ application DepositApplication @relation(fields:[applicationId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ amount Int
+ sourceKey String @unique
+ source Json
+ sourceHash String
+ createdBy String
+ createdAt DateTime @default(now())
+}
+
+
+// Root add backrelations: Bill.segmentReductions LuxurySegmentBillReduction[]
+// LuxuryServiceSegment.billReductions LuxurySegmentBillReduction[]
+model LuxurySegmentBillReduction {
+ id String @id @default(cuid())
+ segmentId String
+ orderId String
+ customerId String
+ segment LuxuryServiceSegment @relation(fields:[segmentId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ billId String
+ bill Bill @relation(fields:[billId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ amount Int
+ reason String
+ source Json
+ sourceHash String @unique
+ createdBy String
+ confirmedAt DateTime
+ createdAt DateTime @default(now())
+ @@unique([billId,segmentId])
+ @@index([orderId])
+}
+
+
+
+model LuxurySceneEarlyReturnSettlement {
+ id String @id @default(cuid())
+ bookingId String @unique
+ orderId String
+ customerId String
+ booking LuxuryScenarioBooking @relation(fields:[bookingId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ billId String @unique
+ bill Bill @relation(fields:[billId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ revision Int @default(0)
+ status String @default("PROPOSED")
+ source Json
+ sourceHash String
+ createdBy String
+ reviewedBy String?
+ reviewedAt DateTime?
+ customerConfirmedAt DateTime?
+ executedAt DateTime?
+ createdAt DateTime @default(now())
+ @@unique([bookingId,orderId,customerId])
+ @@unique([billId,orderId,customerId])
+ @@unique([id,orderId,customerId])
+ @@index([orderId,status])
+}
+
+model LuxuryBlindBoxRetention {
+ id String @id @default(cuid())
+ orderId String
+ customerId String
+ custodyId String
+ vehicleId String
+ ownerId String
+ startsAt DateTime
+ endsAt DateTime
+ status String @default("OFFERED")
+ revision Int @default(0)
+ source Json
+ sourceHash String
+ createdBy String
+ createdAt DateTime @default(now())
+ customerConfirmedAt DateTime?
+ contractId String? @unique
+ archiveVersionId String? @unique
+ signedAt DateTime?
+ @@unique([orderId,sourceHash])
+ @@index([custodyId,status,endsAt])
+}
+model LuxuryBlindBoxRetentionSettlement {
+ id String @id @default(cuid())
+ custodyId String @unique
+ orderId String
+ customerId String
+ billId String? @unique
+ source Json
+ sourceHash String
+ createdBy String
+ createdAt DateTime @default(now())
+}
+
+model LuxurySegmentResponsibilitySettlement {
+ id String @id @default(cuid())
+ segmentId String @unique
+ orderId String
+ customerId String
+ segment LuxuryServiceSegment @relation(fields:[segmentId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ revision Int @default(0)
+ status String @default("PROPOSED")
+ source Json
+ sourceHash String
+ createdBy String
+ reviewedBy String?
+ reviewedAt DateTime?
+ customerConfirmedAt DateTime?
+ executedAt DateTime?
+ recipientJson Json?
+ recipientHash String?
+ payoutStatus String?
+ payoutReceiptKey String? @unique
+ payoutReceiptJson Json?
+ payoutRecordedBy String?
+ payoutReviewedBy String?
+ payoutPaidAt DateTime?
+ createdAt DateTime @default(now())
+ @@unique([segmentId,orderId,customerId])
+ @@unique([id,orderId,customerId])
+ @@index([orderId,status])
 }

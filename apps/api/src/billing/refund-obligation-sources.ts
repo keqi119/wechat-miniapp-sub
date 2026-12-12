@@ -1,3 +1,4 @@
+import {unperformedAction,verifiedLuxuryOrder,luxuryExitFacts} from '../luxury-scenarios/finance-exit';
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {readCase04,caseView04} from '../orders/cancellation04';
@@ -19,6 +20,7 @@ async function confirmed(tx:any,c:any){const key=canonicalHash(c),row=await tx.r
 /** Only genuine reviewed producers. No client amount, owner or payment is accepted here. */
 export async function refundSources(tx:any,order:any){
  const candidates:any[]=[],statements:any[]=[],dependencies:any[]=[];const money=await cancellation04Money(tx,order.id);
+ if((await import('../luxury-maincar/segmented-policy')).isSegmentedMainCar(order))return {candidates,statements,dependencies,money};
  const add=async(c:any)=>{if(!c.amount)return;if(c.confirmation){if(!candidates.some(v=>v.sourceKey===c.sourceKey))candidates.push(c);}else{const s=await confirmed(tx,c);if(s.confirmation){if(!candidates.some(v=>v.sourceKey===s.sourceKey))candidates.push(s);}else statements.push(s);}};
  const cancel=await tx.orderPreDeliveryCancellation.findFirst({where:{orderId:order.id},orderBy:{version:'desc'}});
  if(cancel){const s=await readCase04(tx,cancel.id),v=caseView04(s);if(v.effectiveAt&&v.amountConfirmedAt){await historicalCancellation04Source(tx,cancel);for(const p of cancel.proposal.money.payments){const costs=cancel.proposal.costs.filter((r:any)=>r.paymentId===p.paymentId).reduce((n:number,r:any)=>n+r.amount,0);await add(candidate(order,cancel.ownerId,'CANCEL04',cancel.id,p,p.amount-p.refundedAmount-costs,v.effectiveAt,{id:v.amountConfirmationFactId,confirmedAt:v.amountConfirmedAt,sourceHash:v.amountConfirmationFactHash},{proposalHash:cancel.proposalHash,effectiveFactId:v.effectiveFactId,costAmount:costs,baselineRefundIds:p.refunds.filter((r:any)=>r.status==='SUCCEEDED').map((r:any)=>r.id)}));}
@@ -45,9 +47,38 @@ export async function refundSources(tx:any,order:any){
   if(!view.confirmation&&view.scenario==='ACTUAL_RETURN')sources.push({statement:view,confirmation:null,bindingHash:view.bindingHash});
   for(const entry of sources){
    const {statement,confirmation,bindingHash}=entry,lines=await exitCashLines(tx,order,statement,money);
+   let sceneExit=false;
+   if(verifiedLuxuryOrder(order)&&statement.terminationId){
+    const {verifiedScenarioTermination}=await import('../luxury-scenarios/termination-exit');
+    for(const c of await tx.luxuryFulfillmentCase.findMany({where:{orderId:order.id,customerId:order.customerId},include:{booking:true}})){
+     const end=await verifiedScenarioTermination(tx,c.booking);if(!end||end.terminationId!==statement.terminationId)continue;
+     sceneExit=true;
+     const row=await tx.luxurySettlement.findFirst({where:{caseId:c.id,status:'EXECUTED'},orderBy:{executedAt:'desc'}});
+     if(row&&confirmation){
+      const {lockCase}=await import('../luxury-scenarios/exception-views');
+      const command=await unperformedAction(tx,await lockCase(tx,c.id),row);
+      if(command&&!dependencies.some(d=>d.code==='LUXURY_UNPERFORMED'&&d.settlementId===row.id))dependencies.push({code:'LUXURY_UNPERFORMED',settlementId:row.id,sourceHash:row.sourceHash,revision:row.revision,...command});
+     }
+    }
+   }
    for(const line of lines){
+    if(sceneExit&&line.refs.periodSequence)continue;
     const kind=statement.scenario==='ORIGINAL_CANCELLATION'?'UNILATERAL':'RETURN',factAt=statement.scenario==='ORIGINAL_CANCELLATION'?statement.effectiveAt:statement.actualReceiptAt;
-    await add(candidate(order,source.pin.ownerId,kind,statement.terminationId??statement.binding.receipt.id,line.payment,line.amount,factAt,line.confirmed&&confirmation?{id:confirmation.id,confirmedAt:confirmation.confirmedAt,sourceHash:confirmation.sourceHash}:null,{...line.refs,exitResponseId:confirmation?.id??null,exitSourceHash:confirmation?.sourceHash??view.hash,bindingHash,exitBinding:statement.binding,baselineRefundIds:statement.financialObservation.payments.find((p:any)=>p.paymentId===line.payment.paymentId)?.refunds.filter((r:any)=>r.status==='SUCCEEDED').map((r:any)=>r.id)??[]}));
+    const obligation=candidate(order,source.pin.ownerId,kind,statement.terminationId??statement.binding.receipt.id,line.payment,line.amount,factAt,line.confirmed&&confirmation?{id:confirmation.id,confirmedAt:confirmation.confirmedAt,sourceHash:confirmation.sourceHash}:null,{...line.refs,exitResponseId:confirmation?.id??null,exitSourceHash:confirmation?.sourceHash??view.hash,bindingHash,exitBinding:statement.binding,baselineRefundIds:statement.financialObservation.payments.find((p:any)=>p.paymentId===line.payment.paymentId)?.refunds.filter((r:any)=>r.status==='SUCCEEDED').map((r:any)=>r.id)??[]});
+    if(verifiedLuxuryOrder(order)&&obligation.refs.kind==='DEPOSIT'){
+     const facts=await luxuryExitFacts(tx,order,{...statement,confirmation,responses:groups.find(g=>g.bindingHash===bindingHash)?.view},custody);
+     obligation.workingDays=3;
+     if(facts.depositDeadline)obligation.factAt=facts.depositDeadline.triggerAt;
+     else {
+      // Only an expressly confirmed lesser principal can start early. Multiple
+      // original payments do not independently establish that any cash is undisputed.
+      obligation.refs.earlyDepositPortion=true;
+      obligation.refs.depositCash=facts.depositCash;
+      obligation.confirmation=null;
+      dependencies.push({code:'LUXURY_DEPOSIT_CLEARANCE_REQUIRED',paymentId:line.payment.paymentId});
+     }
+    }
+    await add(obligation);
    }
   }
   for(const g of groups)if(g.view.openObjection)dependencies.push({code:'EXIT_OBJECTION_SCOPE_REVIEW_REQUIRED',responseId:g.view.openObjection.id,undisputedAmount:null,responsibleRole:'FINANCE',route:`/admin/orders/${order.id}/termination`});

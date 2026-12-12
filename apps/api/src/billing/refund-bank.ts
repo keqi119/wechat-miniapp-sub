@@ -1,3 +1,4 @@
+import {requireAvailableBankReceipt} from './bank-receipt-claim';
 import {z} from 'zod';
 import {Db} from '../common/db';
 import {ensure} from '../common/errors';
@@ -93,7 +94,10 @@ export class RefundBankService{
    const files=await evidence(tx,input.evidenceFileIds,r.customerId,actor.id),source={refundId:id,paymentId:r.paymentId,customerId:r.customerId,obligationId:r.obligationId,amount:r.amount,accountHash:r.bankAccount.hash,payerName:input.payerName,payerAccountHash:canonicalHash(input.payerAccount),payeeName:account.accountName,payeeAccountHash:canonicalHash(input.payeeAccount),reference:input.reference,paidAt:new Date(input.paidAt).toISOString(),files,...(late?{lateRegistration:true,invalidatedAt:r.bankAccount.invalidatedAt,authorizationTiming:Date.parse(input.paidAt)>Date.parse(r.bankAccount.invalidatedAt)?'AFTER_INVALIDATION':'BEFORE_INVALIDATION'}:{})};
 
    const bankExecution={version:1,status:'RECORDED',source,sourceHash:canonicalHash(source),recordedBy:actor.id,recordedPersonId:staff.staffPersonId,recordedAt:new Date().toISOString()};
-   const updated=await tx.refund.update({where:{id},data:{bankExecution,bankReceiptKey:canonicalHash({payerName:source.payerName,reference:source.reference}),revision:{increment:1}}});await audit(tx,actor.id,'REFUND_BANK_RECORDED','refunds',id,{sourceHash:bankExecution.sourceHash});return safeRefund(updated);
+   const bankReceiptKey=canonicalHash({payerName:source.payerName,reference:source.reference});
+   await requireAvailableBankReceipt(tx,'REFUND',id,bankReceiptKey,files.map((f:any)=>f.sha256));
+   ensure(!await tx.compensationPayout.findFirst({where:{receiptKey:bankReceiptKey}}),409,'REFUND_BANK_RECEIPT_ALREADY_USED');
+   const updated=await tx.refund.update({where:{id},data:{bankExecution,bankReceiptKey,revision:{increment:1}}});await audit(tx,actor.id,'REFUND_BANK_RECORDED','refunds',id,{sourceHash:bankExecution.sourceHash});return safeRefund(updated);
   });});
  }
  async correctEvidence(id:string,raw:unknown,actor:any){
@@ -103,6 +107,7 @@ export class RefundBankService{
    ensure(proof?.status==='REJECTED'&&proof.sourceHash===input.sourceHash&&canonicalHash(proof.source)===proof.sourceHash,409,'REFUND_BANK_SOURCE');
    ensure(proof.source.refundId===id&&proof.source.paymentId===r.paymentId&&proof.source.customerId===r.customerId&&proof.source.amount===r.amount&&proof.source.accountHash===r.bankAccount?.hash,409,'REFUND_BANK_SOURCE');
    const files=await evidence(tx,input.evidenceFileIds,r.customerId,actor.id);
+   await requireAvailableBankReceipt(tx,'REFUND',id,r.bankReceiptKey,files.map((f:any)=>f.sha256));
    const {reviewedBy,reviewedPersonId,reviewedAt,reviewReason,...claim}=proof;
    const addition={files,submittedBy:actor.id,submittedPersonId:staff.staffPersonId,submittedAt:new Date().toISOString(),reason:input.reason,priorReview:{reviewedBy,reviewedPersonId,reviewedAt,reviewReason}};
    // Preserve the recorded financial source/hash and original recorder. Only evidence

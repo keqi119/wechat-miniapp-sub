@@ -9,10 +9,10 @@ export type FieldBatchTerms={id:string;orderId:string;version?:number};
 export type FieldBatchChange={id:string;orderId:string;customerId:string;kind:string;status:string;activeQuoteId:string|null;targetVehicleId:string|null;returnHandoverId?:string|null;deliveryHandoverId?:string|null};
 export type FieldBatchQuote={id:string;changeId:string;revision:number;status:string;snapshot:{originalAssignmentId?:string;targetVehicleId?:string}};
 export type FieldBatchAssignment={id:string;orderId:string;customerId:string;vehicleId:string;changeId?:string|null;status:string;startAt:Moment;startReadingKm:number;endAt:Moment;endReadingKm:number|null;deliveryHandoverId:string|null;returnHandoverId:string|null};
-export type FieldBatchHandover={id:string;orderId:string;customerId:string;vehicleId:string|null;assignmentId:string|null;changeId?:string|null;type:string;status:string;actualAt:Moment;readingKm:number;fieldTaskId?:string|null;executionMode?:string;revision?:number;manifestHash?:string};
+export type FieldBatchHandover={id:string;orderId:string;customerId:string;vehicleId:string|null;assignmentId:string|null;changeId?:string|null;type:string;status:string;actualAt:Moment;readingKm:number;fieldTaskId?:string|null;executionMode?:string;revision?:number;manifestHash?:string;luxurySegmentId?:string|null};
 export type FieldBatchTask={id:string;orderId:string;type:string;status:string;vehicleId:string;vehicleAssignmentId?:string|null;currentHandoverId?:string|null;batchKey?:string|null;changeId?:string|null;quoteId?:string|null;termsVersionId?:string|null};
 /** Complete rows for this order, read in one transaction by the calling service. */
-export type FieldBatchFacts={order:FieldBatchOrder;termsVersions:readonly FieldBatchTerms[];changes:readonly FieldBatchChange[];quotes:readonly FieldBatchQuote[];assignments:readonly FieldBatchAssignment[];handovers:readonly FieldBatchHandover[];tasks:readonly FieldBatchTask[];swapReceipts?:readonly any[]};
+export type FieldBatchFacts={order:FieldBatchOrder;termsVersions:readonly FieldBatchTerms[];changes:readonly FieldBatchChange[];quotes:readonly FieldBatchQuote[];assignments:readonly FieldBatchAssignment[];handovers:readonly FieldBatchHandover[];tasks:readonly FieldBatchTask[];verifiedScenarioQuotes?:Readonly<Record<string,string>>;swapReceipts?:readonly any[];luxurySegments?:readonly any[];pinnedLuxurySegmentId?:string};
 export type FieldHandoverBatch={orderId:string;customerId:string;type:FieldHandoverType;batchKey:string;changeId:string|null;quoteId:string|null;termsVersionId:string|null;vehicleId:string;vehicleAssignmentId:string|null;currentHandoverId:string|null};
 const id=z.string().trim().min(1).max(128).refine(value=>!value.includes('\0'),'编号不得含空字符');
 const type=z.enum(['DELIVERY','RETURN','SWAP_RETURN','SWAP_DELIVERY']);
@@ -28,11 +28,14 @@ function one<T extends {id:string}>(rows:readonly T[],value:unknown,code:string)
 function scopedHandover(h:FieldBatchHandover,f:FieldBatchFacts,vehicleId:string,assignmentId:string|null,expectedType:string,changeId:string|null,code='FIELD_BATCH_ASSIGNMENT_INVALID'){
  check(h.orderId===f.order.id&&h.customerId===f.order.customerId&&h.vehicleId===vehicleId&&h.assignmentId===assignmentId&&h.type===expectedType&&(h.changeId??null)===changeId,code);
 }
+function physicalChange(c:FieldBatchChange,f:FieldBatchFacts){
+ return c.kind==='VEHICLE_CHANGE'||c.kind==='LUXURY_SCENE'&&!!c.activeQuoteId&&f.verifiedScenarioQuotes?.[c.id]===c.activeQuoteId;
+}
 function deliveryProof(a:FieldBatchAssignment,f:FieldBatchFacts){
  const code='FIELD_BATCH_ASSIGNMENT_INVALID';check(a.orderId===f.order.id&&a.customerId===f.order.customerId&&isId(a.vehicleId)&&Number.isFinite(at(a.startAt))&&validReading(a.startReadingKm)&&['ACTIVE','CLOSED'].includes(a.status),code);
  const h=one(f.handovers,a.deliveryHandoverId,code),swap=!!a.changeId;scopedHandover(h,f,a.vehicleId,a.id,swap?'SWAP_DELIVERY':'DELIVERY',a.changeId??null);
  check(h.status==='COMPLETED'&&sameAt(h.actualAt,a.startAt)&&h.readingKm===a.startReadingKm,code);
- if(swap){const c=one(f.changes,a.changeId,code);check(c.kind==='VEHICLE_CHANGE'&&c.orderId===f.order.id&&c.customerId===f.order.customerId&&c.status==='APPLIED'&&c.targetVehicleId===a.vehicleId&&c.deliveryHandoverId===h.id,code);}
+ if(swap){const c=one(f.changes,a.changeId,code);check(physicalChange(c,f)&&c.orderId===f.order.id&&c.customerId===f.order.customerId&&c.status==='APPLIED'&&c.targetVehicleId===a.vehicleId&&c.deliveryHandoverId===h.id,code);}
  if(a.status==='ACTIVE')check(a.endAt===null&&a.endReadingKm===null&&a.returnHandoverId===null,code);
  return a;
 }
@@ -42,7 +45,7 @@ function returnProof(a:FieldBatchAssignment,f:FieldBatchFacts,changeId?:string){
  const receipt=(f.swapReceipts??[]).find(e=>e.changeId===h.changeId&&e.assignmentId===a.id);
  if(receipt){const c=one(f.changes,h.changeId,code);check(h.executionMode==='ELECTRONIC'&&receipt.orderId===f.order.id&&receipt.customerId===f.order.customerId&&receipt.vehicleId===a.vehicleId&&receipt.handoverId===h.id&&receipt.handoverRevision===h.revision&&receipt.manifestHash===h.manifestHash&&receipt.quoteId===c.activeQuoteId&&sameAt(receipt.receivedAt,a.endAt)&&receipt.readingKm===a.endReadingKm,code);}
  else check(h.status==='COMPLETED'&&sameAt(h.actualAt,a.endAt)&&h.readingKm===a.endReadingKm,code);
- if(h.type==='SWAP_RETURN'){const c=one(f.changes,h.changeId,code);check(c.kind==='VEHICLE_CHANGE'&&c.orderId===f.order.id&&c.customerId===f.order.customerId&&['SWAP_RETURNED','APPLIED'].includes(c.status)&&c.returnHandoverId===h.id&&(!changeId||c.id===changeId),code);}
+ if(h.type==='SWAP_RETURN'){const c=one(f.changes,h.changeId,code);check(physicalChange(c,f)&&c.orderId===f.order.id&&c.customerId===f.order.customerId&&['SWAP_RETURNED','APPLIED'].includes(c.status)&&c.returnHandoverId===h.id&&(!changeId||c.id===changeId),code);}
  return receipt?{...h,actualAt:receipt.receivedAt,readingKm:receipt.readingKm}:h;
 }
 function currentTerms(f:FieldBatchFacts){
@@ -54,6 +57,15 @@ function currentHandover(f:FieldBatchFacts,t:string,assignmentId?:string){const 
 export function deriveFieldHandoverBatch(raw:unknown,f:FieldBatchFacts):FieldHandoverBatch{
  const input=fieldBatchInput.parse(raw),o=f.order;check(o&&input.orderId===o.id&&isId(o.customerId)&&isId(o.vehicleId),'FIELD_BATCH_ORDER_INVALID');
  const base={orderId:o.id,customerId:o.customerId,type:input.type,changeId:null,quoteId:null,termsVersionId:null,vehicleId:o.vehicleId,vehicleAssignmentId:null,currentHandoverId:null};
+ if(input.type==='DELIVERY'&&f.luxurySegments){
+  const candidates=f.luxurySegments.filter(s=>s.orderId===o.id&&s.customerId===o.customerId&&(f.pinnedLuxurySegmentId?s.id===f.pinnedLuxurySegmentId:['CONFIRMED','ACTIVE'].includes(s.status)));
+  check(candidates.length===1,'FIELD_BATCH_SEGMENT_INVALID');const segment=candidates[0];
+  const completed=f.handovers.find(h=>h.id===segment.deliveryHandoverId&&h.luxurySegmentId===segment.id&&h.orderId===o.id&&h.customerId===o.customerId&&h.type==='DELIVERY'&&h.status==='COMPLETED');
+  if(!completed)check(segment.status==='CONFIRMED'&&!o.currentAssignmentId&&!f.assignments.some(a=>a.orderId===o.id&&a.status==='ACTIVE'),'FIELD_BATCH_ALREADY_DELIVERED');
+  const rows=f.handovers.filter(h=>h.orderId===o.id&&h.luxurySegmentId===segment.id&&h.type==='DELIVERY'&&h.status!=='SUPERSEDED');check(rows.length<=1,'FIELD_BATCH_HANDOVER_CONFLICT');
+  check(isId(segment.vehicleId),'FIELD_BATCH_SEGMENT_INVALID');
+  return {...base,batchKey:'DELIVERY:SEGMENT:'+segment.id,vehicleId:segment.vehicleId,vehicleAssignmentId:null,currentHandoverId:rows[0]?.id??null};
+ }
  if(input.type==='DELIVERY'){
   check(!o.currentAssignmentId&&!f.assignments.some(a=>a.orderId===o.id)&&!f.handovers.some(h=>h.orderId===o.id&&['DELIVERY','SWAP_DELIVERY'].includes(h.type)&&h.status==='COMPLETED'),'FIELD_BATCH_ALREADY_DELIVERED');const termsVersionId=currentTerms(f);
   return{...base,termsVersionId,batchKey:'DELIVERY:'+(termsVersionId??'INITIAL'),currentHandoverId:currentHandover(f,'DELIVERY')};
@@ -62,7 +74,7 @@ export function deriveFieldHandoverBatch(raw:unknown,f:FieldBatchFacts):FieldHan
   const a=deliveryProof(one(f.assignments,o.currentAssignmentId,'FIELD_BATCH_ASSIGNMENT_INVALID'),f);check(a.status==='ACTIVE'&&a.vehicleId===o.vehicleId,'FIELD_BATCH_ASSIGNMENT_INVALID');
   return{...base,batchKey:'FINAL_RETURN:'+a.id,vehicleId:a.vehicleId,vehicleAssignmentId:a.id,currentHandoverId:currentHandover(f,'RETURN',a.id)};
  }
- const c=one(f.changes,input.changeId,'FIELD_BATCH_CHANGE_INVALID');check(c.kind==='VEHICLE_CHANGE'&&c.orderId===o.id&&c.customerId===o.customerId&&!['CANCELLED','REJECTED'].includes(c.status)&&isId(c.targetVehicleId),'FIELD_BATCH_CHANGE_INVALID');
+ const c=one(f.changes,input.changeId,'FIELD_BATCH_CHANGE_INVALID');check(physicalChange(c,f)&&c.orderId===o.id&&c.customerId===o.customerId&&!['CANCELLED','REJECTED'].includes(c.status)&&isId(c.targetVehicleId),'FIELD_BATCH_CHANGE_INVALID');
  const q=one(f.quotes,c.activeQuoteId,'FIELD_BATCH_QUOTE_INVALID');check(q.changeId===c.id&&q.status==='CONFIRMED'&&Number.isInteger(q.revision)&&q.revision>0&&q.snapshot?.targetVehicleId===c.targetVehicleId,'FIELD_BATCH_QUOTE_INVALID');
  const a=deliveryProof(one(f.assignments,q.snapshot.originalAssignmentId,'FIELD_BATCH_ASSIGNMENT_INVALID'),f);check(a.vehicleId!==c.targetVehicleId,'FIELD_BATCH_CHANGE_INVALID');
  const source={...base,changeId:c.id,quoteId:q.id,batchKey:`CHANGE:${c.id}:${input.type==='SWAP_RETURN'?'RETURN':'DELIVERY'}`};
@@ -104,7 +116,7 @@ export function fieldBatchOccupancy(batch:FieldHandoverBatch,f:FieldBatchFacts):
   if(!sameSide)continue;
   if(t.batchKey&&!t.batchKey.startsWith('LEGACY:')){
    if(returns&&t.vehicleAssignmentId===batch.vehicleAssignmentId)occupy(t);
-   else if(batch.type==='DELIVERY'&&!unpublished&&!superseded)occupy(t,'FIELD_BATCH_LEGACY_REVIEW_REQUIRED');
+   else if(batch.type==='DELIVERY'&&!unpublished&&!superseded){const otherSegment=t.batchKey.startsWith('DELIVERY:SEGMENT:')&&f.luxurySegments?.find(s=>t.batchKey==='DELIVERY:SEGMENT:'+s.id&&s.orderId===batch.orderId&&s.customerId===batch.customerId&&['RETURNED','CANCELLED'].includes(s.status));if(!otherSegment)occupy(t,'FIELD_BATCH_LEGACY_REVIEW_REQUIRED');}
    continue;
   }
   let old:LegacyFieldBatch;try{old=legacyFieldTaskBatch(t,f);}catch(error){if(!(error instanceof HttpException)||(error.getResponse() as any)?.error?.code?.startsWith('FIELD_BATCH_')!==true)throw error;occupy(t,'FIELD_BATCH_LEGACY_REVIEW_REQUIRED');continue;}
@@ -113,7 +125,7 @@ export function fieldBatchOccupancy(batch:FieldHandoverBatch,f:FieldBatchFacts):
   if(!unpublished&&!superseded)occupy(t,'FIELD_BATCH_LEGACY_REVIEW_REQUIRED');
  }
  for(const h of f.handovers.filter(h=>h.orderId===batch.orderId&&h.status!=='SUPERSEDED')){
-  let matches=batch.type==='DELIVERY'?h.type==='DELIVERY':batch.type==='SWAP_DELIVERY'?h.type==='SWAP_DELIVERY'&&h.changeId===batch.changeId:false;
+  let matches=batch.type==='DELIVERY'?h.type==='DELIVERY'&&(!batch.batchKey.startsWith('DELIVERY:SEGMENT:')||batch.batchKey==='DELIVERY:SEGMENT:'+h.luxurySegmentId):batch.type==='SWAP_DELIVERY'?h.type==='SWAP_DELIVERY'&&h.changeId===batch.changeId:false;
   if(returns&&['RETURN','SWAP_RETURN'].includes(h.type)){
    const linked=f.assignments.filter(a=>a.orderId===batch.orderId&&a.returnHandoverId===h.id),assignmentId=h.assignmentId??(linked.length===1?linked[0].id:null);
    if(assignmentId===batch.vehicleAssignmentId)matches=true;else if(!assignmentId&&(h.type==='RETURN'||h.changeId===batch.changeId)){matches=true;blockers.add('FIELD_BATCH_LEGACY_REVIEW_REQUIRED');}

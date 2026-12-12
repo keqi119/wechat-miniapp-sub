@@ -35,6 +35,7 @@ export async function stageSwapPaymentFixture(){
  const revenueEvents:any[]=[];
  tx.notification={create:async()=>({})};
  tx.partnerRevenueEvent={findUnique:async({where}:any)=>revenueEvents.find(e=>matches(e,where.sourceType_sourceId))??null,findMany:async({where}:any)=>revenueEvents.filter(e=>matches(e,where)),create:async({data}:any)=>{const e={id:'revenue-'+revenueEvents.length,...data};revenueEvents.push(e);return e;}};
+ tx.partnerCooperationExit={findFirst:async()=>null,findMany:async()=>[]};
  tx.refund={...tx.refund,findMany:async({where}:any)=>money().flatMap(p=>p.refunds).filter(r=>matches(r,where))};
  const db:any={...tx,serial:async(fn:any)=>fn(tx)},gateway:any={create:async()=>{counters.gateway++;providerEffect();return{timeStamp:String(Math.floor(Date.now()/1000)),nonceStr:'synthetic'};}};
  const billing=new BillingService(db,gateway,()=>renewalNow);

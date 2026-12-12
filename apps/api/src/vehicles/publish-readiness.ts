@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {resolveVehiclePowertrain,type VehiclePowertrain} from './powertrain';
 import {promises as fs} from 'node:fs';
 import {resolve,sep} from 'node:path';
 import {HttpException} from '@nestjs/common';
@@ -16,7 +17,7 @@ import {freezeBasicCondition} from './basic-condition-snapshot';
 
 type Key='VEHICLE_INFO'|'PARTNER_INFO'|'PRODUCT'|'PHOTOS'|'BAAS'|'CONDITION';
 type Check={key:Key;label:string;passed:boolean;required:boolean;messages:string[];targetView:string};
-export type PublicationReadiness={vehicleId:string;vehicleRevision:number;goodsId?:string;goodsRevision?:number;checkedAt:string;publicationDate:string;ready:boolean;checks:Check[]};
+export type PublicationReadiness={vehicleId:string;vehicleRevision:number;powertrainType:VehiclePowertrain|null;goodsId?:string;goodsRevision?:number;checkedAt:string;publicationDate:string;ready:boolean;checks:Check[]};
 const uploadRoot=resolve(process.env.UPLOAD_DIR||resolve(projectRoot,'var/uploads'));
 const text=(value:unknown)=>typeof value==='string'&&value.trim().length>0;
 const date=(value:unknown)=>new Date(value as any);
@@ -33,7 +34,7 @@ async function partnerMessages(tx:any,vehicleId:string,today:string){
  const simple=await tx.partnerAgreementVehicle.findUnique({where:{vehicleId}});
  if(simple){
   const [agreement,version]=await Promise.all([tx.partnerAgreement.findUnique({where:{id:simple.agreementId}}),tx.partnerAgreementVersion.findUnique({where:{id:simple.agreementVersionId}})]);
-  if(agreement?.status==='ACTIVE'&&agreement.ownerId===simple.ownerId&&agreement.currentVersionId===version?.id&&version?.status==='ACTIVE'&&version.ownerId===simple.ownerId&&version.agreementId===agreement.id&&version.vehicleIds?.includes(vehicleId)&&(!version.validFrom||version.validFrom<=today)&&(!version.validUntil||version.validUntil>=today))ownerIds.add(simple.ownerId);
+  if(!simple.releasedAt&&agreement?.status==='ACTIVE'&&agreement.ownerId===simple.ownerId&&agreement.currentVersionId===version?.id&&version?.status==='ACTIVE'&&version.ownerId===simple.ownerId&&version.agreementId===agreement.id&&version.vehicleIds?.includes(vehicleId)&&(!version.validFrom||version.validFrom<=today)&&(!version.validUntil||version.validUntil>=today))ownerIds.add(simple.ownerId);
  }else{
   const legacy=await tx.ownerVehicle.findUnique({where:{vehicleId}});if(legacy&&['DRAFT','APPROVED'].includes(legacy.status))ownerIds.add(legacy.ownerId);
   const proposals=await tx.partnerVehicleBindingProposal.findMany({where:{vehicleId,status:'SUBMITTED'},orderBy:{createdAt:'desc'}});for(const proposal of proposals)ownerIds.add(proposal.ownerId);
@@ -58,28 +59,29 @@ async function photoMessages(tx:any,vehicle:any){
  return[];
 }
 function conditionComplete(row:any,vehicleId:string){return row?.vehicleId===vehicleId&&Number.isSafeInteger(row.revision)&&row.revision>0&&['fireDamage','floodDamage','structuralDamage'].every(key=>typeof row[key]==='boolean')&&text(row.assessedBy)&&Number.isFinite(date(row.assessedAt).getTime());}
+const needsBatteryFacts=(vehicle:any)=>vehicle.powertrainType==='PURE_ELECTRIC';
 function vehicleInfoMessages(vehicle:any,asset:any){
- const missing:string[]=[];for(const [key,label] of [['title','车辆名称'],['brand','品牌'],['model','车型'],['city','城市']] as const)if(!text(vehicle[key]))missing.push('请填写'+label);
- if(!/^[A-HJ-NPR-Z0-9]{17}$/.test(vehicle.vin||''))missing.push('请填写17位有效VIN');if(!Number.isInteger(vehicle.year)||vehicle.year<1990||vehicle.year>2100)missing.push('请填写有效车辆年份');if(!Number.isSafeInteger(vehicle.mileageKm)||vehicle.mileageKm<0)missing.push('请填写真实里程');if(!['OWNED','BAAS'].includes(asset?.batteryOwnership))missing.push('请明确电池归属为买断或BAAS');return missing;
+ const missing:string[]=[];if(!vehicle.powertrainType)missing.push('请先确认所属车型的动力形式');for(const [key,label] of [['title','车辆名称'],['brand','品牌'],['model','车型'],['city','城市']] as const)if(!text(vehicle[key]))missing.push('请填写'+label);
+ if(!/^[A-HJ-NPR-Z0-9]{17}$/.test(vehicle.vin||''))missing.push('请填写17位有效VIN');if(!Number.isInteger(vehicle.year)||vehicle.year<1990||vehicle.year>2100)missing.push('请填写有效车辆年份');if(!Number.isSafeInteger(vehicle.mileageKm)||vehicle.mileageKm<0)missing.push('请填写真实里程');if(needsBatteryFacts(vehicle)&&!['OWNED','BAAS'].includes(asset?.batteryOwnership))missing.push('请明确电池归属为买断或BAAS');return missing;
 }
-async function activationReadiness(tx:any,vehicleId:string){const vehicle=await tx.vehicle.findUnique({where:{id:vehicleId}});ensure(vehicle?.id===vehicleId,404,'NOT_FOUND','车辆不存在');const asset=await tx.vehicleAssetProfile.findUnique({where:{vehicleId}}),checks=[check('VEHICLE_INFO','车辆信息','overview',vehicleInfoMessages(vehicle,asset))];return{vehicleId,vehicleRevision:vehicle.revision,ready:checks.every(c=>c.passed),checks};}
+async function activationReadiness(tx:any,vehicleId:string){const vehicle=await tx.vehicle.findUnique({where:{id:vehicleId}});ensure(vehicle?.id===vehicleId,404,'NOT_FOUND','车辆不存在');vehicle.powertrainType=await resolveVehiclePowertrain(tx,vehicle);const asset=await tx.vehicleAssetProfile.findUnique({where:{vehicleId}}),checks=[check('VEHICLE_INFO','车辆信息','overview',vehicleInfoMessages(vehicle,asset))];return{vehicleId,vehicleRevision:vehicle.revision,powertrainType:vehicle.powertrainType,ready:checks.every(c=>c.passed),checks};}
 export async function readVehicleActivationReadiness(tx:any,actor:any,vehicleId:string){const current=await requireCurrentStaff(tx,actor,'vehicles',false);ensure(['ADMIN','OPERATIONS'].includes(current.role),403,'FORBIDDEN','当前岗位无车辆资料核验权限');return activationReadiness(tx,vehicleId);}
 export async function requireVehicleActivationReady(tx:any,vehicleId:string){const readiness=await activationReadiness(tx,vehicleId);if(!readiness.ready)throw new HttpException({error:{code:'PUBLISH_REQUIREMENTS',message:'请先补齐车辆基础资料',readiness}},409);return readiness;}
 
 /** Read only. Publication commands call this again under their original transaction and occupancy lock. */
 export async function publicationReadiness(tx:any,vehicleId:string,goodsId?:string,at=new Date()):Promise<PublicationReadiness>{
- ensure(Number.isFinite(at.getTime()),400,'VALIDATION','发布检查时间无效');const vehicle=await tx.vehicle.findUnique({where:{id:vehicleId}});ensure(vehicle&&vehicle.id===vehicleId,404,'NOT_FOUND','车辆不存在');
+ ensure(Number.isFinite(at.getTime()),400,'VALIDATION','发布检查时间无效');const vehicle=await tx.vehicle.findUnique({where:{id:vehicleId}});ensure(vehicle&&vehicle.id===vehicleId,404,'NOT_FOUND','车辆不存在');vehicle.powertrainType=await resolveVehiclePowertrain(tx,vehicle);
  const [asset,listings,condition]=await Promise.all([tx.vehicleAssetProfile.findUnique({where:{vehicleId}}),tx.vehicleListing.findMany({where:{vehicleId,...(goodsId?{id:goodsId}:{})},include:goodsInclude}),tx.vehicleConditionAssessment.findUnique({where:{vehicleId}})]);
  const goods=goodsId?listings.find((row:any)=>row.id===goodsId&&row.vehicleId===vehicleId):null;ensure(!goodsId||goods,404,'NOT_FOUND','商品不属于此车辆');
  const missing=vehicleInfoMessages(vehicle,asset);
  const today=day(at),[partner,photos]=await Promise.all([partnerMessages(tx,vehicleId,today),photoMessages(tx,vehicle)]);
- const needsBaas=asset?.batteryOwnership==='BAAS',baasMessages:string[]=[];
+ const needsBaas=needsBatteryFacts(vehicle)&&asset?.batteryOwnership==='BAAS',baasMessages:string[]=[];
  if(needsBaas){
   const contracts=await tx.vehicleBaasContract.findMany({where:{vehicleId,status:{notIn:['ARCHIVED','TERMINATED']}},orderBy:[{createdAt:'desc'},{id:'desc'}]}),candidates=contracts.filter((row:any)=>!['ARCHIVED','TERMINATED'].includes(row.status)).sort((a:any,b:any)=>Number(b.status==='ACTIVE')-Number(a.status==='ACTIVE'));
   if(!candidates.length)baasMessages.push('请登记本车BAAS合同资料');else{const cache=registrationCache();let selected:Awaited<ReturnType<typeof readBaasRegistration>>|undefined;for(const row of candidates){const value=await readBaasRegistration(tx,row,undefined,cache);selected??=value;if(value.readiness.ready){selected=value;break;}}baasMessages.push(...selected!.readiness.checks.filter(item=>!item.passed).map(item=>item.message));}
  }
  const checks=[check('VEHICLE_INFO','车辆信息','overview',missing),check('PARTNER_INFO','合作方信息','documents',partner),check('PRODUCT','产品方案','listing',productMessages(listings,vehicle,goodsId)),check('PHOTOS','车辆与商品照片','photos',photos),check('BAAS','BAAS合同资料','battery-baas',baasMessages,needsBaas),check('CONDITION','基本车况判断','inspection',conditionComplete(condition,vehicleId)?[]:['请明确登记是否火烧、泡水及结构损伤'])];
- return{vehicleId,vehicleRevision:vehicle.revision,...(goods?{goodsId:goods.id,goodsRevision:goods.revision}:{}),checkedAt:at.toISOString(),publicationDate:today,ready:checks.filter(c=>c.required).every(c=>c.passed),checks};
+ return{vehicleId,vehicleRevision:vehicle.revision,powertrainType:vehicle.powertrainType,...(goods?{goodsId:goods.id,goodsRevision:goods.revision}:{}),checkedAt:at.toISOString(),publicationDate:today,ready:checks.filter(c=>c.required).every(c=>c.passed),checks};
 }
 export async function readVehiclePublicationReadiness(tx:any,actor:any,vehicleId:string){const current=await requireCurrentStaff(tx,actor,'vehicles',false);ensure(['ADMIN','OPERATIONS'].includes(current.role),403,'FORBIDDEN','当前岗位无车辆资料核验权限');return publicationReadiness(tx,vehicleId);}
 export async function readGoodsPublicationReadiness(tx:any,actor:any,goodsId:string){await requireCurrentStaff(tx,actor,'goods',false);const goods=await tx.vehicleListing.findUnique({where:{id:goodsId},select:{id:true,vehicleId:true}});ensure(goods&&goods.id===goodsId,404,'NOT_FOUND','商品不存在');return publicationReadiness(tx,goods.vehicleId,goodsId);}

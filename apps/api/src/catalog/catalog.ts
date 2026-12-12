@@ -1,3 +1,4 @@
+import {ordinaryVehicles} from '../business-scope/product';
 import { locationCapabilities } from '../applications/handover-location';
 import { Controller, Get, Inject, Param, Query } from '@nestjs/common';
 import { Db } from '../common/db';
@@ -8,8 +9,8 @@ import {newOrderContractMode} from '../offline-documents/mode';
 import {catalogAppDisplay,catalogPlanSource} from './app-display';
 import {publicInspectionViews} from '../vehicle-inspections/service';
 import {publicBasicCondition} from '../vehicles/basic-condition-snapshot';
-const planInclude={listing:true,productVersion:{include:productVersionInclude}};
-export const catalogVehicleInclude={plans:{where:{active:true},include:planInclude},modelDefinition:true};
+const planInclude={listing:true,productVersion:{include:{...productVersionInclude,mainCarOffers:{select:{id:true},take:1}}}};
+export const catalogVehicleInclude={plans:{where:{active:true,OR:[{productVersionId:null},{productVersion:{businessKind:null}},{productVersion:{businessKind:'STANDARD_SUBSCRIPTION'}}]},include:planInclude},modelDefinition:true};
 export function vehicleView(v: any) {
   // Historical/current-order projections have no new-application eligibility
   // facts. OFFLINE callers must use catalogVehicleViews to enable applications.
@@ -41,7 +42,7 @@ function hasPublicCatalogPlan(v:any){return !v?.virtualAcceptanceScopeId&&v?.sta
  * Only the final page performs DB-backed cooperation eligibility checks. */
 export async function readPublicCatalog(db:any,query:any={},at:Date=new Date()){
  const p=pagination(query),rows=await db.vehicle.findMany({where:{status:'PUBLISHED',virtualAcceptanceScopeId:null},include:catalogVehicleInclude,orderBy:[{createdAt:'desc'},{id:'asc'}]});
- const visible=rows.filter(hasPublicCatalogPlan),brands=[...new Set<string>(visible.map((v:any)=>v.brand))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
+ const visible=(await ordinaryVehicles(db,rows)).filter(hasPublicCatalogPlan),brands=[...new Set<string>(visible.map((v:any)=>v.brand))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
  const keyword=query.keyword?String(query.keyword).toLocaleLowerCase():'',filtered=visible.filter((v:any)=>(!query.brand||query.brand==='全部'||v.brand===query.brand)&&(!keyword||['title','brand','model','city'].some(k=>String(v[k]??'').toLocaleLowerCase().includes(keyword))));
  const page=filtered.slice(p.skip,p.skip+p.take),items=await Promise.all(page.map(async(v:any)=>(await catalogVehicleViews(db,v,at)).vehicle));
  return{items,total:filtered.length,page:p.page,pageSize:p.pageSize,brands};
@@ -63,7 +64,8 @@ export class CatalogController {
     return readPublicCatalog(this.db,query);
   }
   @Get('vehicles/:id') async vehicle(@Param('id') id: string) {
-    const v = await this.db.vehicle.findFirst({ where: { id, status: 'PUBLISHED',virtualAcceptanceScopeId:null }, include:catalogVehicleInclude }); ensure(v, 404, 'NOT_FOUND', '车辆不存在或已下架');
+    const source = await this.db.vehicle.findFirst({ where: { id, status: 'PUBLISHED',virtualAcceptanceScopeId:null }, include:catalogVehicleInclude }); ensure(source, 404, 'NOT_FOUND', '车辆不存在或已下架');
+    const [v]=await ordinaryVehicles(this.db,[source]);
     ensure(hasPublicCatalogPlan(v),404,'NOT_FOUND','车辆暂无已发布可见商品');
     const {vehicle:view,plans}=await catalogVehicleViews(this.db,v);
     return {vehicle:view,plans,report:catalogVehicleReport(v,view)};

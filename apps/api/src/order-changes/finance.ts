@@ -1,3 +1,5 @@
+import {guardUnperformedMonthly} from '../luxury-scenarios/finance-exit';
+import {guardScenarioCharge} from '../luxury-scenarios/finance';
 import {prepareSwapFactFinance,swapFactFinanceView,readSwapFactBillPaymentGuard} from '../vehicle-changes/fact-settlement';
 import {billFundsReady} from '../billing/receipt-state';
 import {financeQuoteId} from '../vehicle-changes/recovery';
@@ -20,11 +22,17 @@ export async function guardDelayPayment(tx:any,bill:any){
 }
 /** No revision writes: useful for display and callers already holding the order lock. */
 export async function readDelayPaymentGuard(tx:any,bill:any){
+  await guardUnperformedMonthly(tx,bill);
+  if(await guardScenarioCharge(tx,bill))return;
   if(await readSwapFactBillPaymentGuard(tx,bill))return;
   if(await readRenewalPaymentGuard(tx,bill))return;
   if(await readStageSwapBillPaymentGuard(tx,bill))return;
   const active=await tx.orderChange.findFirst({where:{orderId:bill.orderId,status:{notIn:terminal}}});
   if(!active)return;
+  if(['LUXURY_SCENE','LUXURY_SCENE_AMENDMENT'].includes(active.kind)&&bill.type==='SUBSCRIPTION'){
+   const b=await tx.luxuryScenarioBooking.findUnique({where:{id:active.scenarioId??''},include:{order:true}});
+   ensure(b&&b.order.businessKind==='LUXURY_MAINCAR'&&b.orderId===bill.orderId&&b.customerId===bill.customerId&&active.customerId===b.customerId,409,'SCENE_SOURCE_CHANGED');return;
+  }
   // Future renewal bills have their own immutable source. Existing period money remains valid.
   if(active.kind==='SUBSCRIPTION_EXTENSION')return;
   // SWAP_CREDIT is independently consented and already checked by guardSwapPayment.

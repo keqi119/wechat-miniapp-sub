@@ -6,12 +6,12 @@ import {benefitInput,productVersionInclude,ProductSnapshot,ListedProductSnapshot
 import {storedProductDraft} from './configuration';
 export function productApplies(version:any,vehicle:any){return !!version&&!!vehicle&&(version.vehicleIds?.includes(vehicle.id)||!!vehicle.modelDefinitionId&&version.modelDefinitionIds?.includes(vehicle.modelDefinitionId));}
 export function versionSnapshot(version:any):ProductSnapshot {
- ensure(version.configurationVersion===undefined||version.configurationVersion===1||version.configurationVersion===2,409,'PRODUCT_CONFIGURATION_INVALID','产品配置版本无效');
- const draft=version.configurationVersion===2?storedProductDraft(version):undefined;
- const modules=draft?.configurationVersion===2?{configurationVersion:2,baseFeeAmount:draft.baseFeeAmount,mileageMonthlyFeeAmount:draft.mileageMonthlyFeeAmount,swapPolicy:draft.swapPolicy}:{};
+ ensure(version.configurationVersion===undefined||[1,2,3].includes(version.configurationVersion),409,'PRODUCT_CONFIGURATION_INVALID','产品配置版本无效');
+ const draft=version.configurationVersion===2||version.businessKind==='LUXURY_MAINCAR'?storedProductDraft(version):undefined;
+ const modules=draft?.configurationVersion===2?{configurationVersion:2,baseFeeAmount:draft.baseFeeAmount,mileageMonthlyFeeAmount:draft.mileageMonthlyFeeAmount,swapPolicy:draft.swapPolicy}:draft?.configurationVersion===3?{configurationVersion:3,...(draft.termMonthlyFees?{termMonthlyFees:draft.termMonthlyFees}:{})}:{};
  const {id,productId,name,months,monthlyFeeAmount,mileagePerMonthKm,excessMileagePriceAmount,energyDescription,conditions,vehicleIds,modelDefinitionIds}=version;
  const benefits=(version.items||[]).filter((v:any)=>v.kind==='BENEFIT').map((item:any)=>{const b=item.benefitVersion;ensure(b,409,'PRODUCT_BENEFITS_INVALID','产品权益版本缺失');const parsed=benefitInput.parse({kind:b.kind,name:b.name,description:b.description,provider:b.provider,conditions:b.conditions,validity:b.validity,unit:b.unit,totalQuantity:b.totalQuantity});return {benefitVersionId:b.id,definitionId:b.definitionId,version:b.version,...parsed};});
- return JSON.parse(JSON.stringify({productId,productVersionId:id,version:version.version,name,months,monthlyFeeAmount,mileagePerMonthKm,excessMileagePriceAmount,energyDescription,conditions,vehicleIds,modelDefinitionIds,benefits,...(version.customerBaas!=null?{customerBaas:customerBaasInput.parse(version.customerBaas)}:{}),...(version.minimumTermMonths!=null?{minimumTermMonths:version.minimumTermMonths}:{}),...modules}));
+ return JSON.parse(JSON.stringify({productId,productVersionId:id,version:version.version,name,months,monthlyFeeAmount,mileagePerMonthKm,excessMileagePriceAmount,energyDescription,conditions,vehicleIds,modelDefinitionIds,benefits,...(version.businessKind==='LUXURY_MAINCAR'?{businessKind:'LUXURY_MAINCAR',...(typeof version.scarceVehicle==='boolean'?{scarceVehicle:version.scarceVehicle}:{})}:{}),...(version.customerBaas!=null?{customerBaas:customerBaasInput.parse(version.customerBaas)}:{}),...(version.minimumTermMonths!=null?{minimumTermMonths:version.minimumTermMonths}:{}),...modules}));
 }
 export function validatePublishedVersion(version:any,requireExplicitMinimum=false){
  ensure(validTermMonths(version.months,version.minimumTermMonths)&&(!requireExplicitMinimum||version.minimumTermMonths!=null),409,'PRODUCT_TERM_INVALID','请明确确认最短期限（至少3个月），实际期限不得小于最短期限');
@@ -43,8 +43,15 @@ export async function snapshotProduct(tx:any,subscriptionPlanId:string):Promise<
  if(plan?.vehicle?.virtualAcceptanceScopeId){const {requireCurrentVirtualScope}=await import('../virtual-acceptance/scope'),scope=await requireCurrentVirtualScope(tx,{vehicleId:plan.vehicleId,action:'PRODUCT'});ensure(scope&&plan.active&&plan.productVersionId===scope.productVersionId&&!plan.listing,409,'VIRTUAL_PRODUCT_CHANGED','测试套餐与冻结产品不一致');const product=versionSnapshot(plan.productVersion),listingId=`VIRTUAL:${scope.id}`,listingRevision=scope.revision;return{...product,listingId,listingRevision,sourceHash:canonicalHash({scopeHash:scope.configurationHash,planId:plan.id,product})};}
  return listedProductSnapshot(plan);
 }
-export function assertProductQuote(snapshot:ProductSnapshot,input:any){
- const matches=['months','mileagePerMonthKm','excessMileagePriceAmount','energyDescription','conditions'].every(k=>input[k]===(snapshot as any)[k]);
+export function assertProductQuote(snapshot:ProductSnapshot,input:any,mainCarSnapshot?:any){
+ const monthly=mainCarSnapshot?.billingPolicy==='MAINCAR_30D_PREPAID_V1'&&mainCarSnapshot.schema==='LUXURY_MAINCAR_SEGMENTED_V1';
+ const segmented=snapshot.businessKind==='LUXURY_MAINCAR'&&snapshot.configurationVersion===3;
+ const matches=['months','mileagePerMonthKm','excessMileagePriceAmount','energyDescription','conditions'].every(k=>k==='months'&&segmented?monthly?[3,6,12].includes(input.months)&&input.months===mainCarSnapshot.months:Number.isInteger(input.months)&&input.months>=1&&input.months<=snapshot.months:input[k]===(snapshot as any)[k]);
  ensure(matches&&JSON.stringify(input.benefits)===JSON.stringify(snapshot.benefits.map(b=>b.name)),409,'PRODUCT_TERMS_CHANGED','报价条款与产品版本不一致，请重新出具方案');
- ensure(input.monthlyFeeAmount===snapshot.monthlyFeeAmount||typeof input.priceAdjustmentReason==='string'&&input.priceAdjustmentReason.trim().length>0,409,'PRODUCT_PRICE_ADJUSTMENT_REQUIRED','月费变更须明确记录报价差异');
+ if(monthly){
+  const rate=snapshot.termMonthlyFees?.[input.months as 3|6|12];
+  ensure(segmented&&rate&&input.monthlyFeeAmount===rate&&mainCarSnapshot.monthlyFeeAmount===rate&&mainCarSnapshot.depositAmount===rate*2,409,'MAINCAR_PRICE_CHANGED','报价须采用该周期发布的月费和保证金');
+  return;
+ }
+ ensure(input.monthlyFeeAmount===snapshot.monthlyFeeAmount||!segmented&&typeof input.priceAdjustmentReason==='string'&&input.priceAdjustmentReason.trim().length>0,409,'PRODUCT_PRICE_ADJUSTMENT_REQUIRED','月费变更须明确记录报价差异');
 }

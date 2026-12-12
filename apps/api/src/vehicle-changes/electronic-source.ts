@@ -1,3 +1,5 @@
+import {isSegmentedMainCar} from '../luxury-maincar/segmented-policy';
+import {segmentChainBaseline} from '../luxury-scenarios/service-source';
 import {electronicRenewalChainNode} from '../order-renewals/electronic-chain';
 import {ensure} from '../common/errors';
 import {hash} from '../common/data';
@@ -24,7 +26,23 @@ export async function requireElectronicSwapChain(tx:any,order:any){
  const versions=await tx.orderTermsVersion.findMany({where:{orderId:order.id},orderBy:{version:'asc'}}),amendmentVersionIds:string[]=[];
  let prior=order.finalPlanSnapshot,priorId:string|null=null,vehicleId=prior.lessorSnapshot.vehicleId,assignmentId:string|null=null;
  for(const [index,version]of versions.entries()){
-  const q=await tx.delayQuote.findUniqueOrThrow({where:{id:version.quoteId},include:{contract:true}}),change=await tx.orderChange.findUniqueOrThrow({where:{id:q.changeId}}),finance=await tx.swapFactFinance.findUnique({where:{quoteId:q.id}});
+  const q=await tx.delayQuote.findUniqueOrThrow({where:{id:version.quoteId},include:{contract:true}}),change=await tx.orderChange.findUniqueOrThrow({where:{id:q.changeId}});
+  if(change.kind==='LUXURY_SCENE_AMENDMENT'){
+   const {verifyAmendmentTermsNode}=await import('../luxury-scenarios/amendment-proof');
+   const next=await verifyAmendmentTermsNode(tx,{order,change,q,version},{prior,priorId,vehicleId,assignmentId,index});
+   prior=next.prior;priorId=next.priorId;amendmentVersionIds.push(next.archiveVersionId);continue;
+  }
+  if(change.kind==='LUXURY_SCENE'){
+   if(isSegmentedMainCar(order)&&q.snapshot.serviceScope==='SEGMENT'){
+    const old=await tx.vehicleAssignment.findUnique({where:{id:change.originalAssignmentId}});
+    if(old&&!old.changeId&&old.id!==assignmentId){const baseline=await segmentChainBaseline(tx,order,q.snapshot.termsSourceId,assignmentId);vehicleId=baseline.vehicleId;assignmentId=baseline.assignmentId;}
+   }
+   const {verifyScenarioChainNode}=await import('../luxury-scenarios/chain');
+   const next=await verifyScenarioChainNode(tx,{order,change,q,version},{prior,priorId,vehicleId,assignmentId,index,contractId:ready.contractId!,archiveVersionId:ready.versionId!});
+   prior=next.prior;priorId=next.priorId;vehicleId=next.vehicleId;assignmentId=next.assignmentId;
+   if(!amendmentVersionIds.includes(next.archiveVersionId))amendmentVersionIds.push(next.archiveVersionId);continue;
+  }
+  const finance=await tx.swapFactFinance.findUnique({where:{quoteId:q.id}});
   if(change.kind==='SUBSCRIPTION_EXTENSION'&&change.status==='CANCELLED'){
    await(await import('../order-renewals/cancellation-v31')).requireV31CorrectedTerms(tx,change.id,version);
    ensure(version.version===index+1&&change.priorTermsVersionId===priorId&&change.priorTermsHash===hash(prior),409,'ELECTRONIC_EFFECTIVE_CHAIN_REQUIRED');continue;
@@ -41,6 +59,18 @@ export async function requireElectronicSwapChain(tx:any,order:any){
   ensure(canonicalHash(version.snapshot)===canonicalHash(electronicSwapAppliedTerms(change,q,row,finance)),409,'ELECTRONIC_EFFECTIVE_CHAIN_REQUIRED','有效条款不得改写原里程权益、固定押金或事实资金来源');
   const ledger=await tx.swapLedger.findUnique({where:{sourceKey:`consume:${change.id}`}});ensure(ledger?.orderId===order.id&&ledger.changeId===change.id&&ledger.type==='CONSUME'&&ledger.actualAt?.getTime()===h.actualAt.getTime(),409,'SWAP_CREDIT_SOURCE');
   prior=version.snapshot;priorId=version.id;vehicleId=h.vehicleId;assignmentId=assignment.id;amendmentVersionIds.push(q.approvedArchiveVersionId);
+ }
+ if(isSegmentedMainCar(order)){
+  const latest=await tx.luxuryServiceSegment.findFirst({where:{orderId:order.id,customerId:order.customerId,status:{in:['CONFIRMED','ACTIVE','RETURNED']}},orderBy:{sequence:'desc'}});
+  if(latest?.status==='CONFIRMED'){
+   const {subscriptionSource,assertSegmentSource}=await import('../luxury-subscription/read'),{subscription}=await subscriptionSource(tx,order.id);assertSegmentSource(latest,subscription);
+   ensure(!order.currentAssignmentId&&latest.snapshot.vehicleId===latest.vehicleId&&order.vehicleId===latest.vehicleId,409,'SCENE_SEGMENT_DELIVERY_SOURCE');
+   if(assignmentId){const old=await tx.vehicleAssignment.findUnique({where:{id:assignmentId}});ensure(old?.status==='CLOSED'&&old.endAt,409,'SCENE_SEGMENT_OVERLAP');}
+   vehicleId=latest.vehicleId;assignmentId=null;
+  }else if(latest?.deliveryHandoverId){
+   const h=await tx.handover.findUnique({where:{id:latest.deliveryHandoverId}});
+   if(h?.assignmentId&&h.assignmentId!==assignmentId&&(!versions.length||h.actualAt>versions.at(-1).effectiveAt)){const baseline=await segmentChainBaseline(tx,order,latest.id,assignmentId);vehicleId=baseline.vehicleId;assignmentId=baseline.assignmentId;}
+  }
  }
  ensure((order.effectiveTermsVersionId??null)===priorId&&order.vehicleId===vehicleId&&(!assignmentId||!order.currentAssignmentId||order.currentAssignmentId===assignmentId),409,'ELECTRONIC_EFFECTIVE_CHAIN_REQUIRED','订单当前条款或车辆不属于实际生效链');
  return{ready:true as const,blockers:[],original:{contractId:ready.contractId!,archiveId:ready.archiveId!,archiveVersionId:ready.versionId!,businessHash:original.businessSnapshotHash},termsVersionId:priorId,termsHash:hash(prior),amendmentVersionIds};

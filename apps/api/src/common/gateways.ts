@@ -1,18 +1,20 @@
 import {fail} from './errors';
 export abstract class IdentityGateway {
-  abstract wechat(input: { loginCode: string; phoneCode: string }): Promise<{ mobile: string; openId: string }>;
+  abstract wechat(input: { loginCode: string; phoneCode: string; appId?:string }): Promise<{ mobile: string; openId: string }>;
   abstract requestSms(mobile: string): Promise<void>;
-  abstract verifySms(input: { mobile: string; code: string; loginCode?: string }): Promise<{ mobile: string; openId?: string }>;
+  abstract verifySms(input: { mobile: string; code: string; loginCode?: string; appId?:string }): Promise<{ mobile: string; openId?: string }>;
   async requestSmsChallenge(_mobile:string):Promise<{challengeId:string}>{return fail(503,'SMS_UNAVAILABLE','短信验证通道暂不可用');}
   async verifySmsChallenge(_input:{challengeId:string;mobile:string;code:string}):Promise<{mobile:string}>{return fail(503,'SMS_UNAVAILABLE','短信验证通道暂不可用');}
 }
-export type RefundChannelFacts = {channel?:string;userReceivedAccount?:string;receiptDestination?:'CUSTOMER'|'MERCHANT'|'UNKNOWN';nativeStatus?:'SUCCESS'|'PROCESSING'|'CLOSED'|'ABNORMAL';acceptedAt?:string;evidenceSource?:'REQUEST'|'QUERY'|'CALLBACK'};
+export type PaymentIdentity = {appId:string;merchantId:string;payerOpenId?:string};
+export type RefundChannelFacts = {merchantId?:string;channel?:string;userReceivedAccount?:string;receiptDestination?:'CUSTOMER'|'MERCHANT'|'UNKNOWN';nativeStatus?:'SUCCESS'|'PROCESSING'|'CLOSED'|'ABNORMAL';acceptedAt?:string;evidenceSource?:'REQUEST'|'QUERY'|'CALLBACK'};
 export abstract class PaymentGateway {
-  abstract close(paymentId: string): Promise<void>;
-  abstract queryRefund(refundId: string): Promise<RefundChannelFacts & { status: 'PROCESSING' | 'SUCCEEDED' | 'FAILED'; providerRefundId?: string; paymentId: string; amount: number; totalAmount: number; succeededAt?: string }>;
-  abstract create(input: { paymentId: string; amount: number; openId: string; description: string }): Promise<{ timeStamp: string; nonceStr: string; package: string; signType: string; paySign: string }>;
-  abstract query(paymentId: string): Promise<{ status: 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'CLOSED'; transactionId?: string; amount: number; succeededAt?: string }>;
-  abstract refund(input: { refundId: string; paymentId: string; amount: number; totalAmount: number; reason: string }): Promise<RefundChannelFacts & { status: 'PROCESSING' | 'SUCCEEDED' | 'FAILED'; providerRefundId?: string; succeededAt?: string }>;
+  identityForApp?(appId?:string):PaymentIdentity;
+  abstract close(paymentId: string,identity?:PaymentIdentity): Promise<void>;
+  abstract queryRefund(refundId: string,identity?:PaymentIdentity): Promise<RefundChannelFacts & { status: 'PROCESSING' | 'SUCCEEDED' | 'FAILED'; providerRefundId?: string; paymentId: string; amount: number; totalAmount: number; succeededAt?: string }>;
+  abstract create(input: { paymentId: string; amount: number; openId: string; description: string } & Partial<PaymentIdentity>): Promise<{ timeStamp: string; nonceStr: string; package: string; signType: string; paySign: string }>;
+  abstract query(paymentId: string,identity?:PaymentIdentity): Promise<Partial<PaymentIdentity> & { status: 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'CLOSED'; transactionId?: string; amount: number; succeededAt?: string }>;
+  abstract refund(input: { refundId: string; paymentId: string; amount: number; totalAmount: number; reason: string } & Partial<PaymentIdentity>): Promise<RefundChannelFacts & { status: 'PROCESSING' | 'SUCCEEDED' | 'FAILED'; providerRefundId?: string; succeededAt?: string }>;
 }
 /** Parse only a verified provider's RFC3339 success_time; malformed/future values
  * cannot establish historical dates. Callers retain their first confirmation. */

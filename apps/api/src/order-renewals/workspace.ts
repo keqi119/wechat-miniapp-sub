@@ -13,7 +13,7 @@ import {assertRenewalQuote,renewalId} from './types';
 import {publicRenewalPreview} from './context';
 import {readPreparedRenewalSource} from './source';
 
-type Viewer={actor?:any;customerId?:string};
+type Viewer={actor?:any;customerId?:string;orders?:string[]};
 const states=['DRAFT','REVIEW_PENDING','REVIEWED','AWAITING_CONFIRMATION','AWAITING_ARCHIVE','AWAITING_SIGNATURE','AWAITING_FINANCE','SCHEDULED','APPLIED','CANCELLED','REJECTED'] as const;
 const queryInput=z.object({page:z.coerce.number().int().min(1).max(1000000).default(1),pageSize:z.coerce.number().int().min(1).max(100).default(12),orderId:renewalId.optional(),keyword:z.string().trim().max(100).refine(v=>!v.includes('\0')).default(''),status:z.enum(states).optional()}).strict();
 async function permission(tx:any,viewer:Viewer){
@@ -57,7 +57,7 @@ export async function readRenewalWorkspace(tx:any,id:string,viewer:Viewer,now:Da
 }
 
 export async function listRenewalWorkspaces(tx:any,raw:unknown,viewer:Viewer,now:Date){
- await permission(tx,viewer);const q=queryInput.parse(raw),where={kind:'SUBSCRIPTION_EXTENSION',...(viewer.customerId?{customerId:viewer.customerId}:{}),...(q.orderId?{orderId:q.orderId}:{}),...(q.status?{status:q.status}:{}),...(q.keyword?{id:{contains:q.keyword}}:{})};
+ await permission(tx,viewer);const q=queryInput.parse(raw),where={kind:'SUBSCRIPTION_EXTENSION',...(viewer.customerId?{customerId:viewer.customerId}:{}),...(viewer.orders?{AND:[{orderId:{in:viewer.orders}}]}:{}),...(q.orderId?{orderId:q.orderId}:{}),...(q.status?{status:q.status}:{}),...(q.keyword?{id:{contains:q.keyword}}:{})};
  const [rows,total]=await Promise.all([tx.orderChange.findMany({where,skip:(q.page-1)*q.pageSize,take:q.pageSize,orderBy:[{createdAt:'desc'},{id:'desc'}]}),tx.orderChange.count({where})]);
  const items=await Promise.all(rows.map(async(c:any)=>{
   ensure(c.kind==='SUBSCRIPTION_EXTENSION'&&(!viewer.customerId||c.customerId===viewer.customerId),404,'NOT_FOUND','续期归属不一致');

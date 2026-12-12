@@ -1,5 +1,6 @@
 import {Db} from '../common/db';
 import {isOnlineHandover,onlineHandoverReadiness} from '../operations/online-handover';
+import {verifyReceiptFact} from '../offline-documents/return-receipt-review';
 import {financeView} from '../order-changes/finance';
 import {readSwapCreditAvailability} from '../vehicle-changes/credits';
 import {shanghaiDay} from '../usage/rules';
@@ -63,6 +64,19 @@ async function readableBusinessState(db:Db,item:any,order:any){
 /** Display-only: no prepare/recover/query/sign actions, transactions, provider calls or mutations. */
 export async function customerHandoverSigningReadiness(db:Db,customerId:string,item:any,policies?:Pick<SignaturePolicyService,'approved'>,settings?:Pick<FadadaSettings,'enabled'|'signingEnabled'>){
  if(isOnlineHandover(item))return onlineHandoverReadiness(item,customerId);
+ if(item.confirmationMode==='PHYSICAL_RECEIPT'){
+  const record={version:4,confirmationMode:'PHYSICAL_RECEIPT',handoverId:item.id,revision:item.revision,manifestHash:item.manifestHash,canSign:false};
+  if(item.customerId===customerId&&item.status==='COMPLETED'&&item.type==='RETURN'&&item.blindBoxAllocationId){
+   const custody=await db.luxuryBlindBoxCustody.findFirst({where:{orderId:item.orderId,customerId,allocationId:item.blindBoxAllocationId,
+    vehicleId:item.vehicleId,assignmentId:item.assignmentId,returnHandoverId:item.id}});
+   const receipt=custody?.receiptEventId&&await db.vehicleReceiptEvent.findFirst({where:{id:custody.receiptEventId,handoverId:item.id,isCurrent:true}});
+   if(receipt&&custody?.returnedAt&&+custody.returnedAt===+receipt.receivedAt){
+    await verifyReceiptFact(db,receipt);
+    return {...record,stage:'RECEIVED',receivedAt:receipt.receivedAt.toISOString(),message:'平台已登记实物收车，交还时间、里程和现场凭据可在本页查阅。'};
+   }
+  }
+  return {...record,stage:'BLOCKED',message:'本车收回凭据有待核对。'};
+ }
  if(item.executionMode==='OFFLINE'){
   const base={version:2,executionMode:'OFFLINE',handoverId:item.id,manifestHash:item.manifestHash,revision:item.revision,canSign:false};
   if(item.customerId!==customerId||!sha(item.manifestHash)||!Number.isSafeInteger(item.revision)||item.revision<1)return{...base,stage:'BLOCKED',message:'本份交接记录不可读取。'};

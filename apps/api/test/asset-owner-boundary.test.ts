@@ -15,7 +15,8 @@ function portalStore(mapped:boolean){
   partnerAgreement:{findMany:async()=>[{id:'agreement',ownerId:'owner',status:'STOPPED',currentVersionId:'version'}]},
   partnerAgreementVersion:{findUnique:async()=>({id:'version',agreementId:'agreement',ownerId:'owner',status:'ACTIVE',version:1,fileIds:[file.id],vehicleIds:[],title:'历史合作协议'})},
   partnerAgreementVehicle:{findMany:async()=>[]},
-  storedFile:{findMany:async()=>{reads.push('metadata');return[file];}},vehicleDocumentFile:{count:async()=>0},assetPrivateFile:{count:async()=>mapped?1:0},
+  storedFile:{findMany:async()=>{reads.push('metadata');return[file];},count:async()=>0},vehicleDocumentFile:{count:async()=>0},assetPrivateFile:{count:async()=>mapped?1:0},
+  vehicleInspectionFile:{count:async()=>0},electronicFileQuarantine:{count:async()=>0},
   serial:async(fn:any)=>fn(tx),
  };
  return{tx,session,file,reads};

@@ -16,7 +16,7 @@ test('approved REFUNDED review restores a valid ordinary receivable after its re
  const snapshot={paymentId:payment.id,billId:bill.id,customerId:payment.customerId,amount:payment.amount,providerTransactionId:payment.providerTransactionId,status:payment.status};
  const review:any={id:'review-1',paymentId:payment.id,status:'SUBMITTED',resolution:'REFUNDED',submittedBy:'maker-review',evidenceFileIds:['evidence-review'],paymentSnapshot:snapshot};
  const actor={id:'approver-review',role:'FINANCE',authVersion:1};
- const fullBill=()=>({...bill,order,payments:[{...payment,refunds:[{...refund}]}]});
+ const fullBill=()=>({...bill,credits:[],adjustments:[],order,payments:[{...payment,refunds:[{...refund}]}]});
  const fullPayment=()=>({...payment,bill:{...bill,order},refunds:[{...refund}]});
  const tx:any={
   $queryRaw:async()=>[],

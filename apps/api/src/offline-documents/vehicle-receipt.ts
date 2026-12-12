@@ -1,3 +1,4 @@
+import {isSegmentedOrder} from '../luxury-subscription/rules';
 import {returnReceiptRecovery} from './return-receipt-recovery';
 import {receiptFactHash,verifyReceiptFact,reviewReturnReceipt} from './return-receipt-review';
 import {assertNotAssetFiles} from '../files/asset-files';
@@ -27,13 +28,24 @@ export function isFutureUnperformedPeriod(receivedAt:Date,periodStart:Date){retu
 export function requireReceiptMatchesHandover(event:{receivedAt:Date;readingKm:number}|null,handover:{actualAt:Date|null;readingKm:number}){
  ensure(!event||!!handover.actualAt&&event.receivedAt.getTime()===handover.actualAt.getTime()&&event.readingKm===handover.readingKm,409,'PHYSICAL_RECEIPT_MISMATCH','正式归还与已记录实物接收时间或读数不同，请先核对并保留更正记录');
 }
-export async function currentPhysicalReceipt(tx:any,orderId:string){const event=await tx.vehicleReceiptEvent.findFirst({where:{orderId,isCurrent:true},orderBy:[{createdAt:'desc'},{revision:'desc'}]});await assertNotAssetFiles(tx,event?.evidenceFileIds||[]);if(event?.factHash)await verifyReceiptFact(tx,event);return event;}
+export async function currentPhysicalReceipt(tx:any,orderId:string,segmentId?:string){
+ let scoped:any={};const subscription=await tx.luxurySubscription?.findUnique({where:{orderId}});
+ if(subscription){const segment=segmentId?await tx.luxuryServiceSegment.findFirst({where:{id:segmentId,orderId}}):await tx.luxuryServiceSegment.findFirst({where:{orderId,status:{in:['CONFIRMED','CANCEL_REQUESTED','ACTIVE','RETURNED']}},orderBy:{sequence:'desc'}});if(!segment)return null;
+  const handovers=await tx.handover.findMany({where:{orderId,luxurySegmentId:segment.id},select:{id:true}});scoped={handoverId:{in:handovers.map((h:any)=>h.id)}};
+ }
+ const event=await tx.vehicleReceiptEvent.findFirst({where:{orderId,isCurrent:true,...scoped},orderBy:[{createdAt:'desc'},{revision:'desc'}]});
+ if(event?.sourceSnapshot?.allocationId){
+  const current=await tx.luxuryBlindBoxCustody.findFirst({where:{orderId},orderBy:[{deliveredAt:'desc'},{id:'desc'}]});
+  if(current?.returnKind!=='SEGMENT_RETURN'||current.receiptEventId!==event.id)return null;
+ }
+ await assertNotAssetFiles(tx,event?.evidenceFileIds||[]);if(event?.factHash)await verifyReceiptFact(tx,event);return event;
+}
 export async function guardPhysicalReceiptPeriod(tx:any,orderId:string,periodStart:Date){
- const event=await currentPhysicalReceipt(tx,orderId);
+ const period=await tx.usagePeriod?.findFirst({where:{orderId,startDate:periodStart}});const event=await currentPhysicalReceipt(tx,orderId,period?.luxurySegmentId??undefined);
  ensure(!event||!isFutureUnperformedPeriod(event.receivedAt,periodStart),409,'PHYSICAL_RETURN_BILL_PAUSED','车辆已收回待核验，后续未履约期间账单暂停处理');
 }
 export async function guardPhysicalReceiptBill(tx:any,bill:any){
- const event=await currentPhysicalReceipt(tx,bill.orderId);if(!event)return;
+ const event=await currentPhysicalReceipt(tx,bill.orderId,bill.luxurySegmentId??undefined);if(!event)return;
  if(['MILEAGE_PACK','SWAP_CREDIT'].includes(bill.type))ensure(false,409,'PHYSICAL_RETURN_BILL_PAUSED','车辆已收回，不可新增用车权益付款');
  const sequence=(await serviceBillSequences(tx,bill.orderId)).get(bill.id);if(!sequence)return;
  const period=await tx.usagePeriod.findFirst({where:{orderId:bill.orderId,sequence}});
@@ -48,7 +60,7 @@ export async function recordPhysicalReceipt(tx:any,actor:StaffActor,handoverId:s
  if(electronic)ensure(Number.isInteger(actor.authVersion),403,'STAFF_SESSION_CHANGED');
  const handover=await tx.handover.findUnique({where:{id:handoverId}}),order=await tx.order.findUniqueOrThrow({where:{id:reference.orderId}});
  ensure(handover.executionMode===order.contractMode&&['OFFLINE','ELECTRONIC'].includes(order.contractMode)&&handover.type==='RETURN'&&handover.customerId===order.customerId,409,'RETURN_SOURCE_REQUIRED','此入口只记录本单真实归还车辆事实');
- const current=await currentPhysicalReceipt(tx,order.id),recovery=electronic&&!current&&handover.status==='COMPLETED'?await returnReceiptRecovery(tx,order,handover):null;if(recovery)ensure(['ADMIN','OPERATIONS'].includes(actor.role)&&(input as any).recoveryHash===recovery.sourceHash,409,'RETURN_RECOVERY_SOURCE_REQUIRED');
+ const current=await currentPhysicalReceipt(tx,order.id,handover.luxurySegmentId??undefined),recovery=electronic&&!current&&handover.status==='COMPLETED'?await returnReceiptRecovery(tx,order,handover):null;if(recovery)ensure(['ADMIN','OPERATIONS'].includes(actor.role)&&(input as any).recoveryHash===recovery.sourceHash,409,'RETURN_RECOVERY_SOURCE_REQUIRED');
  if(electronic){
   ensure(handover.confirmationMode==='ONLINE_RECORD'&&handover.revision===(input as any).handoverRevision&&handover.manifestHash===(input as any).manifestHash,409,'MANIFEST_CONFLICT');
   await requireOnlineEvidence(tx,handover);
@@ -69,7 +81,7 @@ export async function recordPhysicalReceipt(tx:any,actor:StaffActor,handoverId:s
  if(old){await assertNotAssetFiles(tx,old.evidenceFileIds||[]);return old;}
  ensure(recovery||electronic&&current||order.status==='ACTIVE'&&!['SUPERSEDED','COMPLETED'].includes(handover.status),409,'ORDER_STATE','仅当前用车中的归还可记录接收事实');
  // A new inspection revision must not let a field user rewrite an earlier receipt.
- const latest=electronic?await tx.vehicleReceiptEvent.findFirst({where:{orderId:order.id},orderBy:{revision:'desc'}}):current;
+ const latest=electronic?await tx.vehicleReceiptEvent.findFirst({where:{orderId:order.id,...(isSegmentedOrder(order)?{handoverId:{in:(await tx.handover.findMany({where:{orderId:order.id,luxurySegmentId:handover.luxurySegmentId},select:{id:true}})).map((h:any)=>h.id)}}:{})},orderBy:{revision:'desc'}}):current;
  assertReceiptRevision(latest,input,actor.role);
  if(electronic&&latest&&latest.id!==current?.id){const review=await tx.vehicleReceiptReview.findUnique({where:{eventId:latest.id}});ensure(review&&['NEEDS_EVIDENCE','REJECTED'].includes(review.disposition),409,'RECEIPT_REVIEW_REQUIRED','请先处理当前收车更正或财务差额');}
  const vehicle=await tx.vehicle.findUniqueOrThrow({where:{id:order.vehicleId}});
@@ -82,7 +94,10 @@ export async function recordPhysicalReceipt(tx:any,actor:StaffActor,handoverId:s
  const data:any={handoverId,orderId:order.id,vehicleId:order.vehicleId,assignmentId:current?.assignmentId??(recovery?handover.assignmentId:order.currentAssignmentId),revision:(latest?.revision||0)+1,previousEventId:latest?.id,receivedAt,readingKm:input.readingKm,storageLocation:input.storageLocation,evidenceFileIds:input.evidenceFileIds,correctionReason:input.correctionReason,createdBy:actor.id,idempotencyKey:input.idempotencyKey,requestHash};
  if(electronic){data.isCurrent=!current;data.sourceSnapshot={recovery:recovery?.source??null,effectivePredecessorId:current?.id??null,handoverRevision:handover.revision,manifestHash:handover.manifestHash,fieldTaskId:handover.fieldTaskId,taskVersion:input.taskVersion??null};data.evidenceSnapshot=proof;data.factHash=receiptFactHash(data);}
  const event=await tx.vehicleReceiptEvent.create({data});
- if(!recovery){await tx.usageAccount.updateMany({where:{orderId:order.id,packStatus:'ACTIVE'},data:{packStatus:'FROZEN'}});await new EntitlementService().expire(tx,order.id);}
+ if(!current&&order.businessKind==='LUXURY_BLIND_BOX'&&await tx.luxuryBlindBoxCustody.findFirst({where:{orderId:order.id,assignmentId:data.assignmentId??''}})){
+  await (await import('../luxury-blindbox/custody-service')).reconcileBlindBoxHandover(tx,order.id,handoverId,actor.id);
+ }
+ if(!recovery&&!isSegmentedOrder(order)){await tx.usageAccount.updateMany({where:{orderId:order.id,packStatus:'ACTIVE'},data:{packStatus:'FROZEN'}});await new EntitlementService().expire(tx,order.id);}
  await audit(tx,actor.id,current?'CORRECT_PHYSICAL_RECEIPT':'RECORD_PHYSICAL_RECEIPT','handovers',handoverId,{eventId:event.id,revision:event.revision,receivedAt:input.receivedAt,previousEventId:current?.id});return event;
 }
 @Controller()

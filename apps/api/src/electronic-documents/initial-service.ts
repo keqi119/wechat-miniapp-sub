@@ -1,3 +1,4 @@
+import {mainCarOrder,frozenMainCarSource} from '../luxury-maincar/electronic-source';
 import {guardCancellation04Delivery} from '../orders/cancellation04-gates';
 import {ensure} from '../common/errors';
 import {audit} from '../common/data';
@@ -6,12 +7,16 @@ import {initializeUsage,shanghaiDay} from '../usage/rules';
 import {servicePeriods,validTermMonths} from '../service-calendar/rules';
 import {dateOnly} from '../billing/rules';
 import {readDeliveryFunding} from '../orders/readiness';
+import {isSegmentedMainCar} from '../luxury-maincar/segmented-policy';
 /** Existing authorized delivery transaction owns locks/RBAC/revision. Never invoke from GET or archive callback. */
 export async function activateInitialService(tx:any,orderId:string,actualDeliveryEventId:string){
  await tx.$queryRaw`SELECT id FROM "Order" WHERE id=${orderId} FOR UPDATE`;
  const order=await tx.order.findUniqueOrThrow({where:{id:orderId}}),event=await tx.handover.findUnique({where:{id:actualDeliveryEventId}}),t=order.finalPlanSnapshot;
  ensure(order.contractMode==='ELECTRONIC'&&event?.orderId===order.id&&event.customerId===order.customerId&&event.vehicleId===order.vehicleId&&event.type==='DELIVERY'&&!event.changeId&&event.confirmationMode==='ONLINE_RECORD'&&['CUSTOMER_CONFIRMED','COMPLETED'].includes(event.status)&&event.actualAt&&event.actualAt<=new Date(Date.now()+300000),409,'INITIAL_DELIVERY_REQUIRED','须引用本单真实已确认初次交付事件');
- const existing=await tx.auditLog.findFirst({where:{resourceType:'orders',resourceId:orderId,action:'V31_INITIAL_SERVICE_STARTED'}});
+ if(isSegmentedMainCar(order))return(await import('../luxury-subscription/lifecycle')).activateSegmentDelivery(tx,order,event);
+ const main=mainCarOrder(order),action=main?'MAINCAR_INITIAL_SERVICE_STARTED':'V31_INITIAL_SERVICE_STARTED';
+ if(main)frozenMainCarSource(order);
+ const existing=await tx.auditLog.findFirst({where:{resourceType:'orders',resourceId:orderId,action}});
  if(existing){ensure(existing.data?.actualDeliveryEventId===event.id&&order.serviceAnchor?.firstStartDay===shanghaiDay(event.actualAt),409,'INITIAL_DELIVERY_CONFLICT','原始实际交付锚点不可替换');return order.serviceAnchor;}
  await guardCancellation04Delivery(tx,orderId);
  ensure(!order.serviceAnchor&&order.status==='AWAITING_HANDOVER'&&!order.effectiveTermsVersionId&&t.months===t.productSnapshot?.months&&t.productSnapshot?.minimumTermMonths!=null&&validTermMonths(t.months,t.productSnapshot?.minimumTermMonths),409,'INITIAL_DELIVERY_CONFLICT','本单已起租或期限来源无效');
@@ -24,5 +29,5 @@ export async function activateInitialService(tx:any,orderId:string,actualDeliver
   else if(row.index>1){ensure(bill.status==='DRAFT'&&bill.paidAmount===0&&!await tx.payment.count({where:{billId:bill.id}}),409,'INITIAL_BILL_SOURCE','未来期已有资金事实，须人工核对');await tx.bill.update({where:{id:bill.id},data:{dueDate:dateOnly(row.startDay)}});}
  }
  const current=await tx.order.update({where:{id:orderId},data:{serviceAnchor:anchor}});await initializeUsage(tx,current,event);
- await audit(tx,'actual-delivery','V31_INITIAL_SERVICE_STARTED','orders',orderId,{actualDeliveryEventId:event.id,serviceAnchor:anchor,commercialHash:t.commercialHash},'SYSTEM');return anchor;
+ await audit(tx,'actual-delivery',action,'orders',orderId,{actualDeliveryEventId:event.id,serviceAnchor:anchor,commercialHash:t.commercialHash},'SYSTEM');return anchor;
 }

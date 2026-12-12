@@ -1,0 +1,31 @@
+import {ensure} from '../common/errors';
+import {rotationSchedule} from './rotation-pricing';
+
+export function custodyClock(deliveredAt:Date,segmentEndAt:Date){
+ const schedule=rotationSchedule(+deliveredAt,+segmentEndAt);
+ return {rotationDueAt:new Date(schedule.rotationDueAt),noticeDueAt:schedule.notifyBy===null?null:new Date(schedule.notifyBy)};
+}
+
+type Handover={id:string;orderId:string;customerId:string;vehicleId:string|null;assignmentId:string|null;actualAt:Date|null;
+ status:string;completedAt:Date|null;type:string;executionMode:string;confirmationMode:string;readingKm:number};
+type Assignment={id:string;orderId:string;customerId:string;vehicleId:string;deliveryHandoverId:string|null;startAt:Date;startReadingKm:number};
+export function assertActualDelivery(event:Handover,assignment:Assignment,segment:{startsAt:Date;endsAt:Date},now:Date){
+ ensure(event.status==='COMPLETED'&&event.completedAt&&event.actualAt&&event.actualAt<=event.completedAt&&event.completedAt<=now&&
+  ['DELIVERY','SWAP_DELIVERY'].includes(event.type)&&event.executionMode==='ELECTRONIC'&&event.confirmationMode==='ONLINE_RECORD'&&
+  event.orderId===assignment.orderId&&event.customerId===assignment.customerId&&event.vehicleId===assignment.vehicleId&&
+  event.assignmentId===assignment.id&&assignment.deliveryHandoverId===event.id&&+assignment.startAt===+event.actualAt&&
+  assignment.startReadingKm===event.readingKm&&segment.startsAt<=event.actualAt&&event.actualAt<segment.endsAt,
+  409,'BLIND_BOX_PHYSICAL_DELIVERY_REQUIRED','须核对已完成的本段实车交付、交接凭证与对应车辆分配');
+}
+
+type Prior={id:string;vehicleId:string;segmentReservationId:string;returnedAt:Date|null;returnKind:string|null};
+export function assertPriorCustody(prior:Prior|null,vehicleId:string,segmentId:string,sourceKey:string,at:Date){
+ ensure(!prior||prior.returnedAt&&prior.returnedAt<=at,409,'BLIND_BOX_PREVIOUS_RETURN_REQUIRED','原车实际归还后方可起算新车周期');
+ if(prior?.segmentReservationId===segmentId){
+  ensure(prior.returnKind==='ROTATION'&&prior.vehicleId!==vehicleId&&sourceKey==='rotation:'+prior.id,
+   409,'BLIND_BOX_ROTATION_SOURCE','本次须交付与原车不同的实车，并关联原车的轮换配车单');
+ }else{
+  ensure((!prior||prior.returnKind==='SEGMENT_RETURN')&&sourceKey==='reservation:'+segmentId,
+   409,'BLIND_BOX_SEGMENT_SOURCE','重新启用须关联独立的有效用车段及上一段的真实归还');
+ }
+}

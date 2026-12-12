@@ -1,3 +1,5 @@
+import {requireScenarioLegSource} from '../luxury-scenarios/source';
+import {requireScenarioAgreement} from '../luxury-scenarios/contracts';
 import {ensure} from '../common/errors';
 import {audit} from '../common/data';
 import {loadElectronicArchiveProof} from '../electronic-documents/archive';
@@ -22,8 +24,9 @@ export async function activateElectronicSwap(tx:any,task:any){
  ensure(task?.kind==='VEHICLE_SWAP'&&task.contractId&&task.orderId,409,'ELECTRONIC_BUSINESS_CHANGED','须为本单换车电子文书');
  await tx.$queryRaw`SELECT id FROM "Order" WHERE id=${task.orderId} FOR UPDATE`;
  const contract=await tx.contract.findUnique({where:{id:task.contractId}}),q=contract?.delayQuoteId?await tx.delayQuote.findUnique({where:{id:contract.delayQuoteId},include:{contract:true}}):null,change=q?await tx.orderChange.findUnique({where:{id:q.changeId}}):null;
- ensure(change?.orderId===task.orderId&&change.activeQuoteId===q?.id&&['AWAITING_SIGNATURE','AWAITING_FINANCE','SWAP_RETURNED','APPLIED'].includes(change.status),409,'ELECTRONIC_BUSINESS_CHANGED','当前换车已停止或报价已替代');
- const proof=await requireElectronicSwapAgreement(tx,change,q);ensure(proof.taskId===task.id,409,'ELECTRONIC_BINDING_MISMATCH','签署任务与当前03不同');
+ ensure(change?.orderId===task.orderId&&change.activeQuoteId===q?.id&&['AWAITING_SIGNATURE','AWAITING_FINANCE','SWAP_RETURNED','APPLIED'].includes(change.status)||change?.kind==='LUXURY_SCENE_AMENDMENT'&&change.orderId===task.orderId&&change.activeQuoteId===q?.id&&change.status==='REJECTED',409,'ELECTRONIC_BUSINESS_CHANGED','当前换车已停止或报价已替代');
+ if(change.kind==='LUXURY_SCENE_AMENDMENT')return(await import('../luxury-scenarios/amendment-activation')).activateSignedSceneAmendment(tx,change.id,task.id);
+ const proof=change.kind==='LUXURY_SCENE'?await requireScenarioAgreement(tx,await requireScenarioLegSource(tx,change.id),true):await requireElectronicSwapAgreement(tx,change,q);ensure(proof.taskId===task.id,409,'ELECTRONIC_BINDING_MISMATCH','签署任务与当前03不同');
  if(!q.approvedArchiveVersionId)await tx.delayQuote.update({where:{id:q.id},data:{approvedArchiveVersionId:proof.archiveVersionId}});
  if(contract.status!=='SIGNED')await tx.contract.update({where:{id:contract.id},data:{status:'SIGNED',signedFileId:proof.finalFileId,signingLeaseUntil:null}});
  const result=await tx.orderChange.updateMany({where:{id:change.id,status:'AWAITING_SIGNATURE'},data:{status:'AWAITING_FINANCE',revision:{increment:1}}});

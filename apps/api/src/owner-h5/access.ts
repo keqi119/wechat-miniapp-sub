@@ -14,7 +14,7 @@ export function canonicalPortalPath(path:string){
  return value.toLowerCase().replace(/\/+$/,'');
 }
 const part='[^/]+',owner=`/owner-h5/owners/${part}`;
-const reads=[/^\/owner-h5\/owners$/,new RegExp(`^${owner}$`),new RegExp(`^${owner}/(?:workbench|vehicles|policies|offline-archives|revenue-rules|settlements|revenue|agreements|cooperation-vehicles)$`),new RegExp(`^${owner}/agreements/${part}/files/${part}$`),new RegExp(`^${owner}/orders/${part}/workspace$`),new RegExp(`^${owner}/(?:offline-archives|settlements)/${part}$`),new RegExp(`^${owner}/offline-archives/${part}/versions/${part}/files/${part}$`)];
+const reads=[/^\/owner-h5\/owners$/,new RegExp(`^${owner}$`),new RegExp(`^${owner}/(?:workbench|vehicles|policies|offline-archives|revenue-rules|settlements|revenue|agreements|cooperation-vehicles)$`),new RegExp(`^${owner}/cooperation-vehicles/${part}(?:/image)?$`),new RegExp(`^${owner}/agreements/${part}/files/${part}$`),new RegExp(`^${owner}/orders/${part}/workspace$`),new RegExp(`^${owner}/(?:offline-archives|settlements)/${part}$`),new RegExp(`^${owner}/offline-archives/${part}/versions/${part}/files/${part}$`)];
 const writes=[new RegExp(`^${owner}/electronic-documents/${part}/(?:sign|sync|accept)$`),/^\/owner-h5\/owners\/claim$/,new RegExp(`^${owner}/(?:verification|refresh|seal|authorities)$`),new RegExp(`^${owner}/authorities/${part}/(?:refresh|resume|switch|revoke)$`),new RegExp(`^${owner}/(?:contracts|handovers)/${part}/(?:sign|sync)$`),new RegExp(`^${owner}/(?:offline-archives|settlements)/${part}/feedback$`)];
 export function portalPathPolicy(method:string,path:string):PortalPathPolicy{
  const canonical=canonicalPortalPath(path),read=['GET','HEAD'].includes(method);

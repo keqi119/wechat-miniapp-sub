@@ -5,6 +5,7 @@ import {catalogAppDisplay} from '../src/catalog/app-display';
 import {CustomerController} from '../src/orders/customer';
 import {versionSnapshot} from '../src/products/snapshot';
 import {canonicalHash} from '../src/customers/types';
+import {standardCustomerRequest} from './business-scope-fixture';
 
 function car(id:string,extra:any={}){
  const v:any={id,status:'PUBLISHED',catalogPublished:true,title:'车型 '+id,brand:'有效品牌',model:'ES6',year:2024,city:'上海',mileageKm:100,coverFileId:null,mediaFileIds:[],createdAt:new Date('2026-01-01'),...extra};
@@ -16,8 +17,8 @@ function fixture(rows:any[]){
  const eligibility:string[]=[],queries:any[]=[];
  function selected(where:any={}){return rows.filter(v=>(!where.status||v.status===where.status)&&(!where.id||v.id===where.id)&&(!where.brand||v.brand===where.brand)&&(!where.OR||where.OR.some((q:any)=>Object.entries(q).some(([k,rule]:any)=>String(v[k]||'').toLowerCase().includes(String(rule.contains).toLowerCase())))));}
  function included(v:any){return{...v,plans:(v.plans||[]).filter((p:any)=>p.active)};}
- const tx:any={vehicle:{findMany:async(q:any)=>{queries.push(q);let values=selected(q.where);if(q.distinct)return[...new Set(values.map(v=>v.brand))].map(brand=>({brand}));values=[...values].sort((a,b)=>b.createdAt.getTime()-a.createdAt.getTime()||a.id.localeCompare(b.id));return values.slice(q.skip||0,q.take?((q.skip||0)+q.take):undefined).map(included);},count:async(q:any)=>selected(q.where).length,findFirst:async(q:any)=>{const v=selected(q.where)[0];return v?included(v):null;}},
- vehicleOperationalRestriction:{count:async({where}:any)=>{eligibility.push(where.vehicleId);return 1;}},application:{findFirst:async()=>null},order:{findFirst:async()=>null}};
+ const tx:any={luxuryPackageVersion:{findMany:async()=>[]},auditLog:{findMany:async()=>[]},vehicle:{findMany:async(q:any)=>{queries.push(q);let values=selected(q.where);if(q.distinct)return[...new Set(values.map(v=>v.brand))].map(brand=>({brand}));values=[...values].sort((a,b)=>b.createdAt.getTime()-a.createdAt.getTime()||a.id.localeCompare(b.id));return values.slice(q.skip||0,q.take?((q.skip||0)+q.take):undefined).map(included);},count:async(q:any)=>selected(q.where).length,findFirst:async(q:any)=>{const v=selected(q.where)[0];return v?included(v):null;}},
+ vehicleOperationalRestriction:{count:async({where}:any)=>{eligibility.push(where.vehicleId);return 1;}},application:{findFirst:async()=>null,findMany:async()=>[]},order:{findFirst:async()=>null,findMany:async()=>[]}};
  return{tx,eligibility,queries};
 }
 const unavailable=(e:any)=>e.getStatus?.()===404&&e.getResponse?.().error?.code==='NOT_FOUND';
@@ -33,8 +34,8 @@ test('visibility precedes pagination, keyword, count and global brand choices, i
  const keyword=await controller.vehicles({keyword:'alpha'});assert.equal(keyword.total,1);assert.equal(keyword.items[0].id,'c-live');assert.deepEqual(new Set(keyword.brands),new Set(['蔚来','极氪']));assert.equal((await controller.vehicles({brand:'不公开'})).total,0);assert.equal((await controller.vehicles({keyword:'corrupt'})).total,0);
 });
 test('authenticated home takes two recommendations after the same public visibility gate',async()=>{
- const orphan=car('a-orphan'),withdrawn=car('b-withdrawn'),live=car('c-live');orphan.plans=[];withdrawn.plans[0].listing.status='WITHDRAWN';const f=fixture([orphan,withdrawn,live]),controller=new CustomerController(f.tx);controller.context=async()=>({customer:{id:'synthetic'}}) as any;
- const result=await controller.home({customer:{id:'synthetic'}});assert.deepEqual(result.vehicles.map((v:any)=>v.id),['c-live']);assert.equal(result.nextAction,null);assert.deepEqual(f.eligibility,['c-live']);
+ const orphan=car('a-orphan'),withdrawn=car('b-withdrawn'),live=car('c-live');orphan.plans=[];withdrawn.plans[0].listing.status='WITHDRAWN';const f=fixture([orphan,withdrawn,live]),controller=new CustomerController(f.tx);controller.context=async()=>(standardCustomerRequest('synthetic')) as any;
+ const result=await controller.home(standardCustomerRequest('synthetic'));assert.deepEqual(result.vehicles.map((v:any)=>v.id),['c-live']);assert.equal(result.nextAction,null);assert.deepEqual(f.eligibility,['c-live']);
 });
 test('an inventory detail without any current public plan is no longer a new-catalog entry',async()=>{
  for(const kind of ['withdrawn','hidden','orphan','retired','corrupt']){const v=car(kind);if(kind==='withdrawn')v.plans[0].listing.status='WITHDRAWN';if(kind==='hidden')v.plans[0].listing.visible=false;if(kind==='orphan')v.plans=[];if(kind==='retired')v.plans[0].productVersion.status='RETIRED';if(kind==='corrupt')v.plans[0].listing.productSourceHash='wrong';const f=fixture([v]);await assert.rejects(new CatalogController(f.tx).vehicle(v.id),unavailable);assert.equal(f.eligibility.length,0);}
@@ -56,11 +57,11 @@ test('only the requested visible page performs DB-backed application eligibility
 test('draft, pending confirmation, unknown states and unverified sources never enter any public catalog path',async()=>{
  for(const kind of ['DRAFT','PENDING_CONFIRMATION','UNKNOWN','UNVERIFIED_SOURCE','DRAFT_VERSION','INACTIVE_PLAN']){const v=car('not-confirmed');if(kind==='UNVERIFIED_SOURCE')v.plans[0].listing.source='UNVERIFIED';else if(kind==='DRAFT_VERSION')v.plans[0].productVersion.status='DRAFT';else if(kind==='INACTIVE_PLAN')v.plans[0].active=false;else v.plans[0].listing.status=kind;
   const f=fixture([v]),catalog=new CatalogController(f.tx),customer=new CustomerController(f.tx);customer.context=async()=>({}) as any;
-  assert.equal((await catalog.vehicles({})).total,0,kind);assert.deepEqual((await customer.home({customer:{id:'synthetic'}})).vehicles,[],kind);await assert.rejects(catalog.vehicle(v.id),unavailable);assert.equal((await catalogAppDisplay(f.tx,v.plans[0],v)).visible,false,kind);assert.equal(f.eligibility.length,0,kind);
+  assert.equal((await catalog.vehicles({})).total,0,kind);assert.deepEqual((await customer.home(standardCustomerRequest('synthetic'))).vehicles,[],kind);await assert.rejects(catalog.vehicle(v.id),unavailable);assert.equal((await catalogAppDisplay(f.tx,v.plans[0],v)).visible,false,kind);assert.equal(f.eligibility.length,0,kind);
  }
 });
 test('activation and a published plan cannot replace the explicit parent catalog switch',async()=>{
  for(const flag of [false,undefined]){const v=car('not-catalogued',{catalogPublished:flag}),f=fixture([v]),catalog=new CatalogController(f.tx),customer=new CustomerController(f.tx);customer.context=async()=>({}) as any;
-  assert.equal((await catalog.vehicles({})).total,0);assert.deepEqual((await customer.home({customer:{id:'synthetic'}})).vehicles,[]);await assert.rejects(catalog.vehicle(v.id),unavailable);const display=await catalogAppDisplay(f.tx,v.plans[0],v);assert.equal(display.visible,false);assert(display.reasons.some(r=>r.code==='CATALOG_NOT_PUBLISHED'));assert.equal(f.eligibility.length,0);
+  assert.equal((await catalog.vehicles({})).total,0);assert.deepEqual((await customer.home(standardCustomerRequest('synthetic'))).vehicles,[]);await assert.rejects(catalog.vehicle(v.id),unavailable);const display=await catalogAppDisplay(f.tx,v.plans[0],v);assert.equal(display.visible,false);assert(display.reasons.some(r=>r.code==='CATALOG_NOT_PUBLISHED'));assert.equal(f.eligibility.length,0);
  }
 });

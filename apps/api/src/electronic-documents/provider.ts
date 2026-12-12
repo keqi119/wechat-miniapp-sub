@@ -20,6 +20,11 @@ const digest=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
 export interface ElectronicPosition{pagenum:number;x:number;y:number;}
 export interface ElectronicProviderDocument{providerContractId:string;sourceSha256:string;title:string;positions:Partial<Record<SignerRole,ElectronicPosition[]>>;}
 export interface ElectronicProviderParty{role:SignerRole;subjectType:'INDIVIDUAL'|'ENTERPRISE';providerCustomerId:string;signatureId?:string|null;transactionId:string;attemptedAt?:Date|null;}
+/** Preserve the exact terminal result only after the original signed query is bound. */
+export function verifiedOriginalFailure(response:any,expected:{contractId:string;customerId:string;transactionId:string}){
+ if(response.status!=='FAILED'||!['3001','3002','3003'].includes(response.resultCode)||!matchesFadadaQuery(response,expected))return null;
+ return {status:'FAILED' as const,verifiedFailureCode:response.resultCode as string,rawResponseHash:canonicalHash(response.raw),evidenceHash:canonicalHash({expected,response:response.raw})};
+}
 /** Never forward signed credentials through a redirect or to a supplied download URL. */
 export const electronicTransport:FadadaTransport=async request=>{
  ensure(request.url.startsWith(base)&&allowed.has(request.url.slice(base.length)),503,'ELECTRONIC_PROVIDER_CHANNEL','电子签接口来源未通过核验');
@@ -66,6 +71,7 @@ export class ElectronicProvider{
   this.ready();this.party(doc,party);const expected={contractId:doc.providerContractId,customerId:party.providerCustomerId,transactionId:party.transactionId},response=await this.api.querySignResult(expected);
   if(isFadadaQueryAbsent(response,expected))return{status:'ABSENT' as const,evidenceHash:canonicalHash(response.raw)};
   ensure(matchesFadadaQuery(response,expected),502,'ELECTRONIC_SIGNER_UNCONFIRMED','签署结果未通过原交易核验');
+  const failed=verifiedOriginalFailure(response,expected);if(failed)return failed;
   const time=response.status==='SIGNED'?providerInstant((response.raw as any)?.data?.endTime,new Date(),party.attemptedAt??undefined):null;
   return{status:response.status,evidenceHash:canonicalHash({expected,response:response.raw}),...(time?{providerSignedAt:time.at,providerSignedAtRaw:time.raw,providerSignedAtPrecisionMs:time.precisionMs}:{})};
  }

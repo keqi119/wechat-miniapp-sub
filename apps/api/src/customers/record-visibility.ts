@@ -1,3 +1,5 @@
+import {resolveCustomerBusinessScope} from '../business-scope/policy';
+import {scopedApplicationIds,scopedOrderIds} from '../business-scope/repository';
 import {ensure} from '../common/errors';
 
 const categories=['orders','applications','contracts','bills','payments','deposits','entitlements','notifications','services','mileages','handovers','offlineArchives','orderChanges','archiveVersions','files'] as const;
@@ -15,6 +17,14 @@ export async function customerHiddenRecords(db:any,customerId:string):Promise<Hi
   for(const [key,ids] of entries)result[key]=[...new Set([...(result[key]||[]),...(ids as string[])])];
  }
  return result;
+}
+export async function customerWorkspaceVisibility(tx:any,request:any) {
+ const scope=resolveCustomerBusinessScope(request);
+ const [orders,applications,hidden]=await Promise.all([scopedOrderIds(tx,scope),scopedApplicationIds(tx,scope),customerHiddenRecords(tx,scope.customerId)]);
+ return (type:string):any=>{
+  if(type==='orders'||type==='applications')return {id:{in:type==='orders'?orders:applications,notIn:hidden[type]||[]}};
+  return {orderId:{in:orders},...(hidden[type]?.length?{id:{notIn:hidden[type]}}:{})};
+ };
 }
 const routes:Record<string,string>={orders:'orders',applications:'applications',contracts:'contracts',bills:'bills',payments:'payments',deposits:'deposits',entitlements:'entitlements',notifications:'notifications',services:'services',mileages:'mileages',handovers:'handovers','offline-archives':'offlineArchives','order-changes':'orderChanges','archive-versions':'archiveVersions',files:'files'};
 export async function assertCustomerRecordVisible(db:any,customerId:string,path:string){

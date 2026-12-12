@@ -1,9 +1,11 @@
 import {refundCashState} from './refund-proof';
+import {readPaymentDepositApplied} from './deposit-applications';
 import {ensure} from '../common/errors';
 import {requireCancellationRefundStaff} from './renewal-cancellation-refunds';
 import {assertIndependentStaffReview} from '../partners/capabilities';
 import {canonicalHash} from '../customers/types';
 import {lockOrder} from '../offline-documents/readiness';
+import {requireSettlementAcceptance} from '../luxury-subscription/finance-settlement';
 export async function refundStaff(tx:any,actor:any,otherId?:string|null){
  await requireCancellationRefundStaff(tx,actor);
  const staff=await tx.adminUser.findUniqueOrThrow({where:{id:actor.id}});
@@ -17,9 +19,32 @@ export async function lockRefund(tx:any,id:string){
  return tx.refund.findUniqueOrThrow({where:{id},include:{payment:{include:{bill:true}}}});
 }
 export async function refundObligationGuard(tx:any,payment:any,amount:number,obligationId?:string,excludeId?:string,execution?:{method:string;accountHash?:string;collectAccountOnly?:boolean}){
- if(!obligationId){ensure(!payment.reconciliationRequired,409,'PAYMENT_RECONCILIATION_REQUIRED');return null;}
+ const depositApplied=await readPaymentDepositApplied(tx,payment.id);
+ if(depositApplied){const refunds=await tx.refund.findMany({where:{paymentId:payment.id,id:{not:excludeId??''}}});ensure(amount<=payment.amount-refundCashState(refunds).reserved-depositApplied,409,'REFUND_DEPOSIT_APPLIED','保证金已用于本单债务，不可重复退还');}
+ if(!obligationId){
+  const reserved=await tx.refundObligation.findMany({where:{paymentId:payment.id,sourceKind:{in:['LUXURY_REDUCTION','SEGMENT_REDUCTION','SUBSCRIPTION_DEPOSIT','SCENE_EARLY_RETURN']}}});
+  if(reserved.length){
+   const refunds=await tx.refund.findMany({where:{paymentId:payment.id,id:{not:excludeId??''}}});
+   const unused=reserved.reduce((n:number,o:any)=>n+Math.max(0,o.amount-refundCashState(refunds.filter((r:any)=>r.obligationId===o.id)).reserved),0);
+   ensure(amount<=payment.amount-refundCashState(refunds).reserved-unused,409,'REFUND_OBLIGATION_REQUIRED');
+  }
+  ensure(!payment.reconciliationRequired,409,'PAYMENT_RECONCILIATION_REQUIRED');return null;}
  const o=await tx.refundObligation.findUnique({where:{id:obligationId}}),bill=await tx.bill.findUniqueOrThrow({where:{id:payment.billId}});
  ensure(o&&o.paymentId===payment.id&&o.customerId===payment.customerId&&o.orderId===bill.orderId&&bill.customerId===o.customerId&&canonicalHash(o.source)===o.sourceHash&&o.source.originalPaymentAmount===payment.amount&&payment.status==='SUCCEEDED'&&payment.providerTransactionId&&payment.succeededAt,409,'REFUND_OBLIGATION_SOURCE');
+ if(o.sourceKind==='LUXURY_REDUCTION'){
+  const a=await tx.billAdjustment.findFirst({where:{id:o.source.adjustmentId,billId:bill.id,lineId:o.sourceId,orderId:bill.orderId,customerId:o.customerId},include:{line:{include:{settlement:true}}}});
+  ensure(a&&a.line.settlement.status==='EXECUTED'&&a.line.settlement.sourceHash===o.source.settlementHash&&a.line.settlement.id===o.source.settlementId&&a.amount>=o.amount&&o.source.paymentId===payment.id,409,'REFUND_OBLIGATION_SOURCE');
+ }
+ if(o.sourceKind==='SEGMENT_REDUCTION'){
+  const reduction=await tx.luxurySegmentBillReduction.findUnique({where:{id:o.sourceId},include:{segment:true}});
+  ensure(reduction?.billId===bill.id&&reduction.orderId===bill.orderId&&reduction.customerId===o.customerId&&reduction.sourceHash===o.source.reductionHash&&reduction.sourceHash===canonicalHash(reduction.source)&&['CANCELLED','RETURNED'].includes(reduction.segment.status)&&o.source.paymentId===payment.id,409,'REFUND_OBLIGATION_SOURCE');
+ }
+ if(o.sourceKind==='SUBSCRIPTION_DEPOSIT'){
+  const settlement=await tx.luxurySubscriptionSettlement.findUnique({where:{id:o.sourceId}});
+  ensure(settlement?.status==='EXECUTED'&&settlement.orderId===bill.orderId&&settlement.customerId===o.customerId&&settlement.sourceHash===o.source.settlementHash&&settlement.sourceHash===canonicalHash(settlement.source)&&['DEPOSIT','DEPOSIT_ADJUSTMENT'].includes(bill.type)&&o.source.paymentId===payment.id,409,'REFUND_OBLIGATION_SOURCE');
+  const acceptedAt=await requireSettlementAcceptance(tx,settlement);
+  ensure(acceptedAt&&o.amountConfirmedAt?.getTime()===acceptedAt.getTime()&&o.triggerAt?.getTime()===acceptedAt.getTime(),409,'REFUND_OBLIGATION_SOURCE');
+ }
  const funds=await refundFunding(tx,payment,o,excludeId);
  ensure(amount<=funds.obligationAvailable,409,'REFUND_OBLIGATION_LIMIT');
  ensure(amount<=funds.paymentAvailable,409,'REFUND_LIMIT');
@@ -57,9 +82,9 @@ export async function refundFunding(tx:any,payment:any,obligation:any,excludeId?
  // An independently unverified bank claim reserves that extra amount until resolved.
  const extra=(r:any)=>r.duplicateReceipt&&!r.duplicateReceipt.additionalRefundId?r.duplicateReceipt.unresolvedExtraAmount:0;
  const facts=rows.filter((r:any)=>reserved(r)||extra(r)).map((r:any)=>({id:r.id,obligationId:r.obligationId,amount:r.amount,status:r.status,method:r.method,providerRefundId:r.providerRefundId,succeededAt:r.succeededAt,bankProof:r.bankExecution??null,duplicate:r.duplicateReceipt??null}));
- const paymentAvailable=payment.amount-refundCashState(rows).reserved;
+ const depositApplied=await readPaymentDepositApplied(tx,payment.id),paymentAvailable=payment.amount-refundCashState(rows).reserved-depositApplied;
  const obligationAvailable=obligation.amount-refundCashState(rows.filter((r:any)=>r.obligationId===obligation.id)).reserved;
- return{hash:canonicalHash({paymentId:payment.id,providerTransactionId:payment.providerTransactionId,amount:payment.amount,obligationId:obligation.id,sourceHash:obligation.sourceHash,facts}),facts,paymentAvailable,obligationAvailable};
+ return{hash:canonicalHash({paymentId:payment.id,providerTransactionId:payment.providerTransactionId,amount:payment.amount,obligationId:obligation.id,sourceHash:obligation.sourceHash,facts,...(depositApplied?{depositApplied}:{})}),facts,paymentAvailable,obligationAvailable};
 }
 export async function consumeRefundAuthorization(tx:any,refundId:string,reconciliationId?:string){
  if(!reconciliationId)return;

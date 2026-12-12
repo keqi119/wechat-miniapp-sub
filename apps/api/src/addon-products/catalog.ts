@@ -1,3 +1,4 @@
+import {requireOrdinaryChangeOrder} from '../offline-documents/change-mode';
 import {HttpException} from '@nestjs/common';
 import {ensure} from '../common/errors';
 import {currentAssignment} from '../vehicle-changes/assignments';
@@ -7,6 +8,7 @@ import {readSwapSourceAt} from '../order-service-stages/swap-source';
 import {addonTerms,quoteMatches,versionHash,kindInput} from './policy';
 import {lockAddonCatalog} from './service';
 export async function addonContext(tx:any,order:any,now:Date){
+ requireOrdinaryChangeOrder(order);
  const account=await tx.usageAccount.findUnique({where:{orderId:order.id}});ensure(order.status==='ACTIVE'&&account&&account.customerId===order.customerId&&!account.returnedOn&&account.packStatus==='ACTIVE'&&!await currentPhysicalReceipt(tx,order.id),409,'ADDON_UNAVAILABLE','仅本人正在履行且未收车的主套餐可加购');
  const source=await readSwapSourceAt(tx,order,account,now),assignment=await currentAssignment(tx,order);
  ensure(assignment?.customerId===order.customerId&&assignment.startAt<=now&&!assignment.endAt&&assignment.vehicle?.modelDefinitionId,409,'ADDON_ASSIGNMENT','缺少本人当前实际在用车辆');

@@ -47,6 +47,13 @@ export function authorizationEvidence(raw:unknown,input:{customerId:string;contr
   checkEcho(data,['transactionNo','transactionId'],input.transactionId);
   return{...input,authorized:true,status};
 }
+export function sealRaster(value:unknown){
+  const imageBase64=requiredText(value,2_000_000);requireEvidence(/^[A-Za-z0-9+/]+={0,2}$/.test(imageBase64),'OWNER_SEAL_IMAGE');
+  const bytes=Buffer.from(imageBase64,'base64');requireEvidence(bytes.length>8&&bytes.toString('base64')===imageBase64,'OWNER_SEAL_IMAGE');
+  const isPng=bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])),isJpeg=bytes[0]===255&&bytes[1]===216&&bytes[2]===255;
+  requireEvidence(isPng||isJpeg,'OWNER_SEAL_IMAGE');
+  return{imageBase64,imageType:isPng?'image/png':'image/jpeg',imageHash:createHash('sha256').update(bytes).digest('hex')};
+}
 export function sealEvidence(raw:unknown,customerId:string){
   let data=raw;if(typeof data==='string'){try{data=JSON.parse(data);}catch{data=null;}}
   requireEvidence(Array.isArray(data)&&data.length<=100,'OWNER_SEAL_RESPONSE');
@@ -54,10 +61,6 @@ export function sealEvidence(raw:unknown,customerId:string){
     const seal=record(value);checkEcho(seal,['customer_id','customerId'],customerId);
     requireEvidence(scalar(seal.signature_type)==='2','OWNER_SEAL_TYPE');
     const signatureId=providerId(seal.signature_id);requireEvidence(!seen.has(signatureId),'OWNER_SEAL_DUPLICATE');seen.add(signatureId);
-    const base64=requiredText(seal.signature_img_base64,2_000_000);requireEvidence(/^[A-Za-z0-9+/]+={0,2}$/.test(base64),'OWNER_SEAL_IMAGE');
-    const bytes=Buffer.from(base64,'base64');requireEvidence(bytes.length>8&&bytes.toString('base64')===base64,'OWNER_SEAL_IMAGE');
-    const isPng=bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])),isJpeg=bytes[0]===255&&bytes[1]===216&&bytes[2]===255;
-    requireEvidence(isPng||isJpeg,'OWNER_SEAL_IMAGE');
-    return{customerId,signatureId,isDefault:scalar(seal.signature_scope)==='1',source:scalar(seal.signature_source)||'UNKNOWN',imageBase64:base64,imageType:isPng?'image/png':'image/jpeg',imageHash:createHash('sha256').update(bytes).digest('hex')};
+    return{customerId,signatureId,isDefault:scalar(seal.signature_scope)==='1',source:scalar(seal.signature_source)||'UNKNOWN',...sealRaster(seal.signature_img_base64)};
   });
 }

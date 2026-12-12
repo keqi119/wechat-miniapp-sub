@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {encryptIdentity} from '../src/esign/fadada/fadada-safety';
 import {canonicalHash} from '../src/customers/types';
 import {ownerMobileHash} from '../src/owner-h5/legal-representative';
-import {bindIndividualOwnerIdentity,requireElectronicCustomerIdentity,resolveSigningParties,requireElectronicOwnerActor} from '../src/electronic-documents/identities';
+import {bindIndividualOwnerIdentity,requireElectronicCustomerIdentity,resolveSigningParties,requireElectronicOwnerActor,readCooperationPartyChecks,preparationSigningParties} from '../src/electronic-documents/identities';
 import {readAutomaticSigningAuthority} from '../src/electronic-documents/authorization';
 import {captureCustomerProfileSnapshot,readCustomerProfile} from '../src/customers/profile';
 import {certificateEvidence} from '../src/esign/fadada/certificate-evidence';
@@ -33,7 +33,7 @@ test('signing uses actual three identities and rejects wrong platform, name or m
 test('a company viewing account, changed representative and revoked membership cannot sign',async()=>env(async()=>{
  const f=fixture();await assert.rejects(requireElectronicOwnerActor(f.db,'readonly','owner',now),code('OWNER_LEGAL_REQUIRED'));
  await requireElectronicOwnerActor(f.db,'legal','owner',now);f.owners.owner.legalRepresentative.revision++;
- await assert.rejects(requireElectronicOwnerActor(f.db,'legal','owner',now),code('ELECTRONIC_OWNER_IDENTITY_REQUIRED'));f.owners.owner.legalRepresentative.revision--;
+ await assert.rejects(requireElectronicOwnerActor(f.db,'legal','owner',now),code('OWNER_MATERIALS_CHANGED'));f.owners.owner.legalRepresentative.revision--;
  f.members.owner.status='SUSPENDED';await assert.rejects(requireElectronicOwnerActor(f.db,'legal','owner',now));
 }));
 test('natural owner binds their own verified personal account and never borrows enterprise identity or seal',async()=>env(async()=>{
@@ -58,3 +58,52 @@ test('certificate dates are taken from the bound provider data and contradictory
  assert.equal(certificateEvidence({startTime:'2026-01-01',endTime:'2027-01-01',other:{end_time:'2025-01-01'}},Date.parse('2026-11-02T00:00:00Z')),null);
  assert.equal(certificateEvidence({startTime:'2026-02-31',endTime:'2027-01-01'},Date.parse('2026-11-02T00:00:00Z')),null);
 });
+
+function cooperation(f:ReturnType<typeof fixture>){
+ const context={kind:'COOPERATION' as const,platformSubjectId:'platform',cooperationVersionId:'cooperation-v1',vehicleIds:['vehicle']};
+ const parties=f.version.partiesSnapshot.filter((row:any)=>row.role!=='CUSTOMER');
+ f.version.partiesSnapshot=parties;
+ f.version.scopeSnapshot.electronicContext=context;
+ return {kind:'COOPERATION' as const,context,parties};
+}
+
+test('cooperation names the stale platform verification without asking an already verified partner to reauthenticate',async()=>env(async()=>{
+ const f=fixture(),source=cooperation(f);
+ f.owners.platform.esignAccount.checkedAt=new Date(now.getTime()-86400000);
+ const isPlatformRefresh=(error:any)=>{
+  const failure=error?.getResponse?.().error;
+  return failure?.code==='ELECTRONIC_OWNER_IDENTITY_REFRESH_REQUIRED'&&failure.signingRole==='PLATFORM'&&failure.subjectId==='platform'&&failure.message.includes('平台法人')&&failure.message.includes('一键刷新');
+ };
+ await assert.rejects(preparationSigningParties(f.db,source,now),isPlatformRefresh);
+ await assert.rejects(resolveSigningParties(f.db,'version',now),isPlatformRefresh);
+ await assert.rejects(requireElectronicOwnerActor(f.db,'legal','platform',now),code('ELECTRONIC_OWNER_IDENTITY_REQUIRED'));
+ const check=await readCooperationPartyChecks(f.db,source,now);
+ assert.equal(check.platformMode,'UNKNOWN');
+ assert.deepEqual(check.blockers.map(b=>[b.signingRole,b.code]),[['PLATFORM','ELECTRONIC_OWNER_IDENTITY_REFRESH_REQUIRED']]);
+ assert.ok(!JSON.stringify(check).includes('platform-account'));
+}));
+
+test('cooperation preflight collects both parties and distinguishes pending identity from a stale certificate',async()=>env(async()=>{
+ const f=fixture(),source=cooperation(f);
+ f.owners.owner.esignAccount.leaseUntil=new Date(now.getTime()+1000);
+ f.owners.platform.esignAccount.certCheckedAt=new Date(now.getTime()-86400000);
+ assert.deepEqual((await readCooperationPartyChecks(f.db,source,now)).blockers.map(b=>[b.signingRole,b.code]),[
+  ['OWNER','ELECTRONIC_OWNER_IDENTITY_CHECK_PENDING'],['PLATFORM','ELECTRONIC_CERTIFICATE_REQUIRED'],
+ ]);
+ f.owners.owner.esignAccount.leaseUntil=null;
+ f.owners.platform.esignAccount.certCheckedAt=now;
+ f.db.ownerAutoAuthority={findMany:async()=>[]};
+ const check=await readCooperationPartyChecks(f.db,source,now);
+ assert.deepEqual(check,{blockers:[],platformMode:'MANUAL'});
+}));
+
+test('cooperation preflight keeps confirmed-scope and account failures distinct',async()=>env(async()=>{
+ const f=fixture(),source=cooperation(f);
+ f.owners.owner.esignAccount.consentSnapshot.ownerId='another-subject';
+ assert.deepEqual((await readCooperationPartyChecks(f.db,source,now)).blockers.map(b=>[b.signingRole,b.code]),[['OWNER','ELECTRONIC_OWNER_IDENTITY_BINDING_REQUIRED']]);
+ f.owners.owner.esignAccount.consentSnapshot.ownerId='owner';
+ f.members.owner.status='SUSPENDED';
+ const blocked=await readCooperationPartyChecks(f.db,source,now);
+ assert.equal(blocked.blockers[0].code,'OWNER_LEGAL_REQUIRED');
+ assert.match(blocked.blockers[0].message,/合作商当前登记法人/);
+}));

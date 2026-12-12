@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {key} from '../common/data';
+import {audit,key} from '../common/data';
 import {ensure} from '../common/errors';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {archiveCommand} from '../offline-documents/command';
@@ -13,6 +13,16 @@ export async function modelCommand(tx:any,actor:any,id:string|undefined,action:'
  return archiveCommand(tx,actor,id||'NEW_MODEL_DEFINITION',`MODEL_${action}`,input,async()=>{
   const current=id?await tx.modelDefinition.findUnique({where:{id}}):null;ensure(!id||current,404,'NOT_FOUND','车型资料不存在');
   ensure(input.revision===(current?.revision??0),409,'REVISION_CONFLICT','车型资料已更新，请刷新核对后再提交');
-  return operation();
+  const result=await operation();
+  if(current&&(current.powertrainType??null)!==(result.powertrainType??null)){
+   await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE "modelDefinitionId"=${id} ORDER BY id FOR UPDATE`;
+   const vehicles=await tx.vehicle.findMany({where:{modelDefinitionId:id},orderBy:{id:'asc'},select:{id:true,revision:true,powertrainType:true}});
+   for(const vehicle of vehicles){
+    const changed=await tx.vehicle.updateMany({where:{id:vehicle.id,modelDefinitionId:id,revision:vehicle.revision},data:{powertrainType:result.powertrainType,revision:{increment:1}}});
+    ensure(changed.count===1,409,'REVISION_CONFLICT','所属车辆资料已变化，请刷新车型后重试');
+    await audit(tx,actor.id,'SYNC_MODEL_POWERTRAIN','vehicles',vehicle.id,{modelDefinitionId:id,modelRevision:result.revision,before:{powertrainType:vehicle.powertrainType??null,revision:vehicle.revision},after:{powertrainType:result.powertrainType,revision:vehicle.revision+1}});
+   }
+  }
+  return result;
  });
 }

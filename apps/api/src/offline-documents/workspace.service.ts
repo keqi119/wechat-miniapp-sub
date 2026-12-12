@@ -5,6 +5,7 @@ import {withBillPublication} from '../billing/publication-view';
 import {loadOrderProcessFacts} from '../orders/order-process-facts';
 import {orderProcess} from '../orders/order-process';
 import {workspaceTimeline,workspaceResponsibility} from './workspace-facts';
+import {scopedOrderIds} from '../business-scope/repository';
 import {customerHiddenRecords} from '../customers/record-visibility';
 import {Inject,Injectable} from '@nestjs/common';
 import {z} from 'zod';
@@ -73,7 +74,7 @@ export class OfflineWorkspaceService {
   return{...view,stageText:({AWAITING_SIGNATURE:'待电子签署',AWAITING_CONTRACT_REVIEW:order.contractMode==='ELECTRONIC'?'待电子合同准备':'待线下合同审核',AWAITING_PAYMENT:'待支付',AWAITING_HANDOVER:'待交付',ACTIVE:'用车中',SETTLING:'结算中',COMPLETED:'已完成',CANCELLED:'已取消'} as Record<string,string>)[order.status]||view.stageText,process};
  }
  return view;}
-  async workbench(raw:unknown,actor:ArchiveActor){if(actor.role==='OWNER')return this.db.serial(async tx=>{await this.eligible(tx,actor);return listPartnerOrderWorkspaces(tx,actor.partnerSession!,actor.ownerId!,raw);});const q=querySchema.parse(raw),tx:any=this.db;await this.eligible(tx,actor);const hidden=actor.role==='CUSTOMER'?await customerHiddenRecords(tx,actor.customerId||actor.id):{};const where={...this.where(actor),...(hidden.orders?.length?{id:{notIn:hidden.orders}}:{}),...(actor.role==='OWNER'?{id:{in:await sharedOwnerOrderIds(tx,actor.ownerId!)}}:{})},[orders,total]=await Promise.all([tx.order.findMany({where,orderBy:{createdAt:'desc'},skip:(q.page-1)*q.pageSize,take:q.pageSize,select:{id:true}}),tx.order.count({where})]);return{items:await Promise.all(orders.map((o:any)=>this.order(o.id,actor))),total,page:q.page,pageSize:q.pageSize};}
+  async workbench(raw:unknown,actor:ArchiveActor,scope?:import('../business-scope/types').CustomerBusinessScope){if(actor.role==='OWNER')return this.db.serial(async tx=>{await this.eligible(tx,actor);return listPartnerOrderWorkspaces(tx,actor.partnerSession!,actor.ownerId!,raw);});const q=querySchema.parse(raw),tx:any=this.db;await this.eligible(tx,actor);const hidden=actor.role==='CUSTOMER'?await customerHiddenRecords(tx,actor.customerId||actor.id):{};const where={...this.where(actor),...(scope?{AND:[{id:{in:await scopedOrderIds(tx,scope)}}]}:{}),...(hidden.orders?.length?{id:{notIn:hidden.orders}}:{}),...(actor.role==='OWNER'?{id:{in:await sharedOwnerOrderIds(tx,actor.ownerId!)}}:{})},[orders,total]=await Promise.all([tx.order.findMany({where,orderBy:{createdAt:'desc'},skip:(q.page-1)*q.pageSize,take:q.pageSize,select:{id:true}}),tx.order.count({where})]);return{items:await Promise.all(orders.map((o:any)=>this.order(o.id,actor))),total,page:q.page,pageSize:q.pageSize};}
 }
 
 

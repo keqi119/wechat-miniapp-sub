@@ -48,9 +48,9 @@ export class JourneyHarness {
   for(const [key,value] of Object.entries({DATABASE_URL:process.env.TEST_DATABASE_URL!,ADMIN_ORIGIN:this.origin,H5_SIGNING_ORIGIN:this.origin,CONTRACT_CJK_FONT_PATH:font,NEW_ORDER_CONTRACT_MODE:'OFFLINE',MVP_V2_ENABLED:'true',OWNER_LEGAL_H5_ENABLED:'true',PORTAL_SMS_ENABLED:'true',SESSION_SECRET:'synthetic-local-n11-session-secret-never-for-production',ALIYUN_SMS_ACCESS_KEY_ID:'synthetic-disabled',ALIYUN_SMS_ACCESS_KEY_SECRET:'synthetic-disabled',ALIYUN_SMS_SIGN_NAME:'synthetic-disabled',ALIYUN_SMS_LOGIN_TEMPLATE_CODE:'synthetic-disabled',ESIGN_NEW_REQUESTS_ENABLED:'false',FADADA_ENABLED:'false',WECHAT_PAY_ENABLED:'false'})){if(!this.saved.has(key))this.saved.set(key,process.env[key]);process.env[key]=value;}
   [this.maker,this.reviewer,this.finance,this.support,this.field]=await Promise.all((['OPERATIONS','ADMIN','FINANCE','SUPPORT','FIELD'] as const).map(role=>this.staff(role)));
   this.partnerReviewer=await this.staff('OPERATIONS','partner-reviewer');this.samePersonAlias=await this.staff('OPERATIONS','maker-alias',`person-OPERATIONS-${this.prefix}`);
-  for(const type of ['terms','privacy','application','usage-policy','credit-verification','owner-data-sharing','OFFLINE_OWNER_COOPERATION','OFFLINE_RENTAL','OFFLINE_DELIVERY_RECEIPT','OFFLINE_RETURN_RECEIPT','OFFLINE_TERMINATION']){
+  for(const type of ['terms','privacy','application','usage-policy','credit-verification','owner-data-sharing','ONLINE_HANDOVER_TERMS','OFFLINE_OWNER_COOPERATION','OFFLINE_RENTAL','OFFLINE_DELIVERY_RECEIPT','OFFLINE_RETURN_RECEIPT','OFFLINE_TERMINATION']){
    const max=await this.db.legalDocument.aggregate({where:{type},_max:{version:true}});
-   this.docs[type]=await this.db.legalDocument.create({data:{type,version:(max._max.version||0)+1,title:`N11合成 ${type}`,content:type==='owner-data-sharing'?'向本单实际出租方 {{lessorName}} 提供本订单必要资料':'本地合成已确认文案；本资料不得用于真实交易或签章。',status:'PUBLISHED',confirmedBy:this.reviewer.id,confirmedAt:new Date()}});
+   this.docs[type]=await this.db.legalDocument.create({data:{type,version:(max._max.version||0)+1,title:`N11合成 ${type}`,content:type==='owner-data-sharing'?'向本单实际出租方 {{lessorName}} 提供本订单必要资料':'本地合成已确认文案；本资料不得用于真实交易或签章。',status:'PUBLISHED',confirmedBy:this.reviewer.id,confirmedAt:new Date(),publishedAt:new Date()}});
   }
   const denied=async()=>{this.identityCalls++;throw new Error('External identity/SMS disabled in N11');};
   const identity=new RealIdentityGateway(this.db,{appId:'synthetic-unused',secret:'synthetic-unused',smsEnabled:true,smsHashSecret:process.env.SESSION_SECRET!},denied,async(mobile,code)=>{this.syntheticSmsSends++;this.smsCodes.set(mobile,code);});
@@ -104,7 +104,14 @@ export class JourneyHarness {
   assert.equal((await this.get('/customer/profile',who)).readiness.readyForApplication,true);
   return{identityFront,identityBack,drivingLicense};
  }
- async assertPdf(path:string,who:Login=this.maker){const response=await fetch(`${this.base}/api${path}`,{headers:who.headers});assert.equal(response.status,200,path);assert.match(response.headers.get('content-type')||'',/^application\/pdf(?:;|$)/);const bytes=Buffer.from(await response.arrayBuffer());assert.ok(bytes.length>20,'PDF response must contain bytes');assert.equal(bytes.subarray(0,5).toString(),'%PDF-');return bytes;}
+ async assertPdf(path:string,who:Login=this.maker){const response=await fetch(`${this.base}/api${path}`,{headers:who.headers});assert.equal(response.status,200,response.status===200?path:path+' '+await response.text());assert.match(response.headers.get('content-type')||'',/^application\/pdf(?:;|$)/);const bytes=Buffer.from(await response.arrayBuffer());assert.ok(bytes.length>20,'PDF response must contain bytes');assert.equal(bytes.subarray(0,5).toString(),'%PDF-');return bytes;}
+ async confirmOnlineHandover(id:string,customer:Login){
+  const visible=await this.get(`/customer/handovers/${id}`,customer);assert.equal(visible.confirmationMode,'ONLINE_RECORD');assert.ok(visible.onlineRecord?.documentId);assert.ok(visible.fileIds.length>0);
+  const input={revision:visible.revision,manifestHash:visible.manifestHash,readFileIds:visible.fileIds,fileIds:[],documentId:visible.onlineRecord.documentId,termsVersion:visible.onlineRecord.termsVersion,termsHash:visible.onlineRecord.termsHash,termsAccepted:true,idempotencyKey:randomUUID()};
+  await this.reject(`/customer/handovers/${id}/confirm`,input,customer,'EVIDENCE_UNREAD');
+  for(const fileId of visible.fileIds){const response=await fetch(`${this.base}/api/customer/files/${fileId}`,{headers:customer.headers});assert.equal(response.status,200,response.status===200?fileId:await response.text());assert.ok((await response.arrayBuffer()).byteLength>0);}
+  const confirmed=await this.post(`/customer/handovers/${id}/confirm`,input,customer);assert.equal(confirmed.status,'CUSTOMER_CONFIRMED');assert.equal(confirmed.onlineConfirmation.termsHash,visible.onlineRecord.termsHash);assert.deepEqual(await this.post(`/customer/handovers/${id}/confirm`,input,customer),confirmed);return confirmed;
+ }
  async fieldInspection(orderId:string,actualAt:string,readingKm:number){
   let task=await this.post('/admin/handover-tasks',{orderId,type:'DELIVERY',assigneeId:this.field.id,note:'N11企业合成现场交车任务'});
   const own=await this.get(`/admin/field-tasks/${task.id}`,this.field);assert.equal(own.assigneeId,this.field.id);assert.equal(own.orderId,orderId);assert.equal('finalPlanSnapshot'in own,false);
@@ -128,7 +135,10 @@ export class JourneyHarness {
    const context=(await this.get(root)).terminationContext;assert.deepEqual(context.blockers,[]);assert.equal(context.delivery.state,'RETURNED');
    terminationDetails={reasonType:'CUSTOMER_REQUEST',reason:'合成客户提前还车协商终止',effectiveAt:new Date().toISOString(),conditionSummary:'依据本单已完成还车查验记录',violationStatus:'NONE',violationSummary:'合成测试无待处理违章',additionalPaymentAmount:0,refundAmount:context.funds.depositReceivedAmount-context.funds.depositRefundedAmount,refundDueOn:day,retainedDepositAmount:0,retainedDepositHandling:'无保留押金',settlementBasis:'本期租金按原合同结算，押金全额退回',unresolvedMatters:'无'};
   }
-  const meta=await this.post(version,{...command(revision),...metadata,...(terminationDetails?{terminationDetails}:{})},this.maker,'PATCH');revision=meta.revision;
+  // Populate required print identity fields through the real draft verification
+  // command; these are synthetic people in the isolated database only.
+  const beforePrint=await this.db.archiveVersion.findUniqueOrThrow({where:{id:created.versionId}}),printParties=(beforePrint.partiesSnapshot as any[]).filter(p=>['INDIVIDUAL','ENTERPRISE'].includes(p.subjectType)).map(p=>({role:p.role,partyId:p.partyId,...(p.subjectType==='INDIVIDUAL'?{identityNumber:p.identityNumber||'110101199001010011',phone:p.phone||'19900000000'}:{creditCode:p.creditCode||'91310000SYNTH00001'})}));
+  const meta=await this.post(version,{...command(revision),...metadata,...(printParties.length?{partyDetails:{verified:true,verificationNote:'仅本地合成测试主体资料，未进行真实核验',parties:printParties}}:{}),...(terminationDetails?{terminationDetails}:{})},this.maker,'PATCH');revision=meta.revision;
   const prepared=await this.post(`${version}/prepare`,command(revision));revision=prepared.revision;
   const bytes=await this.assertPdf(`${version}/files/${prepared.sourceFileId}`);assert.ok(bytes.length>1000,'PDFKit must render the synthetic Chinese template');this.preparedPdfs++;
   const confirmed=await this.post(`${version}/confirm-print`,command(revision));assert.equal(confirmed.printConfirmed,true);revision=confirmed.revision;

@@ -1,3 +1,4 @@
+import {requireElectricBattery} from '../vehicles/powertrain';
 import {randomUUID} from 'node:crypto';
 import {HttpException} from '@nestjs/common';
 import type {StaffActor} from '../auth/staff.types';
@@ -45,11 +46,11 @@ export class BaasService{
  }
  async payerOptions(tx:any,actor:StaffActor,raw:unknown){await requireCurrentStaff(tx,actor,'baas-contracts',false);const input=baasPayerOptionsInput.parse(raw),where={status:{not:'SUSPENDED'},...(input.keyword?{name:{contains:input.keyword,mode:'insensitive'}}:{})},[items,total]=await Promise.all([tx.vehicleOwner.findMany({where,select:{id:true,name:true},orderBy:[{name:'asc'},{id:'asc'}],skip:(input.page-1)*input.pageSize,take:input.pageSize}),tx.vehicleOwner.count({where})]);return{items,total,page:input.page,pageSize:input.pageSize};}
  async registrationContext(tx:any,actor:StaffActor,raw:unknown){
-  await requireCurrentStaff(tx,actor,'baas-contracts');const input=baasContextInput.parse(raw),[vehicle,profile]=await Promise.all([tx.vehicle.findUnique({where:{id:input.vehicleId}}),tx.vehicleAssetProfile.findUnique({where:{vehicleId:input.vehicleId}})]);ensure(vehicle,404,'NOT_FOUND','车辆不存在');
+  await requireCurrentStaff(tx,actor,'baas-contracts');const input=baasContextInput.parse(raw),[vehicle,profile]=await Promise.all([tx.vehicle.findUnique({where:{id:input.vehicleId},select:assetVehicleSelect}),tx.vehicleAssetProfile.findUnique({where:{vehicleId:input.vehicleId}})]);ensure(vehicle,404,'NOT_FOUND','车辆不存在');
   const row=input.contractId?await this.read(tx,input.contractId):null;ensure(!row||row.vehicleId===input.vehicleId,404,'NOT_FOUND','BaaS合同不属于此车辆');const registration=row?await readBaasRegistration(tx,row,actor):null;
   const [simple,legacy,candidates]=await Promise.all([tx.partnerAgreementVehicle.findUnique({where:{vehicleId:input.vehicleId}}),tx.ownerVehicle.findUnique({where:{vehicleId:input.vehicleId}}),readPartnerRegistrationCandidates(tx,[input.vehicleId])]);
   const recommendations=new Map<string,{id:string;name:string}>((candidates.get(input.vehicleId)||[]).map(row=>[row.id,row]));
-  for(const ownerId of new Set<string>([simple?.ownerId,legacy?.ownerId].filter((id):id is string=>typeof id==='string'))){const owner=await tx.vehicleOwner.findUnique({where:{id:ownerId}});if(owner&&owner.status!=='SUSPENDED')recommendations.set(owner.id,{id:owner.id,name:owner.name});}
+  for(const ownerId of new Set<string>((simple?.releasedAt?[]:[simple?.ownerId,legacy?.ownerId]).filter((id):id is string=>typeof id==='string'))){const owner=await tx.vehicleOwner.findUnique({where:{id:ownerId}});if(owner&&owner.status!=='SUSPENDED')recommendations.set(owner.id,{id:owner.id,name:owner.name});}
   return{vehicle:assetVehicleView(vehicle),vehicleRevision:vehicle.revision,assetRevision:profile?.revision??0,registeredOwnerName:profile?.registeredOwnerName??null,defaultLesseeName:profile?.registeredOwnerName??null,actualContractNumber:registration?.actualContractNumber??null,currentPayer:registration?.payer??null,payerRecommendations:[...recommendations.values()].sort((a,b)=>a.name.localeCompare(b.name,'zh-CN')||a.id.localeCompare(b.id)),readiness:registration?.readiness??null};
  }
  async filterOptions(tx:any,actor:StaffActor,raw:unknown){
@@ -70,6 +71,7 @@ export class BaasService{
  async create(tx:any,actor:StaffActor,raw:unknown){
   const input=baasCreateInput.parse(raw);return assetCommand(tx,actor,'baas-contracts','NEW','CREATE_BAAS',input,[input.vehicleId],[],async()=>{
    const vehicle=await tx.vehicle.findUnique({where:{id:input.vehicleId},select:assetVehicleSelect}),asset=await tx.vehicleAssetProfile.findUnique({where:{vehicleId:input.vehicleId}});ensure(vehicle,404,'NOT_FOUND','车辆不存在');ensure(vehicle.revision===input.vehicleRevision&&(asset?.revision??0)===input.assetRevision,409,'REVISION_CONFLICT','车辆或资产资料已变化，请刷新');
+   await requireElectricBattery(tx,vehicle);
    const previousContractId=commandPrevious(input.previousContractId);await this.previous(tx,input.vehicleId,previousContractId);await this.payer(tx,input.payerOwnerId);const terms=baasTerms({...input,billingCycle:input.billingCycle===undefined?'MONTHLY':input.billingCycle,contractNumber:input.contractNumber??'BAAS-'+randomUUID(),previousContractId}),newMetadata=metadata({...input,...(input.lesseeName===undefined?{lesseeName:asset?.registeredOwnerName??null}:{})},true),row=await tx.vehicleBaasContract.create({data:{vehicleId:input.vehicleId,...storedTerms(terms),...newMetadata,termsHash:canonicalHash(terms),createdBy:actor.id,updatedBy:actor.id}});await audit(tx,actor.id,'CREATE_BAAS','baas-contracts',row.id,{vehicleId:input.vehicleId,termsHash:row.termsHash,metadataFields:Object.keys(metadata(input)),metadataHash:canonicalHash(newMetadata)});return baasView(row,vehicle,shanghaiDate(this.clock()));
   });
  }
@@ -77,6 +79,7 @@ export class BaasService{
   const input=baasPatchInput.parse(raw);await requireCurrentStaff(tx,actor,'baas-contracts');const before=await this.read(tx,id);
   return assetCommand(tx,actor,'baas-contracts',id,'UPDATE_BAAS',input,[before.vehicleId],[{table:'VehicleBaasContract',id}],async()=>{
    const row=await this.read(tx,id);ensure(row.revision===input.revision,409,'REVISION_CONFLICT','合同已更新，请刷新');ensure(row.status==='DRAFT'||input.changeReason,400,'BAAS_CHANGE_REASON_REQUIRED','修改非草稿合同须填写修改说明');
+   await requireElectricBattery(tx,await tx.vehicle.findUnique({where:{id:row.vehicleId},select:assetVehicleSelect}));
    const {revision,idempotencyKey,changeReason,...changes}=input;if(Object.hasOwn(changes,'previousContractId'))changes.previousContractId=commandPrevious(changes.previousContractId);if(Object.hasOwn(changes,'payerOwnerId'))await this.payer(tx,changes.payerOwnerId);
    const previousTerms=baasTerms(row),terms=baasTerms({...previousTerms,...changes}),termsHash=canonicalHash(terms);ensure(canonicalHash(previousTerms)===row.termsHash,409,'COST_SOURCE_MISMATCH','原合同条款摘要不一致');if(row.activatedAt||['ACTIVE','SUSPENDED','TERMINATED'].includes(row.status))requireBaasCompleteTerms(terms);await this.previous(tx,row.vehicleId,terms.previousContractId,id);
    const metadataChanges=metadata(changes),previousMetadata=metadata(row,true),nextMetadata={...previousMetadata,...metadataChanges};
@@ -91,6 +94,7 @@ export class BaasService{
    if(action!=='activate'&&action!=='resume'&&(row.activatedAt||['ACTIVE','SUSPENDED','TERMINATED'].includes(row.status)))requireBaasCompleteTerms(baasTerms(row));
    const data:any={revision:{increment:1},updatedBy:actor.id};
    if(action==='activate'||action==='resume'){
+    await requireElectricBattery(tx,await tx.vehicle.findUnique({where:{id:row.vehicleId},select:assetVehicleSelect}));
     const registration=await readBaasRegistration(tx,row,actor);requireBaasRegistration(registration);const source=await loadCostSource(tx,{sourceKind:'BAAS',baasContractId:id}),today=shanghaiDate(this.clock()),asset=await tx.vehicleAssetProfile.findUnique({where:{vehicleId:row.vehicleId}});ensure(source.terms.effectiveFrom<=today&&(!source.terms.effectiveTo||source.terms.effectiveTo>=today),409,'BAAS_OUTSIDE_EFFECTIVE_DATES','合同须在上海当日有效期内才能启用或恢复');ensure(asset?.batteryOwnership==='BAAS',409,'BAAS_BATTERY_REQUIRED','须先登记车辆电池归属为 BAAS');
     ensure(!await tx.vehicleBaasContract.count({where:{vehicleId:row.vehicleId,status:'ACTIVE',id:{not:id}}}),409,'BAAS_ACTIVE_CONFLICT','该车辆已有有效 BAAS 合同');
     const files=await requireAssetFiles(tx,actor,{kind:'BAAS',resourceId:id,required:true});ensure(files.length>0&&source.termsHash===row.termsHash,409,'BAAS_EVIDENCE_REQUIRED','请核对真实合同及附件');data.status='ACTIVE';data.activatedAt=row.activatedAt??this.clock();data.registrationSnapshot={vehicleId:row.vehicleId,vin:registration.vehicle.vin,actualContractNumber:registration.actualContractNumber,lesseeName:row.lesseeName,registeredOwnerName:registration.profile.registeredOwnerName,provider:row.provider,effectiveFrom:source.terms.effectiveFrom,rentalAmount:row.rentalAmount,paymentDayOfMonth:row.paymentDayOfMonth,payerOwnerId:row.payerOwnerId,payerName:registration.payer!.name,files,verifiedBy:actor.id,verifiedAt:this.clock().toISOString()};

@@ -8,7 +8,7 @@ import {JourneyHarness,command} from './seven-module-journey-fixtures';
 test('inventory BAAS persists nullable drafts, protects private detail and uses finite long-term cost windows',{skip:process.env.NODE_ENV!=='test'},async()=>{
  const h=new JourneyHarness();try{
   await h.start();const initialBills=await h.db.bill.count(),initialPayments=await h.db.payment.count(),initialManualPayments=await h.db.assetManualPaymentRecord.count();
-  const vehicle=await h.db.vehicle.create({data:{title:'合成库存长期BAAS',brand:'合成',model:'EV',vin:'L'+randomUUID().replaceAll('-','').slice(0,16).toUpperCase(),year:2026,city:'上海',mileageKm:500,status:'DRAFT'}});
+  const vehicle=await h.db.vehicle.create({data:{title:'合成库存长期BAAS',brand:'合成',model:'EV',powertrainType:'PURE_ELECTRIC',vin:'L'+randomUUID().replaceAll('-','').slice(0,16).toUpperCase(),year:2026,city:'上海',mileageKm:500,status:'DRAFT'}});
   const profile=await h.post('/admin/vehicle-assets/'+vehicle.id,{...command(),vehicleRevision:vehicle.revision,batteryOwnership:'BAAS',registeredOwnerName:'合成登记人'},h.maker,'PATCH');
   const base='/admin/baas-contracts',fields=['provider','batteryPackage','effectiveFrom','billingCycle','rentalAmount','paymentDayOfMonth'];
   const body={...command(),vehicleId:vehicle.id,vehicleRevision:vehicle.revision,assetRevision:profile.revision,...Object.fromEntries(fields.map(field=>[field,null])),effectiveTo:null,supplierOrderNumber:'0000000000000123456789',batteryBrand:'合成品牌',lesseeName:'合成承租人',lesseeCreditCode:'91310000SYNTHETIC1',lessorCollectionAccountInfo:'合成银行\n合成户名\n00000000123456'};
