@@ -1,0 +1,26 @@
+.luxury-package-fields {
+ display: grid;
+ grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+ gap: 8px 12px;
+ min-width: 0;
+ margin: 8px 0;
+ padding: 0;
+ border: 0;
+}
+.luxury-package-fields label {
+ display: grid;
+ gap: 3px;
+ text-align: left;
+}
+.luxury-package-fields .luxury-package-option {
+ display: flex;
+ align-items: flex-start;
+ gap: 6px;
+ cursor: pointer;
+}
+.luxury-package-blockers {
+ max-block-size: 10rem;
+ overflow: auto;
+ margin: 4px 0 0;
+ padding-inline-start: 1.35em;
+}

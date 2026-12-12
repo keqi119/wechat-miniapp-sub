@@ -1,0 +1,513 @@
+import test,{before,after} from 'node:test';
+import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
+import {mkdir} from 'node:fs/promises';
+import {build} from 'vite';
+import {chromium,expect,type Browser,type Page} from '@playwright/test';
+let browser:Browser,output:{fileName:string;code?:string;source?:string;isEntry?:boolean}[];
+const version={id:'v1',productId:'p1',version:1,revision:1,name:'合成主驾产品',status:'PUBLISHED',businessKind:'LUXURY_MAINCAR',configurationVersion:1,publishedBy:'reviewer',publishedAt:'2026-11-26',monthlyFeeAmount:2450000,excessMileagePriceAmount:725,energyDescription:'能源费用据实自理',conditions:'合成适用条件',vehicleIds:[],modelDefinitionIds:['m1'],scarceVehicle:undefined as boolean|undefined};
+const offer={id:'o1',offerId:'offer1',version:1,revision:1,title:'合成主驾商品',status:'DRAFT',description:'合成资料',category:'BUSINESS',yearMin:2026,yearMax:2026,conditionStandard:'合成车况',productVersionId:'v1',modelDefinitionIds:['m1'],vehicleIds:['c1'],policyDraft:{conditionLimits:{allowFireDamage:false,allowFloodDamage:false,allowStructuralDamage:false},specialRestrictions:'无',sceneModelDefinitionIds:[] as string[]}};
+before(async()=>{
+ const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {api} from '/src/core';import {LuxuryProductWorkbench} from '/src/luxury/products';import '/src/style.css';import '/src/domain-ui.css';import '/src/ninda-brand.css';api.setSession({user:{id:'staff',username:'synthetic',role:'OPERATIONS',permissions:['*']},csrfToken:'synthetic'});createRoot(document.getElementById('root')).render(<main style={{padding:20}}><LuxuryProductWorkbench/></main>);`;
+ const result=await build({configFile:false,root:fileURLToPath(new URL('..',import.meta.url)),logLevel:'silent',define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api')},plugins:[{name:'luxury-framework-test',resolveId:id=>id==='virtual:framework.tsx'?id:undefined,load:id=>id==='virtual:framework.tsx'?entry:undefined}],build:{write:false,minify:false,rolldownOptions:{input:'virtual:framework.tsx'}}});
+ output=((Array.isArray(result)?result[0]:result) as {output:typeof output}).output;
+ browser=await chromium.launch({headless:true}).catch((error:Error)=>{if(!error.message.includes("Executable doesn't exist"))throw error;return chromium.launch({channel:'chrome',headless:true});});
+});
+after(async()=>{await browser?.close();});
+async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record<string,unknown>[];published?:boolean;failAfterPost?:boolean},options:{documents?:any[];failOnce?:string;offers?:typeof offer[];failDocuments?:boolean;failOffers?:boolean;versions?:typeof version[];pricingProducts?:{id:string;versions:typeof version[]}[];pricePosts?:unknown[];pricingDraftPosts?:Record<string,unknown>[];failPriceReadback?:boolean;offerPosts?:unknown[];scenes?:unknown[];packageWrites?:any[];packageHistory?:any[];r4Writes?:unknown[];readiness?:unknown}={}){
+ const page=await browser.newPage();page.setDefaultTimeout(5000);
+ const saved:unknown[]=[],failures=new Set(options.failOnce?[options.failOnce]:[]);
+ const packageBase='/api/admin/luxury/blind-box/packages';
+ const packageModel={reference:7,brand:'兰博基尼',label:'Urus',year:2018,scarce:false,candidateModelIds:['m1']};
+ let packageVersion:any=options.packageHistory?.[0]??null;
+ let newOffer:typeof offer|undefined;
+ await page.route('**/*',route=>{const req=route.request(),url=new URL(req.url());assert.equal(url.origin,'https://luxury-framework.test');
+  if(options.packageWrites&&req.method()==='POST'&&url.pathname.startsWith(packageBase+'/PERFORMANCE/versions')){
+   const input=req.postDataJSON();options.packageWrites.push(input);
+   if(!packageVersion||packageVersion.status==='RETIRED')packageVersion={id:'box1',packageKey:'PERFORMANCE',version:(packageVersion?.version??0)+1,revision:0,status:'DRAFT',name:'性能超跑',monthlyFen:3523400,depositFen:7046800,minimumRentFen:10570200,kilometersPerMonth:1500,configuration:{name:'性能超跑',monthlyFen:3523400,kilometersPerMonth:1500,poolMappings:[],designatedModelIds:[],documents:{}}};
+   else packageVersion={...packageVersion,revision:1,configuration:input.configuration};
+   return route.fulfill({json:packageVersion});
+  }
+  if(calendar&&req.method()==='POST'&&url.pathname==='/api/admin/legal-documents'){const body=req.postDataJSON();calendar.posted.push(body);const row={...body,id:'calendar-draft',status:'DRAFT'};saved.push(row);return calendar.failAfterPost?route.abort('failed'):route.fulfill({json:row});}
+  if(options.pricingDraftPosts&&req.method()==='POST'&&url.pathname==='/api/admin/products/p1/versions'){
+   const body=req.postDataJSON();options.pricingDraftPosts.push(body);
+   return route.fulfill({json:{id:'source-price-draft',productId:'p1',status:'DRAFT',...body}});
+  }
+  if(options.pricePosts&&req.method()==='POST'&&url.pathname==='/api/admin/products/p1/publish'){
+   const body=req.postDataJSON();options.pricePosts.push(body);
+   const draft=options.versions!.find(row=>row.id===body.versionId)!;
+   assert.equal(draft.revision,body.revision);Object.assign(draft,{status:'PUBLISHED',publishedBy:'staff',publishedAt:'2026-12-04',revision:draft.revision+1});
+   return route.fulfill({json:draft});
+  }
+  if(options.offerPosts&&req.method()==='POST'&&url.pathname==='/api/admin/luxury/maincar-offers'){
+   const body=req.postDataJSON();options.offerPosts.push(body);
+   newOffer={...offer,...body,id:'o2',version:2,revision:1};
+   return route.fulfill({json:newOffer});
+  }
+  if(options.r4Writes&&req.method()==='POST'&&url.pathname==='/api/admin/luxury/maincar/r4/document-drafts'){
+   options.r4Writes.push(req.postDataJSON());return route.fulfill({json:{items:options.documents}});
+  }
+  assert.equal(req.method(),'GET');
+  if(failures.delete(url.pathname))return route.fulfill({status:503,json:{error:{message:'合成配置读取失败，请重试'}}});
+  if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:output.filter(row=>row.fileName.endsWith('.css')).map(row=>'<link rel="stylesheet" href="/'+row.fileName+'">').join('')+'<div id="root"></div><script type="module" src="/'+output.find(row=>row.isEntry)!.fileName+'"></script>'});
+  const asset=output.find(row=>'/'+row.fileName===url.pathname);if(asset)return route.fulfill({contentType:asset.code?'text/javascript':'text/css',body:asset.code||asset.source||''});
+  const list=(items:unknown[])=>route.fulfill({json:{items,total:items.length,page:1,pageSize:Number(url.searchParams.get('pageSize')||20)}});
+  if(url.pathname==='/api/admin/luxury/maincar-readiness')return route.fulfill({json:options.readiness??{
+   scope:'GLOBAL_CONFIGURATION',orderVerificationRequired:true,existingFulfillmentAffected:false,
+   catalog:{ready:false,publishedVersions:0,usableVersions:0,blockers:[{code:'MAINCAR_OFFER_REQUIRED',message:'缺少已发布商品'}],offers:[]},
+   maincarTransactions:{ready:false,enabled:false,blockers:[{code:'MAINCAR_TRANSACTIONS_DISABLED',message:'主驾新交易尚未开放'}]},
+   scenarioTransactions:{ready:false,enabled:false,blockers:[{code:'SCENE_TRANSACTIONS_DISABLED',message:'新场景预约尚未开放'}],offers:[]},
+  }});
+  if(url.pathname==='/api/admin/luxury/blind-box/requests')return list([]);
+  if(url.pathname===packageBase)return list([{key:'PERFORMANCE',draft:packageVersion,published:null}]);
+  if(url.pathname===packageBase+'/PERFORMANCE')return route.fulfill({json:{
+   key:'PERFORMANCE',name:'性能超跑',launch:{models:[packageModel]},selectedVersion:packageVersion,versions:packageVersion?[packageVersion,...(options.packageHistory??[]).filter(item=>item.id!==packageVersion.id)]:[],
+   modelOptions:[{reference:7,options:[{modelId:'m1',brand:'兰博基尼',name:'Urus',year:2018}]}],designatedOptions:[],stockCoverage:[],documentOptions:{},
+   publishChecks:{canPublish:false,blockers:[{code:'DOCUMENT_REQUIRED',message:'请核对盲盒订阅合同',documentRole:'subscription'}]},
+  }});
+  if(url.pathname==='/api/admin/luxury/blind-box/launch-review')return list([
+   {key:'PERFORMANCE',name:'性能超跑',status:'REVIEW_REQUIRED',monthlyFen:3523400,depositFen:7046800,minimumRentFen:10570200,minimumMonths:3,minimumSegmentMonths:1,validityMonths:12,kilometersPerMonth:1500,excessMileageFen:1500,models:[
+    {reference:7,brand:'兰博基尼',label:'Urus',year:2018,scarce:false,candidateModelIds:['m1']},
+    {reference:4,brand:'法拉利',label:'488 Spider',year:2019,scarce:false,candidateModelIds:[]},
+   ]},
+  ]);
+  if(url.pathname==='/api/admin/products/p1')return options.failPriceReadback&&options.pricePosts?.length?route.fulfill({status:503,json:{error:{message:'合成定价回读失败'}}}):route.fulfill({json:{id:'p1',revision:3,versions:options.versions||[version]}});
+  if(url.pathname==='/api/admin/products'){
+   assert.equal(url.searchParams.get('businessKind'),'LUXURY_MAINCAR');
+   if(options.pricingProducts)return list(options.pricingProducts);
+   const versions=options.versions||[version],current=versions.find(row=>row.configurationVersion===3&&row.status==='PUBLISHED'&&typeof row.scarceVehicle==='boolean');
+   return list([{id:'p1',versions,...(current?{currentPricingVersionId:current.id,luxuryPricingModelId:'m1'}:{})}]);
+  }
+  if(url.pathname==='/api/admin/model-definitions')return list([{id:'m1',brand:'合成品牌',name:'合成车型',modelYear:2026}]);
+  if(url.pathname==='/api/admin/vehicles')return list([{id:'c1',modelDefinitionId:'m1',title:'合成实车',vin:'TESTVIN0000000001',revision:1}]);
+  if(url.pathname==='/api/admin/legal-documents'){if(options.failDocuments||saved.length&&calendar?.failAfterPost)return route.fulfill({status:503,json:{error:{message:'合成保存结果暂时无法核对'}}});return list([...(options.documents||[]),...saved.map(row=>calendar?.published?{...row as Record<string,unknown>,status:'PUBLISHED',confirmedBy:'second-reviewer',confirmedAt:'2026-12-04'}:row)]);}
+  if(url.pathname==='/api/admin/luxury/maincar-offers'){if(options.failOffers)return route.fulfill({status:503,json:{error:{message:'合成商品暂时无法读取'}}});const rows=[...(options.offers??[calendar?{...offer,status:'PUBLISHED'}:offer]),...(newOffer?[newOffer]:[])],status=url.searchParams.get('status');return list(status?rows.filter(row=>row.status===status):rows);}
+  if(url.pathname==='/api/admin/luxury/scene-offers')return list(options.scenes||[{id:'scene-o1',sceneOfferVersionId:'scene-o1',offerId:'scene1',version:2,title:'合成已发布场景车型',description:'合成',category:'PERFORMANCE',models:[{id:'m1',brand:'合成品牌',name:'合成车型',modelYear:2026}],yearMin:2026,yearMax:2026,monthlyFeeAmount:2450000,leadTime:null,availableActions:[],blockers:[{code:'TEST_RULE_MISSING',message:'合成排期规则尚未核定'}]}]);
+  if(url.pathname==='/api/admin/luxury/maincar-offers/o1')return route.fulfill({json:offer});
+  if(url.pathname==='/api/admin/luxury/maincar-offers/o1/publish-checks')return route.fulfill({json:{offerVersionId:'o1',revision:1,latest:true,independentReviewer:true,sourceBlockers:[{code:'MAINCAR_MILEAGE_POLICY_UNAPPROVED',message:'季度里程政策待核定'},{code:'MAINCAR_SCENE_POLICY_UNAPPROVED',message:'场景服务政策待核定'}],vehicles:[{id:'c1',blockers:[{code:'PLAN_UNAVAILABLE',message:'此车缺少本版履约方案'}]}]}});
+  if(newOffer&&url.pathname==='/api/admin/luxury/maincar-offers/o2')return route.fulfill({json:newOffer});
+  if(newOffer&&url.pathname==='/api/admin/luxury/maincar-offers/o2/publish-checks')return route.fulfill({json:{offerVersionId:'o2',revision:1,latest:true,independentReviewer:false,sourceBlockers:[],vehicles:newOffer.vehicleIds.map(id=>({id,blockers:[]}))}});
+  throw Error('Unexpected test request '+url.pathname);
+ });await page.goto('https://luxury-framework.test/'+hash);return page;
+}
+
+test('maincar readiness separates application stock from the checkout switch and dated scene inventory',async()=>{
+ const published={...offer,status:'PUBLISHED',canApply:true};
+ const offers=[{id:offer.id,ready:true,blockers:[]}];
+ const page=await fixture(undefined,undefined,{offers:[published],readiness:{
+  scope:'GLOBAL_CONFIGURATION',orderVerificationRequired:true,existingFulfillmentAffected:false,
+  catalog:{ready:true,publishedVersions:1,usableVersions:1,blockers:[],offers},
+  maincarTransactions:{ready:false,enabled:false,blockers:[{code:'MAINCAR_TRANSACTIONS_DISABLED',message:'主驾新交易尚未开放'}]},
+  scenarioTransactions:{ready:true,enabled:true,blockers:[],offers},
+ },scenes:[{id:offer.id,availableActions:[],blockers:[{code:'SCENE_STOCK_UNAVAILABLE',message:'测试档期无车'}]}]});
+ try{
+  const status=page.getByRole('region',{name:'主驾开放状态'});
+  await expect(status).toContainText('可申请 1 个');
+  await expect(status).toContainText('主驾新交易尚未开放');
+  await expect(status).toContainText('测试档期无车');
+  await expect(status.getByRole('link',{name:'核对档期'})).toHaveAttribute('href',/^#luxury-inventory/);
+  await expect(status.getByRole('link',{name:'查看申请'})).toHaveAttribute('href',/^#luxury-maincar-requests/);
+ }finally{await page.close();}
+});
+
+test('maincar R4 registration only sends an idempotent draft command and never activates documents',async()=>{
+ const r4Writes:unknown[]=[];
+ const documents=['ELECTRONIC_LUXURY_MAINCAR_SEGMENTED_V3','ELECTRONIC_LUXURY_SEGMENTED_SCENE_V3','usage-policy-luxury-maincar-monthly-v3','luxury-scene-policy-v3','luxury-maincar-segment-r4','luxury-maincar-confirmation-r4'].map((type,i)=>({id:'doc'+i,type,title:'合成文书'+i,code:'M0'+(i+1),version:1,status:'DRAFT',content:'草稿'}));
+ const page=await fixture(undefined,undefined,{documents,r4Writes});
+ try{
+  await page.getByRole('button',{name:'登记主驾 R4 文书'}).click();
+  await page.getByRole('button',{name:'登记六份文书草稿'}).click();
+  await expect(page.getByRole('status').filter({hasText:'已登记主驾文书'})).toBeVisible();
+  assert.equal(r4Writes.length,1);
+  assert.deepEqual(Object.keys(r4Writes[0] as object),['idempotencyKey']);
+  await expect(page.getByRole('link',{name:/M06/})).toHaveAttribute('href',/#legal-documents\?productType=LUXURY_SUBSCRIPTION&record=doc5/);
+ }finally{await page.close();}
+});
+
+test('maincar daily upgrade appends a scoped draft with paired policies, preserving the original release',async()=>{
+ const documents=['ELECTRONIC_LUXURY_MAINCAR_SEGMENTED_V3','ELECTRONIC_LUXURY_SEGMENTED_SCENE_V3','usage-policy-luxury-maincar-monthly-v3','luxury-scene-policy-v3','luxury-maincar-segment-r4','luxury-maincar-confirmation-r4','usage-policy-luxury-maincar-monthly-v2','luxury-scene-policy-v2']
+  .map((type,i)=>({id:'rule'+i,type,title:'合成规则'+i,status:'PUBLISHED',version:1,confirmedBy:'reviewer',confirmedAt:'2026-12-12',content:'示例'}));
+ const original={...offer,status:'PUBLISHED',policyDraft:{...offer.policyDraft,monthlyPolicyDocumentId:'rule6',scenePolicyDocumentId:'rule7'}};
+ const offerPosts:unknown[]=[];
+ const page=await fixture(undefined,undefined,{offers:[original],versions:[{...version,configurationVersion:3,scarceVehicle:false}],documents,offerPosts});
+ try{
+  await page.getByRole('button',{name:'追加临租日价新版 · 合成主驾商品'}).click();
+  await expect(page.getByLabel('场景服务政策',{exact:true})).toHaveValue('rule3');
+  await expect(page.getByLabel('月度里程政策',{exact:true})).toHaveValue('rule2');
+  await page.getByRole('button',{name:'保存商品草稿'}).click();
+  await expect(page.getByRole('heading',{name:'合成主驾商品 · 第 2 版'})).toBeVisible();
+  assert.equal(offerPosts.length,1);
+  assert.partialDeepStrictEqual(offerPosts[0],{
+   previousVersionId:original.id,productVersionId:original.productVersionId,revision:original.revision,
+   policyDraft:{scenePolicyDocumentId:'rule3',monthlyPolicyDocumentId:'rule2'},vehicleIds:original.vehicleIds,
+  });
+ }finally{await page.close();}
+});
+
+test('blind-box launch review is separate from main-car publishing and links the matching archive',async()=>{
+ const page=await fixture();try{
+  await page.getByRole('link',{name:'盲盒订阅',exact:true}).click();
+  await expect(page.getByRole('table',{name:'首发订阅包'})).toContainText('¥35,234.00');
+  await expect(page.getByRole('button',{name:'登记定价'})).toHaveCount(0);
+  await page.getByText('性能超跑 · 2 条车型年款',{exact:true}).click();
+  await expect(page.getByRole('row').filter({hasText:'488 Spider'})).toContainText('待匹配');
+  const link=await page.getByRole('link',{name:'核对候选档案'}).getAttribute('href');
+  assert.equal(new URLSearchParams(link?.split('?')[1]).get('returnTo'),'#luxury-product-workbench?line=blind-box');
+  await page.getByRole('link',{name:'主驾订阅',exact:true}).click();
+  await expect(page.getByRole('table',{name:'豪车产品发布进度'})).toBeVisible();
+ }finally{await page.close();}
+});
+
+test('archived package history never overwrites a live version or carries old terms into a new draft',async()=>{
+ const previous={id:'archived',packageKey:'PERFORMANCE',version:3,revision:4,status:'RETIRED',name:'性能超跑',
+  configuration:{name:'性能超跑',monthlyFen:2100000,kilometersPerMonth:1500,poolMappings:[{reference:7,modelId:'m1'}],designatedModelIds:[],documents:{subscription:'old'}}};
+ const published={...previous,id:'live',status:'PUBLISHED',version:2};
+ for(const packageHistory of [[previous,published],[previous]]){
+  const packageWrites:any[]=[];
+  const page=await fixture('#luxury-product-workbench?line=blind-box',undefined,{packageWrites,packageHistory});
+  try{
+   await page.getByRole('button',{name:'配置性能超跑'}).click();
+   await expect(page.getByRole('heading',{name:'性能超跑 · 第 3 版'})).toBeVisible();
+   const create=page.getByRole('button',{name:'新建空白草稿'});
+   if(packageHistory.length>1){
+    await expect(create).toHaveCount(0);
+    await expect(page.getByText('当前仍有在用版本，请先核对订阅包版本。')).toBeVisible();
+    assert.equal(packageWrites.length,0);
+   }else{
+    await create.click();
+    await expect(page.getByRole('heading',{name:'性能超跑 · 第 4 版'})).toBeVisible();
+    assert.equal(packageWrites.length,1);
+    assert.equal(packageWrites[0].baseVersionId,'archived');
+    assert.equal(packageWrites[0].revision,4);
+    assert.equal(Object.hasOwn(packageWrites[0],'configuration'),false);
+   }
+  }finally{await page.close();}
+ }
+});
+test('blind-box operator saves an explicit year mapping as a versioned draft and sees publication blockers',async()=>{
+ const packageWrites:any[]=[];
+ const page=await fixture('#luxury-product-workbench?line=blind-box',undefined,{packageWrites});try{
+  await page.getByRole('button',{name:'配置性能超跑'}).click();
+  await page.getByRole('button',{name:'新建首版草稿'}).click();
+  await expect(page.getByRole('heading',{name:'性能超跑 · 第 1 版'})).toBeVisible();
+  await page.getByText('随机车池配置',{exact:false}).click();
+  await page.getByLabel('兰博基尼 Urus 2018 款',{exact:true}).selectOption('m1');
+  await page.getByRole('button',{name:'保存草稿',exact:true}).click();
+  await expect(page.getByRole('status').filter({hasText:'操作已保存并回读'})).toBeVisible();
+  assert.deepEqual(packageWrites[1].configuration.poolMappings,[{reference:7,modelId:'m1'}]);
+  assert.deepEqual(packageWrites[1].configuration.designatedModelIds,[]);
+  assert.equal(packageWrites[1].revision,0);
+  await expect(page.getByRole('button',{name:'发布订阅包'})).toBeDisabled();
+  await expect(page.getByText('请核对盲盒订阅合同',{exact:true})).toBeVisible();
+ }finally{await page.close();}
+});
+test('workbench keeps the selected product publication steps, draft and rule readiness visible together',async()=>{
+ const page=await fixture();try{
+  await page.setViewportSize({width:1440,height:1050});
+  for(const name of ['核定车型定价','准备履约车辆','配置主驾商品','发布主驾商品','换用范围与库存','规则配置与当前版本'])await expect(page.getByRole('heading',{name,exact:true})).toBeVisible();
+  await expect(page.getByRole('tablist',{name:'豪车产品配置分区'})).toHaveCount(0);
+  await expect(page.getByRole('table',{name:'豪车产品发布进度'})).toContainText('1 个待办理草稿');
+  await expect(page.getByRole('button',{name:'核对履约车源'})).toHaveCount(0);
+  await expect(page.getByText('尚未建立规则版本',{exact:true})).toHaveCount(3);await expect(page.locator('.luxury-workbench-stats')).toContainText('0 个已发布分段版本 · 1 个连续版本待追加');
+  await page.getByRole('button',{name:'配置排期日历',exact:true}).click();await expect(page.getByLabel('覆盖开始日期',{exact:true})).toBeVisible();await page.getByRole('button',{name:'核对商品缺项 · 合成主驾商品',exact:true}).click();await expect(page.getByRole('heading',{name:'合成主驾商品 · 第 1 版',exact:true})).toBeVisible();
+  const link=page.getByRole('link',{name:'核对履约方案',exact:true});
+  const href=await link.getAttribute('href');
+  const target=new URLSearchParams(href!.split('?')[1]).get('returnTo');
+  assert.match(target!,/record=p1&view=offer&versionId=v1&offerVersionId=o1/);
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'合成主驾商品 · 第 1 版',exact:true})).toBeVisible();
+ }finally{await page.close();}
+});
+
+test('workbench counts four current published goods when their histories include seven published versions',async()=>{
+ const pricingProducts=[1,2,3,4].map(number=>{
+  const id='product-'+number;
+  return {id,versions:[{...version,id:'price-'+number,productId:id,name:'合成定价 '+number}]};
+ });
+ const offers=pricingProducts.flatMap(({id,versions},index)=>Array.from({length:[1,2,3,1][index]},(_,history)=>({
+  ...offer,id:id+'-version-'+(history+1),offerId:id+'-offer',productVersionId:versions[0].id,version:history+1,status:'PUBLISHED',
+ })));
+ const page=await fixture('#luxury-product-workbench',undefined,{pricingProducts,offers});
+ try{
+  const rows=page.getByRole('table',{name:'豪车产品发布进度'}).getByText('1 个已发布',{exact:true});
+  await expect(rows).toHaveCount(4);
+  const summary=page.locator('.luxury-workbench-stats > div').filter({has:page.getByText('主驾商品',{exact:true})});
+  await expect(summary.locator('strong')).toHaveText('4');
+  await expect(summary.locator('small')).toHaveText('已发布 · 0 个草稿');
+ }finally{await page.close();}
+});
+
+test('scene workbench shows versioned scope and directs dated stock to luxury inventory',async()=>{
+ const page=await fixture('#luxury-product-workbench',undefined,{
+  offers:[{...offer,status:'PUBLISHED',policyDraft:{...offer.policyDraft,sceneModelDefinitionIds:['m2']}}],
+  scenes:[{id:offer.id,availableActions:[],blockers:[{code:'SCENE_TRANSACTIONS_DISABLED',message:'场景预约尚未开放'}]}],
+ });
+ try{
+  const scene=page.locator('li.luxury-publishing-step').filter({has:page.getByRole('heading',{name:'换用范围与库存',exact:true})});
+  await expect(scene.getByText('已选 1 个车型',{exact:true})).toBeVisible();
+  await expect(scene.getByRole('link',{name:'打开豪车库存',exact:true})).toHaveAttribute('href',/^#luxury-inventory/);
+  await expect(scene.getByRole('button',{name:'核对平台排期日历',exact:true})).toBeVisible();
+  await expect(scene.getByRole('table')).toHaveCount(0);
+ }finally{await page.close();}
+});
+
+test('publishing the selected new pricing version stays in context and continues the existing offer as a new version',async()=>{
+ const versions=[version,{...version,id:'v2',version:2,configurationVersion:3,status:'DRAFT',monthlyFeeAmount:2680000,scarceVehicle:true}];
+ const pricePosts:unknown[]=[],offerPosts:unknown[]=[];
+ const page=await fixture('#luxury-product-workbench?record=p1&view=details&versionId=v2',undefined,{versions,pricePosts,offerPosts});
+ try{
+  await expect(page.getByLabel('定价版本',{exact:true})).toHaveValue('v2');
+  await page.getByRole('button',{name:'发布此定价版本',exact:true}).click();
+  await page.getByRole('button',{name:'确认发布定价',exact:true}).click();
+  await expect(page.getByRole('button',{name:'核对履约车源',exact:true})).toBeVisible();
+  assert.equal(pricePosts.length,1);
+  await expect(page).toHaveURL(/record=p1&view=details&versionId=v2/);
+  await expect(page.getByRole('button',{name:'新建本版商品草稿',exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'从 合成主驾商品 追加新版',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'追加主驾商品版本',exact:true})).toBeVisible();
+  await expect(page.getByLabel('已发布来源产品',{exact:true})).toHaveValue('v2');
+  await expect(page.getByLabel('已发布来源产品',{exact:true})).toBeDisabled();
+  await page.getByRole('button',{name:'保存商品草稿',exact:true}).click();
+  await expect(page).toHaveURL(/view=offer&versionId=v2&offerVersionId=o2/);
+  assert.equal(offerPosts.length,1);
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'合成主驾商品 · 第 2 版',exact:true})).toBeVisible();
+ }finally{await page.close();}
+});
+
+test('a successful pricing write with failed readback keeps the selected version locked and retries only reading',async()=>{
+ const versions=[version,{...version,id:'v2',version:2,configurationVersion:3,status:'DRAFT',scarceVehicle:false}];
+ const options={versions,pricePosts:[] as unknown[],failPriceReadback:true};
+ const page=await fixture('#luxury-product-workbench?record=p1&view=details&versionId=v2',undefined,options);
+ try{
+  await page.getByRole('button',{name:'发布此定价版本',exact:true}).click();
+  await page.getByRole('button',{name:'确认发布定价',exact:true}).click();
+  await expect(page.getByRole('button',{name:'重新读取结果',exact:true})).toBeEnabled();
+  await expect(page.getByRole('combobox',{name:'定价版本',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'办理此产品',exact:true})).toBeDisabled();
+  options.failPriceReadback=false;
+  await page.getByRole('button',{name:'重新读取结果',exact:true}).click();
+  await expect(page.getByRole('button',{name:'核对履约车源',exact:true})).toBeVisible();
+  assert.equal(options.pricePosts.length,1);
+ }finally{await page.close();}
+});
+
+test('operators configure holiday and workday dates in one platform calendar draft',async()=>{
+ const calendar={posted:[] as Record<string,unknown>[],published:false},page=await fixture('#luxury-product-workbench?section=rules',calendar);
+ try{
+  await page.getByText('配置预约与主驾恢复日历',{exact:true}).click();
+  await page.getByLabel('覆盖开始日期',{exact:true}).fill('2027-01-01');await page.getByLabel('覆盖结束日期',{exact:true}).fill('2027-12-31');
+  await page.getByLabel('国务院放假通知标题',{exact:true}).fill('合成通知用于隔离测试');await page.getByLabel('通知官方链接',{exact:true}).fill('https://www.gov.cn/zhengce/content/example.htm');
+  await page.getByRole('radio',{name:'法定放假日期',exact:true}).check();await page.getByRole('button',{name:/^2027-01-01，/}).click();
+  await page.getByRole('radio',{name:'工作日休息日期',exact:true}).check();await page.getByRole('button',{name:/^2027-01-04，/}).click();
+  await expect(page.getByRole('checkbox',{name:'合成主驾商品 · 第 1 版'})).toHaveCount(0);
+  await page.getByRole('checkbox',{name:/我已按国务院通知核对/}).check();
+  await page.getByRole('button',{name:'保存日历草稿',exact:true}).click();
+  await expect(page.getByText(/第 1 版日历草稿已保存并核对/)).toBeVisible();
+  assert.equal(calendar.posted.length,1);const body=JSON.parse(calendar.posted[0].content as string);assert.equal(body.schema,'LUXURY_SCENE_SCHEDULING_V3');assert.equal('scarcityByOfferVersion' in body,false);assert.deepEqual(body.calendar.holidayDates,['2027-01-01']);assert.deepEqual(body.calendar.closedDates,['2027-01-04']);assert.equal('confirmedBy' in calendar.posted[0],false);
+  await expect(page.getByRole('link',{name:'打开草稿，核对并启用'})).toHaveAttribute('href','#legal-documents?record=calendar-draft');
+  await expect(page.getByRole('button',{name:'保存日历草稿',exact:true})).toBeDisabled();
+  await mkdir('node_modules/.cache/luxury-workbench-screens',{recursive:true});await page.screenshot({path:'node_modules/.cache/luxury-workbench-screens/calendar-form.png',fullPage:true});
+  calendar.published=true;await page.getByRole('button',{name:'刷新规则状态',exact:true}).click();const calendarRule=page.locator('.luxury-workbench-rule-grid article').filter({has:page.getByRole('heading',{name:'预约与恢复日历',exact:true})});await expect(calendarRule.getByText('已启用',{exact:true})).toBeVisible();await expect(calendarRule.getByRole('link',{name:'查看已启用正文',exact:true})).toHaveAttribute('href',/record=calendar-draft/);
+ }finally{await page.close();}
+});
+
+test('zero published offers still allows reviewed calendar dates to be saved and read back as a draft',async()=>{
+ const calendar={posted:[] as Record<string,unknown>[]},page=await fixture('#luxury-product-workbench?section=rules',calendar,{offers:[]});
+ try{
+  await page.getByText('配置预约与主驾恢复日历',{exact:true}).click();
+  await page.getByLabel('覆盖开始日期',{exact:true}).fill('2027-01-01');await page.getByLabel('覆盖结束日期',{exact:true}).fill('2027-12-31');
+  await page.getByLabel('国务院放假通知标题',{exact:true}).fill('合成通知用于隔离测试');await page.getByLabel('通知官方链接',{exact:true}).fill('https://www.gov.cn/zhengce/content/example.htm');
+  await page.getByRole('radio',{name:'法定放假日期',exact:true}).check();await page.getByRole('button',{name:/^2027-01-01，/}).click();
+  const save=page.getByRole('button',{name:'保存日历草稿',exact:true});await expect(save).toBeDisabled();await page.getByRole('checkbox',{name:/我已按国务院通知核对/}).check();
+  await expect(save).toBeEnabled();await save.click();
+  await expect(page.getByRole('link',{name:'打开草稿，核对并启用'})).toBeVisible();
+  assert.equal(calendar.posted.length,1);const posted=calendar.posted[0],content=JSON.parse(posted.content as string);assert.equal('scarcityByOfferVersion' in content,false);assert.deepEqual(content.calendar.holidayDates,['2027-01-01']);assert.equal('confirmedBy' in posted,false);assert.equal('status' in posted,false);
+  const rule=page.locator('.luxury-workbench-rule-grid article').filter({has:page.getByRole('heading',{name:'预约与恢复日历',exact:true})});await expect(rule.getByText('待核对启用',{exact:true})).toBeVisible();await expect(rule.getByText('已启用',{exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'新建下一版本',exact:true}).click();await expect(page.getByLabel('新版本号',{exact:true})).toHaveValue('2');await expect(page.getByLabel('覆盖开始日期',{exact:true})).toHaveValue('2027-01-01');await expect(page.getByRole('button',{name:/^2027-01-01，法定假日/})).toBeVisible();await expect(page.getByRole('checkbox',{name:/我已按国务院通知核对/})).not.toBeChecked();
+ }finally{await page.close();}
+});
+
+const priorCalendar={id:'calendar-source',type:'luxury-scene-scheduling-v1',version:4,title:'合成来源日历',status:'PUBLISHED',confirmedBy:'independent-reviewer',confirmedAt:'2026-12-04',content:JSON.stringify({schema:'LUXURY_SCENE_SCHEDULING_V2',scarcityByOfferVersion:{o1:true},calendar:{fromDate:'2027-01-01',throughDate:'2027-12-31',holidayDates:['2027-01-01'],workingDates:['2027-01-02'],closedDates:['2027-01-04'],holidaySource:{title:'合成日历通知',url:'https://www.gov.cn/zhengce/content/example.htm'}}})};
+
+test('visual calendar mouse and keyboard marks preserve overlapping holidays and rest days without overwriting conflicts',async()=>{
+ const calendar={posted:[] as Record<string,unknown>[]},page=await fixture('#luxury-product-workbench?section=rules',calendar,{offers:[]});
+ try{
+  await page.setViewportSize({width:1440,height:1050});await page.getByText('配置预约与主驾恢复日历',{exact:true}).click();
+  await page.getByLabel('覆盖开始日期',{exact:true}).fill('2027-01-02');await page.getByLabel('覆盖结束日期',{exact:true}).fill('2027-03-10');
+  await page.getByLabel('国务院放假通知标题',{exact:true}).fill('合成三色日历测试通知');await page.getByLabel('通知官方链接',{exact:true}).fill('https://www.gov.cn/zhengce/content/example.htm');
+  await page.getByRole('radio',{name:'法定放假日期',exact:true}).check();
+  const day=(date:string)=>page.getByRole('button',{name:new RegExp('^'+date+'，')});
+  await expect(day('2027-01-01')).toBeDisabled();await expect(day('2027-03-11')).toBeDisabled();await day('2027-01-03').click();
+  await page.getByRole('radio',{name:'工作日休息日期',exact:true}).check();await day('2027-01-03').click();await expect(day('2027-01-03')).toHaveAccessibleName(/法定假日.*工作日休息/);
+  await page.getByRole('radio',{name:'周末补班日期',exact:true}).check();await day('2027-01-03').click();await expect(page.getByRole('alert')).toContainText(/清除|移除/);await expect(day('2027-01-03')).toHaveAccessibleName(/法定假日.*工作日休息/);
+  await day('2027-01-02').focus();await page.keyboard.press('Space');await expect(day('2027-01-02')).toHaveAccessibleName(/补班/);
+  await page.getByRole('radio',{name:'工作日休息日期',exact:true}).check();await day('2027-01-04').focus();await page.keyboard.press('Enter');await expect(day('2027-01-04')).toHaveAccessibleName(/工作日休息/);
+  await day('2027-01-04').click();await expect(day('2027-01-04')).not.toHaveAccessibleName(/工作日休息/);await page.getByRole('checkbox',{name:/我已按国务院通知核对/}).check();await day('2027-01-04').click();await expect(page.getByRole('checkbox',{name:/我已按国务院通知核对/})).not.toBeChecked();
+  const dir='node_modules/.cache/luxury-workbench-screens';await mkdir(dir,{recursive:true});await page.screenshot({path:dir+'/visual-calendar-1440.png',fullPage:true});
+  await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:dir+'/visual-calendar-390.png',fullPage:true});
+  await page.getByRole('checkbox',{name:/我已按国务院通知核对/}).check();await page.getByRole('button',{name:'保存日历草稿',exact:true}).click();await expect(page.getByRole('link',{name:'打开草稿，核对并启用'})).toBeVisible();assert.equal(calendar.posted.length,1);
+  const body=JSON.parse(calendar.posted[0].content as string);assert.deepEqual(body.calendar.holidayDates,['2027-01-03']);assert.deepEqual(body.calendar.workingDates,['2027-01-02']);assert.deepEqual(body.calendar.closedDates,['2027-01-03','2027-01-04']);assert.equal('scarcityByOfferVersion' in body,false);
+ }finally{await page.close();}
+});
+
+test('visual calendar ranges update atomically, survive month navigation and show three distinct date colors',async()=>{
+ const calendar={posted:[] as Record<string,unknown>[]},page=await fixture('#luxury-product-workbench?section=rules',calendar,{offers:[offer],documents:[priorCalendar]});
+ try{
+  await page.setViewportSize({width:1440,height:1050});await page.getByText('配置预约与主驾恢复日历',{exact:true}).click();const picker=page.getByRole('region',{name:'日历日期标注',exact:true}),day=(date:string)=>picker.getByRole('button',{name:new RegExp('^'+date+'，')});
+  const colors=await Promise.all(['2027-01-01','2027-01-02','2027-01-04'].map(date=>day(date).evaluate(node=>getComputedStyle(node).backgroundColor)));assert.equal(new Set(colors).size,3);
+  const firstThree=await picker.getByRole('table').evaluateAll(nodes=>nodes.map(node=>({x:node.getBoundingClientRect().x,y:node.getBoundingClientRect().y})));assert.equal(firstThree.length,3);assert.ok(firstThree[0].x<firstThree[1].x&&firstThree[1].x<firstThree[2].x);assert.equal(firstThree[0].y,firstThree[2].y);
+  await picker.getByRole('radio',{name:'法定放假日期',exact:true}).check();await day('2027-01-05').click();await day('2027-01-07').click({modifiers:['Shift']});for(const date of ['2027-01-05','2027-01-06','2027-01-07'])await expect(day(date)).toHaveAccessibleName(/法定假日/);
+  await picker.getByRole('radio',{name:'周末补班日期',exact:true}).check();await day('2027-01-09').click();await day('2027-01-11').click({modifiers:['Shift']});
+  await picker.getByRole('radio',{name:'法定放假日期',exact:true}).check();await day('2027-01-08').click();await day('2027-01-12').click({modifiers:['Shift']});await expect(picker.getByRole('alert')).toBeVisible();await expect(day('2027-01-09')).toHaveAccessibleName(/补班日/);await expect(day('2027-01-12')).toHaveAccessibleName(/未标记/);
+  await picker.getByRole('radio',{name:'清除标记',exact:true}).check();await day('2027-01-09').click();await expect(day('2027-01-09')).toHaveAccessibleName(/未标记/);
+  await picker.getByRole('button',{name:'下三个月',exact:true}).click();await expect(picker.getByRole('table',{name:'2027年4月',exact:true})).toBeVisible();await expect(day('2027-01-05')).toHaveCount(0);await picker.getByRole('button',{name:'上三个月',exact:true}).click();await expect(day('2027-01-05')).toHaveAccessibleName(/法定假日/);
+  await picker.screenshot({path:'node_modules/.cache/luxury-workbench-screens/calendar-picker-1440.png'});
+  await page.setViewportSize({width:390,height:844});const narrow=await picker.getByRole('table').evaluateAll(nodes=>nodes.map(node=>({x:node.getBoundingClientRect().x,y:node.getBoundingClientRect().y})));assert.equal(narrow[0].x,narrow[2].x);assert.ok(narrow[0].y<narrow[1].y&&narrow[1].y<narrow[2].y);await picker.screenshot({path:'node_modules/.cache/luxury-workbench-screens/calendar-picker-390.png'});
+  await page.getByRole('checkbox',{name:/我已按国务院通知核对/}).check();await page.getByRole('button',{name:'保存日历草稿',exact:true}).click();await expect(page.getByText(/第 5 版日历草稿已保存并核对/)).toBeVisible();
+  const body=JSON.parse(calendar.posted[0].content as string);assert.deepEqual(body.calendar.holidayDates,['2027-01-01','2027-01-05','2027-01-06','2027-01-07','2027-01-08']);assert.deepEqual(body.calendar.workingDates,['2027-01-02','2027-01-10','2027-01-11']);assert.deepEqual(body.calendar.closedDates,['2027-01-04']);
+ }finally{await page.close();}
+});
+
+test('a legacy calendar copies date settings into the next global version',async()=>{
+ const calendar={posted:[] as Record<string,unknown>[]},page=await fixture('#luxury-product-workbench?section=rules',calendar,{offers:[offer,{...offer,id:'published',title:'已发布合成商品',status:'PUBLISHED'},{...offer,id:'retired',title:'停用合成商品',status:'RETIRED'}],documents:[priorCalendar]});
+ try{
+  await page.getByText('配置预约与主驾恢复日历',{exact:true}).click();
+  await expect(page.getByLabel('新版本号',{exact:true})).toHaveValue('5');await expect(page.getByLabel('日历标题',{exact:true})).toHaveValue('合成来源日历');await expect(page.getByLabel('覆盖结束日期',{exact:true})).toHaveValue('2027-12-31');
+  await expect(page.getByRole('combobox',{name:'车型类别',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('checkbox',{name:/合成商品/})).toHaveCount(0);
+  await page.getByRole('checkbox',{name:/我已按国务院通知核对/}).check();await page.getByRole('button',{name:'保存日历草稿',exact:true}).click();await expect(page.getByText(/第 5 版日历草稿已保存并核对/)).toBeVisible();
+  assert.equal(calendar.posted.length,1);assert.equal(calendar.posted[0].version,5);const content=JSON.parse(calendar.posted[0].content as string);assert.equal('scarcityByOfferVersion' in content,false);assert.deepEqual(content.calendar.holidayDates,['2027-01-01']);assert.deepEqual(content.calendar.workingDates,['2027-01-02']);assert.deepEqual(content.calendar.closedDates,['2027-01-04']);assert.equal('confirmedBy' in calendar.posted[0],false);
+  const rule=page.locator('.luxury-workbench-rule-grid article').filter({has:page.getByRole('heading',{name:'预约与恢复日历',exact:true})});await expect(rule).toContainText('当前第 4 版');await expect(rule).toContainText('另有第 5 版待核对');await expect(rule.getByRole('link',{name:'查看已启用正文',exact:true})).toHaveAttribute('href',/record=calendar-source/);
+  await page.getByRole('button',{name:'新建下一版本',exact:true}).click();await expect(page.getByLabel('新版本号',{exact:true})).toHaveValue('6');await expect(page.getByRole('checkbox',{name:/我已按国务院通知核对/})).not.toBeChecked();
+ }finally{await page.close();}
+});
+
+test('obsolete product scopes from an earlier calendar never block a new global calendar',async()=>{
+ const content=JSON.parse(priorCalendar.content);content.scarcityByOfferVersion={o1:true,retired:false};
+ const calendar={posted:[] as Record<string,unknown>[]},page=await fixture('#luxury-product-workbench?section=rules',calendar,{offers:[offer],documents:[{...priorCalendar,content:JSON.stringify(content)}]});
+ try{
+  await page.getByText('配置预约与主驾恢复日历',{exact:true}).click();await expect(page.getByRole('button',{name:'移除失效商品版本 retired',exact:true})).toHaveCount(0);
+  await page.getByRole('checkbox',{name:/我已按国务院通知核对/}).check();await page.getByRole('button',{name:'保存日历草稿',exact:true}).click();await expect(page.getByText(/第 5 版日历草稿已保存并核对/)).toBeVisible();assert.equal(calendar.posted.length,1);
+  assert.equal('scarcityByOfferVersion' in JSON.parse(calendar.posted[0].content as string),false);
+ }finally{await page.close();}
+});
+
+test('unknown calendar save retains the original version and readback retry does not post another draft',async()=>{
+ const calendar={posted:[] as Record<string,unknown>[],failAfterPost:true},page=await fixture('#luxury-product-workbench?section=rules',calendar,{offers:[offer],documents:[priorCalendar]});
+ try{
+  await page.getByText('配置预约与主驾恢复日历',{exact:true}).click();await page.getByRole('checkbox',{name:/我已按国务院通知核对/}).check();await page.getByRole('button',{name:'保存日历草稿',exact:true}).click();
+  await expect(page.getByText(/第 5 版保存结果待核对/)).toBeVisible();await expect(page.getByLabel('覆盖开始日期',{exact:true})).toBeDisabled();assert.equal(calendar.posted.length,1);
+  calendar.failAfterPost=false;await page.getByRole('button',{name:'按原版本核对并重试',exact:true}).click();await expect(page.getByText(/第 5 版日历草稿已保存并核对/)).toBeVisible();assert.equal(calendar.posted.length,1);assert.equal(calendar.posted[0].version,5);assert.equal('scarcityByOfferVersion' in JSON.parse(calendar.posted[0].content as string),false);
+ }finally{await page.close();}
+});
+
+test('refreshing rule sources preserves unsaved calendar edits while failed reads block saving until retry succeeds',async()=>{
+ const calendar={posted:[] as Record<string,unknown>[]},options={offers:[offer],documents:[priorCalendar],failDocuments:false},page=await fixture('#luxury-product-workbench?section=rules',calendar,options);
+ try{
+  await page.getByText('配置预约与主驾恢复日历',{exact:true}).click();await page.getByLabel('日历标题',{exact:true}).fill('尚未保存的日期修改');await page.getByRole('radio',{name:'法定放假日期',exact:true}).check();await page.getByRole('button',{name:/^2027-01-03，/}).click();await page.getByRole('checkbox',{name:/我已按国务院通知核对/}).check();
+  options.failDocuments=true;await page.getByRole('button',{name:'刷新规则状态',exact:true}).click();await expect(page.getByText('合成保存结果暂时无法核对',{exact:true})).toBeVisible();
+  await expect(page.getByLabel('日历标题',{exact:true})).toHaveValue('尚未保存的日期修改');await expect(page.getByRole('button',{name:/^2027-01-03，法定假日/})).toBeVisible();await expect(page.getByRole('button',{name:'保存日历草稿',exact:true})).toBeDisabled();await expect(page.locator('.luxury-workbench-rule-grid')).not.toContainText('已启用');
+  options.failDocuments=false;await page.getByRole('button',{name:'刷新规则状态',exact:true}).click();await expect(page.getByRole('button',{name:'保存日历草稿',exact:true})).toBeEnabled();await expect(page.getByLabel('日历标题',{exact:true})).toHaveValue('尚未保存的日期修改');await page.getByRole('button',{name:'保存日历草稿',exact:true}).click();await expect(page.getByText(/第 5 版日历草稿已保存并核对/)).toBeVisible();assert.equal(calendar.posted.length,1);assert.equal(calendar.posted[0].title,'尚未保存的日期修改');assert.deepEqual(JSON.parse(calendar.posted[0].content as string).calendar.holidayDates,['2027-01-01','2027-01-03']);
+ }finally{await page.close();}
+});
+
+test('failed product reads do not block the calendar or discard dates already filled',async()=>{
+ const source=JSON.parse(priorCalendar.content);source.scarcityByOfferVersion={};const calendar={posted:[] as Record<string,unknown>[]},options={offers:[] as typeof offer[],documents:[{...priorCalendar,status:'DRAFT',confirmedBy:null,confirmedAt:null,content:JSON.stringify(source)}],failOffers:false},page=await fixture('#luxury-product-workbench?section=rules',calendar,options);
+ try{
+  await page.getByText('配置预约与主驾恢复日历',{exact:true}).click();await page.getByLabel('日历标题',{exact:true}).fill('修改全局日期');await page.getByRole('radio',{name:'法定放假日期',exact:true}).check();await page.getByRole('button',{name:/^2027-01-03，/}).click();
+  await page.getByRole('checkbox',{name:/我已按国务院通知核对/}).check();options.failOffers=true;await page.getByRole('button',{name:'刷新工作台',exact:true}).click();await expect(page.getByText('合成商品暂时无法读取',{exact:true})).toBeVisible();
+  await expect(page.getByLabel('日历标题',{exact:true})).toHaveValue('修改全局日期');await expect(page.getByRole('button',{name:/^2027-01-03，法定假日/})).toBeVisible();assert.equal(calendar.posted.length,0);
+  await page.getByRole('button',{name:'保存日历草稿',exact:true}).click();await expect(page.getByText(/第 5 版日历草稿已保存并核对/)).toBeVisible();const body=JSON.parse(calendar.posted[0].content as string);assert.equal('scarcityByOfferVersion' in body,false);assert.deepEqual(body.calendar.holidayDates,['2027-01-01','2027-01-03']);
+ }finally{await page.close();}
+});
+test('source record link retains version values and groups auxiliary terms away from main pricing',async()=>{
+ const page=await fixture('#luxury-product-workbench?record=p1');try{
+  await expect(page.getByRole('heading',{name:'追加主驾来源产品版本',exact:true})).toBeVisible();
+  await expect(page.getByLabel('3 个月档月费（元）',{exact:true})).toHaveValue('24500.00');
+  const rules=page.getByRole('group',{name:'规则核对',exact:true});
+  await expect(rules.getByLabel('核定超里程单价（元/公里）',{exact:true})).toHaveValue('15.00');
+  await expect(rules.getByLabel('能源费用说明',{exact:true})).toHaveValue('能源费用据实自理');
+  await page.getByRole('button',{name:'收起办理区',exact:true}).click();await page.getByRole('button',{name:'追加分段定价',exact:true}).click();await expect(page).toHaveURL(/record=p1/);await expect(page.getByLabel('每服务月包含里程（公里）',{exact:true})).toHaveValue('');
+  await expect(page.getByLabel('3 个月档月费（元）',{exact:true})).toHaveValue('24500.00');
+ }finally{await page.close();}
+});
+
+test('versioned rates remain visible on the workbench, scene daily rent uses three months and append pre-fills all prices',async()=>{
+ const current={...version,configurationVersion:3,months:3,mileagePerMonthKm:1200,scarceVehicle:false,termMonthlyFees:{3:2450000,6:2100003,12:1800099}};
+ const page=await fixture('#luxury-product-workbench',undefined,{versions:[current]});
+ try{
+  const table=page.getByRole('table',{name:'豪车产品发布进度'});
+  await expect(table).toContainText(/3 个月 .*24,500.00.*6 个月 .*21,000.03.*12 个月 .*18,000.99/);
+  await expect(table).toContainText('1,300.00／日');
+  await page.getByRole('button',{name:'追加定价版本',exact:true}).click();
+  for(const [n,rate] of [[3,'24500.00'],[6,'21000.03'],[12,'18000.99']] as const)
+   await expect(page.getByLabel(n+' 个月档月费（元）',{exact:true})).toHaveValue(rate);
+ }finally{await page.close();}
+});
+test('pricing sets the scarcity for one model without selecting individual vehicles',async()=>{
+ const pricingDraftPosts:Record<string,unknown>[]=[];
+ const legacy={...offer,status:'PUBLISHED',policyDraft:{...offer.policyDraft,scarce:true}};
+ const page=await fixture('#luxury-product-workbench?record=p1',undefined,{offers:[legacy],pricingDraftPosts});
+ try{
+  await expect(page.getByLabel('适用车型与年款',{exact:true})).toHaveValue('m1');
+  const scarcity=page.getByRole('combobox',{name:'预约分类',exact:true});
+  await expect(scarcity).toHaveValue('');
+  await expect(page.getByText('历史商品标记为稀缺车型，请核对本版分类。',{exact:true})).toBeVisible();
+  await expect(page.getByRole('group',{name:'实际库存车辆',exact:true})).toHaveCount(0);
+  await page.getByLabel('每服务月包含里程（公里）',{exact:true}).fill('1500');
+  await scarcity.selectOption('scarce');
+  await expect(page.getByLabel('可用整月数')).toHaveCount(0);
+  const six=page.getByLabel('6 个月档月费（元）',{exact:true}),twelve=page.getByLabel('12 个月档月费（元）',{exact:true});
+  await expect(six).toHaveValue('');await expect(twelve).toHaveValue('');
+  const save=page.getByRole('button',{name:'保存来源产品草稿',exact:true});
+  await expect(save).toBeDisabled();
+  await six.fill('24500.00');await twelve.fill('18000.99');await expect(save).toBeDisabled();
+  await expect(page.getByText(/月费须严格递减/)).toBeVisible();
+  await six.fill('21000.03');await expect(save).toBeEnabled();
+  await expect(page.getByText(/保证金.*42,000.06/)).toBeVisible();
+  await page.setViewportSize({width:390,height:850});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.setViewportSize({width:1440,height:900});
+  await save.click();
+  await expect.poll(()=>pricingDraftPosts.length).toBe(1);
+  assert.equal(pricingDraftPosts[0].monthlyFeeAmount,2450000);
+  assert.equal(pricingDraftPosts[0].months,3);
+  assert.deepEqual(pricingDraftPosts[0].termMonthlyFees,{3:2450000,6:2100003,12:1800099});
+  assert.equal(pricingDraftPosts[0].scarceVehicle,true);
+  assert.deepEqual(pricingDraftPosts[0].modelDefinitionIds,['m1']);
+  assert.deepEqual(pricingDraftPosts[0].vehicleIds,[]);
+ }finally{await page.close();}
+});
+test('offer review identifies each missing policy and keeps publish disabled',async()=>{
+ const page=await fixture('#luxury-product-workbench?section=offers');try{
+  await page.getByRole('button',{name:'核对版本',exact:true}).click();
+  await expect(page.getByText('季度里程政策尚未关联已批准并启用的版本',{exact:true})).toBeVisible();
+  await expect(page.getByText('场景服务政策尚未关联已批准并启用的版本',{exact:true})).toBeVisible();
+  await expect(page.getByRole('checkbox',{name:'本人为独立复核人，已核对上述来源'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'发布主驾商品'})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'基于此版追加草稿'})).toBeEnabled();
+ }finally{await page.close();}
+});
+
+test('overview shows saved rule values and precise destinations on desktop and narrow screens; failed reads stay unknown',async()=>{
+ const published={status:'PUBLISHED',confirmedBy:'reviewer',confirmedAt:'2026-12-01',version:2};
+ const documents=[
+  {...published,id:'monthly-current',type:'usage-policy-luxury-maincar-monthly-v2',title:'本月里程规则',content:JSON.stringify({body:'每月按本产品包含里程核验，未用额度不结转。'})},
+  {...published,id:'scene-current',type:'luxury-scene-policy-v2',title:'现行场景服务规则',content:'当前规则：本次换用按已确认报价收费。\n发生恢复延期时按责任和实际时间核算。'},
+  {...published,id:'calendar-current',type:'luxury-scene-scheduling-v1',title:'2027年场景工作日历',content:JSON.stringify({schema:'LUXURY_SCENE_SCHEDULING_V2',calendar:{fromDate:'2027-01-01',throughDate:'2027-12-31',holidayDates:['2027-01-01'],workingDates:[],closedDates:[]},scarcityByOfferVersion:{o1:false}})},
+  {...published,id:'main-template',type:'ELECTRONIC_LUXURY_MAINCAR_SEGMENTED_V2',title:'正式主驾合同',content:JSON.stringify({body:'已确认的主驾合同正文。'})},
+  {...published,id:'scene-draft',status:'DRAFT',confirmedBy:null,confirmedAt:null,type:'ELECTRONIC_LUXURY_SEGMENTED_SCENE_V2',title:'场景确认书草稿',content:JSON.stringify({body:'此草稿尚未启用。'})},
+ ];
+ const dir='node_modules/.cache/luxury-workbench-screens';await mkdir(dir,{recursive:true});
+ const page=await fixture('#luxury-product-workbench',undefined,{documents});
+ try{
+  await page.setViewportSize({width:1440,height:1080});await expect(page.getByText('当前规则：本次换用按已确认报价收费。',{exact:true})).toBeVisible();await expect(page.getByText('覆盖 2027-01-01 至 2027-12-31',{exact:true})).toBeVisible();
+  const scene=page.locator('.luxury-workbench-rule-grid article').filter({has:page.getByRole('heading',{name:'场景服务',exact:true})});await expect(scene.getByRole('link',{name:'查看已启用正文'})).toHaveAttribute('href',/#legal-documents\?productType=LUXURY_SUBSCRIPTION&record=scene-current/);
+  await expect(page.getByRole('link',{name:'查看对应正文'}).filter({hasText:'查看对应正文'})).toHaveCount(2);await expect(page.locator('.luxury-workbench-templates')).toContainText('待核对启用');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:dir+'/desktop-1440.png',fullPage:true});
+  await page.setViewportSize({width:390,height:844});await expect(scene.getByRole('link',{name:'查看已启用正文'})).toBeVisible();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:dir+'/narrow-390.png',fullPage:true});
+  await page.getByRole('button',{name:'配置覆盖日期'}).click();await expect(page.getByLabel('覆盖开始日期',{exact:true})).toHaveValue('2027-01-01');
+ }finally{await page.close();}
+ const failed=await fixture('#luxury-product-workbench',undefined,{failOnce:'/api/admin/legal-documents'});
+ try{await failed.setViewportSize({width:1440,height:1000});await expect(failed.getByText('合成配置读取失败，请重试',{exact:false})).toBeVisible();await expect(failed.locator('.luxury-workbench-stats')).toContainText('配置状态待读取');await expect(failed.locator('.luxury-workbench-rule-grid')).not.toContainText('已启用');await expect(failed.getByRole('button',{name:'配置排期日历',exact:true})).toBeDisabled();await failed.screenshot({path:dir+'/error-1440.png',fullPage:true});await failed.getByRole('button',{name:'刷新规则状态',exact:true}).click();await expect(failed.getByText('尚未建立规则版本',{exact:true})).toHaveCount(3);}finally{await failed.close();}
+});

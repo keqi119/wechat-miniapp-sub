@@ -1,3 +1,8 @@
+import {BreachTermination} from './luxury/breach-termination';
+import {CustomerCharges} from './luxury/customer-charges';
+import {RecoveryCompletion} from './luxury/recovery-completion';
+import {isCurrentCommercialOrder} from './luxury/customer-charges-model';
+import {ConfirmationForms} from './luxury/confirmation-forms';
 import {useCallback,useEffect,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {Badge,Button,Card,Tag} from 'antd';
 import {RightOutlined} from '@ant-design/icons';
@@ -9,9 +14,14 @@ import {canReadCustomerProfile} from './customer-profile-model';
 import {OrderEntitlements} from './entitlement-ui';
 import {OrderUsageAccount} from './usage-ui';
 import {RenewalEntry} from './renewal-ui';
+import {OrderBusinessServices} from './order-business';
+import {isSegmentedOrder} from './luxury/segmented-model';
+import {SegmentedFinance} from './luxury/segmented-finance';
+import {CompensationSettlementsPage} from './luxury/compensation-settlements';
+import {financeRoute,orderServicePanels,sceneRoute,settlementRight} from './luxury/scene-models';
 import {OrderOfflineActions} from './order-offline';
 import {type ProcessAction,type ProcessCheck,type ProcessView} from './process-guide';
-import {processHref,syncProcessSection,rememberProcessPosition} from './process-navigation';
+import {orderBusinessLocation,processHref,readOrderBusinessLocation,syncOrderBusinessLocation,syncProcessSection,rememberProcessPosition} from './process-navigation';
 import {readOrderProcess,scopedAction,sectionForStep,sectionForAction,processActions,businessRecordHref,type OrderProcess} from './order-process';
 import {OrderContractPanel} from './order-contract-panel';
 import {OrderFundsPanel,OrderRecordPanel,type OrderFocus} from './order-record-panel';
@@ -28,9 +38,28 @@ function OrderWorkspaceBody({entity,status,actions,emptyActionMessage,onRefresh,
  const orderId=String(entity.id),offline=entity.contractMode==='OFFLINE',electronic=entity.contractMode==='ELECTRONIC',managed=offline||electronic,uid=useId(),scroll=useRef<HTMLDivElement>(null),tabStrip=useRef<HTMLElement>(null),stageStrip=useRef<HTMLDivElement>(null),positions=useRef<Record<string,number>>({});
  const requestedView=new URLSearchParams(window.location.hash.split('?')[1]).get('view'),initialView=requestedView==='more'?'cancellation':requestedView;
  const [selected,setSelected]=useState(initialView||'overview'),[visited,setVisited]=useState(new Set([initialView||'overview'])),[selectedStep,setSelectedStep]=useState<string>(),[focus,setFocus]=useState<OrderFocus>();
+ const [serviceHash,setServiceHash]=useState(window.location.hash),[fundsHash,setFundsHash]=useState(window.location.hash);
+ const serviceLocation=readOrderBusinessLocation(serviceHash,orderId,orderServicePanels(entity.businessKind,api.session?.user,managed,isSegmentedOrder(entity)));
+ const fundsLocation=readOrderBusinessLocation(fundsHash,orderId,entity.businessKind==='LUXURY_MAINCAR'&&settlementRight(api.session?.user,false)?['compensation']:[]);
  const [workspace,setWorkspace]=useState<Record<string,any>>(),[error,setError]=useState<unknown>(),[loading,setLoading]=useState(managed),[revision,setRevision]=useState(0),[notice,setNotice]=useState('');
  const requests=useRef(0),controller=useRef<AbortController|null>(null),defaultChosen=useRef(!!initialView),mounted=useRef(true);
- const select=useCallback((key:string)=>{const next=key==='more'?'cancellation':key;if(scroll.current)positions.current[selected]=scroll.current.scrollTop;setSelected(next);setVisited(v=>new Set([...v,next]));syncProcessSection(next);},[selected]);
+ const select=useCallback((key:string)=>{const next=key==='more'?'cancellation':key;if(scroll.current)positions.current[selected]=scroll.current.scrollTop;setSelected(next);setVisited(v=>new Set([...v,next]));const saved=next==='services'?serviceLocation:next==='funds'?fundsLocation:undefined;
+  if(saved)syncOrderBusinessLocation(orderId,saved.panel,saved.child);else syncProcessSection(next);
+ },[selected,orderId,serviceLocation,fundsLocation]);
+ useEffect(()=>{
+  const change=()=>{
+   const [resource,query='']=window.location.hash.slice(1).split('?'),params=new URLSearchParams(query);
+   if(resource!=='orders'||params.get('record')!==orderId)return;
+   const view=params.get('view')||'overview',next=view==='more'?'cancellation':view;
+   if(next==='services')setServiceHash(window.location.hash);
+   if(next==='funds')setFundsHash(window.location.hash);
+   if(next===selected)return;
+   if(scroll.current)positions.current[selected]=scroll.current.scrollTop;
+   defaultChosen.current=true;setSelected(next);setVisited(v=>new Set([...v,next]));
+  };
+  window.addEventListener('hashchange',change);window.addEventListener('process-location',change);
+  return()=>{window.removeEventListener('hashchange',change);window.removeEventListener('process-location',change);};
+ },[orderId,selected]);
  useLayoutEffect(()=>{if(scroll.current)scroll.current.scrollTop=positions.current[selected]||0;},[selected]);
  const reload=useCallback(async()=>{
   if(!managed)return;const generation=++requests.current;controller.current?.abort();const abort=new AbortController();controller.current=abort;setLoading(true);setError(undefined);
@@ -48,6 +77,17 @@ function OrderWorkspaceBody({entity,status,actions,emptyActionMessage,onRefresh,
  const after=async()=>{await reload();onRefresh();};
  const refresh=()=>{void reload().then(onRefresh).catch(()=>{});};
  const user=api.session?.user,permitted=(permission:string)=>can(user?.permissions||[],permission);
+ const canReadCompensation=entity.businessKind==='LUXURY_MAINCAR'&&settlementRight(user,false);
+ const openBusiness=(panel:string,id='')=>{
+  const view=panel==='compensation'?'funds':'services';
+  // Embedded order views can change records independently of the page URL.
+  const local=orderBusinessLocation('#orders?'+new URLSearchParams({record:orderId}),orderId,panel,id);
+  if(!readOrderBusinessLocation(local,orderId,[panel]))return;
+  if(view==='funds')setFundsHash(local);else setServiceHash(local);
+  setSelected(view);setVisited(previous=>new Set([...previous,view]));
+  syncOrderBusinessLocation(orderId,panel,id);
+ };
+ const openCompensation=(id:string)=>{if(canReadCompensation)openBusiness('compensation',id);};
  const canReadCancellation=managed&&['ADMIN','OPERATIONS','FINANCE'].includes(user?.role||'')&&permitted('orders.read');
  const labels:Record<string,string>={overview:'订单基本信息',plan:'订阅方案',contracts:'合同与协议',handover:'车辆交接',services:'用车事务与权益',funds:'财务/收款核销',records:'变更/历史快照'};
  const sectionList=['overview','plan','contracts','handover','services','funds','records'].flatMap(key=>orderSections.filter(s=>s.key===key).map(s=>({...s,label:labels[key]}))).concat(managed?[{key:'settlement',label:'归还结算'},...(canReadCancellation?[{key:'cancellation',label:'取消订单'}]:[])]:[]);
@@ -76,12 +116,16 @@ function OrderWorkspaceBody({entity,status,actions,emptyActionMessage,onRefresh,
  const checks=(items:ProcessCheck[])=><ul className="order-node-checks">{items.map((c,i)=><li key={`${c.code}-${i}`} className={`state-${c.state}`}><div><strong>{c.label}</strong>{c.ownerLabel?<span>办理方：{c.ownerLabel}</span>:null}</div>{c.description?<p>{c.description}</p>:null}{c.action&&c.action.kind!=='WAIT'?nodeAction(c.action):c.action?<p className="muted">{c.action.label}</p>:null}</li>)}</ul>;
  const content=(key:string)=>{
   if(key==='customer-profile')return <CommandBoundary disabled={disabled}><OrderQualificationPanel orderId={orderId} refreshKey={entity} disabled={disabled} after={after}/></CommandBoundary>;
+  const luxuryOrder=['LUXURY_MAINCAR','LUXURY_BLIND_BOX','LUXURY_LEGACY'].includes(String(entity.businessKind));
+  if(luxuryOrder&&managed&&key==='contracts')return <>{entity.businessKind==='LUXURY_MAINCAR'&&isCurrentCommercialOrder(entity)?<ConfirmationForms orderId={orderId} disabled={disabled} refreshKey={revision}/>:null}{electronic?<ElectronicContractHub orderId={orderId} disabled={disabled} refreshKey={revision} after={after}/>:<OrderContractPanel orderId={orderId} process={process} disabled={disabled} focus={focus} refreshKey={revision} after={after}/>}</>;
+  if(luxuryOrder&&key==='funds'&&(managed||canReadCompensation))return <>{isSegmentedOrder(entity)&&canReadCompensation?<><SegmentedFinance orderId={orderId} disabled={disabled} refreshKey={revision} currentCommercial={isCurrentCommercialOrder(entity)}/>{isCurrentCommercialOrder(entity)?<CustomerCharges orderId={orderId} disabled={disabled} refreshKey={revision}/>:null}</>:null}{managed&&(permitted('bills.read')||permitted('payments.read')||permitted('refunds.read'))?<OrderFundsPanel orderId={orderId} process={process} disabled={disabled} focus={focus} refreshKey={revision} after={after} renderValues={renderValues}/>:null}{deliveryRecheck}{canReadCompensation?<div className="order-business-compensation"><CompensationSettlementsPage orderId={orderId} selectedRecordId={fundsLocation?.child} onOpenRecord={(view,id)=>{if(view===financeRoute)openCompensation(id);else if(view===sceneRoute&&orderServicePanels(entity.businessKind,user,managed,isSegmentedOrder(entity)).includes('bookings'))openBusiness('bookings',id);}} disabled={disabled}/></div>:!permitted('bills.read')&&!permitted('payments.read')&&!permitted('refunds.read')?<p className="muted">当前岗位无资金明细权限。</p>:null}</>;
   if(electronic&&key==='contracts')return <ElectronicContractHub orderId={orderId} disabled={disabled} refreshKey={revision} after={after}/>;
   if(offline&&key==='contracts')return <OrderContractPanel orderId={orderId} process={process} disabled={disabled} focus={focus} refreshKey={revision} after={after}/>;
   if(managed&&key==='funds')return <>{permitted('bills.read')||permitted('payments.read')||permitted('refunds.read')?<OrderFundsPanel orderId={orderId} process={process} disabled={disabled} focus={focus} refreshKey={revision} after={after} renderValues={renderValues}/>:<p className="muted">当前岗位无资金明细权限。</p>}{deliveryRecheck}</>;
   if(managed&&key==='handover')return <>{deliveryRecheck}<OrderHandoverPanel orderId={orderId} process={process} disabled={disabled} focus={focus} refreshKey={revision} after={after} renderValues={renderValues}/>{operations}</>;
-  if(electronic&&key==='settlement')return <><ElectronicExitPanel orderId={orderId} kind="termination" disabled={disabled} after={after}/><OrderRecordPanel orderId={orderId} resource="return-settlements" rows={process?.related.settlements||[]} process={process} disabled={disabled} focus={focus} refreshKey={revision} after={after} renderValues={renderValues}/></>;
+  if(electronic&&key==='settlement')return <>{isCurrentCommercialOrder(entity)?<BreachTermination orderId={orderId} disabled={disabled} refreshKey={revision}/>:null}<ElectronicExitPanel orderId={orderId} kind="termination" segmented={isSegmentedOrder(entity)} disabled={disabled} after={after}/>{isCurrentCommercialOrder(entity)&&canReadCompensation?<RecoveryCompletion orderId={orderId} disabled={disabled} refreshKey={revision}/>:null}<OrderRecordPanel orderId={orderId} resource="return-settlements" rows={process?.related.settlements||[]} process={process} disabled={disabled} focus={focus} refreshKey={revision} after={after} renderValues={renderValues}/></>;
   if(managed&&key==='settlement')return <OrderRecordPanel orderId={orderId} resource="return-settlements" rows={process?.related.settlements||[]} process={process} disabled={disabled} focus={focus} refreshKey={revision} after={after} renderValues={renderValues}/>;
+  if(luxuryOrder&&key==='services')return <OrderBusinessServices orderId={orderId} kind={entity.businessKind} segmented={isSegmentedOrder(entity)} managed={managed} disabled={disabled} refreshKey={revision} locationHash={serviceHash} openPanel={openBusiness} openSettlement={openCompensation} notify={setNotice}/>;
   if(key==='services')return <CommandBoundary disabled={disabled}>{managed&&permitted('order-changes.read')&&['ADMIN','OPERATIONS','FINANCE'].includes(user?.role||'')?<RenewalEntry orderId={orderId} disabled={disabled}/>:null}{permitted('usage-periods.read')?<OrderUsageAccount orderId={orderId} refreshKey={revision} disabled={disabled}/>:null}{permitted('entitlements.read')?<OrderEntitlements orderId={orderId}/>:null}</CommandBoundary>;
   if(electronic&&key==='cancellation')return <ElectronicExitPanel orderId={orderId} kind="cancellation04" disabled={disabled} after={after}/>;
   if(offline&&key==='cancellation')return canReadCancellation?<OrderOfflineActions order={entity} process={process} after={after} disabled={disabled} refreshKey={revision} renderValues={renderValues} onOpenSection={(section,nextFocus)=>{select(section);if(nextFocus)setFocus(nextFocus);}}/>:<p className="muted">当前岗位没有订单终止办理权限。</p>;

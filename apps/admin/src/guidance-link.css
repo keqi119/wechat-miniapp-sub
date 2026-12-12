@@ -1,0 +1,8 @@
+.guidance-link {
+  color: #1765cc;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+.guidance-link:hover { color: #104c9b; }
+.guidance-link:focus-visible { outline: 2px solid #1765cc; outline-offset: 3px; border-radius: 2px; }

@@ -1,0 +1,176 @@
+import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
+import {api,can} from './core';
+import {Command} from './domain-ui';
+import {WorkbenchAdmission} from './luxury/workbench-admission';
+import {ErrorNotice} from './ui';
+import {GuidanceLink} from './guidance-link';
+import {directory,useRead,type Execute} from './luxury/workspace';
+import {mainCarProductVersions} from './luxury/editors';
+import {offersPath,type Offer} from './luxury/models';
+import {RestorationCalendarEditor} from './luxury/restoration-calendar';
+import type {CalendarDocument} from './luxury/restoration-calendar-model';
+import {dailyRentDescription,mainCarR4Documents,workbenchProductProgress,workbenchRules,workbenchRuleHref,workbenchRuleState,workbenchSourceState,type WorkbenchDocument} from './luxury-product-workbench-model';
+import {ProductPublishingList,ProductPublishingSteps,type OfferOperation,type PricingVersion,type WorkbenchSceneOffer} from './luxury-product-publishing';
+import './luxury-product-workbench.css';
+
+type Section='pricing'|'offers'|'scene'|'rules';
+const count=(value:number|null|undefined)=>value==null?'—':String(value);
+const ruleLabels:Record<string,string>={READY:'已启用',MISSING:'尚未建立',UNCONFIRMED:'待核对启用',CONFLICT:'启用版本冲突',UNKNOWN:'待核实'};
+const hashParams=()=>new URLSearchParams(window.location.hash.split('?')[1]);
+function restoredOffer():OfferOperation{
+ const params=hashParams();
+ if(params.get('view')!=='offer')return {};
+ const productId=params.get('record'),sourceVersionId=params.get('versionId'),selectedId=params.get('offerVersionId');
+ if(![productId,sourceVersionId,selectedId].every(value=>value&&/^[A-Za-z0-9_-]{1,128}$/.test(value)))return {};
+ return {productId:productId!,sourceVersionId:sourceVersionId!,selectedId:selectedId!};
+}
+
+export function LuxuryWorkbenchOverview({section,recordId,savedProductId,refreshVersion,locked,canDraft,canOffer,pricing,offers,onPricingRecord,executePricing}:{
+ section:Section;recordId?:string;savedProductId?:string;refreshVersion:number;locked:boolean;canDraft:boolean;canOffer:boolean;
+ pricing:ReactNode;offers:(options:OfferOperation,opened:(id:string)=>void)=>ReactNode;onPricingRecord:(id?:string)=>void;executePricing:Execute;
+}){
+ const [operation,setOperation]=useState<'pricing'|'offers'|null>(()=>recordId?'pricing':section==='offers'||restoredOffer().selectedId?'offers':null);
+ const [offerOperation,setOfferOperation]=useState<OfferOperation>(restoredOffer);
+ const [productId,setProductId]=useState(()=>hashParams().get('record')||'');
+ const [versionId,setVersionId]=useState(()=>hashParams().get('versionId')||'');
+ const [showStock,setShowStock]=useState(()=>hashParams().get('view')==='stock');
+ const [saved,setSaved]=useState<CalendarDocument[]>([]);
+ const [registered,setRegistered]=useState<WorkbenchDocument[]>([]);
+ const operationRef=useRef<HTMLElement>(null);
+
+ const loadSources=useCallback(()=>mainCarProductVersions() as Promise<PricingVersion[]>,[refreshVersion]);
+ const loadOffers=useCallback(()=>directory<Offer>(offersPath,'luxury.read'),[refreshVersion]);
+ const loadScenes=useCallback(()=>directory<WorkbenchSceneOffer>('/admin/luxury/scene-offers','luxury.read'),[refreshVersion]);
+ const loadDocuments=useCallback(async()=>{
+  const documents=await directory<WorkbenchDocument>('/admin/legal-documents?productType=LUXURY_SUBSCRIPTION','legal-documents.read');
+  const needed=new Set<string>([...workbenchRules,...mainCarR4Documents].map(rule=>rule.type));
+  return Promise.all(documents.filter(doc=>needed.has(doc.type)).map(async doc=>{
+   if(doc.content!==undefined)return doc;
+   try{return {...doc,...await api.request<WorkbenchDocument>('/admin/legal-documents/'+encodeURIComponent(doc.id),{permission:'legal-documents.read'})};}
+   catch{return {...doc,bodyReadFailed:true};}
+  }));
+ },[refreshVersion]);
+ const sources=useRead(loadSources),offerRead=useRead(loadOffers),sceneRead=useRead(loadScenes),documentRead=useRead(loadDocuments);
+ const documents=documentRead.value?[...documentRead.value,...saved.filter(row=>!documentRead.value!.some(doc=>doc.id===row.id))]:undefined;
+ const calendarDocuments=useRef<WorkbenchDocument[]|undefined>(undefined);
+ if(documents)calendarDocuments.current=documents;
+
+ const sourceState=workbenchSourceState(sources.value);
+ const products=workbenchProductProgress(sources.value||[],offerRead.value,sceneRead.value);
+ const selected=products.find(row=>row.id===productId)||(!productId?products[0]:undefined);
+ const selectedSource=selected?.versions.find(row=>row.id===versionId)||selected?.latest;
+ const rules=workbenchRules.map(rule=>({...rule,...workbenchRuleState(rule.type,documents)}));
+ const dayRules=mainCarR4Documents.map(rule=>({...rule,...workbenchRuleState(rule.type,documents)}));
+ const dayRulesReady=dayRules.filter(rule=>rule.state==='READY').length;
+ const canUpgrade=dayRules.every(rule=>rule.state==='READY'&&!registered.some(item=>item.type===rule.type&&item.id!==rule.active?.id));
+ const dailyRentPolicyIds=new Set(documents?.filter(doc=>doc.type==='luxury-scene-policy-v3').map(doc=>doc.id));
+ const selectedOffers=selected?.published.filter(offer=>offer.productVersionId===selectedSource?.id)??[];
+ const selectedTemplatesReady=documents?selectedOffers.every(offer=>
+  dailyRentPolicyIds.has(offer.policyDraft?.scenePolicyDocumentId??'')?dayRules[0].state==='READY':rules[3].state==='READY'):undefined;
+ const readyRules=documents?dayRulesReady:null;
+ const offerCounts=sources.value&&offerRead.value?products.reduce(
+  (total,product)=>({published:total.published+product.published.length,drafts:total.drafts+product.drafts.length}),
+  {published:0,drafts:0},
+ ):undefined;
+ const availableScenes=sceneRead.value?.filter(row=>row.availableActions.includes('REQUEST_SCENE'));
+ const readState=(read:{value?:unknown;error?:unknown;retry:()=>void})=>read.error?<ErrorNotice error={read.error} retry={read.retry}/>:read.value===undefined?<p className="luxury-workbench-loading" role="status">正在读取实际配置…</p>:null;
+ const scroll=(id:string)=>requestAnimationFrame(()=>document.getElementById(id)?.scrollIntoView({block:'start'}));
+ const focusOperation=()=>requestAnimationFrame(()=>operationRef.current?.scrollIntoView({block:'start'}));
+ const rememberProduct=(id:string,version?:string,view='details',offerId?:string)=>{
+  const params=hashParams();
+  params.delete('section');
+  params.set('record',id);
+  params.set('view',view);
+  if(version)params.set('versionId',version);else params.delete('versionId');
+  if(offerId)params.set('offerVersionId',offerId);else params.delete('offerVersionId');
+  const hash='#luxury-product-workbench?'+params;
+  if(window.location.hash!==hash){window.history.replaceState(window.history.state,'',hash);window.dispatchEvent(new Event('process-location'));}
+ };
+ const chooseProduct=(id:string,version?:string)=>{
+  setProductId(id);setVersionId(version||'');setOperation(null);setShowStock(false);rememberProduct(id,version);
+ };
+ useEffect(()=>{
+  if(recordId){setProductId(recordId);setVersionId('');setOperation('pricing');focusOperation();}
+  else if(section==='offers'){setOfferOperation({});setOperation('offers');focusOperation();}
+  if(section==='scene'||section==='rules')scroll(section==='scene'?'luxury-workbench-calendar':'luxury-workbench-rules');
+ },[section,recordId]);
+ useEffect(()=>{
+  if(savedProductId){chooseProduct(savedProductId);scroll('luxury-product-steps');}
+ },[savedProductId]);
+ const openPricing=(id?:string)=>{setShowStock(false);setOperation('pricing');onPricingRecord(id);focusOperation();};
+ const openOffers=(options:OfferOperation)=>{
+  if(selected&&selectedSource)rememberProduct(selected.id,selectedSource.id,options.selectedId&&!options.append?'offer':'details',options.append?undefined:options.selectedId);
+  setOfferOperation(options);setOperation('offers');focusOperation();
+ };
+ const closeOperation=()=>{
+  setOperation(null);
+  if(selected&&selectedSource)rememberProduct(selected.id,selectedSource.id,showStock?'stock':'details');
+ };
+ const rememberSavedOffer=(id:string)=>{
+  const {productId,sourceVersionId}=offerOperation;
+  if(!productId||!sourceVersionId)return;
+  rememberProduct(productId,sourceVersionId,'offer',id);
+  setOfferOperation({productId,sourceVersionId,selectedId:id});
+ };
+ const openCalendar=()=>{
+  const details=document.querySelector<HTMLDetailsElement>('#luxury-workbench-calendar > details');
+  if(details)details.open=true;
+  scroll('luxury-workbench-calendar');
+ };
+
+ return <div className="luxury-workbench-overview">
+  <div className="luxury-workbench-stats" aria-label="豪车产品结构概况">
+   <div><span>车型定价产品</span><strong>{count(sourceState.total)}</strong><small>{count(sourceState.currentPublished)} 个已发布分段版本{sourceState.legacyPublished?` · ${sourceState.legacyPublished} 个连续版本待追加`:''}</small></div>
+   <div><span>主驾商品</span><strong>{count(offerCounts?.published)}</strong><small>已发布 · {count(offerCounts?.drafts)} 个草稿</small></div>
+   <div><span>场景车型</span><strong>{count(availableScenes?.length)}</strong><small>当前可申请</small></div>
+   <div><span>新版文书</span><strong>{count(readyRules)}<em> / 6</em></strong><small>{readyRules==null?'配置状态待读取':`${readyRules} 类已启用 · 日历${ruleLabels[rules[2].state]}`}</small></div>
+  </div>
+  <WorkbenchAdmission refreshVersion={refreshVersion} locked={locked} scenes={sceneRead.value}
+   offers={offerRead.value} showRules={()=>scroll('luxury-workbench-rules')} showCalendar={openCalendar} showProducts={()=>scroll('luxury-workbench-pricing')}/>
+  <section className="luxury-workbench-card" aria-labelledby="luxury-publishing-title" id="luxury-workbench-pricing">
+   <header><h2 id="luxury-publishing-title">产品配置与发布</h2><div className="luxury-workbench-row-actions">
+    {canDraft?<button className="button primary" disabled={locked} onClick={()=>openPricing()}>登记定价</button>:null}
+    <button className="button" disabled={locked||!documents} onClick={()=>openCalendar()}>配置排期日历</button>
+   </div></header>
+   {readState(sources)}{readState(offerRead)}{readState(sceneRead)}
+   {products.length?<ProductPublishingList products={products} selected={selected?.id} locked={locked} choose={id=>{chooseProduct(id);scroll('luxury-product-steps');}}/>:sources.value?<p className="luxury-workbench-empty">点击“登记定价”建立首个分段主驾产品。</p>:null}
+   {productId&&sources.value&&!selected?<p className="luxury-workbench-warning">未找到所选豪车产品，请在上方重新选择。</p>:null}
+  </section>
+  <div id="luxury-product-steps">{selected&&selectedSource?<ProductPublishingSteps key={selectedSource.id} product={selected} source={selectedSource} mainTemplateReady={selectedTemplatesReady} upgradeAvailable={offer=>canUpgrade&&(!dailyRentPolicyIds.has(offer.policyDraft.scenePolicyDocumentId??'')||offer.policyDraft.monthlyPolicyDocumentId!==dayRules[2].active?.id)} refreshVersion={refreshVersion} locked={locked} canDraft={canDraft} canOffer={canOffer} offersKnown={!!offerRead.value} showStock={showStock} toggleStock={()=>{setShowStock(!showStock);rememberProduct(selected.id,selectedSource.id,showStock?'details':'stock');}} chooseSource={id=>chooseProduct(selected.id,id)} openPricing={()=>openPricing(selected.id)} openOffers={openOffers} openCalendar={openCalendar} executePricing={executePricing}/>:null}</div>
+  {operation?<section className="luxury-workbench-operation" ref={operationRef} aria-label={operation==='pricing'?'主驾定价操作区':'主驾商品操作区'}>
+   <header><h2>{operation==='pricing'?'主驾定价配置':'主驾商品配置'}</h2><button className="button" disabled={locked} onClick={closeOperation}>收起办理区</button></header>{operation==='pricing'?pricing:offers(offerOperation,rememberSavedOffer)}
+  </section>:null}
+  <section className="luxury-workbench-rules" id="luxury-workbench-rules" aria-labelledby="luxury-rules-title">
+   <header><div><h2 id="luxury-rules-title">规则配置与当前版本</h2><p>新商品选用配套的里程与场景政策。已签订单按签约版本履行。</p></div><button className="button" disabled={locked} onClick={documentRead.retry}>刷新规则状态</button></header>
+   {readState(documentRead)}
+   <section className="luxury-workbench-r4" aria-label="主驾 R4 文书">
+    <header><strong>主驾 R4 · 临租日价补差</strong>
+     <span>{canUpgrade?'可从已发布商品追加新版，发布时核验正文':'逐份核对并启用 M01 至 M06，随后追加商品新版'}</span>
+     {can(api.session?.user.permissions??[],'legal-documents.write')?<Command
+      label="登记主驾 R4 文书" submitLabel="登记六份文书草稿" permission="legal-documents.write"
+      path="/admin/luxury/maincar/r4/document-drafts" after={documentRead.retry} disabled={locked}
+      onResult={result=>{const items=(result as {items?:WorkbenchDocument[]})?.items;if(Array.isArray(items))setRegistered(items);}}
+      note="登记 M01–M06 六份主驾文书草稿，同一正文沿用已有版本。请分别核对后启用。"
+      successReceipt="已登记主驾文书，请逐份核对版本。此操作不会启用草稿。"/>:null}
+    </header>
+    <p>{dailyRentDescription}</p>
+    <div className="luxury-workbench-row-actions">{dayRules.map(rule=>{
+     const receipt=registered.find(item=>item.type===rule.type);
+     const target=receipt?documents?.find(item=>item.id===receipt.id)??receipt:rule.latest?.status==='DRAFT'?rule.latest:rule.active??rule.latest;
+     return <GuidanceLink key={rule.type} href={workbenchRuleHref(rule.type,target?.id)}>{rule.code} {rule.title} · {target?.status==='DRAFT'?'草稿待核对':ruleLabels[rule.state]}</GuidanceLink>;
+    })}</div>
+   </section>
+   <p>原分段版规则与平台共用日历</p>
+   <div className="luxury-workbench-rule-grid">{rules.slice(0,3).map(rule=><article key={rule.key}>
+    <header><h3>{rule.title}</h3><span className={'luxury-workbench-badge '+(rule.state==='READY'?'is-ready':'is-pending')}>{ruleLabels[rule.state]}</span></header>
+    <div className="luxury-workbench-rule-facts">{rule.active?<><strong>当前第 {rule.active.version} 版 · {rule.active.title}</strong>{rule.facts.length?<ul>{rule.facts.map((fact,index)=><li key={index}>{fact}</li>)}</ul>:<p>{rule.active.bodyReadFailed?'正文读取失败，需打开原文核对。':'请打开原文核对正文。'}</p>}</>:<p>{rule.state==='MISSING'?'尚未建立规则版本':rule.state==='UNCONFIRMED'?`已有第 ${rule.latest?.version} 版，待核对启用`:rule.state==='CONFLICT'?'存在多个已启用版本，须先核对冲突':'正在核实规则来源'}</p>}{rule.latest&&rule.active&&rule.latest.id!==rule.active.id?<p className="luxury-workbench-warning">另有第 {rule.latest.version} 版待核对。</p>:null}</div>
+    <p className="luxury-workbench-configurable">{rule.configure}</p>
+    <div className="luxury-workbench-row-actions">{rule.key==='calendar'?<button className="button" disabled={locked||!documents} onClick={openCalendar}>配置覆盖日期</button>:null}<GuidanceLink href={rule.href}>{rule.active?'查看已启用正文':rule.latest?'核对待启用版本':'打开规则档案'}</GuidanceLink></div>
+    <details className="luxury-workbench-guide"><summary>下一步怎么配置</summary><p>{rule.instruction}</p></details>
+   </article>)}</div>
+   <div className="luxury-workbench-templates" aria-label="签署文书状态">{rules.slice(3).map(rule=><div key={rule.key}><strong>{rule.title}</strong><span className={'luxury-workbench-badge '+(rule.state==='READY'?'is-ready':'is-pending')}>{ruleLabels[rule.state]}{rule.active?` · 第 ${rule.active.version} 版`:''}</span><GuidanceLink href={rule.href}>{rule.latest?'查看对应正文':'打开文书档案'}</GuidanceLink></div>)}</div>
+   <aside className="luxury-workbench-attention"><strong>平台统一日历</strong><p>所有豪车商品共用此日历的日期安排。车型的预约提前量随定价确定，场景库存随实车档期更新。首次和分段启用主驾沿用系统年度工作日历。</p></aside>
+   <div id="luxury-workbench-calendar">{calendarDocuments.current?<><RestorationCalendarEditor docs={calendarDocuments.current} disabled={!documents} onSaved={row=>setSaved(current=>[...current.filter(doc=>doc.id!==row.id),row])}/>{!documents?<p className="luxury-workbench-warning">已填写的日历内容保留在本页。规则档案尚未重新核实，暂时不能保存。</p>:null}</>:<p className="luxury-workbench-warning">请先读取规则档案，再配置日历。</p>}</div>
+  </section>
+ </div>;
+}

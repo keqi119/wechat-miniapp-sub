@@ -1,30 +1,68 @@
 import {vehicleLedgerFilterKeys,vehicleLedgerFilters,type VehicleLedgerFilters} from './vehicle-ledger-filters-model.ts';
 import {baasListFilterKeys,baasFilterQuery,type BaasFilters} from './baas-list-filters-model.ts';
-const routes=new Set(['order-renewals','overdue-bills','collection-cases','work-order-costs','asset-work-orders','vehicle-maintenance','residual-forecasts','vehicle-valuations','residual-observations','residual-imports','residual-curves','license-plates','depreciation-policies','baas-contracts','asset-cost-plans','asset-costs','orders','applications','customers','customer-risk','vehicles','model-definitions','plans','partners','partner-rules','partner-settlements','products','product-warehouse','goods','mileage-packs','swap-addon-products','insurance','insurance-renewals','coverage-requirements','offline-archives','partner-archives','contract-center','contracts','bills','payments','refunds','deposits','handover-tasks','handovers','usage-periods','return-settlements','mileages','services','entitlements','benefit-definitions','notifications','users','audit-logs','legal-documents','order-changes','vehicle-changes','esign-approvals','payment-verifications','technical-acceptances','swap-credit-purchases','enterprise-seals','seal-authorities','signature-policies']);
-const fields=new Set(['record','view','versionId','orderId','keyword','status','page','returnTo','reconciliationRequired','sourceChannel',...vehicleLedgerFilterKeys,...baasListFilterKeys,'vehicleId','group']);
+import {priceSources,priceTypes} from './residual-model.ts';
+import {isLegalDocumentProductType} from './legal-document-product-type.ts';
+const sampleFilters=[['sampleSource',priceSources],['samplePriceType',priceTypes]] as const;
+const routes=new Set(['luxury-product-workbench','luxury-product-warehouse','product-unclassified','luxury-maincar-offers','luxury-maincar-requests','order-renewals','overdue-bills','collection-cases','work-order-costs','asset-work-orders','vehicle-maintenance','residual-forecasts','vehicle-valuations','residual-observations','residual-imports','residual-curves','license-plates','depreciation-policies','baas-contracts','asset-cost-plans','asset-costs','orders','applications','customers','customer-risk','vehicles','model-definitions','plans','partners','partner-rules','partner-settlements','products','product-warehouse','goods','luxury-inventory','mileage-packs','swap-addon-products','insurance','insurance-renewals','coverage-requirements','offline-archives','partner-archives','contract-center','contracts','bills','payments','refunds','deposits','handover-tasks','handovers','usage-periods','return-settlements','mileages','services','entitlements','benefit-definitions','notifications','users','audit-logs','legal-documents','order-changes','vehicle-changes','esign-approvals','payment-verifications','technical-acceptances','swap-credit-purchases','enterprise-seals','seal-authorities','signature-policies']);
+const fields=new Set(['record','view','versionId','orderId','keyword','status','page','returnTo','reconciliationRequired','sourceChannel','productType',...vehicleLedgerFilterKeys,...baasListFilterKeys,...sampleFilters.map(([key])=>key),'vehicleId','group',...['cooperationOwnerId','modelDefinitionId','productId','productVersionId','brand','modelYear','plateNumber','vin','months','monthlyFeeMin','monthlyFeeMax','visible'].map(key=>'g_'+key)]);
+const businessPanels=new Set(['segments','monthly','schedule','bookings','exceptions','quarterly','renewal','swap','usage','entitlements','compensation']);
+const childPanels=new Set(['bookings','exceptions','compensation']);
+const validRecordId=(id:string)=>/^[A-Za-z0-9_-]{1,128}$/.test(id);
 function route(hash:string){
  if(!hash.startsWith('#')||hash.length>2400||/[\r\n]/.test(hash))return null;
  const [name,query='']=hash.slice(1).split('?');if(!routes.has(name))return null;
  const params=new URLSearchParams(query);
- if([...params.keys()].some(key=>!fields.has(key))||[...params.keys()].some(key=>params.getAll(key).length!==1))return null;
+ if([...params.keys()].some(key=>!fields.has(key)&&!['businessPanel','businessChild','productLine','offerVersionId','step','line'].includes(key))||[...params.keys()].some(key=>params.getAll(key).length!==1))return null;
+ if(params.has('line')&&(name!=='luxury-product-workbench'||params.get('line')!=='blind-box'||params.size!==1))return null;
+ if(params.has('step')){
+  const view=params.get('view'),step=params.get('step');
+  if(name!=='partners'||!params.has('record')||!(view==='electronic-sources'&&['readiness','document'].includes(step!)||view==='agreements'&&step==='configure'&&!params.has('versionId')))return null;
+ }
+ if(params.has('productLine')&&(name!=='vehicles'||params.get('view')!=='listing'||params.get('productLine')!=='LUXURY_MAINCAR'||!params.has('record')))return null;
+ if(params.has('offerVersionId')&&(name!=='luxury-product-workbench'||params.get('view')!=='offer'||!params.has('record')||!params.has('versionId')||!validRecordId(params.get('offerVersionId')!)))return null;
+ if(params.has('businessPanel')||params.has('businessChild')){
+  const panel=params.get('businessPanel')||'',child=params.get('businessChild')||'';
+  if(name!=='orders'||!params.has('record')||!businessPanels.has(panel)||params.get('view')!==(panel==='compensation'?'funds':'services'))return null;
+  if(params.has('businessChild')&&(!childPanels.has(panel)||!validRecordId(child)))return null;
+ }
+ for(const [key,values] of sampleFilters)if(params.has(key)&&(name!=='residual-observations'||!values.includes(params.get(key)!)))return null;
  for(const key of ['record','orderId','versionId','vehicleId'])if(params.has(key)&&!/^[A-Za-z0-9_-]{1,128}$/.test(params.get(key)!))return null;
  if(params.has('view')&&!/^[a-z][a-z-]{0,49}$/.test(params.get('view')!))return null;
  return{name,params};
 }
 function stringify(value:NonNullable<ReturnType<typeof route>>){const query=value.params.toString();return '#'+value.name+(query?'?'+query:'');}
+const canReturnTo=(value:NonNullable<ReturnType<typeof route>>)=>value.params.has('record')||value.params.get('line')==='blind-box';
+export function readOrderBusinessLocation<T extends string>(hash:string,orderId:string,allowed:readonly T[]){
+ const current=route(hash);
+ if(current?.name!=='orders'||current.params.get('record')!==orderId)return;
+ const panel=allowed.find(value=>value===current.params.get('businessPanel'));
+ return panel?{panel,child:current.params.get('businessChild')||''}:undefined;
+}
+export function orderBusinessLocation(hash:string,orderId:string,panel:string,child=''){
+ const current=route(hash);
+ if(current?.name!=='orders'||current.params.get('record')!==orderId||!businessPanels.has(panel)||child&&(!childPanels.has(panel)||!validRecordId(child)))return hash;
+ current.params.set('view',panel==='compensation'?'funds':'services');current.params.set('businessPanel',panel);
+ if(child)current.params.set('businessChild',child);else current.params.delete('businessChild');
+ return stringify(current);
+}
+export function syncOrderBusinessLocation(orderId:string,panel:string,child=''){
+ const next=orderBusinessLocation(window.location.hash,orderId,panel,child);
+ if(next!==window.location.hash){window.history.replaceState(window.history.state,'',next);window.dispatchEvent(new Event('process-location'));}
+}
 export function processReturnTarget(hash:string):string|null{
  const target=route(hash)?.params.get('returnTo');if(!target)return null;
- const origin=route(target);return origin&&origin.params.has('record')&&!origin.params.has('returnTo')?stringify(origin):null;
+ const origin=route(target);return origin&&canReturnTo(origin)&&!origin.params.has('returnTo')?stringify(origin):null;
 }
 export function processHref(target:string,origin:string):string{
- const dest=route(target),source=route(processReturnTarget(origin)||origin);
- if(!dest||!source||!source.params.has('record'))return target;
+ const dest=route(target),current=route(origin),source=current?.params.has('businessPanel')?current:route(processReturnTarget(origin)||origin);
+ if(!dest||!source||!canReturnTo(source)||dest.params.has('line'))return target;
  source.params.delete('returnTo');dest.params.delete('returnTo');
  if(dest.name===source.name&&dest.params.get('record')===source.params.get('record'))return stringify(dest);
  dest.params.set('returnTo',stringify(source));return stringify(dest);
 }
 export function recordLocation(hash:string,id:string,view?:string):string{
  const current=route(hash);if(!current||id&&!/^[A-Za-z0-9_-]{1,128}$/.test(id)||view&&!/^[a-z][a-z-]{0,49}$/.test(view))return hash;
+ if(id!==current.params.get('record')||view&&view!==current.params.get('view')){current.params.delete('businessPanel');current.params.delete('businessChild');current.params.delete('productLine');current.params.delete('offerVersionId');current.params.delete('step');if(current.name==='partners')current.params.delete('versionId');}
  if(id)current.params.set('record',id);else current.params.delete('record');
  if(view&&id)current.params.set('view',view);else if(!id)current.params.delete('view');
  return stringify(current);
@@ -39,17 +77,19 @@ export function syncProcessSection(view:string){
  const id=new URLSearchParams(window.location.hash.split('?')[1]).get('record');if(id)syncRecordLocation(id,view);
 }
 
-export type ListLocationState={keyword:string;status:string;page:number;sourceChannel?:string;vehicleFilters?:VehicleLedgerFilters;baasFilters?:BaasFilters;vehicleId?:string;baasGroup?:'CURRENT'|'EXPIRED'|'OTHER'};
+export type ListLocationState={keyword:string;status:string;page:number;sourceChannel?:string;productType?:string;vehicleFilters?:VehicleLedgerFilters;baasFilters?:BaasFilters;vehicleId?:string;baasGroup?:'CURRENT'|'EXPIRED'|'OTHER';sampleSource?:string;samplePriceType?:string};
 export function listLocationState(hash:string):ListLocationState{
  const current=route(hash),params=current?.params,source=params?.get('sourceChannel')?.trim();
  const rawPage=params?.get('page')||'1',rawStatus=params?.get('status')||'';
  const vehicleFilters=current?.name==='vehicles'?Object.fromEntries(vehicleLedgerFilterKeys.flatMap(key=>params?.has(key)?[[key,params.get(key)!.trim().slice(0,200)]]:[])):{};
  const baasFilters=current?.name==='baas-contracts'?Object.fromEntries(baasListFilterKeys.flatMap(key=>params?.has(key)?[[key,params.get(key)!.trim().slice(0,501)]]:[])):{};
- return {keyword:(params?.get('keyword')||'').slice(0,200),status:/^[A-Za-z0-9_-]{0,80}$/.test(rawStatus)?rawStatus:'',page:/^[1-9]\d{0,5}$/.test(rawPage)?Number(rawPage):1,...(current?.name==='customers'&&source&&source.length<=64&&!source.includes('\0')?{sourceChannel:source}:{}),...(Object.keys(vehicleFilters).length?{vehicleFilters}:{}),...(Object.keys(baasFilters).length?{baasFilters}:{}),...(current?.name==='baas-contracts'&&['CURRENT','EXPIRED','OTHER'].includes(params?.get('group')||'')?{baasGroup:params!.get('group') as 'CURRENT'|'EXPIRED'|'OTHER'}:{}),...(current?.name==='baas-contracts'&&params?.get('vehicleId')?{vehicleId:params.get('vehicleId')!}:{})};
+ const samples=current?.name==='residual-observations'?Object.fromEntries(sampleFilters.flatMap(([key])=>params?.has(key)?[[key,params.get(key)!]]:[])):{};
+ const productType=current?.name==='legal-documents'&&isLegalDocumentProductType(params?.get('productType'))?{productType:params!.get('productType')!}:{};
+ return {keyword:(params?.get('keyword')||'').slice(0,200),status:/^[A-Za-z0-9_-]{0,80}$/.test(rawStatus)?rawStatus:'',page:/^[1-9]\d{0,5}$/.test(rawPage)?Number(rawPage):1,...(current?.name==='customers'&&source&&source.length<=64&&!source.includes('\0')?{sourceChannel:source}:{}),...(Object.keys(vehicleFilters).length?{vehicleFilters}:{}),...(Object.keys(baasFilters).length?{baasFilters}:{}),...(current?.name==='baas-contracts'&&['CURRENT','EXPIRED','OTHER'].includes(params?.get('group')||'')?{baasGroup:params!.get('group') as 'CURRENT'|'EXPIRED'|'OTHER'}:{}),...(current?.name==='baas-contracts'&&params?.get('vehicleId')?{vehicleId:params.get('vehicleId')!}:{}),...samples,...productType};
 }
 export function listLocation(hash:string):string{
  const current=route(hash);if(!current)return hash;
- for(const key of ['record','view','returnTo'])current.params.delete(key);
+ for(const key of ['record','view','returnTo','businessPanel','businessChild','step'])current.params.delete(key);
  return stringify(current);
 }
 export function updateListLocation(hash:string,value:ListLocationState):string{
@@ -59,10 +99,12 @@ export function updateListLocation(hash:string,value:ListLocationState):string{
   if(val)current.params.set(key,val);else current.params.delete(key);
  }
  if(current.name==='customers'&&value.sourceChannel!==undefined){const source=value.sourceChannel.trim();if(source&&source.length<=64&&!source.includes('\0'))current.params.set('sourceChannel',source);else current.params.delete('sourceChannel');}
+ if(current.name==='legal-documents'&&isLegalDocumentProductType(value.productType))current.params.set('productType',value.productType);else current.params.delete('productType');
  if(current.name==='vehicles'&&value.vehicleFilters!==undefined){const filters=vehicleLedgerFilters(value.vehicleFilters);for(const key of vehicleLedgerFilterKeys){if(filters[key]!==undefined)current.params.set(key,filters[key]!);else current.params.delete(key);}}
  else if(current.name!=='vehicles')for(const key of vehicleLedgerFilterKeys)current.params.delete(key);
  if(current.name==='baas-contracts'){if(value.baasGroup!==undefined){if(['CURRENT','EXPIRED','OTHER'].includes(value.baasGroup))current.params.set('group',value.baasGroup);else current.params.delete('group');}if(value.baasFilters!==undefined){const filters=baasFilterQuery(value.baasFilters);for(const key of baasListFilterKeys){const v=filters.get(key);if(v)current.params.set(key,v);else current.params.delete(key);}}if(value.vehicleId!==undefined){if(value.vehicleId&&/^[A-Za-z0-9_-]{1,128}$/.test(value.vehicleId))current.params.set('vehicleId',value.vehicleId);else current.params.delete('vehicleId');}}
  else{for(const key of baasListFilterKeys)current.params.delete(key);current.params.delete('vehicleId');current.params.delete('group');}
+ for(const [key,values] of sampleFilters){const filter=value[key];if(current.name!=='residual-observations')current.params.delete(key);else if(filter!==undefined){if(values.includes(filter))current.params.set(key,filter);else current.params.delete(key);}}
  return stringify(current);
 }
 export function syncListLocation(value:ListLocationState){

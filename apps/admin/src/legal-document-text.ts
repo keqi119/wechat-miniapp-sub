@@ -1,5 +1,14 @@
 export function legalBody(content:string):string{
- try{const parsed:unknown=JSON.parse(content);if(typeof parsed==='string')return parsed;if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed)&&typeof (parsed as {body?:unknown}).body==='string')return (parsed as {body:string}).body;}catch{/* Plain text templates are supported as stored. */}
+ try{const parsed:unknown=JSON.parse(content);if(typeof parsed==='string')return parsed;if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed)&&typeof (parsed as {body?:unknown}).body==='string')return (parsed as {body:string}).body;
+ const v=parsed as any,c=v?.calendar;
+ if(v?.schema==='LUXURY_SCENE_SCHEDULING_V2'&&c&&['holidayDates','workingDates','closedDates'].every(k=>Array.isArray(c[k])&&c[k].every((d:unknown)=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)))&&typeof c.holidaySource?.title==='string'&&typeof c.holidaySource?.url==='string'&&v.scarcityByOfferVersion&&typeof v.scarcityByOfferVersion==='object')return [
+ '恢复时限与预约日历',`覆盖日期：${c.fromDate} 至 ${c.throughDate}`,`官方通知：${c.holidaySource.title}`,`通知链接：${c.holidaySource.url}`,
+ '主驾恢复按7个自然日累计，以下放假日期暂停计时；普通周末照常计入。',`暂停恢复计时的放假日期：${c.holidayDates.join('、')||'本覆盖区间未列放假日期'}`,
+ `预约工作日补班日期：${c.workingDates.join('、')||'无'}`,`预约工作日休息日期：${c.closedDates.join('、')||'无'}`,
+ `适用场景车型版本：${Object.keys(v.scarcityByOfferVersion).length} 个；其中稀缺车型 ${Object.values(v.scarcityByOfferVersion).filter(Boolean).length} 个。`,
+ '稀缺车型至少提前7个自然日预约，普通车型至少提前3个工作日预约。启用前应逐项核对完整覆盖期间及官方通知。'
+ ].join('\n\n');
+ }catch{/* Plain text templates are supported as stored. */}
  return content;
 }
 type LegalBlock={kind:'heading'|'clause'|'paragraph';text:string}|{kind:'table';text:string;headers:string[];rows:string[][]};
