@@ -14,6 +14,10 @@ Page({
       return {entry: {...entry, displayName}};
     }, {clearOnError: ['entry']});
   },
+  coverFailed(event) {
+    const {id,src}=event.currentTarget.dataset,entry=this.data.entry;
+    if(entry?.id===id && src && entry?.editorial?.photo===src)this.setData({entry:{...entry,editorial:null}});
+  },
   imageFailed(event) {
     const {key,src}=event.currentTarget.dataset;
     const index=this.data.entry?.models?.findIndex(item=>item.key===key && item.poster===src);

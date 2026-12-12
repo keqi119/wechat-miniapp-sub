@@ -3,6 +3,12 @@ const {sha256}=require('./blind-box-requests');
 const {groupPresentation}=require('./vehicle-presentation');
 
 const keys=['PERFORMANCE','BUSINESS'];
+const stories=require('./drive-stories');
+// Curated images describe a model in this release only. No inventory or pricing is inferred.
+const packageFeatures={
+  PERFORMANCE:{group:'PORTOFINO',year:2018,feature:stories['model-01'].away},
+  BUSINESS:{group:'CONTINENTAL_GT',year:2020,feature:stories['model-19'].away}
+};
 const text=value=>typeof value==='string'&&!!value.trim();
 const positive=value=>Number.isSafeInteger(value)&&value>0;
 const year=value=>Number.isInteger(value)&&value>=1900&&value<=2100;
@@ -30,8 +36,10 @@ function packageView(row){
     return {key:model.key,label:model.label,scarce:model.scarce,yearsText:[...model.years].sort((a,b)=>a-b).join('、')+' 款',
       poster:groupPresentation(model.key,model.years)};
   });
+  const art=packageFeatures[row.key];
+  const editorial=row.models.some(model=>model.key===art.group&&model.years.includes(art.year))?art.feature:null;
   return {
-    id:row.id,key:row.key,name:row.name,version:row.version,
+    editorial,id:row.id,key:row.key,name:row.name,version:row.version,
     monthlyFeeText:money(row.monthlyFen),depositText:money(row.depositFen),minimumRentText:money(row.minimumRentFen),
     validityMonths:row.validityMonths,minimumMonths:row.minimumMonths,minimumSegmentMonths:row.minimumSegmentMonths,
     kilometersPerMonth:row.kilometersPerMonth,excessText:money(row.excessMileageFen),models,
