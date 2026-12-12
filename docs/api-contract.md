@@ -936,3 +936,14 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - 核定需原始时段、`confirmed: true` 和试算返回的 `sourceHash`。交易开关、订单锁、来源复算和实车周期唯一约束均适用。金额由服务端确定，免收只记核定，正额只出一张 `BLIND_BOX_ROTATION_OVERDUE`。该款项不计积分、分润，不触发首车配车。核定后不能重复修改。存在相近手工迟还费用时先核清。
 - `GET /customer/luxury/blind-box/orders/:orderId/rotation-settlements` 限原应用、本订单客户，按核定时间倒序返回 `items`。展示 VIN、实际交还、各事件分钟和金额及 `billId`。不返回经办人、内部说明、原始凭据或签名摘要。仅由现有账单页主动支付。付款前及回执入账时再次核对来源。
 - `BLIND_BOX_OVERDUE_PERIOD` 时段越界。 `BLIND_BOX_ROTATION_EVIDENCE` 凭据不满足要求。 `BLIND_BOX_ROTATION_SOURCE_CHANGED` 来源变化须重新核验。 `BLIND_BOX_ROTATION_FEE_MANAGED` 同性质费用须单独核对，防止重复收取。
+
+## 豪车订阅 1.3.2　B04 主动指定换车申请
+
+以下路径沿用 API 路径前缀。仅适用于已签抽卡 R4 的本单、本客户、本应用。查询、申请、撤回和退回均不锁车、不出账、不收款、不自动确认或重置原车在用周期。正式确认须另核真实供给、锁车、出租方、运输依据、跨主体文件与返程。
+
+- `GET /customer/luxury/blind-box/designation-orders` 从当前有效交付和订单归属列出开放过指定范围的在用抽卡车辆入口。只返回本人的 `items[{orderId,model}]`。入口不代表库存或当前可以申请。
+- 客户根路径 `/customer/luxury/blind-box/orders/:orderId/designations`。后台根路径 `/admin/luxury/blind-box/orders/:orderId/designations`，后台查看、办理分别检查当前 `luxury.read` 和 `luxury.write`。
+- 两端 `GET` 根路径返回 `orderId, checkedAt, items, current, message`。有有效申请、无在用车辆、轮换或留用冲突、未开放或档期不足时 `current=null`，列明原因。可申请时返回当前交付编号、轮换及本段截止、最晚换出时间。未确认申请至换出时刻按过期展示，收车或新申请时关闭原单待办。历史申请不转成实际交付。
+- 客户 `GET /options?custodyId=…&startsAt=…&days=…` 传带时区的未来时刻和 3 至 14 的整数天数。每一天为完整 24 小时，不得超出当前段或合同。仅返回原签指定清单中的可用车型，双向跨套餐，换出时须仍可合法使用当前车。须核验返程，段末直接归还除外。选项只含车型、年款、是否原套餐、预计返程方式、核验摘要，禁止预泄露备选 VIN 和供车资料。
+- 客户 `POST` 根路径严格接收 `custodyId, startsAt, days, modelId, availabilityHash, outboundLocation, returnLocation, idempotencyKey`。交接地址各 1 至 160 字，不存客户端本地缓存。服务端对签约、实际交付、可用车及返程再次核验，按订单事务串行，同客户与应用的同键同载荷重试返回原申请当前状态。一个在用订单同时处理一笔待确认申请，前一笔可免费撤回。库存变化返回 `BLIND_BOX_DESIGNATED_STOCK_CHANGED`，状态变化返回 `BLIND_BOX_DESIGNATION_CHANGED` 或 `BLIND_BOX_DESIGNATION_BLOCKED`。
+- 预估全部使用整数分。指定费每日 99900 分，整次服务费 80000 分，含换出和换回。小计未含运输。原月费继续。上海外环内运输免费，外环外按确认单程 750 分/公里计一次。客户不得传价。客户 `POST /:id/cancel` 仅传 `revision`，后台 `POST /:id/decline` 另需客户可见的 `reason`。仅允许处于待确认状态的申请，重复同一决定不重复写入。

@@ -1,4 +1,5 @@
-import {useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
+import type {Designation} from './blind-box-designation-requests';
 import {api,ApiError,can,money} from '../core';
 import {FormFields} from '../domain-ui';
 import {ErrorNotice} from '../ui';
@@ -16,8 +17,8 @@ function Preview({result}:{result:DesignatedPreview}){
    (back.kind==='ORIGINAL_MODEL'?'返程有原车型车源':'返程可在原套餐内重新抽取，覆盖 '+back.modelCount+' 个车型')+' · '+when(back.startsAt!)+' 至 '+when(back.endsAt!)+'，仅核验供给。'}</p>
  </section>;
 }
-export function DesignatedPrecheck({row,path,close}:{row:Custody;path:string;close:()=>void}){
- const [start,setStart]=useState(''),[days,setDays]=useState('3');
+export function DesignatedPrecheck({row,path,close,request}:{row:Custody;path:string;close:()=>void;request?:Designation}){
+ const [start,setStart]=useState(request?beijingField(request.startsAt):''),[days,setDays]=useState(request?String(request.days):'3');
  const [options,setOptions]=useState<DesignatedOptions>(),[selection,setSelection]=useState('');
  const [region,setRegion]=useState('INSIDE_OUTER_RING'),[meters,setMeters]=useState('0'),[proof,setProof]=useState('');
  const [result,setResult]=useState<DesignatedPreview>(),[error,setError]=useState<unknown>();
@@ -39,7 +40,12 @@ export function DesignatedPrecheck({row,path,close}:{row:Custody;path:string;clo
    if(!preview){
     const params=new URLSearchParams({startsAt:period.startsAt,days:String(period.days)});
     const value=await api.request(endpoint+'options?'+params,{permission:'luxury.read'});
-    setOptions(readDesignatedOptions(value,row,period));
+    const available=readDesignatedOptions(value,row,period);
+    if(request){
+     const match=available.items.find(v=>v.modelId===request.modelId&&v.year===request.year);
+     if(!match)throw Error('客户指定的车型或返程车源已不可用，请重新核对或填写无法安排的原因。');
+     setOptions({...available,items:[match]});setSelection(match.availabilityHash);
+    }else setOptions(available);
    }else{
     if(!item)throw Error('请选择本次核验的车型。');
     const params=designatedQuery(period,item,region,meters,proof);
@@ -51,20 +57,21 @@ export function DesignatedPrecheck({row,path,close}:{row:Custody;path:string;clo
    setError(e);
   }finally{pending.current=false;setBusy(false);}
  }
+ useEffect(()=>{if(request)void read(false);},[request]);
  if(!can(permissions,'luxury.read'))return null;
  return <section className="blind-designated" aria-label="指定换用预核验">
   <header><strong>指定换用 · B04 A　{row.vin}</strong><span>可跨包，未锁车，不发起签署或收款。</span>
    <button className="text-button" type="button" onClick={close}>收起核验</button></header>
   <form onSubmit={e=>{e.preventDefault();void read(false);}}><fieldset disabled={busy}>
-   <label>换出时间（北京时间）<input required type="datetime-local" step="any" value={start} max={beijingField(row.segmentEndAt)}
+   <label>换出时间（北京时间）<input required readOnly={!!request} type="datetime-local" step="any" value={start} max={beijingField(row.segmentEndAt)}
     onChange={e=>{setStart(e.target.value);invalidate(true);}}/></label>
-   <label>换用天数<input type="number" required min={3} max={14} step={1} value={days} onChange={e=>{setDays(e.target.value);invalidate(true);}}/></label>
+   <label>换用天数<input readOnly={!!request} type="number" required min={3} max={14} step={1} value={days} onChange={e=>{setDays(e.target.value);invalidate(true);}}/></label>
    <button className="button" disabled={!start||!days}>核对往返车源</button>
    <small>3 至 14 个完整用车日，本段截至 {when(row.segmentEndAt)}</small>
   </fieldset></form>
   {options&&(!options.items.length?<p role="status">所选档期暂无完整往返车源，或签约套餐未开放指定车型。请核对换用范围和时间。</p>:
    <form onSubmit={e=>{e.preventDefault();void read(true);}}><fieldset disabled={busy}>
-    <label>可指定车型<select value={selection} required onChange={e=>{setSelection(e.target.value);clearProof();invalidate();}}>
+    <label>可指定车型<select disabled={!!request} value={selection} required onChange={e=>{setSelection(e.target.value);clearProof();invalidate();}}>
      <option value="">请选择</option>{options.items.map(v=><option key={v.availabilityHash} value={v.availabilityHash}>{v.label} · {v.year} 款</option>)}
     </select></label>
     <label>交接区域<select value={region} onChange={e=>{setRegion(e.target.value);setMeters(e.target.value==='INSIDE_OUTER_RING'?'0':'');clearProof();invalidate();}}>

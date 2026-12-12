@@ -7,6 +7,7 @@ import './blind-box-custody.css';
 import {PhysicalHandovers,type ConfirmedCar} from './blind-box-handover';
 import {OfferRetention,RetentionOffers} from './blind-box-retention';
 import {lateCustody,RotationSettlement} from './blind-box-rotation-settlement';
+import {DesignationRequests} from './blind-box-designation-requests';
 import {DesignatedPrecheck} from './blind-box-designated';
 
 const time=(stamp:string)=>beijingField(stamp).slice(0,19).replace('T',' ');
@@ -88,6 +89,7 @@ export function BlindBoxCustodyPanel({orderId,write,disabled,refreshKey,onChange
       {lateCustody(row)&&<button type="button" className="button" aria-expanded={row.id===forReview?.id} onClick={()=>choose(row.id===forReview?.id?'':row.id)}>核算轮换超期</button>}
       {active(row)&&<button type="button" className="button" aria-expanded={row.id===selected?.id} onClick={()=>choose(row.id===selected?.id?'':row.id)}>指定换用预核验</button>}</>}</td></tr>)}</tbody>
    </table></div>}
+  {read.value&&!read.error&&!disabled&&<DesignationRequests orderId={orderId} rows={read.value.items} path={path} write={write} refreshKey={refreshKey+retentionRevision}/>}
   {forReview&&!disabled&&<RotationSettlement key={forReview.id} row={forReview} path={path} write={write} close={()=>choose('')}/>}
   {selected&&!disabled&&<DesignatedPrecheck key={selected.id} row={selected} path={path} close={()=>choose('')}/>}
   {read.value&&!read.error&&<PhysicalHandovers path={path} write={write&&!disabled} custodies={read.value.items} confirmed={read.value.confirmed} refresh={refreshed}/>}

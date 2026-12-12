@@ -16,6 +16,11 @@ Page({
     if(this.loadedOwner && this.loadedOwner===service.blindBoxRequestOwner() && row?.selected && row.ruleVersionId==='BLIND_BOX_R4')
       go('/pages/blind-box-disclosure/index?orderId='+encodeURIComponent(this.orderId)+'&allocationId='+encodeURIComponent(row.id));
   },
+  openDesignation(){
+    const row=this.data.current;
+    if(this.loadedOwner&&this.loadedOwner===service.blindBoxRequestOwner()&&row?.ruleVersionId==='BLIND_BOX_R4'&&row.status==='CONFIRMED')
+      go('/exchange/request/index?orderId='+encodeURIComponent(this.orderId));
+  },
   openRetention(){
     if(this.loadedOwner===service.blindBoxRequestOwner()&&this.data.current?.ruleVersionId==='BLIND_BOX_R4')
       go('/pages/blind-box-retention/index?orderId='+encodeURIComponent(this.orderId));

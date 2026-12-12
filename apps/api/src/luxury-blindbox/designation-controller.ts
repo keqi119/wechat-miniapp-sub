@@ -1,0 +1,92 @@
+import {Body,Controller,Get,Inject,Param,Post,Query,Req} from '@nestjs/common';
+import type {Prisma} from '@prisma/client';
+import {blindBoxR4RuleVersion} from './r4-documents';
+import {Db} from '../common/db';
+import {ensure} from '../common/errors';
+import {lockOrder} from '../offline-documents/readiness';
+import {customerScope,staffActor} from '../luxury-maincar/controller';
+import {initialId,requireBlindBoxInitialEnabled} from './initial-input';
+import {readDesignatedAvailability} from './designated-preview';
+import {cancelInput,customerOptions,decideDesignation,declineInput,designationInput,designationQuery,listDesignations,submitDesignation} from './designation-requests';
+
+export async function designationOwner(tx:Prisma.TransactionClient,req:unknown,orderId:string){
+ const actor=await customerScope(tx,req);
+ const order=await tx.order.findFirst({where:{id:initialId.parse(orderId),customerId:actor.customerId,
+  originAppId:actor.appId,businessKind:'LUXURY_BLIND_BOX'},select:{id:true,customerId:true,originAppId:true}});
+ ensure(order&&order.id===orderId&&actor.customerId&&actor.appId&&order.customerId===actor.customerId&&order.originAppId===actor.appId,
+  404,'NOT_FOUND','未找到本订单');
+ return {customerId:actor.customerId,appId:actor.appId};
+}
+
+@Controller()
+export class BlindBoxDesignationController{
+ constructor(@Inject(Db) private db:Db){}
+ @Get('customer/luxury/blind-box/designation-orders')
+ orders(@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   const {customerId,appId}=await customerScope(tx,req);
+   ensure(customerId&&appId,401,'SESSION_EXPIRED','请重新登录');
+   const rows=await tx.luxuryBlindBoxCustody.findMany({where:{customerId,returnedAt:null,
+    allocation:{customerId,appId,ruleVersionId:blindBoxR4RuleVersion,status:'CONFIRMED'},
+    assignment:{customerId,status:'ACTIVE',endAt:null,order:{customerId,originAppId:appId,businessKind:'LUXURY_BLIND_BOX',status:'ACTIVE'}}},
+    select:{orderId:true,assignmentId:true,reservation:{select:{packageSnapshot:true}},
+     assignment:{select:{vehicle:{select:{brand:true,model:true,year:true}},order:{select:{currentAssignmentId:true}}}}},
+    orderBy:[{deliveredAt:'desc'},{id:'desc'}]});
+   return {items:rows.flatMap(row=>{
+    const {vehicle,order}=row.assignment;
+    const snapshot=row.reservation.packageSnapshot as {designatedScope?:unknown[]};
+    if(row.assignmentId!==order.currentAssignmentId||!snapshot?.designatedScope?.length)return [];
+    return [{orderId:row.orderId,model:[vehicle.brand,vehicle.model,vehicle.year&&vehicle.year+' 款'].filter(Boolean).join(' ')}];
+   })};
+  });
+ }
+ @Get('customer/luxury/blind-box/orders/:orderId/designations')
+ list(@Param('orderId') orderId:string,@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   await designationOwner(tx,req,orderId);
+   return listDesignations(tx,orderId,new Date());
+  });
+ }
+ @Get('customer/luxury/blind-box/orders/:orderId/designations/options')
+ options(@Param('orderId') orderId:string,@Query() raw:unknown,@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   await designationOwner(tx,req,orderId);
+   const input=designationQuery.parse(raw),now=new Date(),state=await listDesignations(tx,orderId,now);
+   ensure(state.current?.custodyId===input.custodyId,409,'BLIND_BOX_DESIGNATION_BLOCKED',state.message||'当前车辆已变化，请刷新');
+   ensure(input.startsAt>now,409,'BLIND_BOX_DESIGNATED_WINDOW','请选择未来的换出时间');
+   return customerOptions(await readDesignatedAvailability(tx,orderId,input.custodyId,input,now));
+  });
+ }
+ @Post('customer/luxury/blind-box/orders/:orderId/designations')
+ async request(@Param('orderId') orderId:string,@Body() raw:unknown,@Req() req:unknown){
+  requireBlindBoxInitialEnabled();
+  return this.db.serial(async tx=>{
+   const actor=await designationOwner(tx,req,orderId);
+   await lockOrder(tx,orderId);
+   return submitDesignation(tx,orderId,actor,designationInput.parse(raw),new Date());
+  });
+ }
+ @Post('customer/luxury/blind-box/orders/:orderId/designations/:id/cancel')
+ cancel(@Param('orderId') orderId:string,@Param('id') id:string,@Body() raw:unknown,@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   const actor=await designationOwner(tx,req,orderId);
+   await lockOrder(tx,orderId);
+   return decideDesignation(tx,orderId,initialId.parse(id),{action:'CANCELLED',actor,...cancelInput.parse(raw)},new Date());
+  });
+ }
+ @Get('admin/luxury/blind-box/orders/:orderId/designations')
+ staffList(@Param('orderId') orderId:string,@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   await staffActor(tx,req,false);
+   return listDesignations(tx,initialId.parse(orderId),new Date());
+  });
+ }
+ @Post('admin/luxury/blind-box/orders/:orderId/designations/:id/decline')
+ decline(@Param('orderId') orderId:string,@Param('id') id:string,@Body() raw:unknown,@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   const staff=await staffActor(tx,req,true);
+   await lockOrder(tx,initialId.parse(orderId));
+   return decideDesignation(tx,orderId,initialId.parse(id),{action:'DECLINED',staffId:staff.id,...declineInput.parse(raw)},new Date());
+  });
+ }
+}

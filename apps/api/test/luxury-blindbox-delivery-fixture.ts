@@ -13,6 +13,7 @@ import {advancePaidBlindBoxOrder} from '../src/luxury-blindbox/initial-payments'
 import {signingParties} from './electronic-fixtures';
 import {alternateMainCar,sceneInsurance} from './luxury-scenario-fixture';
 import {JourneyHarness} from './seven-module-journey-fixtures';
+import {designationJourney} from './luxury-blindbox-designation-fixture';
 import {syntheticArchive} from './v31-initial-fixture';
 
 export async function prepareRotationCars(h:JourneyHarness,first:Vehicle){
@@ -134,6 +135,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  await h.db.legalDocument.update({where:{id:b02},data:{status:'RETIRED'}});
  const used=await deliver(allocation.id,600).finally(()=>h.db.legalDocument.update({where:{id:b02},data:{status:'PUBLISHED'}}));
  assert.equal(+used.rotationDueAt-+used.noticeDueAt!,72*3600000);
+ const pendingDesignation=await designationJourney(h,used,customer,other);
  const originalPeriods=await h.db.usagePeriod.findMany({where:{orderId:order.id},orderBy:{sequence:'asc'},select:{id:true,startDate:true,endDate:true}});
  const tasksPath='/admin/luxury/blind-box/rotation-tasks';
  const task=async()=> (await h.get(tasksPath+'?orderId='+order.id)).items.find((item:any)=>item.custodyId===used.id);
@@ -215,6 +217,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  await h.reject(base,undefined,h.reviewer,'BLIND_BOX_RETENTION_RETURN');
  ctx.mock.timers.tick(180*60000);
  await receive(allocation.id,'ROTATION_RETURN',640);
+ assert.equal((await h.db.luxuryBlindBoxDesignation.findUniqueOrThrow({where:{id:pendingDesignation}})).status,'EXPIRED');
  const context=await h.get(base,h.reviewer);
  assert.equal(context.settled,false);
  assert.equal(context.events[0].excludedMinutes,180);

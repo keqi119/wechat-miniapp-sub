@@ -113,6 +113,22 @@ function createBlindBoxAllocationApi(config, request, platform) {
       throw error;
     } finally {running.delete(lock);}
   }
-  return {getRotationNotices:inbox,getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
+  async function designationOrders(){
+    const result=await call('GET',base+'designation-orders');
+    check(Array.isArray(result?.items));const seen=new Set();
+    return result.items.map(v=>{
+      check(/^[\w-]{1,128}$/.test(v?.orderId)&&text(v?.orderId)&&text(v?.model)&&!seen.has(v.orderId));
+      seen.add(v.orderId);return {orderId:v.orderId,model:v.model};
+    });
+  }
+  function designationRequest(id,action,data){
+    const path=base+'orders/'+pathId(id)+'/designations';
+    if(!action)return call('GET',path);
+    if(action==='options')return call('GET',path+'/options?custodyId='+pathId(data.custodyId)+'&startsAt='+encodeURIComponent(data.startsAt)+'&days='+encodeURIComponent(data.days));
+    if(action==='submit')return call('POST',path,data);
+    check(action==='cancel');
+    return call('POST',path+'/'+pathId(data.id)+'/cancel',{revision:data.revision});
+  }
+  return {designationOrders,designationRequest,getRotationNotices:inbox,getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
 }
 module.exports={createBlindBoxAllocationApi};

@@ -2539,6 +2539,7 @@ model LuxuryBlindBoxRotationNotice {
 }
 
 model LuxuryBlindBoxCustody {
+ designations LuxuryBlindBoxDesignation[]
  rotationSettlement LuxuryBlindBoxRotationSettlement?
  @@unique([id,orderId,customerId],map:"LBBC_settlement_source_key")
  rotationNotices LuxuryBlindBoxRotationNotice[]
@@ -2567,6 +2568,34 @@ model LuxuryBlindBoxCustody {
  receiptEventId String?
  createdAt DateTime @default(now())
  @@index([orderId,deliveredAt])
+}
+
+model LuxuryBlindBoxDesignation {
+ id String @id @default(cuid())
+ orderId String
+ customerId String
+ appId String
+ custodyId String
+ custody LuxuryBlindBoxCustody @relation(fields:[custodyId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LBDR_custody_fkey")
+ contractId String
+ modelId String
+ startsAt DateTime
+ endsAt DateTime
+ status String @default("REQUESTED")
+ revision Int @default(0)
+ source Json
+ sourceHash String
+ requestHash String
+ idempotencyKey String
+ closedAt DateTime?
+ closedBy String?
+ closeReason String?
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@unique([customerId,appId,idempotencyKey],map:"LBDR_command_key")
+ @@unique([id,orderId,customerId],map:"LBDR_source_key")
+ @@index([orderId,customerId,createdAt],map:"LBDR_list_idx")
+ @@index([status,startsAt],map:"LBDR_due_idx")
 }
 
 model LuxuryBlindBoxDraw {

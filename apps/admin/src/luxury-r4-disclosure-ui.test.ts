@@ -17,15 +17,15 @@ before(async()=>{
  api.setSession({user:{id:'staff',username:'测试运营',role:'OPERATIONS',permissions:['*']},csrfToken:'synthetic'});
  const fields=resources.find(r=>r.key==='applications').actions.find(a=>a.path==='final-plan').fields;
  const plan=<FinalPlanForm entity={{id:'a',revision:1}} review={{verification:{id:'verified',band:'A'},creditRevision:1}} fields={fields} onSubmit={async body=>{window.plan=body;}} onCancel={()=>{}}/>;
- const custody=<BlindBoxCustodyPanel orderId="box" disabled={false} write={location.search==='?rotation'} refreshKey={0}/>;
- createRoot(document.getElementById('root')).render(location.search==='?requests'?<MainCarApplicationsPage/>:['?box','?rotation'].includes(location.search)?custody:location.search==='?plan'?plan:<InventorySceneBooking id="booking" vehicleId="car-a" onChanged={()=>{}}/>);`;
+ const custody=<BlindBoxCustodyPanel orderId="box" disabled={false} write={['?rotation','?designation'].includes(location.search)} refreshKey={0}/>;
+ createRoot(document.getElementById('root')).render(location.search==='?requests'?<MainCarApplicationsPage/>:['?box','?rotation','?designation'].includes(location.search)?custody:location.search==='?plan'?plan:<InventorySceneBooking id="booking" vehicleId="car-a" onChanged={()=>{}}/>);`;
  const built=await build({configFile:false,root:fileURLToPath(new URL('..',import.meta.url)),logLevel:'silent',define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api')},plugins:[{name:'r4-ui',resolveId:id=>id==='virtual:r4.tsx'?id:undefined,load:id=>id==='virtual:r4.tsx'?entry:undefined}],build:{write:false,minify:false,rolldownOptions:{input:'virtual:r4.tsx'}}});
  output=((Array.isArray(built)?built[0]:built) as any).output;
  browser=await chromium.launch({headless:true}).catch(()=>chromium.launch({channel:'chrome',headless:true}));
 });
 after(async()=>{await browser?.close();});
 const disclosure={insuranceDetails:'保险详情',insuranceReference:'披露编号',explanationReference:'接收编号'};
-async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid'|'rotation'){
+async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid'|'rotation'|'designation'|'viewDesignation'){
  const page=await browser.newPage(),writes:any[]=[],errors:string[]=[];
  page.setDefaultTimeout(6000);page.on('pageerror',e=>errors.push(e.message));
  const origin='https://disclosure.test',hash='a'.repeat(64);
@@ -53,6 +53,16 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
   if(path.endsWith('/booking'))return route.fulfill({json:booking});
   const scope={orderId:'box',custodyId:'active',startsAt:'2031-02-01T00:00:00.000Z',endsAt:'2031-02-04T00:00:00.000Z',checkedAt:'2031-01-30T00:00:00Z',locked:false,canPay:false};
   const choice={modelId:'chosen',year:2018,label:'跨包车型',availabilityHash:'a'.repeat(64)};
+  if(path.endsWith('/designations/d1/decline')||path.endsWith('/designations')){
+   const decline=path.endsWith('/decline');
+   if(decline){assert.equal(request.method(),'POST');writes.push(request.postDataJSON());}
+   const listed=prepaid==='designation'||prepaid==='viewDesignation';
+   const row={...scope,...choice,id:'d1',revision:writes.length,status:writes.length?'DECLINED':'REQUESTED',days:3,
+    createdAt:'2031-01-29T12:00:00Z',outboundLocation:'合成换出点',returnLocation:'合成返程点',
+    fromOriginalPool:false,returnKind:'END_SEGMENT',serviceFeeFen:80000,dailyFen:99900,designatedFeeFen:299700,subtotalFen:379700,
+    reason:writes.at(-1)?.reason};
+   return route.fulfill({json:decline?row:{orderId:'box',items:listed?[row]:[]}});
+  }
   if(prepaid==='rotation'&&path.endsWith('/custody'))return route.fulfill({json:{confirmed:[],items:[
    {id:'late',orderId:'box',vin:'SYNTHETIC-A',deliveredAt:'2030-12-28T00:00:00.000Z',returnedAt:'2031-01-27T03:00:00.000Z',
     segmentEndAt:scope.endsAt,rotationDueAt:'2031-01-27T00:00:00.000Z',noticeDueAt:'2031-01-24T00:00:00.000Z',rotation:null}
@@ -90,7 +100,7 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
   return route.fulfill({json:{items:[],total:0}});
  });
  if(box)await page.clock.setFixedTime(new Date('2031-01-30T00:00:00Z'));
- await page.goto(origin+'/'+(prepaid==='requests'?'?requests#luxury-maincar-requests':prepaid==='rotation'?'?rotation':box?'?box':plan?'?plan':''));
+ await page.goto(origin+'/'+(prepaid==='requests'?'?requests#luxury-maincar-requests':prepaid==='rotation'?'?rotation':prepaid==='designation'?'?designation':box?'?box':plan?'?plan':''));
  return {page,writes,errors};
 }
 test('main-car prepayment separates selected time, first rent, pause and minimum on request details',async()=>{
@@ -204,5 +214,33 @@ test('R4 scene quote reuses the outbound vehicle facts and never carries them to
   assert.equal(writes[0].sceneVehicleId,'car-b');
   assert.deepEqual(writes[0].r4Disclosure,{insuranceDetails:'第二台车保险',insuranceReference:'新披露编号',explanationReference:'新接收编号'});
   assert.ok(writes[0].idempotencyKey);assert.deepEqual(errors,[]);
+ }finally{await page.close();}
+});
+test('R4 designated request opens its exact order, period and model. A decline requires a customer-visible reason',async()=>{
+ const {page,errors,writes}=await fixture(false,true,'designation');try{
+  const panel=page.getByRole('region',{name:'客户指定换车申请'});
+  await expect(panel).toContainText('合成换出点');await expect(panel).toContainText('合成返程点');
+  await expect(panel).toContainText('跨套餐');await expect(panel).toContainText('跨包车型');
+  await panel.getByRole('button',{name:'办理申请'}).click();
+  await expect(panel.getByLabel('换出时间（北京时间）')).toHaveValue('2031-02-01T08:00');
+  await expect(panel.getByLabel('换出时间（北京时间）')).toHaveAttribute('readonly','');
+  await expect(panel.getByLabel('换用天数')).toHaveValue('3');
+  await expect(panel.getByLabel('可指定车型')).toHaveValue('a'.repeat(64));
+  await expect(panel.getByLabel('可指定车型')).toBeDisabled();
+  await panel.getByRole('button',{name:'无法安排'}).click();
+  await expect(panel.getByRole('button',{name:'确认退回'})).toBeDisabled();
+  await panel.getByLabel('告知客户的原因').fill('交接时段无法安排，请调整时间');
+  await panel.getByRole('button',{name:'确认退回'}).click();
+  await expect(panel).toContainText('已退回');
+  assert.deepEqual(writes,[{revision:0,reason:'交接时段无法安排，请调整时间'}]);
+  assert.deepEqual(errors,[]);
+ }finally{await page.close();}
+});
+test('customer designation cannot be processed with only order read access',async()=>{
+ const {page,errors,writes}=await fixture(false,true,'viewDesignation');try{
+  const panel=page.getByRole('region',{name:'客户指定换车申请'});
+  await expect(panel).toContainText('合成换出点');
+  await expect(panel.getByRole('button',{name:'无法安排'})).toHaveCount(0);
+  assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
  }finally{await page.close();}
 });
