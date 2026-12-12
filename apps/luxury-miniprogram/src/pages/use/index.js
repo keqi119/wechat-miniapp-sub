@@ -1,8 +1,10 @@
+const {syncDriveInset}=require('../../utils/drive');
 const service = require('../../services/index');
-const { load, go, loadSession, sameLoadSession, toastError } = require('../../utils/page');
+const { load, go, loadSession, sameLoadSession } = require('../../utils/page');
 const { navigation } = require('../../utils/tab-navigation');
 const {dashboardView}=require('../../utils/maincar');
 Page({
+  onLoad:syncDriveInset,onResize:syncDriveInset,
   data:{segmentedSubscriptions:[],entry:null,subscription:null,bill:null,pending:null,loading:true,error:'',authenticated:false},
   onShow(){navigation.onShow(this,2);return this.reload();},onHide(){navigation.onHide(this);},onUnload(){this._disposed=true;navigation.onHide(this);},
   reload(){this.setData({scene:null,pending:null});return load(this,async()=>{
@@ -34,9 +36,11 @@ Page({
   order(e){const id=e?.currentTarget?.dataset?.id||this.data.subscription?.id;if(id&&(this.data.subscription?.id===id||this.data.segmentedSubscriptions.some(s=>s.orderId===id)))go('/pages/record/index?type=orders&id='+encodeURIComponent(id));},
   bookScene(e){
     const id=e.currentTarget.dataset.id;
-    if(id&&(this.data.subscription?.id===id&&this.data.subscription.canBrowseScenes||this.data.segmentedSubscriptions.some(s=>s.orderId===id&&s.currentSegment?.status==='ACTIVE'))){
-      go('/pages/scene-booking/index?orderId='+encodeURIComponent(id));
-    }
+    const {subscription,segmentedSubscriptions,scene}=this.data;
+    if(!id)return;
+    const eligible=subscription?.id===id&&subscription.canBrowseScenes&&(!scene||scene.closedAt);
+    const active=segmentedSubscriptions?.some(s=>s.orderId===id&&s.currentSegment?.status==='ACTIVE'&&(!s.monthly||s.monthly.status==='ACTIVE'));
+    if(eligible||active)go('/pages/scene-booking/index?orderId='+encodeURIComponent(id));
   },
   sceneDetail(){const s=this.data.scene;if(s)go('/pages/scene-order/index?id='+encodeURIComponent(s.id)+'&orderId='+encodeURIComponent(s.orderId));},
   history(){go('/pages/catalog/index');},

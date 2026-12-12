@@ -19,11 +19,20 @@ function build(options={}){
  fs.cpSync(path.join(ROOT,'src'),destination,{recursive:true,filter:file=>file!==path.join(ROOT,'src/assets/showroom')});
  const mediaDir=path.join(destination,'assets/showroom');
  const indexed=require('./showroom-media.cjs').packageMedia(mediaDir,!!options.reviewMedia);
- const drawImage=path.join(ROOT,'src/assets/showroom/draw.jpg');
- const includeDraw=!!options.reviewMedia&&fs.existsSync(drawImage);
- if(includeDraw)fs.copyFileSync(drawImage,path.join(mediaDir,'draw.jpg'));
+ // The offline catalogue has all reference angles in addition to the magazine.
+ // Encode only local review copies as thumbnails. Approved release bytes stay untouched.
+ if(options.reviewMedia){
+  const {execFileSync}=require('node:child_process');
+  for(const name of indexed){
+   const file=path.join(mediaDir,name);
+   const webp=name.endsWith('.webp');
+   const thumbnail=execFileSync('ffmpeg',['-v','error','-i',file,'-vf','scale=216:-2','-frames:v','1',
+    ...(webp?['-c:v','libwebp','-quality','66']:['-c:v','mjpeg','-q:v','7']),'-f','image2pipe','pipe:1'],{windowsHide:true});
+   fs.writeFileSync(file,thumbnail);
+  }
+ }
  fs.writeFileSync(path.join(destination,'services/showroom-assets.js'),
-  'module.exports = '+JSON.stringify(includeDraw?[...indexed,'draw.jpg']:indexed)+';\n');
+  'module.exports = '+JSON.stringify(indexed)+';\n');
  const detail=path.join(destination,'pages/application-detail'),patched=require('./application-detail.cjs').patchApplicationDetail(fs.readFileSync(path.join(detail,'index.js'),'utf8'),fs.readFileSync(path.join(detail,'index.wxml'),'utf8'));
  fs.writeFileSync(path.join(detail,'index.js'),patched.script);fs.writeFileSync(path.join(detail,'index.wxml'),patched.template);
  const {patchRecord,patchRecords,patchPrivacy,patchContractPlan,patchElectronicContracts}=require('./order-pages.cjs');
@@ -51,7 +60,7 @@ function build(options={}){
  const sources=files(destination);for(const file of sources){if(/(^|\/)(mock|fixtures)(\.|\/)|private\.config|config\.local/i.test(file))throw Error('Forbidden source: '+file);if(/\.(js|json|wxml|wxss)$/.test(file)&&/setScenario|setFault|resetDemo|INTEGRATION_PENDING|mode\s*:\s*['"]mock['"]/.test(fs.readFileSync(path.join(destination,file),'utf8')))throw Error('Forbidden demo code: '+file);}
  // wcsc omits standalone imported styles from its table. Inline shared page
  // styles in the generated package so every requested WXSS file is verified.
- for(const name of ['luxury','product-detail','draw-art']){
+ for(const name of ['luxury','product-detail','draw-art','drive']){
   const source='styles/'+name+'.wxss';
   const stylesheet=fs.readFileSync(path.join(destination,source),'utf8');
   const importLine='@import "../../'+source+'";';

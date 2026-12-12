@@ -1,14 +1,33 @@
-<view class="luxury-page">
-  <text class="luxury-kicker">豪车订阅</text>
-  <view class="luxury-title">{{profile.name || '我的订阅'}}</view>
-  <view class="luxury-note">{{profile.mobile || '登录后查看申请、合同与账单。'}}</view>
-  <button class="luxury-primary" bindtap="openProfile">{{authenticated ? '个人资料' : '登录并完善资料'}}</button>
-  <button class="luxury-secondary" bindtap="openMainCar">我的主驾申请</button>
-  <button class="luxury-secondary" bindtap="openBlindBox">我的盲盒申请</button>
-  <button class="luxury-secondary" bindtap="openProgress">历史套餐申请</button>
-  <button class="luxury-secondary" bindtap="openOrders">我的订单</button>
-  <button class="luxury-secondary" bindtap="openContracts">合同与签署</button>
-  <button class="luxury-secondary" bindtap="openBills">账单与支付</button>
-  <button class="luxury-secondary" bindtap="openPoints">我的积分</button>
-  <button class="luxury-secondary" bindtap="openSettings">账户与协议</button>
+<view class="drive-page" style="padding-top:{{driveTop || 64}}px">
+  <view class="drive-scenery" aria-hidden="true">
+    <image mode="aspectFill" src="/assets/drive/coast.jpg"/>
+  </view>
+  <view class="drive-cap" style="height:{{driveTop || 64}}px" aria-hidden="true"></view>
+  <view class="drive-content">
+    <view class="account">
+      <view class="identity">
+        <view class="drive-title {{profile.name.length > 5 ? 'extended' : ''}}">{{authenticated ? (profile.name || '我的订阅') : '您好'}}</view>
+        <view class="drive-lead">{{authenticated ? profile.mobile : '登录后查看订阅与账单'}}</view>
+      </view>
+      <button class="drive-button account-action" bindtap="openProfile">{{authenticated ? '个人资料' : '立即登录'}}</button>
+    </view>
+    <view class="drive-end">
+      <view class="shortcuts">
+        <button class="shortcut" bindtap="openOrders">
+          <view class="shortcut-icon orders" aria-hidden="true"></view>我的订单
+        </button>
+        <button class="shortcut" bindtap="openContracts">
+          <view class="shortcut-icon contracts" aria-hidden="true"></view>合同与签署
+        </button>
+        <button class="shortcut" bindtap="openBills">
+          <view class="shortcut-icon bills" aria-hidden="true"></view>账单与支付
+        </button>
+      </view>
+      <button class="drive-link" bindtap="openMainCar">我的主驾申请</button>
+      <button class="drive-link" bindtap="openBlindBox">我的抽卡申请</button>
+      <button class="drive-link" bindtap="openProgress">历史套餐申请</button>
+      <button class="drive-link" bindtap="openPoints">我的积分</button>
+      <button class="drive-link" bindtap="openSettings">账户与协议</button>
+    </view>
+  </view>
 </view>

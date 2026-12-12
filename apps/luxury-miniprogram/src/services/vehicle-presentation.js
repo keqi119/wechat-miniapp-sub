@@ -73,4 +73,11 @@ function groupPresentation(key, years, photos=includedPhotos) {
  }
  return null;
 }
-module.exports={presentationFor,groupPresentation};
+const stories=require('./drive-stories');
+function featureFor(models){
+ if(!models?.length)return null;
+ const key=presentationFor([models[0]])?.key;
+ if(!stories[key] || !models.every(model=>presentationFor([model])?.key===key))return null;
+ return stories[key];
+}
+module.exports={presentationFor,groupPresentation,featureFor};

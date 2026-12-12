@@ -1,4 +1,9 @@
 {
   "navigationBarTitleText": "主驾订阅",
-  "usingComponents": {"vehicle-stage": "/components/vehicle-stage/index"}
+  "usingComponents": {
+    "vehicle-stage": "/components/vehicle-stage/index"
+  },
+  "navigationBarTextStyle": "white",
+  "backgroundColor": "#070809",
+  "navigationBarBackgroundColor": "#070809"
 }

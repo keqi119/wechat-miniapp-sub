@@ -1,5 +1,5 @@
-const {presentationFor}=require('./vehicle-presentation');
-const drawPoster=require('./showroom-assets').includes('draw.jpg')?'/assets/showroom/draw.jpg':null;
+const {presentationFor,featureFor}=require('./vehicle-presentation');
+const drawPoster='/assets/drive/mystery.webp';
 const clean=value=>String(value||'').trim();
 function showroomSlides(rows,packages){
  const groups=new Map(),seen=new Set();
@@ -32,7 +32,7 @@ function showroomSlides(rows,packages){
    if(priceFen<slide.priceFen){slide.priceFen=priceFen;slide.price=price;}
   }
  }
- const slides=Array.from(groups.values()).map(slide=>({...slide,years:slide.yearMin===slide.yearMax?String(slide.yearMin):slide.yearMin+'–'+slide.yearMax}));
+ const slides=Array.from(groups.values()).map(slide=>({...slide,feature:featureFor(slide.models),years:slide.yearMin===slide.yearMax?String(slide.yearMin):slide.yearMin+'–'+slide.yearMax}));
  slides.push({key:'draw',kind:'draw',name:'随机抽卡',packageCount:packages.length,poster:drawPoster});
  return slides.map((slide,i)=>({...slide,position:String(i+1).padStart(2,'0')}));
 }

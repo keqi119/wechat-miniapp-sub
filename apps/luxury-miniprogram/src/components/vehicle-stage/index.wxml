@@ -1,6 +1,7 @@
 <view class="stage {{compact ? 'compact' : ''}} {{exhibition ? 'exhibition' : ''}}">
  <view class="image-frame">
-  <image wx:if="{{source.poster && !failed}}" class="car" src="{{angle==='front' ? source.frontPoster : exhibition ? source.stagePoster : source.poster}}" data-src="{{angle==='front' ? source.frontPoster : exhibition ? source.stagePoster : source.poster}}" mode="aspectFit" webp="{{true}}" binderror="failed" aria-label="{{source.label}} 车型示意"/>
+  <image wx:if="{{compact && illustration}}" class="thumb" src="{{illustration}}" mode="widthFix" webp="{{true}}" data-src="{{illustration}}" binderror="failed" aria-label="AI 生成车型示意"/>
+  <image wx:elif="{{source.poster && !failed}}" class="car" src="{{angle==='front' ? source.frontPoster : exhibition ? source.stagePoster : source.poster}}" data-src="{{angle==='front' ? source.frontPoster : exhibition ? source.stagePoster : source.poster}}" mode="aspectFit" webp="{{true}}" binderror="failed" aria-label="{{source.label}} 车型示意"/>
   <image wx:elif="{{reference}}" class="car reference" src="{{reference}}" data-src="{{reference}}" mode="aspectFit" binderror="failed" aria-label="车辆参考图"/>
   <view wx:else class="missing">车型图片待补充</view>
  </view>

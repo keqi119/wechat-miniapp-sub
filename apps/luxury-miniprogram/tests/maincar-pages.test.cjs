@@ -16,10 +16,11 @@ test('monthly enrollment selects total duration, never an initial stint, and old
  assert.equal(body.offerSnapshotHash,offer.snapshotHash);assert.equal('requestedMonths' in body,false);
  h.switchTo('two');await p.onShow();assert.equal(p.data.subscriptionMonths,3);
 });
-test('home reserves the same 50px navigation plus safe inset and monthly form describes actual custody',()=>{
+test('home reserves the original 77px navigation plus safe inset and monthly form describes actual custody',()=>{
  const read=file=>fs.readFileSync(path.join(__dirname,'../src',file),'utf8');
- assert.match(read('pages/home/index.wxss'),/50px \+ env\(safe-area-inset-bottom\)/);
- assert.match(read('custom-tab-bar/index.wxss'),/height:49px/);
+ assert.match(read('pages/home/index.wxss'),/77px \+ env\(safe-area-inset-bottom\)/);
+ assert.match(read('custom-tab-bar/index.wxss'),/height:56px/);
+ assert.match(read('custom-tab-bar/index.wxss'),/padding:8px 8px calc\(12px \+ env/);
  const application=read('pages/maincar-application/index.wxml');
  for(const text of ['订阅周期','首月订阅费','实际收车','30 天','12 个月','最低付费','作废'])assert.ok(application.includes(text),text);
  assert.doesNotMatch(application+read('pages/maincar-detail/index.wxml'),/本次用车月数|每次至少|整月计费|按本段月数付费/);

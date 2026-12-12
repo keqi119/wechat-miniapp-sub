@@ -7,7 +7,7 @@ function page(name,api,options={id:'id',orderId:'order'}){
  const context={module:{exports:{}},require:id=>id.includes('services')?api:utils};
  vm.runInNewContext(source('utils/scene-page.js'),context);
  const helper=context.module.exports;
- vm.runInNewContext(source('pages/'+name+'/index.js'),{Page:def=>{p=def;},require:id=>id.endsWith('scene-page')?helper:id.endsWith('/page')?utils:id.endsWith('tab-navigation')?{navigation:{onShow(){},onHide(){}}}:require('../src/services/'+id.split('/').pop())});
+ vm.runInNewContext(source('pages/'+name+'/index.js'),{Page:def=>{p=def;},require:id=>id.endsWith('/drive')?require('../src/utils/drive'):id.endsWith('scene-page')?helper:id.endsWith('/page')?utils:id.endsWith('tab-navigation')?{navigation:{onShow(){},onHide(){}}}:require('../src/services/'+id.split('/').pop())});
  p.setData=values=>Object.assign(p.data,values);p.onLoad?.(options);
  return {p,navigated,switchUser:v=>{token=v;}};
 }

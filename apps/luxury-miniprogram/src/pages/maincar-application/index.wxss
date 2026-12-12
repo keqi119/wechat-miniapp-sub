@@ -1,23 +1,46 @@
 @import "../../styles/luxury.wxss";
-page{background:#f5f5f2}
-.enrollment{background:#f5f5f2;color:#161a18;padding:36rpx 44rpx calc(24rpx + env(safe-area-inset-bottom));font-size:28rpx}
-.vehicle-name{font-size:42rpx;font-weight:650;line-height:1.24;letter-spacing:-.02em}
-.inline-link,.date-row,.field-heading,.charge{display:flex;justify-content:space-between;align-items:center;gap:16rpx}
-.inline-link{font-size:25rpx;line-height:1.45;min-height:44px;text-align:left;color:#454c46;padding:0;margin:0;width:100%;background:transparent;font-weight:400}
-.inline-link text{flex-shrink:0}.inline-link::after,.period::after,.enrollment .luxury-primary::after{border:0}
-.field-heading{margin:22rpx 0 16rpx;font-weight:600;font-size:30rpx}
-.field-hint,.days{font-weight:400;font-size:24rpx;color:#565f56}
-.period .days{font-size:clamp(11px,3vw,15px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.periods{display:flex;gap:14rpx}
-.period{flex:1;min-width:0;min-height:52px;font-size:30rpx;line-height:1.55;padding:16rpx 0;font-weight:600;border:1px solid #cbd0ca;background:#fff;border-radius:8rpx;color:#161a18}
-.period.selected,.enrollment .luxury-primary{background:#161a18;color:#fff;border-color:#161a18}.selected .days{color:#e1e5df}
-.date-row{font-weight:550;min-height:48px;border-bottom:1px solid #c9cfc8;padding:10rpx 0}
-.date-row text+text{font-weight:400;color:#434c44}
-.payment{margin:20rpx 0}.charge{min-height:60rpx;font-variant-numeric:tabular-nums}.fee{font-weight:650;font-size:40rpx;letter-spacing:-.03em}
-.policy-copy{font-size:25rpx;line-height:1.6;color:#525a53;margin:10rpx 0}
-.legal{border-top:1px solid #c9cfc8;margin-top:24rpx;border-radius:0;color:#161a18}
-.enrollment .luxury-check{padding:0;min-height:44px;align-items:center;font-size:26rpx;gap:6rpx}
-.enrollment checkbox{transform-origin:left center}
-.enrollment .luxury-primary{border-radius:6rpx;min-height:46px;font-size:30rpx;padding:0 12rpx;line-height:3;margin:12rpx 0 0;width:100%}
-.enrollment .luxury-primary[disabled]{background:#dfe2dc;color:#555c55}
-@media(max-height:680px){.enrollment{padding:12rpx 32rpx env(safe-area-inset-bottom)}.field-heading{margin:6rpx 0}.payment{margin:6rpx 0}.charge{min-height:48rpx}.date-row{min-height:44px;padding:0}.policy-copy{font-size:13px;margin:6rpx 0;line-height:1.5}.legal{margin-top:6rpx}.enrollment .luxury-primary{margin:0}}
+
+page { background: #070809; }
+.enrollment { background: #070809; color: #f7f7f5; padding: 36rpx 44rpx calc(24rpx + env(safe-area-inset-bottom)); font-size: max(14px,28rpx); }
+.vehicle-name, .enrollment .luxury-card-title { font-family: Georgia, "Times New Roman", "Songti SC", "STSong", "Noto Serif CJK SC", SimSun, serif; font-weight: 500; }
+.vehicle-name { font-size: 46rpx; line-height: 1.25; letter-spacing: .01em; }
+.inline-link, .date-row, .field-heading, .charge { display: flex; justify-content: space-between; align-items: center; gap: 16rpx; }
+.inline-link { font-size: max(13px,25rpx); line-height: 1.5; min-height: 44px; text-align: left; color: #c6c9cd; padding: 0; margin: 0; width: 100%; background: transparent; font-weight: 400; }
+.inline-link text { flex-shrink: 0; color: #f7f7f5; }
+.inline-link::after, .period::after, .enrollment button::after { border: 0; }
+.field-heading { margin: 22rpx 0 16rpx; font-weight: 550; font-size: max(14px,30rpx); }
+.field-hint, .days { font-weight: 400; font-size: max(12px,24rpx); color: #b6bbc0; }
+.period .days { font-size: clamp(11px,3.1vw,15px); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.periods { display: flex; gap: 14rpx; }
+.period { flex: 1; min-width: 0; min-height: 52px; font-size: max(14px,30rpx); line-height: 1.55; padding: 16rpx 0; font-weight: 550; border: 1px solid #43474b; background: #111315; border-radius: 12rpx; color: #f7f7f5; }
+.period.selected { background: #f7f7f5; color: #111315; border-color: #f7f7f5; }
+.selected .days { color: #393e43; }
+.period[disabled] { opacity: .8; }
+.date-row { font-weight: 500; min-height: 48px; border-bottom: 1px solid #323539; padding: 10rpx 0; }
+.date-row text + text { font-weight: 400; color: #d1d4d7; }
+.payment { margin: 20rpx 0; }
+.charge { min-height: 60rpx; font-variant-numeric: tabular-nums; }
+.charge text + text { min-width: 0; text-align: right; }
+.fee { font-weight: 500; font-size: 40rpx; letter-spacing: -.03em; }
+.policy-copy { font-size: max(13px,25rpx); line-height: 1.6; color: #bfc4c8; margin: 10rpx 0; }
+.legal { border-top: 1px solid #323539; margin-top: 24rpx; border-radius: 0; color: #f7f7f5; }
+.enrollment .luxury-check { padding: 0; min-height: 44px; align-items: center; font-size: max(13px,26rpx); gap: 6rpx; }
+.enrollment checkbox { transform-origin: left center; }
+.enrollment .luxury-primary, .enrollment .luxury-secondary { border-radius: 999rpx; min-height: 48px; font-size: max(15px,30rpx); padding: 22rpx 12rpx; line-height: 1.5; margin: 12rpx 0 0; width: 100%; font-weight: 550; background: #f7f7f5; color: #111315; }
+.enrollment .luxury-primary[disabled] { background: #25282b; color: #b9bec3; opacity: 1; }
+.enrollment .luxury-empty, .enrollment .luxury-note { color: #c6c9cd; }
+.enrollment .luxury-card { background: transparent; padding: 28rpx 0; border: 0; }
+.enrollment .luxury-error { background: transparent; color: #ffbbaa; padding: 8rpx 0; margin: 10rpx 0; }
+@media (max-height: 680px) {
+  .enrollment { padding: 12rpx 32rpx calc(12rpx + env(safe-area-inset-bottom)); }
+  .field-heading { margin: 6rpx 0; }
+  .payment { margin: 6rpx 0; }
+  .charge { min-height: 48rpx; }
+  .date-row { min-height: 44px; padding: 0; }
+  .policy-copy { margin: 6rpx 0; line-height: 1.5; }
+  .legal { margin-top: 6rpx; }
+  .enrollment .luxury-primary { margin: 0; }
+}
+
+@keyframes reveal-page{from{opacity:.68}to{opacity:1}}
+@media (prefers-reduced-motion:no-preference){.enrollment{animation:reveal-page .24s ease-out}}

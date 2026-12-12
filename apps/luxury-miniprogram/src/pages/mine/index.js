@@ -1,13 +1,16 @@
+const {syncDriveInset}=require('../../utils/drive');
 const service=require('../../services/index');
 const {go}=require('../../utils/page');
 const {navigation}=require('../../utils/tab-navigation');
 
 Page({
+  onLoad:syncDriveInset,onResize:syncDriveInset,
   data:{authenticated:false,profile:{}},
   onShow(){
     navigation.onShow(this,3);
-    const context=service.getContext();
-    this.setData({authenticated:context.authenticated,profile:context.profile||{}});
+    const {authenticated,profile}=service.getContext();
+    const mobile=String(profile?.mobile||'').replace(/(\d{3})\d+(\d{4})$/,'$1****$2');
+    this.setData({authenticated,profile:authenticated?{name:profile?.name||'',mobile}:{}});
   },
   onHide(){navigation.onHide(this);},
   onUnload(){navigation.onHide(this);},

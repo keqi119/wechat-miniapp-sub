@@ -1,24 +1,84 @@
-<view class="luxury-page"><view class="luxury-hero"><text class="luxury-kicker">我的订阅</text><view class="luxury-title">用车</view></view><button wx:if="{{authenticated}}" class="luxury-secondary" bindtap="blindBoxProgress">抽卡与轮换 · 查看订阅进度</button><view wx:if="{{loading}}" class="luxury-empty">正在读取…</view>
-  <view wx:elif="{{error}}" class="luxury-error">{{error}}<button class="luxury-secondary" bindtap="reload">重新读取</button><button wx:if="{{authRequired}}" class="luxury-secondary" bindtap="openProfile">登录</button></view><block wx:else><button wx:if="{{!authenticated}}" class="luxury-primary" bindtap="openProfile">登录查看用车安排</button>
-<block wx:else><button wx:if="{{pending}}" class="luxury-secondary" bindtap="resume">继续核对上次提交</button>
-  <view wx:for="{{segmentedSubscriptions}}" wx:key="orderId" class="luxury-card">
-    <text class="luxury-tag">{{item.statusText}}</text>
-    <block wx:if="{{item.monthly}}">
-      <view class="luxury-card-title">主驾订阅 · {{item.availableMonths}} 个月</view>
-      <view wx:if="{{item.currentSegment.vehicleTitle}}" class="luxury-note">{{item.currentSegment.vehicleTitle}}</view>
-      <view class="luxury-row"><text>剩余用车时长</text><text>{{item.monthly.remainingText}}</text></view>
-      <view class="luxury-row"><text>其中已预付</text><text>{{item.monthly.prepaidText}}</text></view>
-      <view class="luxury-row"><text>月费 / 30 天</text><text>{{item.monthlyFeeText}}</text></view>
-      <view wx:if="{{item.monthly.requiredText}}" class="luxury-note">第 {{item.monthlyPayment.requiredSequence}} 期应预付 {{item.monthly.requiredText}}</view>
-      <view wx:if="{{item.monthly.dueText}}" class="luxury-note">下期付款时间 {{item.monthly.dueText}}</view>
-      <view class="luxury-note">{{item.monthly.startText ? '有效至 ' : ''}}{{item.validUntilText}}</view>
-      <view wx:if="{{item.currentSegment.pauseText}}" class="luxury-note">{{item.currentSegment.pauseText}}</view>
-      <view wx:elif="{{item.currentSegment.status==='CONFIRMED'}}" class="luxury-note">{{item.currentSegment.statusText}} · {{item.currentSegment.startText}}</view>
-      <button class="luxury-primary" data-id="{{item.orderId}}" bindtap="order">{{item.canRequestSegment ? (item.monthly.startText ? '恢复用车 · 查看订单' : '预约用车 · 查看订单') : '查看订单与账单'}}</button>
-    </block>
-    <block wx:else>
-      <view class="luxury-card-title">年度主驾订阅</view><view class="luxury-note">资格有效至 {{item.validUntilText}}</view><view class="luxury-row"><text>已用 / 剩余可预约</text><text>{{item.usedMonths}} / {{item.remainingMonths}} 个月</text></view><view class="luxury-row"><text>锁定主驾月费</text><text>{{item.monthlyFeeText}}</text></view><view wx:if="{{item.currentSegment}}" class="luxury-note">第{{item.currentSegment.sequence}}段 · {{item.currentSegment.statusText}} · {{item.currentSegment.months}}个月</view><view wx:else class="luxury-note">当前无在用车辆，年度资格与历史用车记录保留。</view><button class="luxury-primary" data-id="{{item.orderId}}" bindtap="order">本单分段、里程与结算</button>
-    </block>
-    <button wx:if="{{item.currentSegment.status==='ACTIVE' && (!item.monthly || item.monthly.status==='ACTIVE')}}" class="luxury-secondary" data-id="{{item.orderId}}" bindtap="bookScene">本单可换车型</button>
+<view class="drive-page" style="padding-top:{{driveTop || 64}}px">
+  <view class="drive-scenery {{!loading && !error && authenticated && (subscription || segmentedSubscriptions.length || entry || pending) ? 'detailed' : ''}}" aria-hidden="true">
+    <image mode="aspectFill" src="/assets/drive/cabin.jpg"/>
   </view>
-  <view wx:if="{{subscription}}" class="luxury-card"><text class="luxury-tag">{{subscription.statusText}}</text><view class="luxury-card-title">约定主驾</view><view class="luxury-note">{{subscription.modelText}} · {{subscription.yearsText}}</view><view class="luxury-row"><text>当前实车</text><text>{{subscription.currentVehicle}}</text></view><view class="luxury-note">{{subscription.vehicleStageText}}</view><view class="luxury-row"><text>服务结束时间</text><text>{{subscription.endDate || '待核对服务期记录'}}</text></view><view wx:if="{{scene}}" class="scene-line"><view class="luxury-card-title">场景用车 · {{scene.statusText}}</view><view>{{scene.terminated?'终止生效时间':'有效归还时间'}} {{scene.endText}}</view><view class="luxury-note">{{scene.arrangement}}</view><button class="luxury-secondary" bindtap="sceneDetail">场景进度与退补记录</button></view><button class="luxury-primary" bindtap="order">查看订单与交接记录</button><button wx:if="{{subscription.canBrowseScenes && (!scene || scene.closedAt)}}" class="luxury-secondary" data-id="{{subscription.id}}" bindtap="bookScene">本单可换车型</button><button class="luxury-secondary" bindtap="bills">{{bill ? '查看待办账单' : '查看账单与结算'}}</button></view><view wx:elif="{{entry && !segmentedSubscriptions.length}}" class="luxury-card"><text class="luxury-tag">{{entry.statusText}}</text><view class="luxury-card-title">{{entry.terms.title}}</view><view class="luxury-note">当前没有对应的在用主驾订单。</view></view><view wx:elif="{{!segmentedSubscriptions.length}}" class="luxury-empty">暂无主驾订阅，选定车型后即可申请。</view><button wx:if="{{!subscription && !segmentedSubscriptions.length && entry}}" class="luxury-secondary" bindtap="history">查看历史场景与退补记录</button><button wx:if="{{entry}}" class="luxury-secondary" bindtap="progress">查看主驾申请</button><button wx:else class="luxury-primary" bindtap="browse">选择主驾</button></block></block></view>
+  <view class="drive-cap" style="height:{{driveTop || 64}}px" aria-hidden="true"></view>
+  <view class="drive-content">
+    <view class="drive-title">我的用车</view>
+    <view wx:if="{{loading}}" class="drive-end drive-note">正在读取用车安排…</view>
+    <view wx:elif="{{error}}" class="drive-end drive-fault">
+      {{error}}
+      <button wx:if="{{authRequired}}" class="drive-button" bindtap="openProfile">登录</button>
+      <button class="{{authRequired ? 'drive-outline' : 'drive-button'}}" bindtap="reload">重新读取</button>
+      <button wx:if="{{authenticated && !authRequired}}" class="drive-outline" bindtap="blindBoxProgress">抽卡与轮换</button>
+    </view>
+    <block wx:elif="{{!authenticated}}">
+      <view class="drive-lead">查看交车安排、剩余时长与账单。</view>
+      <view class="drive-end">
+        <button class="drive-button" bindtap="openProfile">登录查看用车安排</button>
+      </view>
+    </block>
+    <view wx:else class="{{subscription || segmentedSubscriptions.length || entry || pending ? 'use-list' : 'drive-end'}}">
+      <button wx:if="{{pending}}" class="drive-outline" bindtap="resume">继续核对上次提交</button>
+      <view wx:for="{{segmentedSubscriptions}}" wx:key="orderId" class="use-order">
+        <view class="use-heading">
+          <text>{{item.monthly ? '主驾订阅 · ' + item.availableMonths + ' 个月' : '年度主驾订阅'}}</text>
+          <text class="drive-note">{{item.statusText}}</text>
+        </view>
+        <block wx:if="{{item.monthly}}">
+          <view wx:if="{{item.currentSegment.vehicleTitle}}" class="drive-note">{{item.currentSegment.vehicleTitle}}</view>
+          <view class="use-balance">
+            <view class="drive-note">剩余用车时长</view>
+            <view class="use-time">{{item.monthly.remainingText}}</view>
+            <view class="drive-note">其中已预付 {{item.monthly.prepaidText}}</view>
+            <view wx:if="{{item.monthly.expiredText}}" class="drive-note">已到期未用 {{item.monthly.expiredText}}</view>
+          </view>
+          <view class="drive-pair"><text>月费 / 30 天</text><text>{{item.monthlyFeeText}}</text></view>
+          <view wx:if="{{item.monthly.requiredText}}" class="drive-pair"><text>第 {{item.monthlyPayment.requiredSequence}} 期应预付</text><text>{{item.monthly.requiredText}}</text></view>
+          <view wx:if="{{item.monthly.dueText}}" class="drive-pair"><text>下期付款时间</text><text>{{item.monthly.dueText}}</text></view>
+          <view class="drive-pair"><text>{{item.monthly.startText ? '有效至' : '有效期'}}</text><text>{{item.validUntilText}}</text></view>
+          <view wx:if="{{item.currentSegment.pauseText}}" class="drive-foot">{{item.currentSegment.pauseText}}</view>
+          <view wx:elif="{{item.currentSegment.status==='CONFIRMED'}}" class="drive-foot">{{item.currentSegment.statusText}} · {{item.currentSegment.startText}}</view>
+          <button class="drive-button" data-id="{{item.orderId}}" bindtap="order">{{item.canRequestSegment ? (item.monthly.startText ? '恢复用车 · 查看订单' : '预约用车 · 查看订单') : '查看订单与账单'}}</button>
+        </block>
+        <block wx:else>
+          <view class="drive-note">资格有效至 {{item.validUntilText}}</view>
+          <view class="drive-pair"><text>已用 / 剩余可预约</text><text>{{item.usedMonths}} / {{item.remainingMonths}} 个月</text></view>
+          <view class="drive-pair"><text>锁定主驾月费</text><text>{{item.monthlyFeeText}}</text></view>
+          <view wx:if="{{item.currentSegment}}" class="drive-foot">第{{item.currentSegment.sequence}}段 · {{item.currentSegment.statusText}} · {{item.currentSegment.months}}个月</view>
+          <view wx:else class="drive-foot">当前无在用车辆，可查看历史用车记录。</view>
+          <button class="drive-button" data-id="{{item.orderId}}" bindtap="order">本单分段、里程与结算</button>
+        </block>
+        <button wx:if="{{item.currentSegment.status==='ACTIVE' && (!item.monthly || item.monthly.status==='ACTIVE')}}" class="drive-outline" data-id="{{item.orderId}}" bindtap="bookScene">本单可换车型</button>
+      </view>
+      <view wx:if="{{subscription}}" class="use-order">
+        <view class="use-heading"><text>约定主驾</text><text class="drive-note">{{subscription.statusText}}</text></view>
+        <view class="drive-note">{{subscription.modelText}} · {{subscription.yearsText}}</view>
+        <view class="drive-pair"><text>当前实车</text><text>{{subscription.currentVehicle}}</text></view>
+        <view class="drive-note">{{subscription.vehicleStageText}}</view>
+        <view class="drive-pair"><text>服务结束时间</text><text>{{subscription.endDate || '待核对服务期记录'}}</text></view>
+        <view wx:if="{{scene}}" class="scene-progress">
+          <view class="use-heading"><text>场景用车</text><text class="drive-note">{{scene.statusText}}</text></view>
+          <view class="drive-pair"><text>{{scene.terminated?'终止生效时间':'有效归还时间'}}</text><text>{{scene.endText}}</text></view>
+          <view class="drive-note">{{scene.arrangement}}</view>
+          <button class="drive-outline" bindtap="sceneDetail">场景进度与退补记录</button>
+        </view>
+        <button class="drive-button" bindtap="order">查看订单与交接记录</button>
+        <button wx:if="{{subscription.canBrowseScenes && (!scene || scene.closedAt)}}" class="drive-outline" data-id="{{subscription.id}}" bindtap="bookScene">本单可换车型</button>
+        <button class="drive-outline" bindtap="bills">{{bill ? '查看待办账单' : '查看账单与结算'}}</button>
+      </view>
+      <view wx:elif="{{entry && !segmentedSubscriptions.length}}" class="use-order">
+        <view class="use-heading"><text>{{entry.terms.title}}</text><text class="drive-note">{{entry.statusText}}</text></view>
+        <view class="drive-note">当前没有对应的在用主驾订单。</view>
+      </view>
+      <view wx:elif="{{!segmentedSubscriptions.length}}" class="drive-note">暂无主驾订阅，选定车型后即可申请。</view>
+      <button wx:if="{{!entry && !subscription && !segmentedSubscriptions.length}}" class="drive-button" bindtap="browse">选择主驾</button>
+      <view class="use-links">
+        <button wx:if="{{entry}}" class="drive-link" bindtap="progress">查看主驾申请</button>
+        <button wx:elif="{{subscription || segmentedSubscriptions.length}}" class="drive-link" bindtap="browse">浏览主驾车型</button>
+        <button wx:if="{{!subscription && !segmentedSubscriptions.length && entry}}" class="drive-link" bindtap="history">查看历史场景与退补记录</button>
+        <button class="drive-link" bindtap="blindBoxProgress">抽卡与轮换</button>
+      </view>
+    </view>
+  </view>
+</view>
