@@ -1,0 +1,28 @@
+const service = require('../../services/index');
+const {load, go} = require('../../utils/page');
+
+Page({
+  data: {entry: null, loading: true, error: ''},
+  onLoad(options) { this.id = options?.id; },
+  onShow() { return this.reload(); },
+  onUnload() { this._disposed = true; },
+  reload() {
+    this.setData({entry: null});
+    return load(this, async () => {
+      const entry = await service.getBlindBoxPackage(this.id);
+      const displayName = (entry.name || '').replace(/(?:随机)?盲盒/g, '随机抽卡');
+      return {entry: {...entry, displayName}};
+    }, {clearOnError: ['entry']});
+  },
+  imageFailed(event) {
+    const {key,src}=event.currentTarget.dataset;
+    const index=this.data.entry?.models?.findIndex(item=>item.key===key && item.poster===src);
+    if(index>=0)this.setData({['entry.models['+index+'].poster']:null});
+  },
+  apply() {
+    const {entry, loading, error} = this.data;
+    if (!loading && !error && entry?.id === this.id && entry.canApply && entry.packageHash) {
+      go('/pages/blind-box-apply/index?id=' + encodeURIComponent(entry.id));
+    }
+  }
+});

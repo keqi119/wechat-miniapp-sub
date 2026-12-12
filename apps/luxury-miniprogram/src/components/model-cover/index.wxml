@@ -1,0 +1,6 @@
+<view wx:if="{{imageUrl && failedUrl !== imageUrl}}" class="model-cover {{thumbnail ? 'model-cover--thumbnail' : ''}}">
+  <image class="model-cover-image" src="{{imageUrl}}" mode="aspectFill" lazy-load="{{true}}"
+    data-image-url="{{imageUrl}}" binderror="coverFailed"/>
+  <text wx:if="{{!thumbnail}}" class="model-cover-caption">车型参考图</text>
+</view>
+<view wx:else class="model-cover-placeholder {{thumbnail ? 'model-cover--thumbnail' : ''}}">暂无车型照片</view>

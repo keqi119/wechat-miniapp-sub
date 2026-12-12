@@ -1,0 +1,45 @@
+const service = require('../../services/index');
+const { load, go, loadSession, sameLoadSession, toastError } = require('../../utils/page');
+const { navigation } = require('../../utils/tab-navigation');
+const {dashboardView}=require('../../utils/maincar');
+Page({
+  data:{segmentedSubscriptions:[],entry:null,subscription:null,bill:null,pending:null,loading:true,error:'',authenticated:false},
+  onShow(){navigation.onShow(this,2);return this.reload();},onHide(){navigation.onHide(this);},onUnload(){this._disposed=true;navigation.onHide(this);},
+  reload(){this.setData({scene:null,pending:null});return load(this,async()=>{
+    const authenticated=service.getContext().authenticated;
+    if(!authenticated)return {authenticated,subscription:null,segmentedSubscriptions:[],bill:null,entry:null,pending:null};
+    const stamp=loadSession();
+    const [dash,first,segmentedSubscriptions]=await Promise.all([service.getDashboard(),service.getMainCarRequests(),service.getLuxurySubscriptions()]);
+    const sub=dash.subscription,entry=first.items[0]||null;
+    const pending=service.mainCarPending('submit');
+    let match=null,page=first;
+    while(sub && sameLoadSession(stamp,loadSession())){
+      match=page.items.find(row=>row.application?.order?.id===sub.id);
+      if(match || page.page*page.pageSize>=page.total || !page.items.length)break;
+      page=await service.getMainCarRequests(page.page+1);
+    }
+    const history=match?await service.scenes(sub.id):[];
+    const scene=history.find(s=>!s.closedAt)||history[0]||null;
+    const subscription=match?dashboardView(match,sub):null;
+    if(scene&&subscription){
+      subscription.endDate=scene.serviceEndText;
+      if(scene.mainText){subscription.modelText=scene.mainText;subscription.yearsText=scene.effectiveMainCarSnapshot?.conditionStandard||'';}
+    }
+    return {authenticated,segmentedSubscriptions,scene,entry:match||entry,pending:pending?{id:pending.body.offerVersionId}:null,subscription:segmentedSubscriptions.some(s=>s.orderId===subscription?.id)?null:subscription,bill:match && dash.bill?.orderId===sub.id?dash.bill:null};
+  },{clearOnError:['subscription','segmentedSubscriptions','entry','bill','pending']});},
+  openProfile(){go('/pages/profile/index');},
+  blindBoxProgress(){go('/pages/blind-box-progress/index');},
+  progress(){go('/pages/maincar-progress/index'+(this.data.entry?'?id='+encodeURIComponent(this.data.entry.id):''));},
+  resume(){if(this.data.pending)go('/pages/maincar-application/index?id='+encodeURIComponent(this.data.pending.id));},
+  order(e){const id=e?.currentTarget?.dataset?.id||this.data.subscription?.id;if(id&&(this.data.subscription?.id===id||this.data.segmentedSubscriptions.some(s=>s.orderId===id)))go('/pages/record/index?type=orders&id='+encodeURIComponent(id));},
+  bookScene(e){
+    const id=e.currentTarget.dataset.id;
+    if(id&&(this.data.subscription?.id===id&&this.data.subscription.canBrowseScenes||this.data.segmentedSubscriptions.some(s=>s.orderId===id&&s.currentSegment?.status==='ACTIVE'))){
+      go('/pages/scene-booking/index?orderId='+encodeURIComponent(id));
+    }
+  },
+  sceneDetail(){const s=this.data.scene;if(s)go('/pages/scene-order/index?id='+encodeURIComponent(s.id)+'&orderId='+encodeURIComponent(s.orderId));},
+  history(){go('/pages/catalog/index');},
+  bills(){go('/pages/records/index?type=bills');},
+  browse(){go('/pages/home/index');}
+});

@@ -1,0 +1,100 @@
+const {sceneTransport} = require('./maincar');
+const {sha256, shanghai} = require('./blind-box-requests');
+
+const base = '/customer/luxury/blind-box/';
+const statuses = {READY:'待抽取', DRAWN:'待确认车辆', CONFIRMED:'车辆已确认', CANCELLED:'配车已取消'};
+const text = value => typeof value === 'string' && value.trim().length > 0;
+const revision = value => Number.isSafeInteger(value) && value >= 0;
+const year = value => Number.isInteger(value) && value >= 1900 && value <= 2100;
+function check(ok) {
+  if (!ok) throw Object.assign(Error('本单配车资料无法核对，请重新读取。'), {code:'BLIND_BOX_RESPONSE_INVALID'});
+}
+function pathId(id) {check(text(id) && id.length<=128); return encodeURIComponent(id);}
+function time(value) {
+  check(typeof value==='string' && Number.isFinite(Date.parse(value)));
+  return shanghai(Date.parse(value));
+}
+function allocation(row, orderId) {
+  check(row && row.orderId===orderId && pathId(row.id) && Object.hasOwn(statuses,row.status) &&
+    ['INITIAL','ROTATION'].includes(row.kind) && revision(row.revision) && [0,1].includes(row.redrawCount));
+  if (['DRAWN','CONFIRMED'].includes(row.status)) check(text(row.selected?.modelLabel) && year(row.selected.modelYear) && text(row.selected.lessorName));
+  const deliveryLabels={PUBLISHED:'核对本次交付凭据',CUSTOMER_CONFIRMED:'查看已确认交付凭据',COMPLETED:'查看实际交付记录',OBJECTION_SUBMITTED:'查看交付异议'};
+  const handovers=(row.handovers||[]).map(proof=>{
+    check(pathId(proof.id) && ((proof.blindBoxLeg==='DELIVERY' && Object.hasOwn(deliveryLabels,proof.status)) ||
+      (['ROTATION_RETURN','SEGMENT_RETURN'].includes(proof.blindBoxLeg) && proof.status==='COMPLETED')));
+    return {id:proof.id,label:proof.blindBoxLeg==='DELIVERY'?deliveryLabels[proof.status]:'查看实际收车凭据'};
+  });
+  const names={BLIND_BOX_ALLOCATION:'B02 配车确认单',BLIND_BOX_CROSS_ALLOCATION:'B02 跨出租方配车确认单',BLIND_BOX_CROSS_LESSOR:'B03 跨出租方确认单'};
+  const documents=(row.documents||[]).map(doc=>{
+    check(pathId(doc.id)&&Object.hasOwn(names,doc.kind)&&text(doc.status));
+    return {id:doc.id,label:names[doc.kind]+' · '+(doc.status==='ARCHIVED'?'查看归档':'查看签署进度')};
+  });
+  return {documents,id:row.id, orderId, kind:row.kind, revision:row.revision, status:row.status, statusText:statuses[row.status],
+    handovers,ruleVersionId:row.ruleVersionId,redrawCount:row.redrawCount, startsAtText:time(row.startsAt), endsAtText:time(row.endsAt), location:row.location||'',
+    deadlineText:row.deadlineAt?time(row.deadlineAt):'', receivedText:row.receivedAt?time(row.receivedAt):'', timely:row.timely,
+    selected:row.selected?{modelLabel:row.selected.modelLabel,modelYear:row.selected.modelYear,lessorName:row.selected.lessorName}:null};
+}
+function createBlindBoxAllocationApi(config, request, platform) {
+  const {call, owner, assertOwner, running, journal, save}=sceneTransport(config,request,platform,':blind-box-allocations');
+  const keyFor=id=>'allocation:'+pathId(id);
+  const pending=id=>journal().commands[keyFor(id)] || null;
+  async function list(orderId) {
+    const result=await call('GET',base+'orders/'+pathId(orderId)+'/allocations');
+    check(Array.isArray(result?.items));
+    const rows=result.items.map(row=>allocation(row,orderId));
+    check(new Set(rows.map(row=>row.id)).size===rows.length);
+    return rows;
+  }
+  async function candidates(id, round) {
+    check(round==='FIRST'||round==='REDRAW');
+    const raw=await call('GET',base+'allocations/'+pathId(id)+'/candidates',{round});
+    check(raw?.allocationId===id && raw.round===round && sha256(raw.fingerprint) && revision(raw.revision) && Array.isArray(raw.items));
+    const items=raw.items.map(item=>{
+      check(text(item?.key) && text(item.label) && Array.isArray(item.years) && item.years.length && item.years.every(year) &&
+        item.probability?.numerator===1 && item.probability.denominator===raw.items.length);
+      return {key:item.key,label:item.label,yearsText:item.years.join('、')+' 款',probabilityText:raw.items.length===1?'100%':'1/'+raw.items.length};
+    });
+    check(new Set(items.map(item=>item.key)).size===items.length);
+    return {allocationId:id, round, revision:raw.revision, fingerprint:raw.fingerprint, items, checkedText:time(raw.checkedAt)};
+  }
+  async function action(id, name, input) {
+    check(['draw','confirm','acknowledge-rotation'].includes(name));
+    const stamp=owner();
+    if (!stamp) throw Object.assign(Error('请先登录。'),{code:'AUTH_REQUIRED'});
+    const key=keyFor(id), lock=JSON.stringify([stamp,key]);
+    if (running.has(lock)) throw Error('操作正在办理。');
+    let cmd=pending(id);
+    if (cmd && cmd.action!==name) throw Error('请先核对上次操作结果。');
+    if (!cmd) {
+      check(input?.allocationId===id && revision(input.revision));
+      const body={revision:input.revision};
+      if (name!=='confirm') {
+        check(sha256(input.fingerprint) && input.items?.length>0);
+        body.candidateFingerprint=input.fingerprint;
+      }
+      if (name==='draw') {
+        check(['FIRST','REDRAW'].includes(input.round));
+        body.round=input.round;
+        body.idempotencyKey='draw-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+      }
+      cmd={action:name,body};
+      save(key,cmd);
+    }
+    running.add(lock);
+    try {
+      const result=await call('POST',base+'allocations/'+pathId(id)+'/'+name,cmd.body);
+      if (name==='draw') check(result?.round===cmd.body.round && result.revision===cmd.body.revision+1 &&
+        result.pointsSpent===(cmd.body.round==='FIRST'?0:1) && text(result.modelLabel) && year(result.modelYear) && text(result.lessorName));
+      if (name==='confirm') check(result?.allocationId===id && result.status==='CONFIRMED' && result.revision===cmd.body.revision+1);
+      if (name==='acknowledge-rotation') check(result?.receivedAt && time(result.receivedAt) && typeof result.timely==='boolean');
+      assertOwner(stamp);
+      save(key,null);
+      return result;
+    } catch (error) {
+      if (owner()===stamp && error.statusCode>=400 && error.statusCode<500 && ![408,429].includes(error.statusCode)) save(key,null);
+      throw error;
+    } finally {running.delete(lock);}
+  }
+  return {getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
+}
+module.exports={createBlindBoxAllocationApi};

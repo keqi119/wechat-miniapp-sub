@@ -1,0 +1,9 @@
+const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+const {patchPrivacy}=require('../scripts/order-pages.cjs');
+test('shared loader clears annual responsibility and bank form during a session replacement',async()=>{
+ const old={token:'a',customerId:'a'},session={token:'b',customer:{id:'b'}},ctx={module:{exports:{}},require:()=>({storageKey:'s'}),wx:{getStorageSync:()=>session}};
+ vm.runInNewContext(patchPrivacy(fs.readFileSync(path.resolve(__dirname,'../../miniprogram/src/utils/page.js'),'utf8')),ctx);
+ const page={data:{luxuryResponsibilities:[{segmentId:'old'}],luxurySubscription:{id:'old'},luxuryFinance:{id:'old'},luxuryAccountNumber:'6222000000001234',luxuryAccountName:'旧本人',luxuryAccountAccepted:true,luxuryCharges:{old:true},luxuryRecoveries:{old:true},luxuryChargePending:{old:true},luxuryChargeReasons:{old:'费用异议'},luxurySettlementReasons:{old:'年度异议'},luxuryChargesOpen:true,luxuryChargeActionError:'旧错误'},_loadStartedSession:old,setData(v){Object.assign(this.data,v);}};
+ await ctx.module.exports.load(page,async()=>{assert.equal(page.data.luxuryAccountNumber,'');assert.equal(page.data.luxuryAccountName,'');assert.equal(page.data.luxuryAccountAccepted,false);assert.equal(page.data.luxuryResponsibilities.length,0);assert.equal(page.data.luxurySubscription,null);return {};});
+ assert.equal(page.data.luxuryFinance,null);assert.equal(page.data.luxuryCharges,null);assert.equal(page.data.luxuryRecoveries,null);assert.equal(page.data.luxuryChargePending,null);assert.equal(Object.keys(page.data.luxuryChargeReasons).length,0);assert.equal(Object.keys(page.data.luxurySettlementReasons).length,0);assert.equal(page.data.luxuryChargesOpen,false);assert.equal(page.data.luxuryChargeActionError,'');
+});

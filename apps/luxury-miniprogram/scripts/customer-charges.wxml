@@ -1,0 +1,24 @@
+<view wx:if="{{luxuryCharges || luxuryRecoveries || luxuryChargesError || luxuryRecoveriesError || luxuryChargePending}}" class="card">
+ <view class="section-title">费用核定与车辆收回</view>
+ <view class="muted">事故费用按线下核定记录及凭据查阅；严重违约费用可核对或提出异议。</view>
+ <button class="secondary" disabled="{{busy}}" bindtap="luxuryChargesToggle">{{luxuryChargesOpen ? '收起核定记录' : '查看本单费用与收车记录'}}</button>
+ <block wx:if="{{luxuryChargesOpen || luxuryChargePending}}">
+  <view wx:if="{{luxuryChargesError}}" class="notice">{{luxuryChargesError}}<button class="secondary" disabled="{{busy}}" bindtap="reload">重新读取费用</button></view>
+  <view wx:if="{{luxuryCharges && !luxuryCharges.items.length}}" class="muted">暂无事故或严重违约费用核定。</view>
+  <view wx:for="{{luxuryCharges.items}}" wx:for-item="charge" wx:key="id" class="field">
+   <view class="section-title">{{charge.title}}</view><view>{{charge.statusText}} · {{charge.amountText}}</view>
+   <view class="muted">{{charge.formulaText}}</view>
+   <view wx:for="{{charge.calculationRows}}" wx:key="label" class="detail-row"><text>{{item.label}}</text><text>{{item.value}}</text></view>
+   <view wx:if="{{charge.offlineText}}">{{charge.offlineText}}</view><view wx:if="{{charge.offlineNote}}" class="muted">{{charge.offlineNote}}</view><view wx:if="{{charge.note}}">{{charge.note}}</view><view wx:if="{{charge.resolutionText}}">{{charge.resolutionText}}</view>
+   <button wx:for="{{charge.evidence}}" wx:for-item="proof" wx:key="id" class="secondary" disabled="{{busy || !proof.canOpen}}" data-claim="{{charge.id}}" data-id="{{proof.id}}" bindtap="luxuryChargeFile">查看核定依据：{{proof.name}}</button>
+   <button wx:if="{{charge.billId}}" class="secondary" data-type="bills" data-id="{{charge.billId}}" bindtap="luxuryRecord">查看核定账单与支付进度</button>
+   <view wx:if="{{charge.responseText}}">{{charge.responseText}} · {{charge.customerReason}}</view>
+   <block wx:if="{{charge.kind === 'SERIOUS_BREACH' && charge.canRespond && !luxuryChargePending}}"><view>确认或异议说明</view><textarea class="textarea" maxlength="2000" value="{{luxuryChargeReasons[charge.id] || ''}}" disabled="{{busy}}" data-id="{{charge.id}}" bindinput="luxuryChargeReason"/><button class="primary" disabled="{{busy}}" data-id="{{charge.id}}" data-decision="ACCEPTED" bindtap="luxuryChargeAction">确认本版严重违约费用</button><button class="secondary" disabled="{{busy}}" data-id="{{charge.id}}" data-decision="OBJECTED" bindtap="luxuryChargeAction">对本版费用提出异议</button></block>
+  </view>
+  <view wx:if="{{luxuryChargeActionError}}" class="notice">{{luxuryChargeActionError}}</view>
+  <button wx:if="{{luxuryChargePending}}" class="secondary" disabled="{{busy}}" bindtap="luxuryChargeAction">{{luxuryChargePending.phase==='refresh'?'重新核对费用来源':luxuryChargePending.phase==='readback'?'查询已提交的费用意见':'按原费用意见重试'}}</button>
+  <view class="section-title">车辆收回事实</view><view wx:if="{{luxuryRecoveriesError}}" class="notice">{{luxuryRecoveriesError}}<button class="secondary" disabled="{{busy}}" bindtap="reload">重新读取收车记录</button></view>
+  <view wx:if="{{luxuryRecoveries && !luxuryRecoveries.items.length}}" class="muted">暂无专门收回记录。</view>
+  <view wx:for="{{luxuryRecoveries.items}}" wx:for-item="recovery" wx:key="id" class="field"><view>{{recovery.statusText}}</view><view>实际接收：{{recovery.receivedText}}</view><view>接收里程：{{recovery.readingKm}} 公里</view><view wx:if="{{recovery.reviewedText}}" class="muted">核验时间：{{recovery.reviewedText}}</view><button class="secondary" data-type="handovers" data-id="{{recovery.handoverId}}" bindtap="luxuryRecord">查看本次收车查验</button><view class="muted">此处展示实际收车与核验记录，费用及保证金以本单核定和结算为准。</view></view>
+ </block>
+</view>

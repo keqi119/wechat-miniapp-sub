@@ -1,0 +1,17 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const {patchContractPlan}=require('../scripts/order-pages.cjs');
+function loadService(){const base=path.resolve(__dirname,'../../miniprogram/src');const patched=patchContractPlan(fs.readFileSync(path.join(base,'pages/contract-plan/index.js'),'utf8'),fs.readFileSync(path.join(base,'pages/contract-plan/index.wxml'),'utf8'),fs.readFileSync(path.join(base,'services/contract-plan.js'),'utf8'));const ctx={module:{exports:{}},require:()=>require(path.join(base,'services/vehicle-assignments.js'))};vm.runInNewContext(patched.service,ctx);return {...ctx.module.exports,template:patched.template};}
+test('06 plan confirmation is available without initial delivery or old custody amount source',async()=>{
+ const {createContractPlanApi}=loadService();const requests=[],source={orderId:'annual',blockers:[],settlementSource:null,case:{id:'termination',kind:'AGREED06',state:'VERIFIED',revision:1,proposalHash:'a'.repeat(64),reason:'年度合同首段尚未交付，按约定整体解除',plannedReturnAt:'2027-01-01T02:00:00Z',returnPlace:'解除办理点'}};
+ const api=createContractPlanApi({identifier:encodeURIComponent,sessionKey:()=> 'synthetic-owner',idempotencyKey:()=> 'synthetic-command',call:async(method,path,body)=>{requests.push({method,path,body});return method==='GET'?structuredClone(source):{...source.case,state:'CONFIRMED',revision:2};}});
+ const view=await api.getContractPlan('annual','termination');assert.equal(view.canConfirm,true);assert.equal(view.settlementSourcePurpose,null);assert.equal(view.settlement,undefined);await api.confirmContractPlan(view);
+ const posted=requests.filter(r=>r.method==='POST');assert.equal(posted.length,1);assert.equal(posted[0].path,'/customer/terminations/termination/confirm');assert.equal(posted[0].body.accepted,true);assert.equal(posted[0].body.proposalHash,source.case.proposalHash);assert.equal(requests.some(r=>r.path.includes('exit-amounts')),false);
+});
+
+test('scene unperformed refund purpose keeps its exact amount response while annual confirmation remains separate',async()=>{
+ const {createContractPlanApi,template}=loadService(),requests=[],hash='b'.repeat(64),source={orderId:'annual',blockers:[],case:null,settlementSourcePurpose:'SCENE_UNPERFORMED_REFUND',settlementSource:{orderId:'annual',hash,actualReceiptAt:'2027-01-02T00:00:00Z',depositBalanceAmount:4000000,amounts:{stopAt:'2027-01-02T00:00:00Z',remainingRentAmount:2000000,compensationAmount:0},responses:{version:0,headId:null,current:null,history:[]},periods:[],paymentReferences:[]}};
+ const api=createContractPlanApi({identifier:encodeURIComponent,sessionKey:()=> 'synthetic-owner',idempotencyKey:()=> 'synthetic-amount',call:async(method,path,body)=>{requests.push({method,path,body});return structuredClone(source);}});
+ const view=await api.getContractPlan('annual','termination');assert.equal(view.settlementSourcePurpose,'SCENE_UNPERFORMED_REFUND');assert.equal(view.settlement.canConfirm,true);assert.match(template,/场景未履行期间退费核对/);assert.match(template,/年度整体结算/);await api.respondExitAmounts(view,'CONFIRM','已核对本次场景未履行期间退费');
+ const posted=requests.filter(r=>r.method==='POST');assert.equal(posted.length,1);assert.equal(posted[0].path,'/customer/orders/annual/exit-amounts/respond');assert.equal(posted[0].body.sourceHash,hash);assert.equal(posted[0].body.responseVersion,0);assert.equal(posted[0].body.predecessorId,null);
+});

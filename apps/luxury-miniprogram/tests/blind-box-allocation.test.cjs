@@ -1,0 +1,112 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const {createBlindBoxAllocationApi} = require('../src/services/blind-box-allocations');
+
+const now = '2027-01-01T00:00:00.000Z', later = '2027-01-30T00:00:00.000Z';
+const candidates = {allocationId:'alloc', revision:1, round:'FIRST', startsAt:now, endsAt:later, checkedAt:now,
+  fingerprint:'a'.repeat(64), items:[{key:'urus',label:'Urus',years:[2018],probability:{numerator:1,denominator:1}}]};
+function fixture() {
+  const data = new Map(), calls = [], replies = [];
+  const login = id => data.set('luxury', {token:id,customer:{id},expiresAt:'2099-01-01'});
+  login('a');
+  const open = () => createBlindBoxAllocationApi({apiBase:'https://test.invalid',storageKey:'luxury'},
+    req => {calls.push(req); const response = replies.shift(); if (!response) return req.fail();
+      req.success({statusCode:response.error?409:200,data:response});},
+    {getStorageSync:k=>data.get(k), setStorageSync:(k,v)=>data.set(k,structuredClone(v)),removeStorageSync:k=>data.delete(k)});
+  return {open,calls,replies,login};
+}
+test('public candidates come only from the selected allocation and match the disclosed equal probabilities', async () => {
+  const f = fixture(), api=f.open();
+  f.replies.push(candidates, {...candidates,allocationId:'other'}, {...candidates,items:[{...candidates.items[0],probability:{numerator:1,denominator:3}}]});
+  const snap = await api.blindBoxCandidates('alloc','FIRST');
+  assert.equal(snap.items[0].probabilityText,'100%');
+  assert.equal(snap.items[0].yearsText,'2018 款');
+  await assert.rejects(api.blindBoxCandidates('alloc','FIRST'));
+  await assert.rejects(api.blindBoxCandidates('alloc','FIRST'));
+  assert.ok(f.calls.every(req=>req.method==='GET'));
+});
+test('lost draw response replays the exact same allocation, fingerprint and idempotency key even after reopening', async () => {
+  const f=fixture(), api=f.open();
+  await assert.rejects(api.blindBoxAllocationAction('alloc','draw',candidates),{code:'NETWORK'});
+  assert.equal(f.open().blindBoxAllocationPending('alloc').action,'draw');
+  f.replies.push({id:'draw1',round:'FIRST',revision:2,modelLabel:'Urus',modelYear:2018,lessorName:'供车方',pointsSpent:0});
+  const receipt=await f.open().blindBoxAllocationAction('alloc','draw');
+  assert.equal(receipt.pointsSpent,0);
+  assert.deepEqual(f.calls[0].data,f.calls[1].data);
+  assert.equal(f.calls[0].data.candidateFingerprint,candidates.fingerprint);
+  assert.ok(f.calls[0].data.idempotencyKey.length>=8);
+  assert.equal(api.blindBoxAllocationPending('alloc'),null);
+});
+test('a new customer cannot retry a previous session command, and changed inventory requires fresh disclosure',async()=>{
+  const f=fixture(),api=f.open();
+  await assert.rejects(api.blindBoxAllocationAction('alloc','draw',candidates));
+  f.login('b');
+  assert.equal(api.blindBoxAllocationPending('alloc'),null);
+  f.replies.push({error:{code:'BLIND_BOX_CANDIDATES_CHANGED',message:'请重新核对'}});
+  await assert.rejects(api.blindBoxAllocationAction('alloc','draw',candidates),{code:'BLIND_BOX_CANDIDATES_CHANGED'});
+  assert.equal(api.blindBoxAllocationPending('alloc'),null);
+});
+test('both confirmed order and use tab expose allocation navigation, with separate receipt and draw actions',()=>{
+  const read=p=>fs.readFileSync(path.join(__dirname,'../src',p),'utf8');
+  assert.ok(JSON.parse(read('app.json')).pages.includes('pages/blind-box-allocation/index'));
+  assert.match(read('pages/blind-box-progress/index.wxml'),/openAllocation/);
+  assert.match(read('pages/use/index.wxml'),/抽卡与轮换/);
+  const wxml=read('pages/blind-box-allocation/index.wxml');
+  assert.match(wxml,/bindtap="acknowledge"/);
+  assert.match(wxml,/bindtap="draw"/);
+  assert.match(wxml,/实际交还/);
+});
+
+function pageFixture() {
+  let page,owner='customer',row={id:'alloc',kind:'ROTATION',orderId:'order',status:'READY',revision:1,redrawCount:0};
+  const actions=[];
+  const services={
+    blindBoxRequestOwner:()=>owner, getBlindBoxAllocations:async()=>[{...row}], blindBoxAllocationPending:()=>null,
+    blindBoxCandidates:async()=>({...candidates,revision:row.revision}),
+    blindBoxAllocationAction:async(id,action)=>{
+      actions.push(action);
+      if(action==='acknowledge-rotation'){row.receivedText=now;return {timely:false};}
+      if(action==='draw'){row.status='DRAWN';row.revision++;row.selected={modelLabel:'Urus',modelYear:2018,lessorName:'出租方'};return row.selected;}
+      if(action==='confirm'){row.status='CONFIRMED';row.revision++;return {};}
+    },
+  };
+  const code=fs.readFileSync(path.join(__dirname,'../src/pages/blind-box-allocation/index.js'),'utf8');
+  vm.runInNewContext(code,{Page:value=>{page=value;},require:id=>id.endsWith('/services/index')?services:{confirm:async()=>true}});
+  page.setData=fields=>Object.assign(page.data,fields);
+  page.onLoad({orderId:'order'});
+  return {page,actions,owner:id=>{owner=id;}};
+}
+test('a customer opens the rotation, receives the notice, draws and confirms as separate explicit actions',async()=>{
+  const {page,actions}=pageFixture();
+  await page.onShow();
+  await page.draw();
+  assert.deepEqual(actions,[]);
+  await page.acknowledge();
+  assert.deepEqual(actions,['acknowledge-rotation']);
+  assert.match(page.data.message,/不足 72 小时/);
+  await page.draw();
+  assert.equal(page.data.current.selected.modelLabel,'Urus');
+  await page.confirmCar();
+  assert.deepEqual(actions,['acknowledge-rotation','draw','confirm']);
+  assert.equal(page.data.current.status,'CONFIRMED');
+  assert.match(page.data.message,/实际交接/);
+});
+test('a changed login cannot submit another customer’s displayed allocation', async()=>{
+  const {page,actions,owner}=pageFixture();
+  await page.onShow();
+  owner('other');
+  await page.acknowledge();
+  assert.deepEqual(actions,[]);
+});
+test('a confirmed allocation exposes only real handover details on this order',async()=>{
+ const f=fixture(),api=f.open();
+ const row={id:'allocation',orderId:'ord',kind:'INITIAL',revision:3,redrawCount:0,status:'CONFIRMED',startsAt:now,endsAt:later,
+  selected:{modelLabel:'Urus',modelYear:2018,lessorName:'出租方'},handovers:[{id:'proof1',status:'PUBLISHED',blindBoxLeg:'DELIVERY'}]};
+ f.replies.push({items:[row]}, {items:[{...row,handovers:[{id:'proof2',status:'DRAFT',blindBoxLeg:'DELIVERY'}]}]});
+ const [item]=await api.getBlindBoxAllocations('ord');
+ assert.deepEqual(item.handovers,[{id:'proof1',label:'核对本次交付凭据'}]);
+ await assert.rejects(api.getBlindBoxAllocations('ord'));
+});

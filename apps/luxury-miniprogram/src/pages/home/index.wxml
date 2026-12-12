@@ -1,0 +1,38 @@
+<view class="showroom {{slides[current].kind === 'draw' ? 'night' : ''}}">
+ <view class="mast" style="top:{{top}}px"><text class="mast-brand">宁达汽车</text><view class="mast-rule"></view><text class="mast-section">订阅展厅</text></view>
+ <view wx:if="{{loading && !items.length}}" class="center-status">正在读取在售车型…</view>
+ <block wx:else>
+  <swiper class="deck" current="{{current}}" duration="340" bindchange="change">
+   <swiper-item wx:for="{{slides}}" wx:key="key">
+    <view wx:if="{{item.kind === 'maincar'}}" class="slide">
+     <view class="ident" style="top:calc({{top}}px + 6%)"><view class="marque">{{item.brand}}</view><view class="name {{item.name.length > 12 ? 'long-name' : ''}}">{{item.name}}</view></view>
+     <view class="stage-container" data-key="{{item.key}}" bindtap="open"><vehicle-stage models="{{item.models}}" fallback="{{item.fallback}}" exhibition="{{true}}"/></view>
+     <view class="spec">
+      <view class="spec-line"><text>主驾订阅</text><text>{{item.years}} 款</text></view>
+      <view class="price">{{item.price}}<text class="unit"> / 月{{item.hasPriceRange ? '起' : ''}}</text></view>
+      <button class="enter" data-key="{{item.key}}" bindtap="open">查看主驾产品<text aria-hidden="true">↗</text></button>
+     </view>
+    </view>
+    <view wx:else class="slide draw">
+     <image wx:if="{{item.poster}}" class="draw-art" mode="aspectFill" src="{{item.poster}}"/>
+     <view wx:else class="draw-deck" aria-hidden="true"><view class="draw-card"><view class="draw-diamond"></view></view></view>
+     <view class="draw-shade"></view>
+     <view class="ident" style="top:calc({{top}}px + 6%)"><view class="marque">订阅系列</view><view class="name">随机抽卡</view></view>
+     <view class="spec"><view wx:if="{{error}}" class="load-error">主驾车型未能读取　<text bindtap="refresh">重试</text></view>
+      <view class="spec-line"><text>随机抽卡订阅</text></view>
+      <view class="draw-sub">{{drawCopy[drawState]}}</view>
+      <button class="enter" bindtap="openBlindBox">{{item.packageCount?'查看抽卡产品':'查看开放状态'}}<text aria-hidden="true">↗</text></button>
+     </view>
+    </view>
+   </swiper-item>
+  </swiper>
+  <view wx:if="{{slides.length}}" class="folio">
+   <view class="counter">{{slides[current].position}} <text>/ {{totalText}}</text></view>
+   <view class="track"><view class="track-fill" style="left:{{current * 100 / slides.length}}%;width:{{100 / slides.length}}%"></view></view>
+   <button class="step" data-step="-1" disabled="{{current === 0}}" bindtap="shift" aria-label="上一款">‹</button>
+   <button class="step" data-step="1" disabled="{{current + 1 === slides.length}}" bindtap="shift" aria-label="下一款">›</button>
+  </view>
+ </block>
+ <view wx:if="{{choices.length}}" class="scrim" bindtap="dismiss"><view class="sheet" catchtap="idle"><view class="sheet-title">选择主驾方案<button size="mini" bindtap="dismiss">关闭</button></view>
+  <scroll-view scroll-y class="choice-list"><button wx:for="{{choices}}" wx:key="id" data-id="{{item.id}}" bindtap="selectOffer">{{item.title}}　{{item.price}} / 月</button></scroll-view></view></view>
+</view>

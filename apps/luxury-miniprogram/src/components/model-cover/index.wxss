@@ -1,0 +1,49 @@
+.model-cover,
+.model-cover-placeholder {
+  margin: 18rpx 0 16rpx;
+  border-radius: 12rpx;
+  background: #f2eee6;
+  color: #6d655b;
+}
+
+.model-cover {
+  position: relative;
+  height: 300rpx;
+  overflow: hidden;
+}
+
+.model-cover-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.model-cover-caption {
+  position: absolute;
+  right: 12rpx;
+  bottom: 12rpx;
+  padding: 4rpx 12rpx;
+  border-radius: 8rpx;
+  background: #f6f4ef;
+  color: #594d3e;
+  font-size: 22rpx;
+}
+
+.model-cover-placeholder {
+  box-sizing: border-box;
+  min-height: 96rpx;
+  padding: 20rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24rpx;
+}
+
+.model-cover--thumbnail {
+  height: 92rpx;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border-radius: 8rpx;
+  font-size: 20rpx;
+}

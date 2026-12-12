@@ -1,0 +1,30 @@
+<view class="luxury-page">
+  <view class="luxury-title">我的申请</view>
+  <view wx:if="{{cancelMessage}}" class="luxury-card">{{cancelMessage}}</view>
+  <view wx:if="{{cancelError}}" class="luxury-error">{{cancelError}}</view>
+  <view wx:if="{{cancellation}}" class="luxury-card">
+    <view>{{cancellation.phase === 'readback' ? '取消已保存，仅重新读取结果。' : '上次取消结果未知，原原因、版本和请求编号已保留。'}}</view>
+    <view class="luxury-note">取消原因：{{cancellation.reason}}</view>
+    <button class="luxury-secondary" disabled="{{busy}}" loading="{{busy}}" bindtap="cancelApplication">{{cancellation.phase === 'readback' ? '重新读取取消结果' : '按原取消请求重试'}}</button>
+  </view>
+  <view wx:if="{{loading}}" class="luxury-empty">正在读取申请进度…</view>
+  <view wx:elif="{{error}}" class="luxury-error">{{error}}<button class="luxury-secondary" disabled="{{busy}}" bindtap="reload">重新读取</button><button wx:if="{{authRequired}}" class="luxury-secondary" bindtap="openProfile">登录</button></view>
+  <block wx:elif="{{entry}}">
+    <view wx:for="{{entry.orderReadiness.blockers}}" wx:key="code" class="luxury-error">{{item.message}}</view>
+    <view class="luxury-card">
+      <view class="luxury-card-title">{{entry.packageSnapshot.title}}</view><view class="luxury-status">{{entry.statusText}}</view><view class="luxury-note">申请编号 {{entry.id}}</view>
+      <view wx:if="{{entry.assignedVehicle}}" class="luxury-row"><text>已安排首车</text><text>{{entry.assignedVehicle.title}}</text></view>
+      <view class="luxury-note">{{entry.vehicleNotice}}</view>
+      <view wx:if="{{entry.historicalVehicle}}" class="luxury-row"><text>历史首车安排</text><text>{{entry.historicalVehicle.title}}</text></view>
+      <button wx:if="{{entry.applicationId}}" class="luxury-primary" bindtap="continue">{{entry.continueText}}</button>
+    </view>
+    <view wx:if="{{entry.canCancel && !cancellation}}" class="luxury-card">
+      <view class="luxury-section">取消本次申请</view><view class="luxury-note">尚未确认首车时，可填写原因取消本次套餐申请。</view>
+      <view class="luxury-note">取消原因</view><textarea class="luxury-cancel-reason" value="{{cancelReason}}" bindinput="onCancelReason" maxlength="1000" disabled="{{busy}}" placeholder="请填写取消原因"/>
+      <button class="luxury-secondary" bindtap="cancelApplication" disabled="{{busy}}" loading="{{busy}}">确认取消申请</button>
+    </view>
+  </block>
+  <block wx:else><view wx:if="{{!items.length}}" class="luxury-empty">暂无豪车订阅申请。</view><view wx:for="{{items}}" wx:key="id" class="luxury-card"><view class="luxury-card-title">{{item.packageSnapshot.title}}</view><view class="luxury-status">{{item.statusText}}</view><button class="luxury-secondary" data-id="{{item.id}}" bindtap="open">查看进度</button></view></block>
+  <view wx:if="{{!entry && total > 20}}" class="luxury-row"><button class="luxury-secondary" disabled="{{page <= 1 || loading || busy}}" bindtap="previous">上一页</button><text>第 {{page}} 页</text><button class="luxury-secondary" disabled="{{page * 20 >= total || loading || busy}}" bindtap="next">下一页</button></view>
+  <button class="luxury-secondary" disabled="{{busy}}" bindtap="reload">刷新进度</button>
+</view>

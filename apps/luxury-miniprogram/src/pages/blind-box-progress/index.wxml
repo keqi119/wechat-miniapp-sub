@@ -1,0 +1,125 @@
+<view class="luxury-page blind-box-progress">
+  <view class="luxury-hero"><view class="luxury-title">{{detail ? '盲盒申请进度' : '我的盲盒申请'}}</view></view>
+  <view wx:if="{{loading}}" class="luxury-empty">正在读取…</view>
+  <block wx:else>
+    <view wx:if="{{authenticated && submission}}" class="luxury-card">
+      <view class="luxury-card-title">上次申请待核对</view>
+      <view class="luxury-note">期望起租 {{submission.body.requestedStartDate}} · 首段 {{submission.body.segmentMonths}} 个月</view>
+      <button class="luxury-primary" bindtap="resumeSubmission">继续核对</button>
+    </view>
+    <view wx:if="{{error}}" class="luxury-error">
+      <view>{{error}}</view>
+      <button class="luxury-secondary" bindtap="reload" disabled="{{busy}}">重新读取</button>
+      <button wx:if="{{authRequired}}" class="luxury-secondary" bindtap="openProfile">登录</button>
+    </view>
+    <view wx:if="{{!authenticated && !error}}" class="luxury-card">
+      <view class="luxury-note">请登录查看本账户的申请和方案。</view>
+      <button class="luxury-primary" bindtap="openProfile">登录</button>
+    </view>
+    <view wx:if="{{authenticated && detail && pending}}" class="luxury-card">
+      <view class="luxury-card-title">{{pending.action === 'confirm' ? '核对方案确认结果' : '核对取消结果'}}</view>
+      <view wx:if="{{formError}}" class="luxury-error">{{formError}}</view>
+      <button wx:if="{{pending.phase === 'refresh'}}" class="luxury-primary" bindtap="reload" disabled="{{busy}}">重新核对申请版本</button>
+      <button wx:else class="luxury-primary" bindtap="retry" disabled="{{busy}}">{{pending.phase === 'readback' ? '查询操作结果' : '按原操作重试'}}</button>
+    </view>
+    <block wx:if="{{authenticated && !error && detail && entry}}">
+      <view class="luxury-card">
+        <text class="luxury-tag">{{entry.statusText}}</text>
+        <view class="luxury-card-title">{{entry.packageName}}</view>
+        <view class="luxury-row"><text>期望起租日</text><text>{{entry.requestedStartDate}}</text></view>
+        <view class="luxury-row"><text>首段用车月数</text><text>{{entry.segmentMonths}} 个月</text></view>
+        <view class="luxury-note">更新于 {{entry.updatedAtText}}（北京时间）</view>
+        <view wx:if="{{entry.note}}" class="luxury-note">{{entry.note}}</view>
+        <button wx:if="{{entry.status === 'NEEDS_INFO' && !pending}}" class="luxury-secondary" bindtap="openProfile">查看和完善个人资料</button>
+        <view wx:if="{{entry.status === 'CONFIRMED'}}" class="luxury-note">已生成订阅订单。签署、首段款项和开盒安排以本单后续核验进度为准。</view>
+        <view wx:if="{{handoffError}}" class="luxury-error">{{handoffError}}</view>
+        <button wx:if="{{entry.status === 'CONFIRMED' && !pending}}" data-order-id="{{entry.orderId}}" class="luxury-secondary" bindtap="openAllocation" disabled="{{busy}}">本单抽卡与轮换</button>
+        <button wx:if="{{entry.actions.electronicWorkspace && !pending}}" class="luxury-primary" bindtap="openElectronicWorkspace" disabled="{{busy}}">查看本单电子合同</button>
+      </view>
+      <view wx:if="{{entry.actions.creditReview && !pending}}" class="luxury-card">
+        <view class="luxury-card-title">信用核验</view>
+        <view wx:if="{{creditError}}" class="luxury-error">
+          <view>{{creditError}}</view>
+          <button class="luxury-secondary" bindtap="reload" disabled="{{busy}}">重新读取核验状态</button>
+        </view>
+        <block wx:if="{{credit}}">
+          <view class="luxury-note">{{credit.statusText}}</view>
+          <view class="luxury-note">{{credit.consentStatusText}}</view>
+          <view wx:if="{{credit.verificationCurrent}}" class="luxury-note">核验时间 {{credit.verifiedAtText}}</view>
+          <button wx:if="{{credit.document}}" class="luxury-secondary" bindtap="openCreditDocument">阅读《{{credit.document.title}}》第 {{credit.document.version}} 版</button>
+          <button wx:if="{{credit.document && !credit.consentRequirementsMet}}" class="luxury-secondary" bindtap="openProfile">前往个人资料核对用户协议</button>
+          <block wx:if="{{credit.canConsent && !credit.consentCurrent}}">
+            <checkbox-group bindchange="acceptCredit">
+              <label class="luxury-check"><checkbox value="credit" checked="{{creditAccepted}}" disabled="{{busy}}" color="#675239"/>我已阅读说明，同意对本申请单独进行信用核验。</label>
+            </checkbox-group>
+            <button class="luxury-primary" bindtap="acceptCreditConsent" disabled="{{busy || !creditAccepted}}">同意本次核验</button>
+          </block>
+          <button wx:if="{{credit.canDecline}}" class="luxury-secondary" bindtap="declineCreditConsent" disabled="{{busy}}">暂不授权，转人工处理</button>
+          <button wx:if="{{credit.canWithdraw}}" class="luxury-secondary" bindtap="withdrawCreditConsent" disabled="{{busy}}">撤回后续核验授权</button>
+        </block>
+      </view>
+      <view wx:if="{{entry.quote}}" class="luxury-card">
+        <view class="luxury-card-title">首段用车方案</view>
+        <view class="luxury-row"><text>用车开始</text><text>{{entry.quote.startsAtText}}</text></view>
+        <view class="luxury-row"><text>用车结束</text><text>{{entry.quote.endsAtText}}</text></view>
+        <view class="luxury-row"><text>方案有效至</text><text>{{entry.quote.expiresAtText}}</text></view>
+        <view class="luxury-note">以上时间均为北京时间。</view>
+        <view class="luxury-row"><text>每服务月租金</text><text>{{entry.quote.monthlyFeeText}}</text></view>
+        <view class="luxury-row"><text>首段租金</text><text>{{entry.quote.segmentRentText}} / {{entry.quote.segmentMonths}} 个月</text></view>
+        <view class="luxury-row"><text>保证金</text><text>{{entry.quote.depositText}}</text></view>
+        <view class="luxury-row blind-box-quote-total"><text>首段费用合计</text><text>{{entry.quote.totalText}}</text></view>
+        <view class="luxury-row"><text>最低租金承诺</text><text>{{entry.quote.minimumRentText}} / {{entry.quote.minimumMonths}} 个月</text></view>
+        <view class="luxury-row"><text>分段使用期限</text><text>{{entry.quote.validityMonths}} 个月</text></view>
+        <block wx:if="{{entry.quote.orderTerms}}">
+          <view class="luxury-row"><text>总可用时长</text><text>{{entry.quote.orderTerms.totalMonths}} 个服务月</text></view>
+          <view class="luxury-row"><text>交付地点</text><text>{{entry.quote.orderTerms.handoverLocation}}</text></view>
+          <view class="luxury-row"><text>联系地址</text><text>{{entry.quote.orderTerms.customerAddress}}</text></view>
+          <view class="luxury-row"><text>收款权利人 / 代收主体</text><text>{{entry.quote.orderTerms.payee}} / {{entry.quote.orderTerms.collectionAgent}}</text></view>
+          <view class="luxury-row"><text>退款义务人 / 代退主体</text><text>{{entry.quote.orderTerms.refundPayer}} / {{entry.quote.orderTerms.refundAgent}}</text></view>
+          <view class="luxury-row"><text>收退款渠道</text><text>{{entry.quote.orderTerms.channel}}</text></view>
+          <view class="luxury-row"><text>平台服务联系方式</text><text>{{entry.quote.orderTerms.platformContact}}</text></view>
+        </block>
+        <view class="luxury-row"><text>每服务月里程</text><text>{{entry.quote.kilometersPerMonth}} 公里</text></view>
+        <view class="luxury-row"><text>普通车型超里程</text><text>{{entry.quote.excessText}} / 公里</text></view>
+        <view class="luxury-row"><text>订阅合同出租方</text><text>{{entry.quote.lessorName}}</text></view>
+        <view class="luxury-row"><text>服务平台</text><text>{{entry.quote.platformName}}</text></view>
+        <view class="luxury-row"><text>订阅协议版本</text><text>第 {{entry.quote.subscriptionVersion}} 版</text></view>
+        <view wx:if="{{entry.status === 'QUOTED'}}" class="luxury-note">签署及首段款项核验完成后可免费开首盒。开盒时核对当次车池、车型年款及概率。</view>
+        <view wx:if="{{entry.status === 'QUOTED' && !entry.actions.confirm}}" class="luxury-note">{{entry.quote.expired ? '本方案已过期，请联系运营重新核对档期。' : '当前方案待运营核对，请稍后重新读取。'}}</view>
+        <block wx:if="{{entry.actions.confirm && !pending}}">
+          <button class="luxury-secondary" bindtap="openSharing">阅读《{{entry.quote.sharingNotice.title}}》第 {{entry.quote.sharingNotice.version}} 版</button>
+          <checkbox-group bindchange="acceptOffer">
+            <label class="luxury-check"><checkbox value="confirm" checked="{{accepted}}" disabled="{{busy}}" color="#675239"/>我已核对这版方案，同意按告知向订阅合同出租方提供必要信息。</label>
+          </checkbox-group>
+          <button class="luxury-primary" bindtap="confirmOffer" disabled="{{busy || !accepted}}">确认首段方案</button>
+        </block>
+      </view>
+      <view wx:if="{{formError && !pending}}" class="luxury-error">{{formError}}</view>
+      <view wx:if="{{entry.actions.cancel && !pending}}" class="luxury-card">
+        <view class="luxury-card-title">取消申请</view>
+        <view>取消原因</view>
+        <textarea class="luxury-input" maxlength="1000" value="{{cancelReason}}" disabled="{{busy}}" bindinput="changeReason"/>
+        <button class="luxury-secondary" disabled="{{busy || !cancelReason}}" bindtap="cancelRequest">取消申请</button>
+      </view>
+      <button wx:if="{{!pending}}" class="luxury-secondary" bindtap="reload" disabled="{{busy}}">刷新进度</button>
+    </block>
+    <block wx:if="{{authenticated && !error && !detail}}">
+      <view wx:if="{{!items.length && !submission}}" class="luxury-card">
+        <view class="luxury-note">暂无盲盒申请。</view>
+        <button class="luxury-secondary" bindtap="browse">查看订阅目录</button>
+      </view>
+      <view wx:for="{{items}}" wx:key="id" class="luxury-card">
+        <text class="luxury-tag">{{item.statusText}}</text>
+        <view class="luxury-card-title">{{item.packageName}}</view>
+        <view class="luxury-note">期望起租 {{item.requestedStartDate}} · 首段 {{item.segmentMonths}} 个月</view>
+        <button class="luxury-secondary" data-id="{{item.id}}" bindtap="open">查看进度</button>
+        <button wx:if="{{item.status === 'CONFIRMED'}}" class="luxury-secondary" data-order-id="{{item.orderId}}" bindtap="openAllocation">抽卡与轮换</button>
+      </view>
+      <view wx:if="{{total > pageSize}}" class="luxury-row blind-box-pagination">
+        <button disabled="{{busy || page <= 1}}" bindtap="previous">上一页</button>
+        <text>第 {{page}} 页</text>
+        <button disabled="{{busy || page * pageSize >= total}}" bindtap="next">下一页</button>
+      </view>
+    </block>
+  </block>
+</view>

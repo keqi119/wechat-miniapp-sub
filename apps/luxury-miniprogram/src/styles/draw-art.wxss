@@ -1,0 +1,10 @@
+.draw-deck { position:absolute; top:50%; left:50%; width:380rpx; height:44vh; max-height:520rpx; transform:translate(-50%,-50%); }
+.draw-deck::before, .draw-deck::after, .draw-card { position:absolute; inset:0; box-sizing:border-box; border-radius:28rpx; border:2rpx solid #8c9780; }
+.draw-deck::before, .draw-deck::after { content:""; background:linear-gradient(130deg,#c1d395,#617655 75%); transform:translate(-52rpx,18rpx) rotate(-15deg); }
+.draw-deck::after { background:linear-gradient(120deg,#a5bb8d,#3e4d38 75%); transform:translate(-12rpx,6rpx) rotate(-4deg); }
+.draw-card { z-index:1; background:linear-gradient(135deg,#4b5546,#20251f 65%); transform:translate(42rpx,8rpx) rotate(10deg); display:flex; justify-content:center; align-items:center; }
+.draw-diamond { width:130rpx; height:130rpx; border-radius:16rpx; border:2rpx solid #d4ecaa; transform:rotate(45deg); }
+.draw-diamond::before,.draw-diamond::after { content:""; position:absolute; inset:14rpx; border:2rpx solid #a1b78a; border-radius:10rpx; }
+.draw-diamond::after { inset:28rpx; border-color:#829973; }
+@media(max-height:760px){ .draw-deck { transform:translate(-50%,-50%) scale(.76); } }
+@media(max-height:660px){ .draw-deck { transform:translate(-50%,-50%) scale(.60); } }
