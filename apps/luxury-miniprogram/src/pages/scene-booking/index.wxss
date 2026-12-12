@@ -1,0 +1,2 @@
+@import "../../styles/luxury.wxss";
+.product-model-image{height:290rpx;margin:18rpx 0;}

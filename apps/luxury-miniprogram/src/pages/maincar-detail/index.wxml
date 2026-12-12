@@ -1,0 +1,81 @@
+<view class="product-detail maincar-detail">
+  <view wx:if="{{loading || (!entry && !error)}}" class="detail-feedback">正在读取主驾商品…</view>
+  <view wx:elif="{{error}}" class="detail-feedback">
+    <view>{{error}}</view>
+    <button class="detail-retry" bindtap="reload">重新读取</button>
+    <button wx:if="{{authRequired}}" class="detail-retry" bindtap="openProfile">登录</button>
+  </view>
+  <block wx:elif="{{entry}}">
+    <view class="detail-hero">
+      <view class="detail-capline"><text>{{entry.categoryText}}主驾订阅</text><text>车型示意 · 第 {{entry.version}} 版</text></view>
+      <view class="detail-title">{{entry.modelText}}</view>
+      <view class="maincar-stage"><vehicle-stage models="{{entry.models}}" fallback="{{entry.fallback}}" exhibition="{{true}}" multi-angle="{{true}}"/></view>
+      <view class="maincar-caption"><text class="detail-strong">{{entry.title}}</text><text>{{entry.yearsText}}</text></view>
+    </view>
+    <view class="detail-price-band">
+      <view class="maincar-price-status">
+        <view class="detail-price-line"><text class="detail-amount">{{entry.monthlyFeeText}}</text><text class="detail-unit">/ 月</text></view>
+        <view class="maincar-availability {{entry.canApply ? 'maincar-available' : ''}}">{{entry.canApply ? '可申请' : '暂未开放申请'}}</view>
+      </view>
+      <view class="maincar-specs">
+        <view class="maincar-spec">
+          <view class="maincar-spec-key">{{entry.segmented ? '最低付费时长' : '订阅期限'}}</view>
+          <view wx:if="{{entry.segmented}}">{{entry.minimumTermMonths}} 个服务月</view><view wx:else>{{entry.termText}}</view>
+        </view>
+        <view class="maincar-spec">
+          <view class="maincar-spec-key">{{entry.segmented ? '每服务月里程' : '每季度里程'}}</view>
+          <view>{{entry.segmented ? entry.mileagePolicy.monthlyAllowanceKm : entry.mileagePolicy.quarterAllowanceKm}} 公里</view>
+        </view>
+      </view>
+    </view>
+    <view class="detail-body">
+      <view wx:if="{{!entry.canApply || entry.orderReadiness.blockers.length}}" class="detail-notice">
+        <view wx:for="{{entry.applicationReadiness.blockers}}" wx:key="code">{{item.message}}</view>
+        <block wx:if="{{entry.canApply}}">
+          <view wx:for="{{entry.orderReadiness.blockers}}" wx:key="code">{{item.message}}</view>
+        </block>
+      </view>
+      <view wx:if="{{entry.description}}" class="detail-intro">{{entry.description}}</view>
+      <view class="detail-section">
+        <view class="detail-heading">费用与用车范围</view>
+        <view class="detail-row"><text class="detail-key">约定年款</text><text class="detail-value">{{entry.yearMin === entry.yearMax ? entry.yearMin : entry.yearMin + '–' + entry.yearMax}} 年款</text></view>
+        <view class="detail-row"><text class="detail-key">{{entry.depositLabel}}</text><text class="detail-value">{{entry.depositText}}</text></view>
+        <view class="detail-row"><text class="detail-key">超里程单价</text><text class="detail-value">{{entry.excessText}} / 公里</text></view>
+        <view wx:if="{{entry.sceneDailyRentText}}" class="detail-row"><text class="detail-key">本车作为场景车时的参考价</text><text class="detail-value">{{entry.sceneDailyRentText}} / 日</text></view>
+      </view>
+      <view wx:if="{{entry.sceneScopeText}}" class="detail-section">
+        <view class="detail-heading">允许换用的车型</view>
+        <view wx:if="{{entry.sceneModelCards.length && entry.scenePolicy.pricingRule === 'SCENE_DAILY_RENT_V1'}}" class="detail-copy">换用时，目标车月费 × 1.5 ÷ 30，向上取整至百元，得到场景日价。每天抵扣主驾签约月费 ÷ 30（四舍五入至分），补差最低为零。整次换出及换回服务费 ¥800，运输另计。</view>
+        <block wx:if="{{entry.sceneModelCards.length}}">
+          <view class="maincar-scene-grid">
+            <view wx:for="{{entry.sceneModelCards}}" wx:key="id" class="maincar-scene">
+              <view class="maincar-scene-stage"><vehicle-stage models="{{item.presentationModels}}" compact="{{true}}"/></view>
+              <view class="maincar-scene-name">{{item.label}}</view>
+              <view wx:if="{{item.yearText}}" class="detail-small">{{item.yearText}}</view>
+            </view>
+          </view>
+          <view class="detail-help">图片仅作车型示意。换用范围不等于可预约库存，具体车辆和日期以预约确认为准。</view>
+        </block>
+        <view wx:else class="detail-copy">{{entry.sceneScopeText}}</view>
+      </view>
+      <view class="detail-section">
+        <view class="detail-heading">车辆与履约约定</view>
+        <view class="detail-subhead">车况标准</view><view class="detail-copy">{{entry.conditionStandard}}</view>
+        <view class="detail-subhead">使用限制</view><view class="detail-copy">{{entry.specialRestrictions}}</view>
+        <block wx:if="{{entry.segmented}}">
+          <view class="detail-subhead">分段与预约</view>
+          <view class="detail-copy">12个月内可用 {{entry.months}} 个完整服务月，每次至少1个月。月费按签约价锁定，分段暂停不退保证金。</view>
+          <view class="detail-copy">自愿不足月归还仍按整月计费，里程按实际履行天数折算并向上取整到公里。同月主驾和场景车辆合计，未用额度不结转。</view>
+          <view class="detail-copy">{{entry.segmentedPolicy.scarceVehicle ? '本车型至少提前7个自然日预约' : '普通车型至少提前3个工作日预约'}}，确认有车后预约成立。</view>
+        </block>
+        <block wx:if="{{entry.currentCommercial}}">
+          <view class="detail-subhead">恢复、事故及严重违约</view>
+          <view class="detail-copy">{{entry.restorationText}}</view><view class="detail-copy">{{entry.incidentText}}</view><view class="detail-copy">{{entry.breachText}}</view>
+        </block>
+      </view>
+    </view>
+    <view class="detail-action-bar">
+      <button class="detail-action" disabled="{{!entry.canApply}}" bindtap="apply">{{entry.canApply ? '申请此主驾' : '当前未开放申请'}}</button>
+    </view>
+  </block>
+</view>

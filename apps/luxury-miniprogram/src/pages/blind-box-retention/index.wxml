@@ -1,0 +1,17 @@
+<view class="luxury-page">
+ <view class="luxury-hero"><view class="luxury-title">原车付费留用</view></view>
+ <view wx:if="{{loading}}" class="luxury-empty">正在读取留用报价…</view>
+ <view wx:elif="{{!items.length && !error}}" class="luxury-empty">本单暂无原车留用报价。</view>
+ <view wx:if="{{error}}" class="luxury-error">{{error}}</view>
+ <view wx:for="{{items}}" wx:key="id" class="luxury-card">
+  <text class="luxury-tag">{{item.label}}</text><view class="luxury-card-title">{{item.model}} · {{item.year}}款</view>
+  <view class="luxury-note">{{item.plate}} · {{item.vin}} · {{item.ownerName}}</view>
+  <view class="luxury-row"><text>开始</text><text>{{item.startsText}}</text></view><view class="luxury-row"><text>结束</text><text>{{item.endsText}}</text></view>
+  <view class="luxury-row"><text>留用费预计</text><text>¥{{item.estimate}}</text></view>
+  <view class="luxury-note">按 999 元/日折算实际分钟，原套餐月费 ¥{{item.monthly}} 继续计收。本次服务费与运输费均为 0 元。</view>
+  <view class="luxury-note">{{item.returnPlan}} · {{item.handoverLocation}}</view>
+  <button wx:if="{{item.taskId || item.status === 'OFFERED'}}" class="luxury-primary" data-id="{{item.id}}" bindtap="act" disabled="{{busy}}">{{item.taskId ? '查看签署文件' : '确认本次留用报价'}}</button>
+  <view wx:elif="{{item.status === 'AWAITING_SIGNATURE'}}" class="luxury-note">报价已确认，等待运营准备三方签署文件。</view>
+ </view>
+ <button class="luxury-secondary" bindtap="reload" disabled="{{busy}}">刷新报价</button>
+</view>

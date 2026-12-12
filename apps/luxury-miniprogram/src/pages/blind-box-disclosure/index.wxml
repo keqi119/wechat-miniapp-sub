@@ -1,0 +1,19 @@
+<view class="luxury-page">
+ <view wx:if="{{loading}}" class="luxury-empty">正在读取本次配车资料…</view>
+ <view wx:if="{{error}}" class="luxury-error">{{error}}</view>
+ <block wx:if="{{view}}">
+  <view class="luxury-card"><view class="luxury-card-title">{{view.model}} · {{view.year}} 款</view>
+   <view>{{view.plate}} · {{view.vin}}</view><view>实际出租方　{{view.lessorName}}</view><view>车况　{{view.condition}}</view></view>
+  <view wx:for="{{view.policies}}" wx:key="id" wx:for-item="policy" class="luxury-card">
+   <view class="luxury-card-title">{{policy.insurer}}</view><view>保单号　{{policy.number}}</view>
+   <view>{{policy.startText}} 至 {{policy.endText}}</view>
+   <view wx:for="{{policy.coverage}}" wx:key="*this">{{item}}</view><view>{{policy.terms}}</view>
+   <button wx:for="{{policy.files}}" wx:key="id" data-id="{{item.id}}" class="luxury-secondary" disabled="{{busy}}" bindtap="openFile">查看 {{item.name}}</button>
+  </view>
+  <view class="luxury-card"><view class="luxury-card-title">本次资料使用范围</view><view>{{view.scope}}</view>
+   <view wx:if="{{view.receiptText}}" class="luxury-note">已确认收到 · {{view.receiptText}}（北京时间）</view>
+   <button wx:else class="luxury-primary" disabled="{{busy}}" bindtap="acknowledge">确认已收到上述资料</button>
+  </view>
+ </block>
+ <button wx:if="{{!loading}}" class="luxury-secondary" disabled="{{busy}}" bindtap="reload">重新读取</button>
+</view>

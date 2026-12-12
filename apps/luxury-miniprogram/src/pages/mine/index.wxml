@@ -1,0 +1,14 @@
+<view class="luxury-page">
+  <text class="luxury-kicker">豪车订阅</text>
+  <view class="luxury-title">{{profile.name || '我的订阅'}}</view>
+  <view class="luxury-note">{{profile.mobile || '登录后查看申请、合同与账单。'}}</view>
+  <button class="luxury-primary" bindtap="openProfile">{{authenticated ? '个人资料' : '登录并完善资料'}}</button>
+  <button class="luxury-secondary" bindtap="openMainCar">我的主驾申请</button>
+  <button class="luxury-secondary" bindtap="openBlindBox">我的盲盒申请</button>
+  <button class="luxury-secondary" bindtap="openProgress">历史套餐申请</button>
+  <button class="luxury-secondary" bindtap="openOrders">我的订单</button>
+  <button class="luxury-secondary" bindtap="openContracts">合同与签署</button>
+  <button class="luxury-secondary" bindtap="openBills">账单与支付</button>
+  <button class="luxury-secondary" bindtap="openPoints">我的积分</button>
+  <button class="luxury-secondary" bindtap="openSettings">账户与协议</button>
+</view>

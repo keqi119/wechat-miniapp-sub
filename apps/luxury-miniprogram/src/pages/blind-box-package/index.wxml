@@ -1,0 +1,63 @@
+<view class="product-detail draw-detail">
+  <view wx:if="{{loading || (!entry && !error)}}" class="detail-feedback">正在读取套餐…</view>
+  <view wx:elif="{{error}}" class="detail-feedback">
+    <view>{{error}}</view><button class="detail-retry" bindtap="reload">重新读取</button>
+  </view>
+  <block wx:elif="{{entry}}">
+    <view class="detail-hero draw-hero">
+      <view class="detail-capline"><text>随机抽卡订阅</text><text>第 {{entry.version}} 版</text></view>
+      <view class="detail-title">{{entry.displayName}}</view>
+      <view class="package-art {{entry.key === 'BUSINESS' ? 'package-art-business' : 'package-art-performance'}}" aria-hidden="true">
+        <view class="package-card package-card-rear"></view>
+        <view class="package-card package-card-mid"></view>
+        <view class="package-card package-card-front">
+          <view class="card-mark mark-outer"></view><view class="card-mark mark-middle"></view><view class="card-mark mark-inner"></view>
+          <view class="card-spine"></view>
+        </view>
+      </view>
+    </view>
+    <view class="detail-price-band">
+      <view class="detail-price-line"><text class="detail-amount">{{entry.monthlyFeeText}}</text><text class="detail-unit">/ 月</text></view>
+      <view class="detail-price-note">{{entry.validityMonths}} 个月内分段用车 · 最低付费 {{entry.minimumMonths}} 个月</view>
+    </view>
+    <view class="detail-body">
+      <view class="detail-section">
+        <view class="detail-heading">费用与期限</view>
+        <view class="detail-row"><text class="detail-key">保证金</text><text class="detail-value">{{entry.depositText}}</text></view>
+        <view class="detail-row"><text class="detail-key">最低租金承诺</text><text class="detail-value">{{entry.minimumRentText}} / {{entry.minimumMonths}} 个月</text></view>
+        <view class="detail-row"><text class="detail-key">分段用车</text><text class="detail-value">每段至少 {{entry.minimumSegmentMonths}} 个完整服务月</text></view>
+        <view class="detail-row"><text class="detail-key">每服务月里程</text><text class="detail-value">{{entry.kilometersPerMonth}} 公里</text></view>
+        <view class="detail-row"><text class="detail-key">普通车型超里程</text><text class="detail-value">{{entry.excessText}} / 公里</text></view>
+      </view>
+      <view class="detail-section">
+        <view class="detail-heading">套餐内车型<text class="detail-count">{{entry.models.length}} 款</text></view>
+        <view class="detail-copy">同款车型的不同年款合并为一项。图片仅作车型示意，抽取时以当期可用车型和公示概率为准。</view>
+        <view class="package-model" wx:for="{{entry.models}}" wx:key="key">
+          <image wx:if="{{item.poster}}" class="package-thumb" src="{{item.poster}}" webp="{{true}}" lazy-load="{{true}}" mode="aspectFit" data-key="{{item.key}}" data-src="{{item.poster}}" binderror="imageFailed" aria-label="{{item.label}}车型示意"/>
+          <view class="package-model-info">
+          <view class="detail-strong">{{item.label}}</view>
+          <view class="detail-small">{{item.yearsText}}<text wx:if="{{item.scarce}}"> · 稀缺，视档期开放</text></view>
+          </view>
+        </view>
+      </view>
+      <view class="detail-section">
+        <view class="detail-heading">抽卡与取消</view>
+        <view class="detail-copy">签署及首段款项核验完成后，首次抽卡免费。确认车辆前，本次配车最多重抽一次，成功重抽扣 1 积分。当次候选范围和概率以抽卡页为准。</view>
+        <view class="detail-copy">预约确认前免费取消。预约确认后至交付前，客户取消时按实际发生、无法避免且可举证的成本结算，扣除已避免或已退回的费用。</view>
+      </view>
+      <view wx:if="{{entry.hasRotationRule}}" class="detail-section">
+        <view class="detail-heading">轮换与原车留用</view>
+        <view class="detail-subhead">正常轮换</view>
+        <view class="detail-copy">从实车交付时起，同一辆车按套餐价最多连续使用 30 天。平台至少提前 72 小时通知交接安排，正常轮换首次抽取、服务及约定运输均免费。</view>
+        <view class="detail-subhead">申请留用</view>
+        <view class="detail-copy">如需留用原车，须先确认车源与具体期间。套餐月费继续，留用另按 ¥999/日折算实际分钟。</view>
+        <view class="detail-subhead">超期未还</view>
+        <view class="detail-copy">供方已落实通知、可用候选和交接安排后，因客户原因超期未还，扣除一次 60 分钟宽限后按 ¥999/日折算。供方原因等候期间免收。</view>
+      </view>
+    </view>
+    <view class="detail-action-bar">
+      <button wx:if="{{entry.canApply}}" class="detail-action" bindtap="apply">申请随机抽卡订阅</button>
+      <button wx:else class="detail-action" disabled>当前版本暂未开放申请</button>
+    </view>
+  </block>
+</view>

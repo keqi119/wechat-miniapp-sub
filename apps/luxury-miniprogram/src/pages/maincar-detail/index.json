@@ -1,0 +1,4 @@
+{
+  "navigationBarTitleText": "主驾订阅",
+  "usingComponents": {"vehicle-stage": "/components/vehicle-stage/index"}
+}

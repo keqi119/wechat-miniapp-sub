@@ -1,0 +1,37 @@
+const {presentationFor}=require('./vehicle-presentation');
+const drawPoster=require('./showroom-assets').includes('draw.jpg')?'/assets/showroom/draw.jpg':null;
+const clean=value=>String(value||'').trim();
+function showroomSlides(rows,packages){
+ const groups=new Map(),seen=new Set();
+ for(const row of rows){
+  if(!row?.id||seen.has(row.id))continue;
+  seen.add(row.id);
+  const represented=new Set();
+  for(const model of row.models?.length?row.models:[null]){
+   const brand=clean(model?.brand),name=model ? presentationFor([model])?.name || clean(model.name) : '';
+   const key=brand.toLowerCase()+'|'+(name.toLowerCase()||row.id);
+   let slide=groups.get(key);
+   if(!slide){
+    slide={key,kind:'maincar',brand,name:name||row.title,models:[],offers:[],yearMin:row.yearMin,yearMax:row.yearMax,
+     priceFen:row.monthlyFeeAmount,price:row.monthlyFeeText,hasPriceRange:false};
+    groups.set(key,slide);
+   }
+   if(model&&!slide.models.some(v=>v.modelYear===model.modelYear))slide.models.push(model);
+   // A multi-model offer's cover cannot safely stand in for every model in that offer.
+   if(!slide.fallback && row.coverImageUrl && row.models?.every(m=>m.brand===model.brand && m.name===model.name)){
+    slide.fallback=row.coverImageUrl;
+   }
+   if(represented.has(key))continue;
+   represented.add(key);
+   slide.offers.push({id:row.id,title:row.title,price:row.monthlyFeeText,canApply:row.canApply});
+   slide.yearMin=Math.min(slide.yearMin,row.yearMin);
+   slide.yearMax=Math.max(slide.yearMax,row.yearMax);
+   if(row.monthlyFeeAmount!==slide.priceFen)slide.hasPriceRange=true;
+   if(row.monthlyFeeAmount<slide.priceFen){slide.priceFen=row.monthlyFeeAmount;slide.price=row.monthlyFeeText;}
+  }
+ }
+ const slides=Array.from(groups.values()).map(slide=>({...slide,years:slide.yearMin===slide.yearMax?String(slide.yearMin):slide.yearMin+'–'+slide.yearMax}));
+ slides.push({key:'draw',kind:'draw',name:'随机抽卡',packageCount:packages.length,poster:drawPoster});
+ return slides.map((slide,i)=>({...slide,position:String(i+1).padStart(2,'0')}));
+}
+module.exports={showroomSlides,drawPoster};

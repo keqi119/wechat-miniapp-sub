@@ -1,0 +1,2 @@
+const service=require('../../services/index');const {load,go,toastError}=require('../../utils/page');
+Page({data:{loading:true,error:'',entry:null},onLoad(o){this.id=o.id;this.reload();},onUnload(){this._disposed=true;},reload(){return load(this,async()=>({entry:await service.getLuxuryPackage(this.id)}),{clearOnError:['entry']});},apply(){if(this.data.entry?.canApply!==true){toastError(this.data.entry?.applicationReadiness?.blockers?.map(b=>b.message).join('；')||'套餐暂不可申请，请刷新后核对。');return;}go('/pages/luxury-apply/index?id='+encodeURIComponent(this.id));}});

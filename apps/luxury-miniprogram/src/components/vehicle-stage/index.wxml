@@ -1,0 +1,11 @@
+<view class="stage {{compact ? 'compact' : ''}} {{exhibition ? 'exhibition' : ''}}">
+ <view class="image-frame">
+  <image wx:if="{{source.poster && !failed}}" class="car" src="{{angle==='front' ? source.frontPoster : exhibition ? source.stagePoster : source.poster}}" data-src="{{angle==='front' ? source.frontPoster : exhibition ? source.stagePoster : source.poster}}" mode="aspectFit" webp="{{true}}" binderror="failed" aria-label="{{source.label}} 车型示意"/>
+  <image wx:elif="{{reference}}" class="car reference" src="{{reference}}" data-src="{{reference}}" mode="aspectFit" binderror="failed" aria-label="车辆参考图"/>
+  <view wx:else class="missing">车型图片待补充</view>
+ </view>
+ <view wx:if="{{multiAngle && source.frontPoster && !frontFailed && !failed}}" class="angles">
+  <button class="angle {{angle==='side' ? 'active' : ''}}" data-angle="side" aria-label="{{angle==='side' ? '侧面，已选' : '侧面'}}" bindtap="selectAngle">侧面</button>
+  <button class="angle {{angle==='front' ? 'active' : ''}}" data-angle="front" aria-label="{{angle==='front' ? '前侧，已选' : '前侧'}}" bindtap="selectAngle">前侧</button>
+ </view>
+</view>

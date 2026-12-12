@@ -1,0 +1,8 @@
+@import "../../styles/luxury.wxss";
+
+.blind-box-progress{padding-bottom:calc(44rpx + env(safe-area-inset-bottom))}
+.blind-box-progress .luxury-row text:last-child{text-align:right}
+.blind-box-progress .luxury-input{min-height:128rpx;height:128rpx}
+.blind-box-pagination{align-items:center}
+.blind-box-pagination button{min-height:88rpx;margin:0}
+.blind-box-quote-total{font-weight:600}

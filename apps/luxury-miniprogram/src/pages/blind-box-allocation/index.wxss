@@ -1,0 +1,6 @@
+@import "../../styles/luxury.wxss";
+.allocation-list{display:flex;flex-wrap:wrap;gap:12rpx;margin:0 0 18rpx}
+.allocation-list button{margin:0;max-width:100%}
+.candidate{display:flex;justify-content:space-between;align-items:center;gap:18rpx;border-top:1rpx solid #eee9e0;padding:14rpx 0}
+.probability{white-space:nowrap;font-variant-numeric:tabular-nums}
+.luxury-error,.luxury-note,.luxury-card-title{overflow-wrap:anywhere}

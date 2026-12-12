@@ -1,0 +1,14 @@
+@import "../../styles/product-detail.wxss";
+.maincar-stage { height: 400rpx; margin: 24rpx -34rpx 0; overflow: hidden; }
+.maincar-caption { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 10rpx 20rpx; padding: 14rpx 0 24rpx; color: #50584d; font-size: 24rpx; }
+.maincar-caption .detail-strong { color: #242a22; }
+.maincar-price-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8rpx 14rpx; }
+.maincar-availability { padding: 5rpx 12rpx; border-radius: 6rpx; background: #40463d; color: #e4e8e0; font-size: 23rpx; line-height: 1.4; }
+.maincar-available { color: #d4f3a8; background: #35432c; }
+.maincar-specs { display: flex; gap: 24rpx; margin-top: 22rpx; padding-top: 17rpx; border-top: 1rpx solid #555d50; }
+.maincar-spec { flex: 1; min-width: 0; font-size: 24rpx; line-height: 1.55; }
+.maincar-spec-key { color: #c1cab9; margin-bottom: 3rpx; font-size: 22rpx; }
+.maincar-scene-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18rpx 16rpx; }
+.maincar-scene { box-sizing: border-box; min-width: 0; padding-bottom: 12rpx; border-bottom: 1rpx solid #d9dcd3; }
+.maincar-scene-stage { height: 114rpx; overflow: hidden; }
+.maincar-scene-name { font-size: 27rpx; font-weight: 600; line-height: 1.45; margin: 8rpx 0 3rpx; }

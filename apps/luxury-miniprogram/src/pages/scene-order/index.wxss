@@ -1,0 +1,2 @@
+@import "../../styles/luxury.wxss";
+.quote-disclosure { margin:18rpx 0; font-size:28rpx; line-height:1.6; }
