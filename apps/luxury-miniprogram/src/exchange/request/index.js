@@ -10,7 +10,22 @@ Page({
  data:{...clear,periods,loading:true},
  onLoad(options){this.orderId=options?.orderId;this.seq=0;},
  onShow(){this.visible=true;return this.reload();},
+ stopExpiry(){
+  if(this.expiry!=null)clearTimeout(this.expiry);
+  this.expiry=null;
+ },
+ scheduleExpiry(state){
+  const p=state.pending,seq=this.seq;
+  if(!p?.held)return;
+  const delay=Date.parse(p.expiresAt)-Date.parse(state.checkedAt);
+  this.expiry=setTimeout(()=>{
+   if(!this.visible||seq!==this.seq||!this.current(seq))return;
+   if(this.data.busy){this.setData({pending:{...p,held:false,note:'预留需重新核对，请刷新本单。'}});return;}
+   return this.reload();
+  },Math.min(2147483000,Math.max(100,delay+100)));
+ },
  onHide(){
+  this.stopExpiry();
   ++this.seq;this.visible=false;this.identity=null;this.command=null;this.state=null;
   this.setData({...clear,loading:true});
  },
@@ -27,6 +42,7 @@ Page({
   return this.load('');
  },
  async load(ok){
+  this.stopExpiry();
   const seq=++this.seq,owner=service.blindBoxRequestOwner();
   this.identity=owner;this.command=null;this.state=null;
   this.setData({...clear,loading:true,ok});
@@ -36,6 +52,7 @@ Page({
    if(!this.current(seq))return;
    const state=readList(raw,this.orderId);
    this.state=state;
+   this.scheduleExpiry(state);
    this.setData({...state,...(state.current?selection(state):{}),loading:false,signIn:false});
   }catch(e){
    if(this.visible&&this.seq===seq)this.setData({loading:false,failed:true,message:e.message||'读取失败，请重试。',signIn:!service.blindBoxRequestOwner()});
@@ -96,7 +113,7 @@ Page({
    const raw=await service.designationRequest(this.orderId,'submit',this.command);
    if(!this.current(seq))return;
    const pending=readRecord(raw,this.orderId);
-   if(pending.status!=='REQUESTED')return await this.load('已更新本单换车安排。');
+   if(pending.held||pending.status!=='REQUESTED')return await this.load('已更新本单换车安排。');
    if(raw.modelId!==modelId||raw.custodyId!==d.current.custodyId||raw.startsAt!==d.startsAt||raw.days!==d.days||
      raw.outboundLocation!==out||raw.returnLocation!==back)throw Error('申请结果待核对');
    this.command=null;

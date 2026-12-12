@@ -3,11 +3,12 @@
 .request-body{padding:0 36rpx}
 .road{position:relative;min-height:354rpx;display:flex;align-items:flex-end;overflow:hidden;background:#121619}
 .road-art,.road-scrim{position:absolute;top:0;left:0;width:100%;height:100%}
-.road .car-scene{height:144%;top:-40%}
+.road .car-scene{height:144%;top:-47%}
+.road .art-label{position:absolute;top:18rpx;right:30rpx;font-size:max(10px,20rpx);color:#f6f4ed;letter-spacing:1rpx;text-shadow:0 1px 5px #181513}
 .road-scrim{background:linear-gradient(180deg,rgba(7,8,9,.01),rgba(7,8,9,.04) 38%,rgba(7,8,9,.76) 81%,#070809)}
 .selected{animation:reveal .32s ease both}
 @keyframes reveal{from{opacity:0}to{opacity:1}}
-.road-caption{position:relative;padding:90rpx 36rpx 22rpx;max-width:100%}
+.road-caption{position:relative;padding:90rpx 36rpx 16rpx;max-width:100%}
 .road .luxury-title{font-size:max(23px,48rpx);letter-spacing:.02em}
 .intro{margin:4rpx 0 24rpx}
 .feedback{color:#edd4ac;padding:12rpx 0 24rpx}
@@ -45,3 +46,7 @@
 .tools{gap:26rpx;justify-content:center;margin-top:20rpx}
 .past{border-top:1px solid #34373b;padding:24rpx 0}
 .past .luxury-note{margin-top:4rpx}
+.hold-window{display:flex;align-items:baseline;justify-content:space-between;gap:8rpx;flex-wrap:wrap;color:#e7cca3;padding-bottom:22rpx;font-size:26rpx}
+.hold-window text:last-child{font-size:33rpx;letter-spacing:1rpx;font-variant-numeric:tabular-nums}
+.exchange .luxury-row text:last-child{text-align:right;overflow-wrap:anywhere;min-width:0}
+.exchange .luxury-row text:first-child{flex-shrink:0}

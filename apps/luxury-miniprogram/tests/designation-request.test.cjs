@@ -11,16 +11,44 @@ const available={orderId:'order',custodyId:'car',checkedAt:stamp,startsAt:start,
  dailyFen:99900,designatedFeeFen:299700,serviceFeeFen:80000,subtotalFen:379700,items:[car]};
 const record={...available,...car,id:'req',revision:0,status:'REQUESTED',createdAt:stamp,outboundLocation:'换出点',returnLocation:'归还点'};
 delete record.items;
-function fixture(){
+const offer={id:'o',sourceHash:'e'.repeat(64),revision:0,status:'HELD',createdAt:stamp,expiresAt:'2027-03-31T14:45:00.000Z',
+ lessorName:'合成租赁公司',requiresB03:true,returnKind:'ORIGINAL_MODEL',region:'OUTSIDE_OUTER_RING',distanceMeters:12600,
+ transportFen:9450,totalFen:389150,canPay:false};
+const held={...record,locked:true,offer};
+function fixture(context={}){
  let page,owner='self';
  const calls=[],nav=[];
  const service={blindBoxRequestOwner:()=>owner,designationRequest:async(...args)=>{calls.push(args);return args[1]?'':info;}};
  const file=path.join(__dirname,'../src/exchange/request/index.js');
- vm.runInNewContext(fs.readFileSync(file,'utf8'),{Page:p=>page=p,require:id=>id.endsWith('/services/index')?service:
+ vm.runInNewContext(fs.readFileSync(file,'utf8'),{...context,Page:p=>page=p,require:id=>id.endsWith('/services/index')?service:
   id==='./model'?model:{go:id=>nav.push(id),confirm:async()=>true}});
  page.setData=patch=>Object.assign(page.data,patch);page.onLoad({orderId:'order'});
  return {page,service,calls,nav,switchOwner(){owner='different';}};
 }
+test('a held quote discloses the actual lessor, single distance and complete total, never submits funds',()=>{
+ const read=r=>readList({...info,current:null,items:[r]},'order').pending;
+ const result=read(held);
+ assert.equal(result.held,true);assert.equal(result.total,'3,891.50');assert.equal(result.transport,'94.50');
+ assert.equal(result.expires,'03月31日 22:45');assert.match(result.back,/原车型/);
+ assert.equal(result.lessor,offer.lessorName);assert.match(result.distance,/12.6 公里/);
+ for(const bad of [{totalFen:379700},{distanceMeters:12601},{status:'RELEASED'},{transportFen:0},{canPay:true},{expiresAt:stamp},{expiresAt:end}]){
+  assert.throws(()=>read({...held,offer:{...offer,...bad}}));
+ }
+ assert.throws(()=>read({...held,locked:false}));
+ assert.throws(()=>read({...held,offer:undefined}));
+ const expired=read({...held,locked:false,offer:{...offer,status:'EXPIRED'}});
+ assert.equal(expired.held,false);assert.ok(!expired.total);assert.match(expired.note,/到期/);
+});
+test('server-clock expiry removes the current quote before a reload and a hidden page cancels the timer',async()=>{
+ let task,wait,removed=0,calls=0;
+ const {page,service}=fixture({setTimeout(fn,delay){task=fn;wait=delay;return 42;},clearTimeout(id){if(id===42)removed++;}});
+ service.designationRequest=async()=>{if(++calls===2)throw Error('网络异常');return {...info,current:null,items:[held]};};
+ await page.onShow();assert.ok(page.data.pending.held);
+ assert.ok(wait<=Date.parse(offer.expiresAt)-Date.parse(stamp)+1000&&wait>0);
+ await task();assert.equal(page.data.pending,null);assert.equal(page.data.failed,true);
+ await page.onShow();page.onHide();assert.ok(removed>0);
+ await task();assert.equal(calls,3);assert.equal(page.data.pending,null);
+});
 const change=(field,value)=>({detail:{value},currentTarget:{dataset:{field,id:value}}});
 test('calendar uses Beijing civil time and counts 24-hour days across months and midnight',()=>{
  assert.equal(instant('2027-04-01','00:30'),'2027-03-31T16:30:00.000Z');

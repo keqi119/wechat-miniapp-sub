@@ -7,6 +7,8 @@ import {lockOrder} from '../offline-documents/readiness';
 import {customerScope,staffActor} from '../luxury-maincar/controller';
 import {initialId,requireBlindBoxInitialEnabled} from './initial-input';
 import {readDesignatedAvailability} from './designated-preview';
+import {offerInput,releaseInput} from './designation-offer-state';
+import {holdDesignation,withdrawOffer} from './designation-offers';
 import {cancelInput,customerOptions,decideDesignation,declineInput,designationInput,designationQuery,listDesignations,submitDesignation} from './designation-requests';
 
 export async function designationOwner(tx:Prisma.TransactionClient,req:unknown,orderId:string){
@@ -79,6 +81,23 @@ export class BlindBoxDesignationController{
   return this.db.serial(async tx=>{
    await staffActor(tx,req,false);
    return listDesignations(tx,initialId.parse(orderId),new Date());
+  });
+ }
+ @Post('admin/luxury/blind-box/orders/:orderId/designations/:id/offer')
+ hold(@Param('orderId') orderId:string,@Param('id') id:string,@Body() raw:unknown,@Req() req:unknown){
+  requireBlindBoxInitialEnabled();
+  return this.db.serial(async tx=>{
+   const staff=await staffActor(tx,req,true);
+   await lockOrder(tx,initialId.parse(orderId));
+   return holdDesignation(tx,orderId,initialId.parse(id),staff.id,offerInput.parse(raw),new Date());
+  });
+ }
+ @Post('admin/luxury/blind-box/orders/:orderId/designations/:id/offers/:offerId/release')
+ release(@Param('orderId') orderId:string,@Param('id') id:string,@Param('offerId') offerId:string,@Body() raw:unknown,@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   const staff=await staffActor(tx,req,true);
+   await lockOrder(tx,initialId.parse(orderId));
+   return withdrawOffer(tx,orderId,initialId.parse(id),initialId.parse(offerId),staff.id,releaseInput.parse(raw),new Date());
   });
  }
  @Post('admin/luxury/blind-box/orders/:orderId/designations/:id/decline')

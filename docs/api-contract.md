@@ -947,3 +947,19 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - 客户 `GET /options?custodyId=…&startsAt=…&days=…` 传带时区的未来时刻和 3 至 14 的整数天数。每一天为完整 24 小时，不得超出当前段或合同。仅返回原签指定清单中的可用车型，双向跨套餐，换出时须仍可合法使用当前车。须核验返程，段末直接归还除外。选项只含车型、年款、是否原套餐、预计返程方式、核验摘要，禁止预泄露备选 VIN 和供车资料。
 - 客户 `POST` 根路径严格接收 `custodyId, startsAt, days, modelId, availabilityHash, outboundLocation, returnLocation, idempotencyKey`。交接地址各 1 至 160 字，不存客户端本地缓存。服务端对签约、实际交付、可用车及返程再次核验，按订单事务串行，同客户与应用的同键同载荷重试返回原申请当前状态。一个在用订单同时处理一笔待确认申请，前一笔可免费撤回。库存变化返回 `BLIND_BOX_DESIGNATED_STOCK_CHANGED`，状态变化返回 `BLIND_BOX_DESIGNATION_CHANGED` 或 `BLIND_BOX_DESIGNATION_BLOCKED`。
 - 预估全部使用整数分。指定费每日 99900 分，整次服务费 80000 分，含换出和换回。小计未含运输。原月费继续。上海外环内运输免费，外环外按确认单程 750 分/公里计一次。客户不得传价。客户 `POST /:id/cancel` 仅传 `revision`，后台 `POST /:id/decline` 另需客户可见的 `reason`。仅允许处于待确认状态的申请，重复同一决定不重复写入。
+
+## 豪车随机抽卡指定换车预留（1.3.3）
+
+适用范围为有效 R4 合同、已实际交付的在用车辆和客户本人的待办理申请。沿用订单归属、豪车应用、后台权限和原签约套餐窗口校验。服务端以分记账，时间采用带偏移的 ISO 8601。小程序和后台显示北京时间。
+
+| 路径 | 用途 |
+| --- | --- |
+| `POST /admin/luxury/blind-box/orders/:orderId/designations/:id/offer` | 经办人复核后预留。需要 `luxury.write`。只接收申请 `revision`、`availabilityHash`、运距试算的 `previewHash`、`region`、`distanceMeters`、本人上传的 `distanceEvidenceId`、`expiresAt`、`idempotencyKey`。 |
+| `POST /admin/luxury/blind-box/orders/:orderId/designations/:id/offers/:offerId/release` | 经办人释放本笔预留，保留申请。需要 `luxury.write`，提交预留版本 `revision`、`sourceHash` 和客户可见的 `reason`。重复相同操作只回读原结果。 |
+| 既有客户与后台申请列表、提交、撤回、退回 | 申请增加可选 `offer`。包括预留编号、版本和摘要、状态、起止保留时间、出租方名称、是否跨出租方、返程方式、区域、米数、运输费、合计、释放原因及 `canPay`。保留期内 `locked=true`。确认、付款、收费和车辆交接不在这次接口内。 |
+
+- 车型、年款、开始时间、天数均来自申请。提交时重读真实车源、有效协议、车况、保险和运距凭据并复算。预留截止须晚于现在且不晚于换出。经办人可修改界面预填时间。外环内运输免费，外环外按单程米数 × 750 分 ÷ 1000，四舍五入至分后加指定费与整次服务费。客户端不可提交价格或指定 VIN。
+- 串行事务先锁订单，再按车辆编号排序锁车。每单只有一笔活动预留，每笔仅有一台换出车和最多一台返程车，符合本段结束时直接归还的情形只锁换出车。无原车型时预留返程供给，保留后续免费抽卡。预留不改变实际分配、使用周期、订阅月或里程。
+- 两程分别以 `VehicleHold` 的 `LUXURY_BLIND_BOX_DESIGNATION` 类型及 `OUTBOUND`、`RETURN` 角色关联。库存日历显示 `DESIGNATION_OUTBOUND` 和 `DESIGNATION_RETURN`，展示各自履约窗口，实际预留期间沿用车辆独占保护。客户接口不返回实车编号、内部凭据、合作协议编号或候选池。
+- 申请撤回或退回、已核实原车交还、安排正常轮换、确认原车留用、运营释放和到期回收均按原预留逐一比对。指针不符整笔回滚，保留异常供核对。单独释放保留待办申请，预留过期不自动取消客户申请。若预约开始时间已经过去，申请按既有规则过期。
+- 开启预留需同时启用 `LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED` 与 `LUXURY_BLIND_BOX_RESERVATION_EXPIRY_ENABLED`，并让清理任务实际运行。定时任务约每分钟巡检，每批 40 笔，逐单隔离。新预留和申请也会复核本单已到期预留。客户只读查询按服务器时间显示到期，实际释放以数据库事务提交为准。已签历史合同和其他车源锁类型保留既有规则。

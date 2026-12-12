@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {ensure} from '../common/errors';
+import {releaseCustodyOffer} from './designation-offer-release';
 import {audit,hash,key} from '../common/data';
 import {canonicalHash} from '../customers/types';
 import {requireCurrentQualification} from '../customers/qualifications';
@@ -95,6 +96,7 @@ export async function confirmRetentionOffer(tx:any,orderId:string,id:string,cust
  return archiveCommand(tx,{id:customerId,role:'CUSTOMER'},id,'BLIND_BOX_RETENTION_CONFIRM',input,async()=>{
   ensure(offer.status==='OFFERED'&&offer.revision===input.revision&&offer.sourceHash===input.sourceHash,409,'BLIND_BOX_RETENTION_CHANGED','请重新读取留用报价');
   await verifyRetentionOffer(tx,offer,now);
+  await releaseCustodyOffer(tx,orderId,offer.custodyId,now,customerId,'已确认原车留用安排','CUSTOMER');
   const contract=await tx.contract.create({data:{orderId,customerId,executionMode:'ELECTRONIC',kind:'AMENDMENT',documentHash:offer.sourceHash,documentId:offer.source.template.id,templateVersion:offer.source.template.version}});
   const row=await tx.luxuryBlindBoxRetention.update({where:{id,revision:input.revision},data:{customerConfirmedAt:now,status:'AWAITING_SIGNATURE',contractId:contract.id,revision:{increment:1}}});
   await audit(tx,customerId,'BLIND_BOX_RETENTION_PRICE_CONFIRMED','orders',orderId,{id,contractId:contract.id,sourceHash:offer.sourceHash},'CUSTOMER');

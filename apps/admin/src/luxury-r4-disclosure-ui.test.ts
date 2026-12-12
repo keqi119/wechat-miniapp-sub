@@ -53,15 +53,21 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
   if(path.endsWith('/booking'))return route.fulfill({json:booking});
   const scope={orderId:'box',custodyId:'active',startsAt:'2031-02-01T00:00:00.000Z',endsAt:'2031-02-04T00:00:00.000Z',checkedAt:'2031-01-30T00:00:00Z',locked:false,canPay:false};
   const choice={modelId:'chosen',year:2018,label:'跨包车型',availabilityHash:'a'.repeat(64)};
-  if(path.endsWith('/designations/d1/decline')||path.endsWith('/designations')){
+  if(path.endsWith('/designations/d1/decline')||path.endsWith('/designations')||path.endsWith('/d1/offer')||path.endsWith('/o1/release')){
    const decline=path.endsWith('/decline');
-   if(decline){assert.equal(request.method(),'POST');writes.push(request.postDataJSON());}
+   if(decline||!path.endsWith('/designations')){assert.equal(request.method(),'POST');writes.push(request.postDataJSON());}
+   const offered=writes[0]?.previewHash,released=!!offered&&writes.length>1;
+   const offer=offered?{id:'o1',sourceHash:'c'.repeat(64),revision:released?1:0,status:released?'RELEASED':'HELD',
+    expiresAt:writes[0].expiresAt,createdAt:new Date().toISOString(),returnKind:'END_SEGMENT',lessorName:'另一出租方',
+    reason:released?writes.at(-1).reason:null,requiresB03:true,region:'INSIDE_OUTER_RING',distanceMeters:0,
+    transportFen:0,totalFen:379700,canPay:false}:undefined;
    const listed=prepaid==='designation'||prepaid==='viewDesignation';
-   const row={...scope,...choice,id:'d1',revision:writes.length,status:writes.length?'DECLINED':'REQUESTED',days:3,
+   const row={...scope,...choice,id:'d1',revision:offered?0:writes.length,status:!offered&&writes.length?'DECLINED':'REQUESTED',days:3,
+    locked:!!offered&&!released,offer,
     createdAt:'2031-01-29T12:00:00Z',outboundLocation:'合成换出点',returnLocation:'合成返程点',
     fromOriginalPool:false,returnKind:'END_SEGMENT',serviceFeeFen:80000,dailyFen:99900,designatedFeeFen:299700,subtotalFen:379700,
     reason:writes.at(-1)?.reason};
-   return route.fulfill({json:decline?row:{orderId:'box',items:listed?[row]:[]}});
+   return route.fulfill({json:request.method()==='POST'?row:{orderId:'box',items:listed?[row]:[]}});
   }
   if(prepaid==='rotation'&&path.endsWith('/custody'))return route.fulfill({json:{confirmed:[],items:[
    {id:'late',orderId:'box',vin:'SYNTHETIC-A',deliveredAt:'2030-12-28T00:00:00.000Z',returnedAt:'2031-01-27T03:00:00.000Z',
@@ -233,6 +239,29 @@ test('R4 designated request opens its exact order, period and model. A decline r
   await panel.getByRole('button',{name:'确认退回'}).click();
   await expect(panel).toContainText('已退回');
   assert.deepEqual(writes,[{revision:0,reason:'交接时段无法安排，请调整时间'}]);
+  assert.deepEqual(errors,[]);
+ }finally{await page.close();}
+});
+test('a reviewed request holds only after explicit staff action and can be released without a decline or bill',async()=>{
+ const {page,errors,writes}=await fixture(false,true,'designation');try{
+  const panel=page.getByRole('region',{name:'客户指定换车申请'});
+  await panel.getByRole('button',{name:'办理申请'}).click();
+  await panel.getByLabel('本次运距依据').setInputFiles({name:'fixture.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 synthetic')});
+  await panel.getByRole('button',{name:'核验费用与返程'}).click();
+  const time=panel.getByLabel('预留截止（北京时间）'),submit=panel.getByRole('button',{name:'预留车源并展示费用'});
+  await time.fill('2031-02-01T08:01');await expect(submit).toBeDisabled();
+  await time.fill('2031-02-01T07:55');assert.equal(writes.length,0);
+  await submit.click();
+  await expect(panel).toContainText('车源已预留');await expect(panel).toContainText('另一出租方');
+  await expect(panel).toContainText('2031-02-01 07:55');await expect(panel).toContainText('跨出租方');
+  assert.equal(writes[0].previewHash,'b'.repeat(64));assert.equal(writes[0].expiresAt,'2031-01-31T23:55:00.000Z');
+  assert.equal(writes[0].distanceEvidenceId,'proof');assert.ok(writes[0].idempotencyKey);assert.ok(!('totalFen' in writes[0]));
+  await panel.getByRole('button',{name:'释放预留'}).click();
+  await expect(panel.getByRole('button',{name:'确认释放'})).toBeDisabled();
+  await panel.getByLabel('告知客户的原因').fill('车辆整备，稍后重新核对');
+  await panel.getByRole('button',{name:'确认释放'}).click();
+  await expect(panel).toContainText('预留已释放');await expect(panel.getByRole('button',{name:'办理申请'})).toBeVisible();
+  assert.deepEqual(writes[1],{revision:0,sourceHash:'c'.repeat(64),reason:'车辆整备，稍后重新核对'});
   assert.deepEqual(errors,[]);
  }finally{await page.close();}
 });

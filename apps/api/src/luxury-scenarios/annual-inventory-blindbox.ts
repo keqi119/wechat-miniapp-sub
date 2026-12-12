@@ -1,5 +1,6 @@
 import type {Prisma} from '@prisma/client';
 import {luxuryAppId} from '../business-scope/policy';
+import {designationHoldKind,verifiedOffer} from '../luxury-blindbox/designation-offer-state';
 import {blindBoxKind} from '../luxury-blindbox/reservations';
 import {blindBoxSupplyWindows} from '../luxury-blindbox/supply-cycles';
 import {blindBoxR4RuleVersion} from '../luxury-blindbox/r4-documents';
@@ -11,6 +12,8 @@ const reservationSource={
 } as const;
 const blindBoxHoldSelect={
  id:true,vehicleId:true,kind:true,status:true,expiresAt:true,orderId:true,
+ capacityRole:true,designationOffer:{include:{designation:{select:{appId:true,status:true,sourceHash:true,
+  custody:{select:{reservation:{select:reservationSource}}}}}}},
  blindBoxReservation:{select:reservationSource},
  blindBoxAllocation:{select:{
   id:true,currentHoldId:true,currentVehicleId:true,orderId:true,customerId:true,appId:true,status:true,sourceKey:true,
@@ -19,7 +22,7 @@ const blindBoxHoldSelect={
 } satisfies Prisma.VehicleHoldSelect;
 type HoldSource=Prisma.VehicleHoldGetPayload<{select:typeof blindBoxHoldSelect}>;
 type ReservationSource=NonNullable<HoldSource['blindBoxReservation']>;
-type WorkflowStage='RESERVATION_HELD'|'AWAITING_DRAW'|'DRAWN'|'CONFIRMED';
+type WorkflowStage='DESIGNATION_OUTBOUND'|'DESIGNATION_RETURN'|'RESERVATION_HELD'|'AWAITING_DRAW'|'DRAWN'|'CONFIRMED';
 const drawStages=new Map<string,WorkflowStage>([['READY','AWAITING_DRAW'],['DRAWN','DRAWN'],['CONFIRMED','CONFIRMED']]);
 
 function holdDetails(holdId:string,reservation:ReservationSource,stage:WorkflowStage,expiresAt:Date|null,now:Date){
@@ -34,6 +37,19 @@ function holdDetails(holdId:string,reservation:ReservationSource,stage:WorkflowS
 
 function describeBlindBoxHold(hold:HoldSource,now:Date,rotationReservation?:ReservationSource){
  const {id,kind,vehicleId,expiresAt,orderId,blindBoxReservation,blindBoxAllocation}=hold;
+ if(kind===designationHoldKind){
+  const o=hold.designationOffer,r=o?.designation.custody.reservation;
+  if(!o||!r||o.status!=='HELD'||o.designation.status!=='REQUESTED'||!expiresAt||+o.expiresAt!==+expiresAt||
+   r.status!=='PROMOTED'||r.appId!==luxuryAppId||o.orderId!==orderId||r.orderId!==orderId||r.customerId!==o.customerId||
+   r.ruleVersionId!==blindBoxR4RuleVersion)return;
+  try{
+   const s=verifiedOffer(o);
+   const leg=s.legs.find(l=>l.stock.id===vehicleId&&l.holdId===hold.id&&l.role===hold.capacityRole);
+   if(!leg||s.requestSourceHash!==o.designation.sourceHash||s.segmentId!==r.id)return;
+   const stage=leg.role==='OUTBOUND'?'DESIGNATION_OUTBOUND':'DESIGNATION_RETURN';
+   return {...holdDetails(id,r,stage,expiresAt,now),startsAt:leg.startsAt,endsAt:leg.endsAt,cycle:'DESIGNATION' as const};
+  }catch{return;}
+ }
  if(kind==='LUXURY_BLIND_BOX_RESERVATION'){
   const row=blindBoxReservation;
   if(row?.appId===luxuryAppId&&row.status==='HELD'&&row.holdId===id&&row.vehicleId===vehicleId&&
@@ -68,6 +84,7 @@ export async function readAnnualBlindBoxHolds(tx:Prisma.TransactionClient,throug
  const holds=await tx.vehicleHold.findMany({
   where:{status:'HELD',createdAt:{lt:through},OR:[
    {kind:'LUXURY_BLIND_BOX_RESERVATION',blindBoxReservation:{appId:luxuryAppId}},
+   {kind:designationHoldKind,designationOffer:{designation:{appId:luxuryAppId}}},
    {kind:blindBoxKind,blindBoxAllocation:{appId:luxuryAppId}},
   ]},
   select:blindBoxHoldSelect,
@@ -79,7 +96,8 @@ export async function readAnnualBlindBoxHolds(tx:Prisma.TransactionClient,throug
  const bySource=new Map(custodies.map(c=>['rotation:'+c.id,c.reservation]));
  for(const hold of holds){
   if(hold.status!=='HELD')continue;
-  const source=hold.kind==='LUXURY_BLIND_BOX_RESERVATION'?hold.blindBoxReservation:hold.kind===blindBoxKind?hold.blindBoxAllocation:null;
+  const source=hold.kind==='LUXURY_BLIND_BOX_RESERVATION'?hold.blindBoxReservation:hold.kind===blindBoxKind?hold.blindBoxAllocation:
+   hold.kind===designationHoldKind?hold.designationOffer?.designation:null;
   if(source?.appId!==luxuryAppId)continue;
   result.set(hold.id,{vehicleId:hold.vehicleId,details:describeBlindBoxHold(hold,now,bySource.get(hold.blindBoxAllocation?.sourceKey??''))});
  }

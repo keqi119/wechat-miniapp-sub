@@ -4,7 +4,7 @@ export const inventoryStatuses=['FREE','IN_USE','BOOKED','HELD','UNAVAILABLE','P
 export type InventoryStatus=typeof inventoryStatuses[number];
 type IntervalStatus=Exclude<InventoryStatus,'FREE'>;
 export type InventoryInterval={startAt:string;endAt:string;status:IntervalStatus;scenarioId?:string};
-const blindBoxStages=['RESERVATION_HELD','AWAITING_DRAW','DRAWN','CONFIRMED'] as const;
+const blindBoxStages=['DESIGNATION_OUTBOUND','DESIGNATION_RETURN','RESERVATION_HELD','AWAITING_DRAW','DRAWN','CONFIRMED'] as const;
 type BlindBoxHold={
  holdId:string;reservationId:string;allocationId:string|null;orderId:string|null;poolVersionId:string;
  stage:typeof blindBoxStages[number];startsAt:string;endsAt:string;expiresAt:string|null;expiryReviewRequired:boolean;globallyBlocksAdmission:true;
@@ -31,6 +31,8 @@ function validBlindBoxHold(value:unknown){
    !instant(value.startsAt)||!instant(value.endsAt)||Date.parse(value.startsAt)>=Date.parse(value.endsAt)||
    !blindBoxStages.includes(value.stage as BlindBoxHold['stage'])||
    value.globallyBlocksAdmission!==true||typeof value.expiryReviewRequired!=='boolean')return false;
+ if(value.stage==='DESIGNATION_OUTBOUND'||value.stage==='DESIGNATION_RETURN')return string(value.allocationId)&&
+   string(value.orderId)&&instant(value.expiresAt)&&Date.parse(value.expiresAt)<=Date.parse(value.startsAt);
  if(value.stage==='RESERVATION_HELD')return value.allocationId===null&&nullableString(value.orderId)&&
    instant(value.expiresAt)&&Date.parse(value.expiresAt)<=Date.parse(value.startsAt);
  return string(value.allocationId)&&string(value.orderId)&&value.expiresAt===null&&value.expiryReviewRequired===false;

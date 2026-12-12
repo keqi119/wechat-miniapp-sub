@@ -3,6 +3,7 @@ import type {Prisma} from '@prisma/client';
 import {luxuryAppId} from '../business-scope/policy';
 import {audit} from '../common/data';
 import {ensure} from '../common/errors';
+import {releaseCustodyOffer} from './designation-offer-release';
 import {lockOrder} from '../offline-documents/readiness';
 import {requireSignedBlindBoxR4} from './r4-contract';
 import {readEffectiveRotationDeadline} from './retention-policy';
@@ -59,6 +60,7 @@ export async function prepareBlindBoxRotation(tx:Tx,orderId:string,input:Rotatio
   409,'BLIND_BOX_ROTATION_WINDOW','请在已确认留用期届满后、本次有效用车段内安排轮换');
  const window=rotationWindow(custody.deliveredAt,input.exchangeAt,source.segmentEnd);
  const scope=reservation.packageSnapshot.scope;
+ await releaseCustodyOffer(tx,orderId,custody.id,now,actorId,'已安排正常轮换');
  await lockBlindBoxVehicles(tx,{scope,current:null});
  const old=existing?.currentHoldId&&existing.currentVehicleId?{id:existing.currentHoldId,vehicleId:existing.currentVehicleId}:undefined;
  const options=await readBlindBoxWindowStock(tx,{...window,scope},now,{

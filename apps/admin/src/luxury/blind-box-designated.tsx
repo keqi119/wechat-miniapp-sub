@@ -1,9 +1,9 @@
 import {useEffect,useRef,useState} from 'react';
-import type {Designation} from './blind-box-designation-requests';
+import {verifyDesignation,type Designation} from './blind-box-designation-requests';
 import {api,ApiError,can,money} from '../core';
 import {FormFields} from '../domain-ui';
 import {ErrorNotice} from '../ui';
-import {beijingField,type Custody} from './blind-box-custody-model';
+import {beijingField,beijingInstant,type Custody} from './blind-box-custody-model';
 import {designatedPeriod,designatedQuery,readDesignatedOptions,readDesignatedPreview,type DesignatedOptions,type DesignatedPreview} from './blind-box-designated-model';
 
 const when=(instant:string)=>beijingField(instant).slice(0,16).replace('T',' ');
@@ -17,11 +17,12 @@ function Preview({result}:{result:DesignatedPreview}){
    (back.kind==='ORIGINAL_MODEL'?'返程有原车型车源':'返程可在原套餐内重新抽取，覆盖 '+back.modelCount+' 个车型')+' · '+when(back.startsAt!)+' 至 '+when(back.endsAt!)+'，仅核验供给。'}</p>
  </section>;
 }
-export function DesignatedPrecheck({row,path,close,request}:{row:Custody;path:string;close:()=>void;request?:Designation}){
+export function DesignatedPrecheck({row,path,close,request,reload}:{row:Custody;path:string;close:()=>void;request?:Designation;reload?:()=>void}){
  const [start,setStart]=useState(request?beijingField(request.startsAt):''),[days,setDays]=useState(request?String(request.days):'3');
  const [options,setOptions]=useState<DesignatedOptions>(),[selection,setSelection]=useState('');
  const [region,setRegion]=useState('INSIDE_OUTER_RING'),[meters,setMeters]=useState('0'),[proof,setProof]=useState('');
  const [result,setResult]=useState<DesignatedPreview>(),[error,setError]=useState<unknown>();
+ const [until,setUntil]=useState(''),retry=useRef({signature:'',key:''});
  const pending=useRef(false),[busy,setBusy]=useState(false);
  const uploadScope=useRef(0),currentUpload=uploadScope.current;
  function clearProof(){uploadScope.current++;setProof('');}
@@ -50,12 +51,34 @@ export function DesignatedPrecheck({row,path,close,request}:{row:Custody;path:st
     if(!item)throw Error('请选择本次核验的车型。');
     const params=designatedQuery(period,item,region,meters,proof);
     const value=await api.request(endpoint+'preview?'+params,{permission:'luxury.read'});
-    setResult(readDesignatedPreview(value,row,period,item));
+    const checked=readDesignatedPreview(value,row,period,item);
+    setResult(checked);
+    setUntil(beijingField(new Date(Math.min(Date.now()+30*60000,Date.parse(checked.startsAt))).toISOString()).slice(0,16));
    }
   }catch(e){
    if(e instanceof ApiError&&e.code==='BLIND_BOX_DESIGNATED_STOCK_CHANGED')invalidate(true);
    setError(e);
   }finally{pending.current=false;setBusy(false);}
+ }
+ const expiry=until?beijingInstant(until):null;
+ const ready=!!expiry&&Date.parse(expiry)>Date.now()&&!!result&&Date.parse(expiry)<=Date.parse(result.startsAt);
+ async function hold(){
+  if(pending.current||!request||!reload||!result||!item||!can(permissions,'luxury.write')||!ready||!expiry)return;
+  pending.current=true;setBusy(true);setError(undefined);
+  try{
+   if(Date.parse(expiry)<=Date.now())throw Error('预留截止时间已过，请重新选择。');
+   const body={revision:request.revision,availabilityHash:item.availabilityHash,previewHash:result.sourceHash,region,
+    distanceMeters:Number(meters),distanceEvidenceId:proof,expiresAt:expiry};
+   const signature=JSON.stringify(body);
+   if(retry.current.signature!==signature)retry.current={signature,key:crypto.randomUUID()};
+   const response=await api.request<Designation>(path+'/designations/'+encodeURIComponent(request.id)+'/offer',{
+    permission:'luxury.write',method:'POST',body:{...body,idempotencyKey:retry.current.key}});
+   const held=verifyDesignation(response,request.orderId);
+   if(held.id!==request.id||held.modelId!==request.modelId||held.offer?.totalFen!==result.quote.totalFen||
+     held.offer?.expiresAt!==expiry)throw Error('操作结果与本次申请不一致，请刷新订单核对。');
+   reload();
+  }catch(e){setError(e);}
+  finally{pending.current=false;setBusy(false);}
  }
  useEffect(()=>{if(request)void read(false);},[request]);
  if(!can(permissions,'luxury.read'))return null;
@@ -86,5 +109,11 @@ export function DesignatedPrecheck({row,path,close,request}:{row:Custody;path:st
   {busy?<p role="status">正在核对往返供给…</p>:null}
   {error!=null?<ErrorNotice error={error}/>:null}
   {result?<Preview result={result}/>:null}
+  {request&&result&&reload&&can(permissions,'luxury.write')&&<form className="blind-application-line" onSubmit={e=>{e.preventDefault();void hold();}}>
+   <label>预留截止（北京时间）<input type="datetime-local" required step={60} disabled={busy} value={until}
+    max={beijingField(result.startsAt)} onChange={e=>setUntil(e.target.value)}/></label>
+   <button className="button primary" disabled={!ready||busy}>预留车源并展示费用</button>
+   <small>{ready?(result.returnPlan.kind==='END_SEGMENT'?'仅预留换出车':'同时预留换出和返程车源')+'，到期自动释放。':'截止时间须晚于当前时间，且不晚于换出时间。'}</small>
+  </form>}
  </section>;
 }

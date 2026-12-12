@@ -1,5 +1,6 @@
 import {Inject,Injectable,Logger,type OnModuleDestroy,type OnModuleInit} from '@nestjs/common';
 import {Db} from '../common/db';
+import {sweepDesignationOffers} from './designation-offers';
 import {sweepExpiredBlindBoxCapacity} from './reservations-service';
 
 @Injectable()
@@ -8,6 +9,7 @@ export class LuxuryBlindBoxReservationExpiry implements OnModuleInit,OnModuleDes
  private timer?:ReturnType<typeof setInterval>;
  private running=false;
  private after?:string;
+ private offerAfter?:string;
 
  constructor(@Inject(Db) private readonly db:Db){}
 
@@ -29,6 +31,13 @@ export class LuxuryBlindBoxReservationExpiry implements OnModuleInit,OnModuleDes
    if(result.failedIds.length)this.logger.warn('盲盒档期预留到期处理待核对 '+result.failedIds.join(', '));
   }catch{
    this.logger.warn('盲盒档期预留到期队列读取失败');
+  }
+  try{
+   const offers=await sweepDesignationOffers(this.db,this.offerAfter);
+   this.offerAfter=offers.after;
+   if(offers.failedIds.length)this.logger.warn('指定换车预留到期处理待核对 '+offers.failedIds.join(', '));
+  }catch{
+   this.logger.warn('指定换车预留到期队列读取失败');
   }finally{
    this.running=false;
   }

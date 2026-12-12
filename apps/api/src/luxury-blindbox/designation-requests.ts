@@ -1,11 +1,13 @@
 import {z} from 'zod';
-import type {LuxuryBlindBoxDesignation,Prisma} from '@prisma/client';
+import type {LuxuryBlindBoxDesignation,LuxuryBlindBoxDesignationOffer,Prisma} from '@prisma/client';
 import {audit,key} from '../common/data';
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {DAY_MS} from '../luxury-scenarios/pricing-types';
 import {initialId} from './initial-input';
 import {designatedOptionsQuery,readDesignatedAvailability} from './designated-preview';
+import {offerSummary,verifiedOffer} from './designation-offer-state';
+import {expireOrderOffer,releaseHeldOffer} from './designation-offer-release';
 import {designationSubtotal} from './designated-price';
 import {requireSignedBlindBoxR4} from './r4-contract';
 
@@ -54,19 +56,29 @@ export function verifiedRequest(row:LuxuryBlindBoxDesignation){
  return s;
 }
 
-export function requestView(row:LuxuryBlindBoxDesignation,now:Date){
+export const lastOffer={offers:{take:1,orderBy:[{createdAt:'desc'},{id:'desc'}]}} satisfies Prisma.LuxuryBlindBoxDesignationInclude;
+export function requestView(row:LuxuryBlindBoxDesignation&{offers?:LuxuryBlindBoxDesignationOffer[]},now:Date,selected=row.offers?.[0]){
  const s=verifiedRequest(row);
+ if(selected){
+  const source=verifiedOffer(selected);
+  ensure(selected.designationId===row.id&&source.requestSourceHash===row.sourceHash&&source.appId===row.appId&&
+   source.contractId===row.contractId&&source.customerId===row.customerId&&source.orderId===row.orderId&&source.custodyId===row.custodyId&&
+   source.target.modelId===row.modelId&&source.quote.chargeDays===s.days&&source.quote.designatedFeeFen===s.designatedFeeFen&&
+   source.quote.serviceFeeFen===s.serviceFeeFen&&+selected.startsAt===+row.startsAt&&+selected.endsAt===+row.endsAt,
+   409,'BLIND_BOX_OFFER_CHANGED','预留与申请不一致，请联系客服');
+ }
+ const offer=selected?offerSummary(selected,now):null;
  return {id:row.id,orderId:row.orderId,custodyId:row.custodyId,revision:row.revision,status:publicState(row,now),
   modelId:s.modelId,label:s.label,year:s.year,days:s.days,fromOriginalPool:s.fromOriginalPool,returnKind:s.returnKind,
   outboundLocation:s.outboundLocation,returnLocation:s.returnLocation,startsAt:s.startsAt,endsAt:s.endsAt,
   dailyFen:s.dailyFen,designatedFeeFen:s.designatedFeeFen,serviceFeeFen:s.serviceFeeFen,subtotalFen:s.subtotalFen,
-  createdAt:row.createdAt,closedAt:row.closedAt,reason:row.closeReason,canPay:false,locked:false};
+  createdAt:row.createdAt,closedAt:row.closedAt,reason:row.closeReason,canPay:false,locked:offer?.status==='HELD',...(offer?{offer}:{})};
 }
 
 export async function listDesignations(tx:Tx,orderId:string,now:Date){
  const signed=await requireSignedBlindBoxR4(tx,orderId);
  const scope={orderId,customerId:signed.customerId,appId:signed.appId,contractId:signed.contractId};
- const rows=await tx.luxuryBlindBoxDesignation.findMany({where:scope,orderBy:[{createdAt:'desc'},{id:'desc'}]});
+ const rows=await tx.luxuryBlindBoxDesignation.findMany({where:scope,include:lastOffer,orderBy:[{createdAt:'desc'},{id:'desc'}]});
  const items=rows.map(r=>requestView(r,now));
  const custody=await tx.luxuryBlindBoxCustody.findFirst({where:{orderId,customerId:signed.customerId,contractId:signed.contractId,
   returnedAt:null,assignment:{status:'ACTIVE',endAt:null},allocation:{status:'CONFIRMED',appId:signed.appId}},
@@ -74,7 +86,7 @@ export async function listDesignations(tx:Tx,orderId:string,now:Date){
    assignment:{select:{order:{select:{status:true,currentAssignmentId:true}},id:true}}}});
  const base={orderId,checkedAt:now.toISOString(),items};
  const blocked=(message:string)=>({...base,current:null,message});
- if(items.some(r=>r.status==='REQUESTED'))return blocked('已有申请待处理，撤回后可重新选择。');
+ if(items.some(r=>r.status==='REQUESTED'))return blocked(items.some(i=>i.locked)?'两程安排及费用已更新，预留期间可免费撤回。':'已有申请待处理，撤回后可重新选择。');
  if(!custody||custody.assignment.order.status!=='ACTIVE'||custody.assignment.order.currentAssignmentId!==custody.assignment.id)
   return blocked('实际交付并开始用车后可申请指定换车。');
  const snapshot=custody.reservation.packageSnapshot as {designatedScope?:unknown[]};
@@ -94,12 +106,13 @@ export async function listDesignations(tx:Tx,orderId:string,now:Date){
 export async function submitDesignation(tx:Tx,orderId:string,actor:Actor,input:Command,now:Date){
  const {customerId,appId}=actor;
  const requestHash=canonicalHash({orderId,customerId,appId,...input,startsAt:input.startsAt.toISOString()});
- const existing=await tx.luxuryBlindBoxDesignation.findUnique({where:{customerId_appId_idempotencyKey:{
+ const existing=await tx.luxuryBlindBoxDesignation.findUnique({include:lastOffer,where:{customerId_appId_idempotencyKey:{
   customerId,appId,idempotencyKey:input.idempotencyKey}}});
  if(existing){
   ensure(existing.orderId===orderId&&existing.requestHash===requestHash,409,'IDEMPOTENCY_MISMATCH','申请内容已变化，请核对原申请');
   return requestView(existing,now);
  }
+ await expireOrderOffer(tx,orderId,now);
  const state=await listDesignations(tx,orderId,now);
  ensure(state.current?.custodyId===input.custodyId,409,'BLIND_BOX_DESIGNATION_BLOCKED',state.message||'当前用车信息已变更，请刷新');
  ensure(input.startsAt>now,409,'BLIND_BOX_DESIGNATED_WINDOW','请选择未来的换出时间');
@@ -118,14 +131,16 @@ export async function submitDesignation(tx:Tx,orderId:string,actor:Actor,input:C
 export async function decideDesignation(tx:Tx,orderId:string,id:string,decision:
  {action:'CANCELLED';actor:Actor;revision:number}|{action:'DECLINED';staffId:string;revision:number;reason:string},now:Date){
  const customer=decision.action==='CANCELLED';
- const row=await tx.luxuryBlindBoxDesignation.findFirst({where:{id,orderId,...(customer?{customerId:decision.actor.customerId,appId:decision.actor.appId}:{})}});
+ const row=await tx.luxuryBlindBoxDesignation.findFirst({include:lastOffer,where:{id,orderId,...(customer?{customerId:decision.actor.customerId,appId:decision.actor.appId}:{})}});
  ensure(row,404,'NOT_FOUND','未找到本单换车申请');
  verifiedRequest(row);
  const reason=customer?'客户已撤回':decision.reason;
  const actorId=customer?decision.actor.customerId:decision.staffId;
  if(row.status===decision.action&&row.closedBy===actorId&&row.closeReason===reason&&row.revision===decision.revision+1)return requestView(row,now);
  ensure(publicState(row,now)==='REQUESTED'&&row.revision===decision.revision,409,'BLIND_BOX_DESIGNATION_CHANGED','申请状态已更新，请刷新查看');
- const updated=await tx.luxuryBlindBoxDesignation.update({where:{id,revision:decision.revision,status:'REQUESTED'},
+ const held=row.offers.find(o=>o.status==='HELD');
+ if(held)await releaseHeldOffer(tx,held,now,actorId,reason,customer?'CUSTOMER':'ADMIN');
+ const updated=await tx.luxuryBlindBoxDesignation.update({include:lastOffer,where:{id,revision:decision.revision,status:'REQUESTED'},
   data:{status:decision.action,closedAt:now,closedBy:actorId,closeReason:reason,revision:{increment:1}}});
  await audit(tx,actorId,'BLIND_BOX_DESIGNATION_'+decision.action,'luxury-blind-box-designation',id,
   {orderId,revision:updated.revision},customer?'CUSTOMER':'ADMIN');
