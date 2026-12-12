@@ -1,5 +1,5 @@
 const service = require('../../services/index');
-const {presentationFor} = require('../../services/vehicle-presentation');
+const {presentationFor,featureFor} = require('../../services/vehicle-presentation');
 const { load, go } = require('../../utils/page');
 
 Page({
@@ -16,8 +16,11 @@ Page({
         const presentationModels = model ? [{...model,reference:card.coverImageUrl}] : [];
         return {...card, label:presentationFor(presentationModels)?.label || card.label, presentationModels};
       });
-      return {entry: {...offer, fallback:offer.coverImageUrl, modelText:presentationFor(offer.models)?.label || offer.modelText, sceneModelCards}};
+      return {entry: {...offer, feature:featureFor(offer.models), fallback:offer.coverImageUrl, modelText:presentationFor(offer.models)?.label || offer.modelText, sceneModelCards}};
     }, {clearOnError: ['entry']});
+  },
+  artError(e) {
+    if (this.data.entry?.feature?.cover===e.currentTarget.dataset.src) this.setData({'entry.feature':null});
   },
   openProfile() { go('/pages/profile/index'); },
   apply() {

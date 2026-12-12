@@ -1,12 +1,18 @@
 <view class="product-detail maincar-detail">
-  <view wx:if="{{loading || (!entry && !error)}}" class="detail-feedback">正在读取主驾商品…</view>
+  <view wx:if="{{!entry && (loading || !error)}}" class="detail-feedback">正在读取主驾商品…</view>
   <view wx:elif="{{error}}" class="detail-feedback">
     <view>{{error}}</view>
     <button class="detail-retry" bindtap="reload">重新读取</button>
     <button wx:if="{{authRequired}}" class="detail-retry" bindtap="openProfile">登录</button>
   </view>
   <block wx:elif="{{entry}}">
-    <view class="detail-hero">
+    <view wx:if="{{entry.feature}}" class="continuation">
+      <image class="model-portrait" mode="aspectFill" webp="{{true}}" src="{{entry.feature.cover}}" data-src="{{entry.feature.cover}}" binderror="artError" aria-label="{{entry.modelText}} 车型示意"/>
+      <view class="portrait-shade"></view>
+      <view class="detail-title">{{entry.modelText}}</view>
+      <view class="portrait-label"><text>{{entry.yearsText}} · 第 {{entry.version}} 版</text><text>AI 生成 · 车型示意</text></view>
+    </view>
+    <view wx:else class="detail-hero">
       <view class="detail-capline"><text>{{entry.categoryText}}主驾订阅</text><text>车型示意 · 第 {{entry.version}} 版</text></view>
       <view class="detail-title">{{entry.modelText}}</view>
       <view class="maincar-stage"><vehicle-stage models="{{entry.models}}" fallback="{{entry.fallback}}" exhibition="{{true}}" multi-angle="{{true}}"/></view>
@@ -58,7 +64,7 @@
               <view wx:if="{{item.yearText}}" class="detail-small">{{item.yearText}}</view>
             </view>
           </view>
-          <view class="detail-help">图片仅作车型示意。换用范围不等于可预约库存，具体车辆和日期以预约确认为准。</view>
+          <view class="detail-help">图片含 AI 生成的车型示意图。换用范围不等于可预约库存，具体车辆和日期以预约确认为准。</view>
         </block>
         <view wx:else class="detail-copy">{{entry.sceneScopeText}}</view>
       </view>
@@ -79,7 +85,7 @@
       </view>
     </view>
     <view class="detail-action-bar">
-      <button class="detail-action" disabled="{{!entry.canApply}}" bindtap="apply">{{entry.canApply ? '申请此主驾' : '当前未开放申请'}}</button>
+      <button class="detail-action" disabled="{{loading || !entry.canApply}}" bindtap="apply">{{entry.canApply ? '申请此主驾' : '当前未开放申请'}}</button>
     </view>
   </block>
 </view>

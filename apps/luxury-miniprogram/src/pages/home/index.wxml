@@ -1,38 +1,81 @@
-<view class="showroom {{slides[current].kind === 'draw' ? 'night' : ''}}">
- <view class="mast" style="top:{{top}}px"><text class="mast-brand">宁达汽车</text><view class="mast-rule"></view><text class="mast-section">订阅展厅</text></view>
+<view class="showroom">
  <view wx:if="{{loading && !items.length}}" class="center-status">正在读取在售车型…</view>
- <block wx:else>
-  <swiper class="deck" current="{{current}}" duration="340" bindchange="change">
-   <swiper-item wx:for="{{slides}}" wx:key="key">
-    <view wx:if="{{item.kind === 'maincar'}}" class="slide">
-     <view class="ident" style="top:calc({{top}}px + 6%)"><view class="marque">{{item.brand}}</view><view class="name {{item.name.length > 12 ? 'long-name' : ''}}">{{item.name}}</view></view>
-     <view class="stage-container" data-key="{{item.key}}" bindtap="open"><vehicle-stage models="{{item.models}}" fallback="{{item.fallback}}" exhibition="{{true}}"/></view>
-     <view class="spec">
-      <view class="spec-line"><text>主驾订阅</text><text>{{item.years}} 款</text></view>
-      <view class="price">{{item.price}}<text class="unit"> / 月{{item.hasPriceRange ? '起' : ''}}</text></view>
-      <button class="enter" data-key="{{item.key}}" bindtap="open">查看主驾产品<text aria-hidden="true">↗</text></button>
+ <scroll-view wx:else class="reader" scroll-y="{{true}}" scroll-into-view="{{anchor}}" scroll-with-animation="{{true}}" enhanced="{{true}}" show-scrollbar="{{false}}">
+  <view id="exhibit" class="exhibit">
+   <swiper class="deck" current="{{current}}" duration="380" bindchange="change">
+    <swiper-item wx:for="{{slides}}" wx:key="key">
+     <view class="slide">
+      <block wx:if="{{item.kind === 'maincar'}}">
+       <view class="spread" data-key="{{item.key}}" bindtap="open">
+        <image wx:if="{{item.feature && !broken[item.feature.cover]}}" class="cover-art" mode="aspectFill" webp="{{true}}" src="{{item.feature.cover}}" data-src="{{item.feature.cover}}" binderror="artError" aria-label="{{item.name}} 车型示意"/>
+        <view wx:else class="archive"><vehicle-stage models="{{item.models}}" fallback="{{item.fallback}}" exhibition="{{true}}"/></view>
+        <view class="shade"></view>
+       </view>
+       <view class="title-block" style="top:calc({{top}}px + 4%)">
+        <view class="marque">{{item.brand}}</view>
+        <view class="name {{item.name.length > 12 ? 'long-name' : ''}}">{{item.name}}</view>
+        <view wx:if="{{item.feature}}" class="headline">{{item.feature.headline}}</view>
+       </view>
+       <view wx:if="{{item.feature && !broken[item.feature.cover]}}" class="credit">AI 生成 · 车型示意</view>
+       <view class="spec">
+        <view class="price">{{item.price}}<text> / 月{{item.hasPriceRange ? '起' : ''}}</text></view>
+        <button class="enter" data-key="{{item.key}}" bindtap="open">查看订阅方案</button>
+       </view>
+      </block>
+      <block wx:else>
+       <image class="cover-art" mode="aspectFill" webp="{{true}}" src="{{item.poster}}" aria-label="待揭晓的车型示意"/>
+       <view class="shade"></view>
+       <view class="title-block" style="top:calc({{top}}px + 4%)"><view class="marque">宁达汽车</view><view class="name">随机抽卡</view><view class="headline">下一程，换一种期待</view></view>
+       <view class="credit">AI 生成 · 场景示意</view>
+       <view class="spec">
+        <button wx:if="{{error}}" class="retry" bindtap="refresh">主驾车型读取失败，点此重试</button>
+        <view wx:else class="draw-sub">{{drawCopy[drawState]}}</view>
+        <button class="enter" bindtap="openBlindBox">{{item.packageCount?'查看抽卡产品':'查看开放状态'}}</button>
+       </view>
+      </block>
      </view>
+    </swiper-item>
+   </swiper>
+   <view class="mast" style="top:{{top - 40}}px">宁达汽车<text>{{active.kind === 'draw' ? '抽卡订阅' : '主驾订阅'}}</text></view>
+   <view class="folio">
+    <view wx:if="{{slides.length <= 8}}" class="pagination">
+     <button wx:for="{{slides}}" wx:key="key" data-index="{{index}}" class="marker {{index === current ? 'selected' : ''}}" bindtap="jump" aria-label="第{{index+1}}页 {{item.name}}"><view></view></button>
     </view>
-    <view wx:else class="slide draw">
-     <image wx:if="{{item.poster}}" class="draw-art" mode="aspectFill" src="{{item.poster}}"/>
-     <view wx:else class="draw-deck" aria-hidden="true"><view class="draw-card"><view class="draw-diamond"></view></view></view>
-     <view class="draw-shade"></view>
-     <view class="ident" style="top:calc({{top}}px + 6%)"><view class="marque">订阅系列</view><view class="name">随机抽卡</view></view>
-     <view class="spec"><view wx:if="{{error}}" class="load-error">主驾车型未能读取　<text bindtap="refresh">重试</text></view>
-      <view class="spec-line"><text>随机抽卡订阅</text></view>
-      <view class="draw-sub">{{drawCopy[drawState]}}</view>
-      <button class="enter" bindtap="openBlindBox">{{item.packageCount?'查看抽卡产品':'查看开放状态'}}<text aria-hidden="true">↗</text></button>
-     </view>
-    </view>
-   </swiper-item>
-  </swiper>
-  <view wx:if="{{slides.length}}" class="folio">
-   <view class="counter">{{slides[current].position}} <text>/ {{totalText}}</text></view>
-   <view class="track"><view class="track-fill" style="left:{{current * 100 / slides.length}}%;width:{{100 / slides.length}}%"></view></view>
-   <button class="step" data-step="-1" disabled="{{current === 0}}" bindtap="shift" aria-label="上一款">‹</button>
-   <button class="step" data-step="1" disabled="{{current + 1 === slides.length}}" bindtap="shift" aria-label="下一款">›</button>
+    <view wx:else class="pagination"><button class="step" data-step="-1" disabled="{{!current}}" bindtap="shift" aria-label="上一款">‹</button><text>{{active.position}} / {{totalText}}</text><button class="step" data-step="1" disabled="{{current + 1 === slides.length}}" bindtap="shift" aria-label="下一款">›</button></view>
+    <button class="more" bindtap="readStory" aria-label="上滑阅读{{active.name}}介绍"><view></view><view></view></button>
+   </view>
   </view>
- </block>
+  <view id="article" class="article" style="padding-top:{{top + 12}}px">
+   <block wx:if="{{active.kind === 'maincar'}}">
+    <view class="eyebrow">{{active.brand}} {{active.name}}　 /　{{active.years}} 款</view>
+    <block wx:if="{{active.feature}}">
+     <view class="chapter">{{active.feature.sections[0].heading}}</view>
+     <view class="prose">{{active.feature.sections[0].body}}</view>
+     <image wx:if="{{!broken[active.feature.detail]}}" class="feature-image" src="{{active.feature.detail}}" mode="aspectFill" webp="{{true}}" data-src="{{active.feature.detail}}" binderror="artError" aria-label="{{active.name}} 设计细节示意"/>
+     <view class="caption"><text>{{active.feature.city}}</text><text>AI 生成 · 车型示意</text></view>
+     <view class="chapter">{{active.feature.sections[1].heading}}</view>
+     <view class="prose">{{active.feature.sections[1].body}}</view>
+     <view class="facts"><text wx:for="{{active.feature.features}}" wx:key="*this">{{item}}</text></view>
+     <view class="stroll"><text>散步灵感</text>{{active.feature.walk}}</view>
+     <view class="footnote">图片为场景创作，车色与配置以实际交付车辆为准。</view>
+    </block>
+    <block wx:else>
+     <view class="chapter">{{active.name}}</view>
+     <view class="archive-feature"><vehicle-stage models="{{active.models}}" fallback="{{active.fallback}}"/></view>
+     <view class="prose">查看本款主驾的订阅月费、里程额度与可换用车型。具体车况和交付安排以确认结果为准。</view>
+    </block>
+    <button class="enter" data-key="{{active.key}}" bindtap="open">查看订阅方案</button>
+   </block>
+   <block wx:else>
+    <view class="eyebrow">宁达汽车　 /　随机抽卡</view>
+    <view class="chapter">从喜欢的车池开始</view>
+    <view class="prose">先看车池里的车型，再选择订阅套餐。抽取范围以当次可用车源为准，确认配车后再办理交接。</view>
+    <view class="draw-sub">{{drawCopy[drawState]}}</view>
+    <button class="enter" bindtap="openBlindBox">{{active.packageCount?'查看抽卡产品':'查看开放状态'}}</button>
+   </block>
+   <button class="back" bindtap="returnTop">返回封面 ↑</button>
+  </view>
+ </scroll-view>
  <view wx:if="{{choices.length}}" class="scrim" bindtap="dismiss"><view class="sheet" catchtap="idle"><view class="sheet-title">选择主驾方案<button size="mini" bindtap="dismiss">关闭</button></view>
   <scroll-view scroll-y class="choice-list"><button wx:for="{{choices}}" wx:key="id" data-id="{{item.id}}" bindtap="selectOffer">{{item.title}}　{{item.price}} / 月{{item.starting ? '起' : ''}}</button></scroll-view></view></view>
 </view>

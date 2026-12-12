@@ -1,4 +1,4 @@
-:host{display:block;width:100%;height:100%}.stage{position:relative;width:100%;height:100%;min-height:180rpx;display:flex;align-items:center;justify-content:center;overflow:hidden}.car{display:block;width:100%;height:100%}.compact{min-height:0}.missing{font-size:24rpx;color:#666a67}.compact .missing{font-size:20rpx}
+:host{display:block;width:100%;height:100%}.stage{position:relative;width:100%;height:100%;min-height:180rpx;display:flex;align-items:center;justify-content:center;overflow:hidden}.car{display:block;width:100%;height:100%}.compact{min-height:0}.missing{font-size:24rpx;color:var(--vehicle-missing,#666a67)}.compact .missing{font-size:20rpx}
 :host .exhibition{min-height:0}
 .exhibition .car{width:92%;height:100%;flex:none}
 .exhibition .reference{width:100%}
@@ -8,3 +8,4 @@
 .angle{display:flex;align-items:center;justify-content:center;margin:0;padding:0 20rpx;min-height:64rpx;border-radius:0;background:transparent;color:#646861;font-size:23rpx;line-height:1.3}
 .angle::after{border:0}
 .angle.active{color:#20251e;font-weight:600;text-decoration:underline;text-underline-offset:6rpx}
+.compact .thumb{width:100%;flex:none;transform:translateY(-5%)}

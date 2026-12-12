@@ -1,48 +1,68 @@
-<view class="luxury-page">
-  <view class="luxury-hero">
-    <view class="luxury-title">场景用车</view>
-    <text class="luxury-note">选择主驾订阅，查看本单可换车型和预约日期。</text>
+<view class="drive-page" style="padding-top:{{driveTop || 64}}px">
+  <view class="drive-scenery {{!loading && !error && (items.length || orders.length || records.length || pending) ? 'detailed' : ''}}" aria-hidden="true">
+    <image mode="aspectFill" src="/assets/drive/pass.jpg"/>
   </view>
-  <view wx:if="{{loading}}" class="luxury-empty">正在读取…</view>
-  <view wx:elif="{{error}}" class="luxury-error">
-    {{error}}
-    <button class="luxury-secondary" bindtap="reload">重新读取</button>
-    <button wx:if="{{authRequired}}" class="luxury-secondary" bindtap="profile">登录</button>
-  </view>
-  <block wx:else>
-    <button wx:if="{{pending}}" bindtap="resume" class="luxury-secondary">核对上次预约</button>
-    <block wx:if="{{authenticated}}">
-      <view class="luxury-section">主驾订阅</view>
-      <view wx:if="{{!orders.length}}" class="luxury-note">当前暂无可办理场景预约的主驾订阅。已提交的申请可在下方查看。</view>
-      <view wx:elif="{{orders.length === 1}}" class="luxury-note">{{order.label}}</view>
-      <radio-group wx:else bindchange="selectOrder">
-        <label wx:for="{{orders}}" wx:key="id" class="luxury-check">
-          <radio value="{{item.id}}" checked="{{order.id===item.id}}"/><text>{{item.label}}</text>
-        </label>
-      </radio-group>
-      <view wx:if="{{order}}" class="luxury-section">本单可换车型</view>
-      <view wx:if="{{order && !items.length}}" class="luxury-empty">本订阅暂无可申请的换用车型。</view>
-    </block>
-    <block wx:else>
-      <button class="luxury-primary" bindtap="profile">登录查看本单可换车型</button>
-      <view class="luxury-section">场景车型预览</view>
-      <view wx:if="{{!items.length}}" class="luxury-empty">暂无已发布的场景车型。</view>
-    </block>
-    <view wx:for="{{items}}" wx:key="id" class="luxury-card">
-      <view class="luxury-card-title">{{item.title}}</view>
-      <text class="luxury-note">{{item.modelsText}} · {{item.leadText}}</text>
-      <view class="product-model-image"><vehicle-stage models="{{item.models}}" fallback="{{item.coverImageUrl}}"/></view>
-      <view class="luxury-row"><text>车型参考月价</text><text>{{item.monthlyText}}</text></view>
-      <view wx:if="{{item.sceneDailyRentText}}" class="luxury-row"><text>场景车临租日价</text><text>{{item.sceneDailyRentText}}／日</text></view>
-      <view wx:if="{{authenticated && item.canRequest && item.inventory.earliestBookableDate}}" class="luxury-note">当前最早可申请 {{item.inventory.earliestBookableDate}}</view>
-      <view wx:if="{{item.availabilityHint}}" class="luxury-status">{{item.availabilityHint}}</view>
-      <view wx:elif="{{authenticated && !item.canRequest}}" class="luxury-status">当前暂不可预约，请稍后核对预约条件。</view>
-      <button wx:if="{{authenticated}}" class="luxury-secondary" data-id="{{item.id}}" bindtap="book">查看预约条件</button>
+  <view class="drive-cap" style="height:{{driveTop || 64}}px" aria-hidden="true"></view>
+  <view class="drive-content">
+    <view class="drive-title">场景换车</view>
+    <view class="drive-lead">按主驾订单查看可换车型与档期。</view>
+    <view wx:if="{{loading}}" class="drive-end drive-note">正在读取车型与预约…</view>
+    <view wx:elif="{{error}}" class="drive-end drive-fault">
+      {{error}}
+      <button wx:if="{{authRequired}}" class="drive-button" bindtap="profile">登录</button>
+      <button class="{{authRequired ? 'drive-outline' : 'drive-button'}}" bindtap="reload">重新读取</button>
     </view>
-    <block wx:if="{{authenticated}}">
-      <view class="luxury-section">我的预约</view>
-      <view wx:if="{{!records.length}}" class="luxury-note">暂无预约记录</view>
-      <button wx:for="{{records}}" wx:key="id" class="luxury-secondary" bindtap="details" data-id="{{item.id}}">{{item.startText}} · {{item.statusText}}</button>
-    </block>
-  </block>
+    <view wx:else class="{{items.length || orders.length || records.length || pending ? 'scene-list' : 'drive-end'}}">
+      <button wx:if="{{pending}}" class="drive-outline scene-pending" bindtap="resume">核对上次预约</button>
+      <block wx:if="{{authenticated}}">
+        <block wx:if="{{!orders.length}}">
+          <view class="drive-note">暂无可预约换车的主驾订阅。</view>
+          <button class="drive-button" bindtap="browse">浏览主驾车型</button>
+        </block>
+        <view wx:elif="{{orders.length === 1}}">
+          <view class="drive-section">当前主驾</view>
+          <view class="drive-note">{{order.title}}</view>
+        </view>
+        <block wx:else>
+          <view class="drive-section">选择主驾订阅</view>
+          <radio-group bindchange="selectOrder">
+            <label wx:for="{{orders}}" wx:key="id" class="order-choice">
+              <radio value="{{item.id}}" checked="{{order.id===item.id}}" color="#252829"/>
+              <view>{{item.title}}<view class="order-id">订单号 {{item.id}}</view></view>
+            </label>
+          </radio-group>
+        </block>
+        <view wx:if="{{order}}" class="drive-section">本单可换车型</view>
+        <view wx:if="{{order && !items.length}}" class="drive-note">本单暂无可申请的换用车型。</view>
+      </block>
+      <block wx:else>
+        <view wx:if="{{!items.length}}" class="drive-note">暂无公开展示的场景车型。</view>
+        <button class="drive-button" bindtap="profile">登录查看本单可换车型</button>
+        <view wx:if="{{items.length}}" class="drive-section">场景车型预览</view>
+      </block>
+      <view wx:for="{{items}}" wx:key="id" class="scene-offer">
+        <view class="scene-car">
+          <view class="scene-image">
+            <vehicle-stage models="{{item.models}}" fallback="{{item.coverImageUrl}}" compact="{{true}}"/>
+          </view>
+          <view class="scene-model">
+            <view class="scene-name">{{item.title}}</view>
+            <view wx:if="{{item.modelsText && item.modelsText !== item.title}}" class="drive-foot">{{item.modelsText}}</view>
+            <view class="drive-note">{{item.leadText}}</view>
+          </view>
+        </view>
+        <view wx:if="{{item.sceneDailyRentText}}" class="drive-pair"><text>场景车临租日价</text><text>{{item.sceneDailyRentText}}／日</text></view>
+        <view class="drive-pair"><text>车型参考月价</text><text>{{item.monthlyText}}</text></view>
+        <view wx:if="{{authenticated && item.canRequest && item.inventory.earliestBookableDate}}" class="drive-foot">最早可申请 {{item.inventory.earliestBookableDate}}</view>
+        <view wx:if="{{item.availabilityHint}}" class="drive-foot">{{item.availabilityHint}}</view>
+        <view wx:elif="{{authenticated && !item.canRequest}}" class="drive-foot">当前暂不可预约，请稍后核对预约条件。</view>
+        <button wx:if="{{authenticated}}" class="drive-outline" data-id="{{item.id}}" bindtap="book">查看预约条件</button>
+      </view>
+      <block wx:if="{{authenticated}}">
+        <view class="drive-section">我的预约</view>
+        <view wx:if="{{!records.length}}" class="drive-note">暂无预约记录</view>
+        <button wx:for="{{records}}" wx:key="id" class="drive-link" bindtap="details" data-id="{{item.id}}">{{item.startText}} · {{item.statusText}}</button>
+      </block>
+    </view>
+  </view>
 </view>

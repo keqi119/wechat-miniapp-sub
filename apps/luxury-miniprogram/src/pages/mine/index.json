@@ -1,1 +1,7 @@
-{"navigationBarTitleText":"我的订阅"}
+{
+  "navigationBarTitleText": "我的订阅",
+  "navigationStyle": "custom",
+  "navigationBarTextStyle": "white",
+  "backgroundColor": "#070809",
+  "backgroundTextStyle": "light"
+}

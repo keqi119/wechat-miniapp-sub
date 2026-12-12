@@ -1,5 +1,5 @@
 <view class="collection">
- <view class="cover"><image wx:if="{{drawPoster}}" src="{{drawPoster}}" mode="aspectFill"/><view wx:else class="draw-deck" aria-hidden="true"><view class="draw-card"><view class="draw-diamond"></view></view></view><view class="fade"></view>
+ <view class="cover"><image webp="{{true}}" wx:if="{{drawPoster}}" src="{{drawPoster}}" mode="aspectFill"/><view wx:else class="draw-deck" aria-hidden="true"><view class="draw-card"><view class="draw-diamond"></view></view></view><view class="fade"></view>
  <view class="head"><text class="eyebrow">随机抽卡订阅</text><view class="title">选择车池</view></view></view>
  <view class="rows"><view wx:if="{{loading}}" class="status">正在读取已发布的套餐…</view>
  <view wx:elif="{{error}}" class="status">{{error}}<button bindtap="reload">重新读取</button></view>

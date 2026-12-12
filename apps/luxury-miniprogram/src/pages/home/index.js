@@ -6,11 +6,12 @@ const drawCopy={open:'选择车池，抽取座驾',browse:'可浏览 · 暂未�
  failed:'车池暂时无法读取',empty:'暂无在售套餐',unopened:'随机抽卡暂未开放'};
 
 Page({
- data:{items:[],blindBoxItems:[],drawState:'loading',drawCopy,slides:[],current:0,totalText:'',loading:true,error:'',choices:[],top:54},
+ data:{items:[],blindBoxItems:[],drawState:'loading',drawCopy,slides:[],current:0,totalText:'',loading:true,error:'',choices:[],top:64,active:null,anchor:'',broken:{}},
  onLoad(){
-  const capsule=wx.getMenuButtonBoundingClientRect?.();
-  const inset=wx.getWindowInfo?.().statusBarHeight||24;
-  this.setData({top:Math.max(capsule?.bottom||0,inset+32)+10});
+  let bottom=0,status=24;
+  try{bottom=wx.getMenuButtonBoundingClientRect?.()?.bottom||0;}catch(_){}
+  try{status=wx.getWindowInfo?.()?.statusBarHeight||status;}catch(_){}
+  this.setData({top:Math.max(bottom+8,status+44)});
  },
  onShow(){
   navigation.onShow(this,0);
@@ -21,18 +22,27 @@ Page({
  onHide(){this.visible=false;this.generation++;this.setData({choices:[]});navigation.onHide(this);},
  onUnload(){this.onHide();},
  refresh(){return this.onShow();},
- syncChrome(slide){
-  const dark=slide?.kind==='draw';
-  if(typeof wx!=='undefined'&&wx.setNavigationBarColor)wx.setNavigationBarColor({
-   frontColor:dark?'#ffffff':'#000000',backgroundColor:dark?'#151715':'#f5f5f2',animation:{duration:0}
-  });
+ showSlide(index){
+  const active=this.data.slides[index];
+  if(active)this.setData({current:index,active,choices:[],anchor:''});
+ },
+ jump(e){this.showSlide(Number(e.currentTarget.dataset.index));},
+ readStory(){this.scrollToSection('article');},
+ returnTop(){this.scrollToSection('exhibit');},
+ scrollToSection(id){
+  this.setData({anchor:''},()=>this.setData({anchor:id}));
+ },
+ artError(e){
+  const {src}=e.currentTarget.dataset;
+  if(src)this.setData({broken:{...this.data.broken,[src]:true}});
  },
  rebuild(){
   const previous=this.data.slides[this.data.current]?.key;
   const slides=showroomSlides(this.data.items,this.data.blindBoxItems);
   const index=previous&&this.hasReadCars?slides.findIndex(s=>s.key===previous):-1;
-  this.setData({slides,current:Math.max(0,index),totalText:String(slides.length).padStart(2,'0')});
-  this.syncChrome(slides[Math.max(0,index)]);
+  const current=Math.max(0,index);
+  this.setData({slides,current,active:slides[current],totalText:String(slides.length).padStart(2,'0'),
+   ...(index<0 && previous && previous!==slides[current].key ? {anchor:'exhibit',choices:[]} : {})});
  },
  async loadCars(generation){
   this.setData({loading:true,error:''});
@@ -62,11 +72,11 @@ Page({
  },
  change(event){
   const index=event.detail.current;
-  if(Number.isInteger(index)&&this.data.slides[index]){this.setData({current:index,choices:[]});this.syncChrome(this.data.slides[index]);}
+  if(Number.isInteger(index)&&index!==this.data.current)this.showSlide(index);
  },
  shift(event){
   const index=this.data.current+Number(event.currentTarget.dataset.step);
-  if(this.data.slides[index]){this.setData({current:index});this.syncChrome(this.data.slides[index]);}
+  this.showSlide(index);
  },
  open(e){
   const slide=this.data.slides.find(s=>s.key===e.currentTarget.dataset.key);

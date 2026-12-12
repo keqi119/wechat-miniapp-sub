@@ -1,1 +1,30 @@
-@import "../../styles/luxury.wxss";
+@import "../../styles/drive.wxss";
+.drive-scenery::after{
+  background:linear-gradient(180deg,rgba(7,8,9,.72),rgba(7,8,9,.58) 20%,rgba(7,8,9,.14) 34%,rgba(7,8,9,.76) 54%,rgba(7,8,9,.94) 80%,#070809);
+}
+.account{display:flex;align-items:center;gap:24rpx;justify-content:space-between}
+.identity{min-width:0;overflow-wrap:anywhere}
+.identity .extended{font-size:clamp(20px,5.2vw,26px);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.identity .drive-lead{margin-top:6rpx}
+.drive-page .account-action{
+  flex:none;width:auto;min-width:96px;min-height:44px;margin-top:0;padding:12rpx 35rpx;
+  font-size:clamp(14px,3.6vw,17px);
+}
+.shortcuts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:32rpx}
+.drive-page .shortcut{
+  display:flex;align-items:center;justify-content:center;flex-direction:column;gap:18rpx;
+  min-height:60px;width:100%;font-size:clamp(13px,3.4vw,16px);line-height:1.4;text-shadow:0 1px 6px rgba(0,0,0,.48);
+}
+.shortcut-icon{position:relative;width:24px;height:24px}
+.shortcut-icon::before,.shortcut-icon::after{content:"";position:absolute;box-sizing:border-box}
+.orders::before{left:3px;top:2px;width:18px;height:21px;border:1.5px solid;border-radius:3px}
+.orders::after{top:8px;left:7px;width:10px;height:6px;border:solid;border-width:1.5px 0}
+.contracts::before{left:2px;top:3px;width:18px;height:19px;border:solid;border-width:1.5px 0 1.5px 1.5px;border-radius:3px 0 0 3px;clip-path:polygon(0 0,72% 0,55% 100%,0 100%)}
+.contracts::after{top:3px;left:14px;width:5px;height:17px;transform:rotate(38deg);border:1.5px solid;border-radius:2px 2px 4px 4px}
+.bills::before{top:4px;left:1px;width:22px;height:17px;border:1.5px solid;border-radius:3px}
+.bills::after{top:9px;right:1px;width:9px;height:7px;border:1.5px solid;border-radius:3px 0 0 3px}
+@media(max-height:720px){
+  .drive-scenery::after{background:linear-gradient(180deg,rgba(7,8,9,.7),rgba(7,8,9,.42) 24%,rgba(7,8,9,.77) 41%,#070809)}
+  .shortcuts{margin-bottom:20rpx}
+  .drive-page .drive-link{min-height:44px}
+}

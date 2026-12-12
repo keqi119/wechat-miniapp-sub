@@ -1,6 +1,8 @@
+const {syncDriveInset}=require('../../utils/drive');
 const {api,loadScene,go,openScene,sync}=require('../../utils/scene-page');
 const {navigation}=require('../../utils/tab-navigation');
 Page({
+  onLoad:syncDriveInset,onResize:syncDriveInset,
  data:{items:[],orders:[],order:null,records:[],loading:true,error:''},
  clean(){return {items:[],orders:[],order:null,records:[],pending:null};},
  onShow(){navigation.onShow(this,1);return this.reload();},onHide(){navigation.onHide(this);},onUnload(){this._disposed=true;navigation.onHide(this);},
@@ -30,5 +32,6 @@ Page({
   const pending=this.data.pending;
   if(pending)go('/pages/scene-booking/index?id='+encodeURIComponent(pending.offerId||'')+'&orderId='+encodeURIComponent(pending.orderId||''));
  },
- details(e){openScene(this.data.records.find(s=>s.id===e.currentTarget.dataset.id));},profile(){go('/pages/profile/index');}
+ details(e){openScene(this.data.records.find(s=>s.id===e.currentTarget.dataset.id));},
+ profile(){go('/pages/profile/index');},browse(){go('/pages/home/index');}
 });

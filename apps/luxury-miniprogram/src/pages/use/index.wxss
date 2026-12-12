@@ -1,1 +1,15 @@
-@import "../../styles/luxury.wxss";
+@import "../../styles/drive.wxss";
+.use-list{margin-top:clamp(40px,10vh,90px)}
+.use-order{padding:26rpx 0;border-top:1px solid rgba(255,255,255,.24)}
+.use-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12rpx;flex-wrap:wrap;margin-bottom:12rpx;font-size:clamp(17px,4.7vw,21px);line-height:1.45;font-weight:500}
+.use-heading .drive-note{color:#fff;font-weight:400}
+.use-balance{margin:32rpx 0 26rpx}
+.use-time{font-size:clamp(24px,7.2vw,34px);font-variant-numeric:tabular-nums;margin:4rpx 0;line-height:1.38}
+.use-order .drive-button + .drive-outline,.use-order .drive-outline + .drive-outline{margin-top:18rpx}
+.scene-progress{margin-top:26rpx;padding-top:26rpx;border-top:1px solid rgba(255,255,255,.16)}
+.use-links{margin-top:24rpx}
+@media(max-height:660px){
+  .use-list{margin-top:5vh}
+  .use-order{padding:20rpx 0}
+  .use-balance{margin:16rpx 0}
+}

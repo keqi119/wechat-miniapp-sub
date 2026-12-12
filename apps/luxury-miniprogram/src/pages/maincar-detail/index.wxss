@@ -1,14 +1,20 @@
 @import "../../styles/product-detail.wxss";
 .maincar-stage { height: 400rpx; margin: 24rpx -34rpx 0; overflow: hidden; }
-.maincar-caption { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 10rpx 20rpx; padding: 14rpx 0 24rpx; color: #50584d; font-size: 24rpx; }
-.maincar-caption .detail-strong { color: #242a22; }
+.maincar-caption { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 10rpx 20rpx; padding: 14rpx 0 24rpx; color: #bfc1c4; font-size: 24rpx; }
+.maincar-caption .detail-strong { color: #fff; }
 .maincar-price-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8rpx 14rpx; }
-.maincar-availability { padding: 5rpx 12rpx; border-radius: 6rpx; background: #40463d; color: #e4e8e0; font-size: 23rpx; line-height: 1.4; }
-.maincar-available { color: #d4f3a8; background: #35432c; }
-.maincar-specs { display: flex; gap: 24rpx; margin-top: 22rpx; padding-top: 17rpx; border-top: 1rpx solid #555d50; }
+.maincar-availability { padding: 5rpx 12rpx; border-radius: 6rpx; background: #303236; color: #e4e8e0; font-size: 23rpx; line-height: 1.4; }
+.maincar-available { color: #e2f1e8; background: #243830; }
+.maincar-specs { display: flex; gap: 24rpx; margin-top: 22rpx; padding-top: 17rpx; border-top: 1rpx solid #34363a; }
 .maincar-spec { flex: 1; min-width: 0; font-size: 24rpx; line-height: 1.55; }
-.maincar-spec-key { color: #c1cab9; margin-bottom: 3rpx; font-size: 22rpx; }
+.maincar-spec-key { color: #b9bdc2; margin-bottom: 3rpx; font-size: 22rpx; }
 .maincar-scene-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18rpx 16rpx; }
-.maincar-scene { box-sizing: border-box; min-width: 0; padding-bottom: 12rpx; border-bottom: 1rpx solid #d9dcd3; }
+.maincar-scene { box-sizing: border-box; min-width: 0; padding-bottom: 12rpx; border-bottom: 1rpx solid #34363a; }
 .maincar-scene-stage { height: 114rpx; overflow: hidden; }
 .maincar-scene-name { font-size: 27rpx; font-weight: 600; line-height: 1.45; margin: 8rpx 0 3rpx; }
+.maincar-detail{--vehicle-missing:#babec4}
+.continuation{position:relative;overflow:hidden;height:82vw;max-height:48vh;background:#070809}
+.model-portrait{position:absolute;top:53%;transform:translateY(-57%);width:100%;height:190vw}
+.portrait-shade{position:absolute;inset:0;background:linear-gradient(180deg,#070809 0%,rgba(7,8,9,.34) 14%,transparent 36%,transparent 73%,#070809 99%)}
+.continuation .detail-title{position:absolute;top:2%;left:4.5%;right:4.5%;text-shadow:0 2px 12px #111;font-size:clamp(21px,6vw,36px);line-height:1.25}
+.portrait-label{position:absolute;bottom:1%;left:4.5%;right:4.5%;display:flex;justify-content:space-between;font-size:12px;line-height:1.5;color:#dedfe1}

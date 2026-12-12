@@ -1,0 +1,69 @@
+/* The photograph, its shadows and the lower navigation share a single dark field. */
+page{background:#070809;color:#fff}
+.drive-page{
+  min-height:100vh;position:relative;display:flex;flex-direction:column;box-sizing:border-box;
+  color:#fff;background:#070809;word-break:break-word;
+  padding:0 6% calc(77px + env(safe-area-inset-bottom));
+}
+.drive-scenery{
+  position:absolute;top:0;left:0;right:0;height:calc(100vh - 77px - env(safe-area-inset-bottom));
+  pointer-events:none;overflow:hidden;
+}
+.drive-scenery image{display:block;width:100%;height:100vh}
+.drive-scenery::after{
+  content:"";position:absolute;inset:0;
+  background:linear-gradient(180deg,rgba(7,8,9,.65),rgba(7,8,9,.56) 22%,rgba(7,8,9,.04) 45%,rgba(7,8,9,.56) 70%,#070809 100%);
+}
+.drive-scenery.detailed::after{
+  background:linear-gradient(180deg,rgba(7,8,9,.8),rgba(7,8,9,.54) 23%,rgba(7,8,9,.7) 44%,rgba(7,8,9,.94) 75%,#070809 100%);
+}
+.drive-cap{
+  position:fixed;left:0;right:0;top:0;z-index:3;pointer-events:none;
+  background:linear-gradient(180deg,rgba(7,8,9,.94),rgba(7,8,9,.72) 65%,transparent);
+}
+.drive-content{
+  position:relative;flex:1 0 auto;display:flex;flex-direction:column;
+  padding:24rpx 0 48rpx;min-width:0;
+}
+.drive-title{font:400 clamp(27px,7.6vw,36px)/1.35 'Songti SC','STSong',serif;letter-spacing:2rpx}
+.drive-lead,.drive-note,.drive-foot{
+  font-size:clamp(13px,3.4vw,16px);line-height:1.65;overflow-wrap:anywhere;color:rgba(255,255,255,.8);
+}
+.drive-lead{margin-top:14rpx;color:#efefef;text-shadow:0 1px 6px rgba(0,0,0,.44)}
+.drive-foot{margin-top:10rpx;color:#cbcdd0}
+.drive-section{font-size:clamp(17px,4.4vw,22px);font-weight:500;line-height:1.45;margin:44rpx 0 18rpx}
+.drive-end{margin-top:auto;padding-top:52rpx}
+.drive-page button{margin:0;padding:0;font-weight:400;white-space:normal;word-break:break-word;line-height:1.45;color:inherit;background:transparent;border-radius:0}
+.drive-page button::after{border:0}
+.drive-page .drive-button,.drive-page .drive-outline{
+  display:flex;align-items:center;justify-content:center;width:100%;min-height:46px;
+  margin-top:28rpx;padding:18rpx 32rpx;border-radius:100px;font-size:clamp(15px,3.9vw,18px);font-weight:500;
+}
+.drive-page .drive-button{background:#fff;color:#111315}
+.drive-page .drive-outline{border:1px solid rgba(255,255,255,.57);color:#fff}
+.drive-page .drive-link{
+  position:relative;width:100%;display:flex;align-items:center;text-align:left;
+  padding:20rpx 42rpx 20rpx 0;min-height:48px;border-top:1px solid rgba(255,255,255,.16);
+  font-size:clamp(14px,3.8vw,17px);
+}
+.drive-page .drive-link::after{
+  content:"";position:absolute;left:auto;top:50%;right:8rpx;width:7px;height:7px;
+  transform:translateY(-50%) rotate(45deg);transform-origin:center;
+  border:solid #d6d8d9;border-width:1px 1px 0 0;border-radius:0;
+}
+.drive-pair{
+  display:flex;align-items:baseline;justify-content:space-between;gap:22rpx;margin:10rpx 0;
+  line-height:1.58;font-size:clamp(14px,3.7vw,17px);
+}
+.drive-pair text:first-child{flex-shrink:0;color:#c8cacc}
+.drive-pair text:last-child{min-width:0;overflow-wrap:anywhere;text-align:right;font-variant-numeric:tabular-nums}
+.drive-fault{font-size:clamp(15px,3.9vw,18px);color:#fff3ec;line-height:1.65;overflow-wrap:anywhere}
+.drive-page .button-hover{opacity:.76}
+@media(max-height:660px){
+  .drive-content{padding:14rpx 0 36rpx}
+  .drive-end{padding-top:28rpx}
+  .drive-section{margin:30rpx 0 14rpx}
+}
+
+@keyframes reveal-page{from{opacity:.68}to{opacity:1}}
+@media (prefers-reduced-motion:no-preference){.drive-content{animation:reveal-page .24s ease-out}}

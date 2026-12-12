@@ -1,1 +1,9 @@
-{"navigationStyle":"custom","navigationBarTextStyle":"black","backgroundColor":"#f5f5f2","disableScroll":true,"usingComponents":{"vehicle-stage":"/components/vehicle-stage/index"}}
+{
+  "navigationStyle": "custom",
+  "navigationBarTextStyle": "white",
+  "backgroundColor": "#070809",
+  "disableScroll": true,
+  "usingComponents": {
+    "vehicle-stage": "/components/vehicle-stage/index"
+  }
+}
