@@ -13,10 +13,36 @@ function retentionConfirmation(row){
  check(row.status==='OFFERED'&&row.id&&/^[a-f0-9]{64}$/.test(row.sourceHash));
  return {revision:row.revision,sourceHash:row.sourceHash,idempotencyKey:'b04-confirm-'+row.sourceHash};
 }
+function rotationRow(r,id){
+ const ok=state=>{if(!state)throw Error('轮换结算与本单不符，请刷新核对。');};
+ const fen=n=>Number.isSafeInteger(n)&&n>=0;
+ ok(r&&r.orderId===id&&id&&typeof r.custodyId==='string'&&r.custodyId&&typeof r.vin==='string'&&r.vin&&
+  r.dailyFen===99900&&fen(r.amountFen)&&(r.amountFen?typeof r.billId==='string'&&r.billId:r.billId===null)&&
+  Array.isArray(r.events)&&r.events.length&&Date.parse(r.returnedAt)>Date.parse(r.deliveredAt));
+ const stamp=n=>new Date(n+28800000).toISOString().slice(0,19).replace('T',' ');
+ const minutes=n=>String(Number(n.toFixed(3)));
+ const same=(a,b)=>Math.abs(a-b)<1e-6;
+ let total=0,until=Date.parse(r.deliveredAt)+720*3600000;
+ const events=r.events.map(e=>{
+  const {dueAt,endAt,attributableMinutes:a,excludedMinutes:x,graceMinutes:g,billableMinutes:b,amountFen:f}=e;
+  ok(Number.isSafeInteger(dueAt)&&Number.isSafeInteger(endAt)&&dueAt>=until&&endAt>dueAt&&endAt<=Date.parse(r.returnedAt)&&
+   [a,x,g,b].every(n=>Number.isFinite(n)&&n>=0)&&fen(f)&&same(g,Math.min(60,a))&&same(a+x,(endAt-dueAt)/60000)&&same(b+g,a));
+  total+=f;until=endAt;
+  return {dueAt,start:stamp(dueAt),end:stamp(endAt),held:minutes(a+x),excluded:minutes(x),grace:minutes(g),charge:minutes(b),amount:(f/100).toFixed(2)};
+ });
+ ok(total===r.amountFen);
+ return {custodyId:r.custodyId,vin:r.vin,amount:(total/100).toFixed(2),billId:r.billId,events};
+}
 function createBlindBoxRetentionApi(config,request,platform){
  const {call,owner,assertOwner}=sceneTransport(config,request,platform,':blind-box-allocations');
  const path=id=>'/customer/luxury/blind-box/orders/'+encodeURIComponent(id)+'/retentions';
  return {
+  async getRotationSettlements(id){
+   const stamp=owner(),result=await call('GET','/customer/luxury/blind-box/orders/'+encodeURIComponent(id)+'/rotation-settlements');
+   assertOwner(stamp);
+   if(!Array.isArray(result?.items))throw Error('轮换结算未能读取，请刷新重试。');
+   return result.items.map(r=>rotationRow(r,id));
+  },
   async getRetentionOffers(id){
    const stamp=owner(),result=await call('GET',path(id));assertOwner(stamp);check(Array.isArray(result.items));
    return result.items.map(r=>retentionRow(r,id));
@@ -27,4 +53,4 @@ function createBlindBoxRetentionApi(config,request,platform){
   },
  };
 }
-module.exports={retentionRow,retentionConfirmation,createBlindBoxRetentionApi};
+module.exports={rotationRow,retentionRow,retentionConfirmation,createBlindBoxRetentionApi};

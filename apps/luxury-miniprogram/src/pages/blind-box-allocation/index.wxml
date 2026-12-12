@@ -51,7 +51,7 @@
     <view wx:elif="{{!listError && !message}}" class="luxury-empty">本单暂无配车安排。签约及首段款项核验完成后，可在此查看配车。</view>
     <button wx:if="{{outdated}}" class="luxury-primary" bindtap="backToUse">查看最新用车安排</button>
     <view wx:else class="rotation-tools">
-      <button wx:if="{{current.ruleVersionId === 'BLIND_BOX_R4'}}" class="luxury-secondary" bindtap="openRetention">原车留用报价</button>
+      <button wx:if="{{current.ruleVersionId === 'BLIND_BOX_R4'}}" class="luxury-secondary" bindtap="openRetention">留用与轮换结算</button>
       <button class="luxury-secondary" bindtap="reload" disabled="{{busy}}">刷新本单</button>
     </view>
   </block>

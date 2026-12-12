@@ -10,8 +10,8 @@ import {settleRotationUse} from './rotation-pricing';
 import {signedRetentionProof} from './retention-signing';
 import {retentionBillType} from './retention';
 
-/** Reconstruct the cumulative rent from the actual return and all signed intervals before creating or paying its single bill. */
-async function actualRetention(tx:any,orderId:string,custodyId:string,now:Date){
+/** B04 rent and B08 responsibility use the same verified physical receipt and signed intervals. */
+export async function returnedCustodyFacts(tx:any,orderId:string,custodyId:string,now:Date,requireRetention=true){
  const signed=await requireSignedBlindBoxR4(tx,orderId);
  const c=await tx.luxuryBlindBoxCustody.findFirst({where:{id:custodyId,orderId,contractId:signed.contractId,customerId:signed.customerId}});
  ensure(c?.returnedAt&&c.returnedAt<=now&&c.returnHandoverId&&c.receiptEventId,409,'BLIND_BOX_RETENTION_RETURN','须先登记本车真实归还、实际时间及接收凭据');
@@ -22,7 +22,7 @@ async function actualRetention(tx:any,orderId:string,custodyId:string,now:Date){
   receipt.factHash&&receipt.evidenceFileIds?.length&&+receipt.receivedAt===+c.returnedAt,409,'BLIND_BOX_RETENTION_RETURN','原车归还更正或凭据已变化，请重新核对');
  if(h.type==='RETURN')await verifyReceiptFact(tx,receipt);
  const rows=await tx.luxuryBlindBoxRetention.findMany({where:{orderId,custodyId,status:{in:['EFFECTIVE','REVIEW','AWAITING_SIGNATURE']}},orderBy:{startsAt:'asc'}});
- ensure(rows.length&&rows.every((r:any)=>r.status==='EFFECTIVE'),409,'BLIND_BOX_RETENTION_REVIEW','请核对本车全部待签、已签及待复核的留用约定');
+ ensure((!requireRetention||rows.length)&&rows.every((r:any)=>r.status==='EFFECTIVE'),409,'BLIND_BOX_RETENTION_REVIEW','请核对本车全部待签、已签及待复核的留用约定');
  const terms=[];
  for(const r of rows){
   ensure(r.customerConfirmedAt&&r.archiveVersionId&&r.signedAt&&r.customerId===c.customerId&&r.vehicleId===c.vehicleId,409,'BLIND_BOX_RETENTION_ARCHIVE');
@@ -31,6 +31,10 @@ async function actualRetention(tx:any,orderId:string,custodyId:string,now:Date){
    409,'BLIND_BOX_RETENTION_ARCHIVE','本次留用三方事前确认时点不符');
   terms.push({vehicleId:c.vehicleId,startAt:+r.startsAt,endAt:+r.endsAt,confirmedAt:+r.signedAt,confirmationId:proof.archiveVersionId,availabilityEvidenceId:r.sourceHash});
  }
+ return {signed,c,receipt,terms};
+}
+async function actualRetention(tx:any,orderId:string,custodyId:string,now:Date){
+ const {c,receipt,terms}=await returnedCustodyFacts(tx,orderId,custodyId,now);
  const priced=settleRotationUse({vehicleId:c.vehicleId,handoverId:c.deliveryHandoverId,returnId:c.returnHandoverId,deliveredAt:+c.deliveredAt,serviceEndAt:+c.segmentEndAt,actualReturnAt:+c.returnedAt,retentions:terms,liabilityWindows:[]});
  const source={kind:retentionBillType,orderId,customerId:c.customerId,custodyId,vehicleId:c.vehicleId,vin:c.vin,deliveryId:c.deliveryHandoverId,
   returnId:c.returnHandoverId,receiptId:c.receiptEventId,receiptHash:receipt.factHash,returnedAt:c.returnedAt.toISOString(),terms,actualMinutes:priced.retention.actualMinutes,amount:priced.retention.amountFen};

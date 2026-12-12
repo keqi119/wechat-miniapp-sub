@@ -1,1 +1,11 @@
 @import "../../styles/rotation.wxss";
+.rotation-span{margin-top:20rpx;border-top:1px solid #303339;padding-top:20rpx;font-size:max(13px,25rpx);line-height:1.6}
+.fee-summary,.period,.minutes{display:flex;align-items:center;justify-content:space-between;gap:8rpx}
+.fee-summary{font-size:max(17px,34rpx);padding-top:10rpx}
+.period{line-height:1.9}
+.period text:first-child,.minutes text{color:#bec4cb}
+.minutes{padding:20rpx 0 18rpx;border-bottom:1px solid #303339;align-items:flex-start;font-size:max(14px,29rpx)}
+.minutes view{flex:1;min-width:0}
+.minutes view+view{padding-left:20rpx;border-left:1px solid #303339}
+.minutes text{font-size:max(12px,24rpx);display:block;margin-bottom:4rpx}
+.luxury-card+.luxury-card-title{margin-top:36rpx}
