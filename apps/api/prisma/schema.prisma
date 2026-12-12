@@ -1033,6 +1033,7 @@ model Contract {
  @@unique([id,orderId,customerId],map:"Contract_electronic_scope_key")
 }
 model Bill {
+ blindBoxRotationSettlement LuxuryBlindBoxRotationSettlement?
  luxuryCustomerCharge LuxuryCustomerChargeClaim?
  sceneEarlyReturnSettlement LuxurySceneEarlyReturnSettlement?
  segmentReductions LuxurySegmentBillReduction[]
@@ -2538,6 +2539,8 @@ model LuxuryBlindBoxRotationNotice {
 }
 
 model LuxuryBlindBoxCustody {
+ rotationSettlement LuxuryBlindBoxRotationSettlement?
+ @@unique([id,orderId,customerId],map:"LBBC_settlement_source_key")
  rotationNotices LuxuryBlindBoxRotationNotice[]
  id String @id @default(cuid())
  orderId String
@@ -5282,6 +5285,24 @@ model LuxuryBlindBoxRetention {
  @@unique([orderId,sourceHash])
  @@index([custodyId,status,endsAt])
 }
+model LuxuryBlindBoxRotationSettlement {
+ id String @id @default(cuid())
+ custodyId String @unique
+ orderId String
+ customerId String
+ billId String? @unique
+ amount Int
+ source Json
+ sourceHash String
+ reviewedBy String
+ createdAt DateTime @default(now())
+ custody LuxuryBlindBoxCustody @relation(fields:[custodyId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LBRS_custody_fkey")
+ bill Bill? @relation(fields:[billId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LBRS_bill_fkey")
+ @@unique([custodyId,orderId,customerId],map:"LBRS_custody_key")
+ @@unique([billId,orderId,customerId],map:"LBRS_bill_key")
+ @@index([orderId,customerId,createdAt],map:"LBRS_lookup_idx")
+}
+
 model LuxuryBlindBoxRetentionSettlement {
  id String @id @default(cuid())
  custodyId String @unique

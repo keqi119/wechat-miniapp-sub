@@ -1,5 +1,9 @@
 import {retentionBillType} from '../luxury-blindbox/retention';
 import {guardRetentionBill} from '../luxury-blindbox/retention-billing';
+import {rotationOverdueType} from '../luxury-blindbox/rotation-assessment';
+import {guardRotationOverdueBill,isManualRotationFee} from '../luxury-blindbox/rotation-settlement';
+import {hasR4CustodyTerms} from '../luxury-blindbox/custody-service';
+function useSettlement(type:string){return type===retentionBillType||type===rotationOverdueType;}
 import {guardScenarioCharge} from '../luxury-scenarios/finance';
 import {guardCustomerChargeBill} from '../luxury-subscription/customer-claims';
 import {guardSegmentedBill} from './segmented-payments';
@@ -46,10 +50,13 @@ export class BillingService {
   private async paymentGuards(tx:any,bill:any,order:any){
     await assertVirtualPayment(tx,bill,order);
     ensure(bill.status==='PENDING'&&await remainingBillPayment(tx,bill,order)>0,409,'BILL_NOT_PAYABLE','账单当前不可支付');
-    ensure(!['CANCELLED','COMPLETED'].includes(order.status)||order.status==='COMPLETED'&&bill.type===retentionBillType,409,'ORDER_STATE','订单当前不可支付');
+    ensure(!['CANCELLED','COMPLETED'].includes(order.status)||order.status==='COMPLETED'&&useSettlement(bill.type),409,'ORDER_STATE','订单当前不可支付');
+    if(useSettlement(bill.type))ensure(hasR4CustodyTerms(order),409,'BLIND_BOX_R4_CONTRACT_REQUIRED','请核对轮换或留用费用的签约来源');
     if(order.businessKind==='LUXURY_BLIND_BOX'){
       ensure(process.env.LUXURY_BLIND_BOX_CHECKOUT_ENABLED==='true',503,'BLIND_BOX_CHECKOUT_DISABLED','盲盒首段线上收款暂未开放');
-      if(bill.type===retentionBillType)await guardRetentionBill(tx,bill,order,this.clock());
+      if(useSettlement(bill.type))await requireContractReady(tx,order.id,'PAYMENT');
+      if(bill.type===rotationOverdueType)await guardRotationOverdueBill(tx,bill,order,this.clock());
+      else if(bill.type===retentionBillType)await guardRetentionBill(tx,bill,order,this.clock());
       else await guardInitialBlindBoxPayment(tx,bill,order,this.clock());
       return;
     }
@@ -156,7 +163,7 @@ export class BillingService {
         const current=!payment.succeededAt&&channelSuccessAt?await tx.payment.update({where:{id:paymentId},data:{succeededAt:channelSuccessAt}}):payment;
         if(event.status==='SUCCEEDED'){
           const order=await tx.order.findUnique({where:{id:payment.bill.orderId},select:{businessKind:true,id:true}});
-          if(order?.businessKind==='LUXURY_BLIND_BOX'&&!current.reconciliationRequired&&payment.bill.type!==retentionBillType)blindBoxOrderId=order.id;
+          if(order?.businessKind==='LUXURY_BLIND_BOX'&&!current.reconciliationRequired&&!useSettlement(payment.bill.type))blindBoxOrderId=order.id;
           else if(order?.businessKind!=='LUXURY_BLIND_BOX')await recordSimpleRevenuePayment(tx,paymentId);
         }
         return current;
@@ -172,14 +179,16 @@ export class BillingService {
         if(payment.bill.status==='PENDING'){try{remaining=await remainingBillPayment(tx,payment.bill,order);}catch(error){if(!(error instanceof HttpException))throw error;remaining=0;}}
         const billCurrent=(payment.bill.status==='PENDING'||(payment.bill.type==='SWAP_CREDIT'&&payment.bill.status==='VOID'))&&remaining>0&&payment.amount===remaining;
         if(!billCurrent)reconciliationReason='BILL_CHANGED_AFTER_PAYMENT_REQUEST';
-        else if(['CANCELLED','COMPLETED'].includes(order.status)&&!(order.status==='COMPLETED'&&payment.bill.type===retentionBillType))reconciliationReason='ORDER_CLOSED_AFTER_PAYMENT_REQUEST';
+        else if(useSettlement(payment.bill.type)&&!hasR4CustodyTerms(order))reconciliationReason='BLIND_BOX_R4_CONTRACT_REQUIRED';
+        else if(['CANCELLED','COMPLETED'].includes(order.status)&&!(order.status==='COMPLETED'&&useSettlement(payment.bill.type)))reconciliationReason='ORDER_CLOSED_AFTER_PAYMENT_REQUEST';
         else if(['OFFLINE','ELECTRONIC'].includes(order.contractMode)){
           try{const gate=await contractReady(tx,order.id,'PAYMENT');if(!gate.ready)reconciliationReason=gate.blockers[0]||'OFFLINE_ARCHIVE_REQUIRED';}
           catch(error){if(this.code(error)==='TERMS_MISSING')reconciliationReason='TERMS_MISSING';else throw error;}
         }
         const luxuryPayment=order.businessKind==='LUXURY_MAINCAR'&&['SUBSCRIPTION','LUXURY_SCENE','LUXURY_EXTENSION','LUXURY_SETTLEMENT','LUXURY_SUBSCRIPTION_SETTLEMENT'].includes(payment.bill.type);
         if(!reconciliationReason&&blindBoxPayment){
-          try{if(payment.bill.type===retentionBillType)await guardRetentionBill(tx,payment.bill,order,channelSuccessAt??confirmedAt);
+          try{if(payment.bill.type===rotationOverdueType)await guardRotationOverdueBill(tx,payment.bill,order,channelSuccessAt??confirmedAt);
+           else if(payment.bill.type===retentionBillType)await guardRetentionBill(tx,payment.bill,order,channelSuccessAt??confirmedAt);
            else await guardInitialBlindBoxPayment(tx,payment.bill,order,confirmedAt,{at:channelSuccessAt});}
           catch(error){if(!(error instanceof HttpException))throw error;reconciliationReason=this.code(error)||'BLIND_BOX_PAYMENT_REVIEW';}
         }
@@ -204,7 +213,7 @@ export class BillingService {
       if(event.status==='SUCCEEDED'&&!reconciliationReason){
         if(blindBoxPayment){
           await recordBlindBoxReceiptPoints(tx,payment.bill,confirmedAt);
-          if(payment.bill.type!==retentionBillType)blindBoxOrderId=payment.bill.orderId;
+          if(!useSettlement(payment.bill.type))blindBoxOrderId=payment.bill.orderId;
         }else{
           if(process.env.LUXURY_POINTS_ACCRUAL_ENABLED==='true')await recordLuxuryPointsBill(tx,payment.billId,confirmedAt);
           await advanceToHandover(tx,payment.bill.orderId);
@@ -378,6 +387,7 @@ export class BillingController {
       const old = await tx.bill.findUnique({ where: { orderId_idempotencyKey: { orderId: input.orderId, idempotencyKey: input.idempotencyKey } } });
       if (old) { await assertNotInspectionFiles(tx,old.evidenceFileIds); ensure(old.type === input.type && old.amount === input.amount && old.description === input.description && old.dueDate.getTime() === dueDate.getTime() && hash(old.evidenceFileIds) === hash(input.fileIds), 409, 'IDEMPOTENCY_CONFLICT', '费用账单编号与内容冲突'); return old; }
       const order = await tx.order.findUnique({ where: { id: input.orderId } }); ensure(order && ['ACTIVE','SETTLING','COMPLETED'].includes(order.status), 409, 'ORDER_STATE', '仅用车中或已归还订单可产生附加费用');
+      if(hasR4CustodyTerms(order))ensure(!isManualRotationFee(input.description),409,'BLIND_BOX_ROTATION_FEE_MANAGED','请在本车轮换或留用记录中核算，避免同一时段重复收取');
       if (input.type === 'RETURN_SETTLEMENT') ensure(await tx.handover.count({ where: { orderId: order.id, type: 'RETURN', status: 'COMPLETED' } }), 409, 'RETURN_REQUIRED', '归还结算须先完成还车交接');
       ensure(await tx.storedFile.count({ where: { id: { in: input.fileIds }, customerId: null, purpose: 'evidence' } }) === new Set(input.fileIds).size, 403, 'FILE_OWNERSHIP', '请上传后台费用证据');
       const max = await tx.bill.aggregate({ where: { orderId: order.id, type: input.type }, _max: { sequence: true } });

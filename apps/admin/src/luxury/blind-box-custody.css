@@ -1,4 +1,15 @@
 .blind-custody-panel{min-width:0}
+.blind-b08{margin:8px 0;padding:10px 12px;border:1px solid #dce6f3;border-radius:6px;background:#f7faff;font-size:13px;color:#162e50}
+.blind-b08 header{justify-content:flex-start}.blind-b08 header button{margin-left:auto}
+.blind-b08 small{color:#486180;line-height:1.7}
+.blind-b08 .b08-event,.blind-b08 .b08-total{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;padding:6px 0}
+.blind-b08 .b08-event strong,.blind-b08 .b08-total strong{color:#0958d9}
+.blind-b08 .b08-event button{margin-left:auto}
+.blind-b08 .b08-interval{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));align-items:end;gap:6px 10px;border:0;border-top:1px solid #dce6f3;padding:6px 0;margin:4px 0;min-width:0;font-size:12px}
+.blind-b08 .b08-interval>*{min-width:0}.blind-b08 .b08-interval>button{justify-self:start}
+.blind-b08 .b08-interval input,.blind-b08 .b08-interval select{display:block;max-width:100%;width:100%;box-sizing:border-box;min-height:30px}
+.blind-b08 .b08-total label{display:inline-flex;gap:6px;align-items:center;font-weight:400;font-size:12px}
+.blind-b08 .b08-total input[type="checkbox"]{flex:0 0 auto;width:15px;height:15px;margin:0}
 .blind-custody-panel header,.blind-custody-actions .actions,.blind-custody-actions fieldset{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .blind-custody-panel header{justify-content:space-between;margin-bottom:8px}.blind-custody-panel h3{margin:0}
 .blind-custody-scroll{overflow:auto;max-height:55vh}

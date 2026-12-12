@@ -46,6 +46,10 @@ function build(options={}){
  const detail=path.join(destination,'pages/application-detail'),patched=require('./application-detail.cjs').patchApplicationDetail(fs.readFileSync(path.join(detail,'index.js'),'utf8'),fs.readFileSync(path.join(detail,'index.wxml'),'utf8'));
  fs.writeFileSync(path.join(detail,'index.js'),patched.script);fs.writeFileSync(path.join(detail,'index.wxml'),patched.template);
  const {patchRecord,patchRecords,patchPrivacy,patchContractPlan,patchElectronicContracts}=require('./order-pages.cjs');
+ const billLabels=path.join(destination,'utils/offline-order.js');
+ const billSource=fs.readFileSync(billLabels,'utf8'),billAnchor="EXTRA_FEE:'附加费用'";
+ if(billSource.split(billAnchor).length!==2)throw Error('Shared bill labels changed');
+ fs.writeFileSync(billLabels,billSource.replace(billAnchor,"BLIND_BOX_RETENTION_RENT:'原车留用租金',BLIND_BOX_ROTATION_OVERDUE:'轮换超期费',"+billAnchor));
  const pageUtils=path.join(destination,'utils/page.js');
  fs.writeFileSync(pageUtils,patchPrivacy(fs.readFileSync(pageUtils,'utf8')));
  for(const [name,patch] of [['record',patchRecord],['records',patchRecords],['electronic-contracts',patchElectronicContracts]]){

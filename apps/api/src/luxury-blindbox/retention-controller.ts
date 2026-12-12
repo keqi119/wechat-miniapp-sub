@@ -7,6 +7,7 @@ import {ensure} from '../common/errors';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {customerScope,staffActor} from '../luxury-maincar/controller';
 import {confirmRetentionOffer,createRetentionOffer} from './retention';
+import {customerRotationReviews,previewRotationReview,readRotationReview,settleRotationReview} from './rotation-settlement';
 import {settleRetention} from './retention-billing';
 import {requireBlindBoxInitialEnabled} from './initial-input';
 
@@ -30,6 +31,31 @@ async function owned(tx:any,req:unknown,orderId:string){
 @Controller()
 export class BlindBoxRetentionController{
  constructor(@Inject(Db) private db:Db){}
+ @Get('admin/luxury/blind-box/orders/:orderId/custodies/:custodyId/rotation-settlement')
+ review(@Param('orderId') id:string,@Param('custodyId') cid:string,@Req() req:any){
+  return this.db.serial(async tx=>{
+   const actor=await staffActor(tx,req,false);await requireCurrentStaff(tx,req.admin,'bills',false);
+   return readRotationReview(tx,id,cid,actor.id,new Date());
+  });
+ }
+ @Post('admin/luxury/blind-box/orders/:orderId/custodies/:custodyId/rotation-settlement/preview')
+ preview(@Param('orderId') id:string,@Param('custodyId') cid:string,@Body() body:unknown,@Req() req:any){
+  return this.db.serial(async tx=>{
+   const actor=await staffActor(tx,req,true);await requireCurrentStaff(tx,req.admin,'bills',true);
+   return previewRotationReview(tx,id,cid,actor.id,new Date(),body);
+  });
+ }
+ @Post('admin/luxury/blind-box/orders/:orderId/custodies/:custodyId/rotation-settlement/settle')
+ reviewAndSettle(@Param('orderId') id:string,@Param('custodyId') cid:string,@Body() body:unknown,@Req() req:any){
+  requireBlindBoxInitialEnabled();return this.db.serial(async tx=>{
+   const actor=await staffActor(tx,req,true);await requireCurrentStaff(tx,req.admin,'bills',true);
+   return settleRotationReview(tx,id,cid,actor.id,new Date(),body);
+  });
+ }
+ @Get('customer/luxury/blind-box/orders/:orderId/rotation-settlements')
+ customerSettlements(@Param('orderId') id:string,@Req() req:unknown){
+  return this.db.serial(async tx=>customerRotationReviews(tx,id,(await owned(tx,req,id)).customerId));
+ }
  @Get('admin/luxury/blind-box/orders/:orderId/retentions')
  adminRead(@Param('orderId') id:string,@Req() req:unknown){return this.db.serial(async tx=>{
   await staffActor(tx,req,false);return list(tx,id);

@@ -6,6 +6,7 @@ import {beijingField,beijingInstant,rotationNoticeLabel,type Custody} from './bl
 import './blind-box-custody.css';
 import {PhysicalHandovers,type ConfirmedCar} from './blind-box-handover';
 import {OfferRetention,RetentionOffers} from './blind-box-retention';
+import {lateCustody,RotationSettlement} from './blind-box-rotation-settlement';
 import {DesignatedPrecheck} from './blind-box-designated';
 
 const time=(stamp:string)=>beijingField(stamp).slice(0,19).replace('T',' ');
@@ -66,6 +67,7 @@ export function BlindBoxCustodyPanel({orderId,write,disabled,refreshKey,onChange
  const read=useRead(load);
  const [retentionRevision,bumpRetention]=useState(0);
  const [precheck,choose]=useState('');
+ const forReview=read.value?.items.find(row=>row.id===precheck&&lateCustody(row));
  const active=(row:Custody)=>!row.returnedAt&&Date.parse(row.deliveredAt)<=Date.now()&&Date.now()<Date.parse(row.segmentEndAt);
  const selected=read.value?.items.find(row=>row.id===precheck&&active(row));
  const refreshed=()=>{bumpRetention(n=>n+1);read.retry();onChanged?.();};
@@ -83,8 +85,10 @@ export function BlindBoxCustodyPanel({orderId,write,disabled,refreshKey,onChange
       {row.rotation&&<><small>{statusNames[row.rotation.status]??row.rotation.status} · {row.rotation.handoverLocation}</small>
        <small>交接 {time(row.rotation.exchangeAt)}</small>{row.rotation.receivedAt&&<small>接收 {time(row.rotation.receivedAt)}</small>}</>}</td>
      <td>{!disabled&&<><CustodyActions key={row.id} row={row} path={path} write={write} refresh={refreshed}/>
+      {lateCustody(row)&&<button type="button" className="button" aria-expanded={row.id===forReview?.id} onClick={()=>choose(row.id===forReview?.id?'':row.id)}>核算轮换超期</button>}
       {active(row)&&<button type="button" className="button" aria-expanded={row.id===selected?.id} onClick={()=>choose(row.id===selected?.id?'':row.id)}>指定换用预核验</button>}</>}</td></tr>)}</tbody>
    </table></div>}
+  {forReview&&!disabled&&<RotationSettlement key={forReview.id} row={forReview} path={path} write={write} close={()=>choose('')}/>}
   {selected&&!disabled&&<DesignatedPrecheck key={selected.id} row={selected} path={path} close={()=>choose('')}/>}
   {read.value&&!read.error&&<PhysicalHandovers path={path} write={write&&!disabled} custodies={read.value.items} confirmed={read.value.confirmed} refresh={refreshed}/>}
   {read.value&&!read.error&&<RetentionOffers orderId={orderId} path={path} rows={read.value.items} write={write&&!disabled} refreshKey={refreshKey+retentionRevision}/>}

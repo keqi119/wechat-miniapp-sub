@@ -1,16 +1,24 @@
 const service=require('../../services/index');
 const {go,confirm}=require('../../utils/page');
 Page({
- data:{items:[],loading:true,busy:false,error:''},
+ data:{items:[],settlements:[],reviewError:'',loading:true,busy:false,error:''},
  onLoad(query){this.orderId=query.orderId;this.sequence=0;},onShow(){this.visible=true;return this.reload();},
- onHide(){this.visible=false;this.sequence++;this.setData({items:[],loading:true,error:''});},onUnload(){this.onHide();},
+ onHide(){this.visible=false;this.sequence++;this.setData({items:[],settlements:[],reviewError:'',busy:false,loading:true,error:''});},onUnload(){this.onHide();},
  async reload(){
   const seq=++this.sequence,owner=service.blindBoxRequestOwner();this.owner=owner;
-  this.setData({loading:true,items:[],error:''});
-  try{if(!owner)throw Error('请先登录后核对本单原车留用。');
-   const items=await service.getRetentionOffers(this.orderId);
-   if(seq===this.sequence&&this.visible&&owner===service.blindBoxRequestOwner())this.setData({items,loading:false});
-  }catch(e){if(seq===this.sequence&&this.visible)this.setData({error:e.message,loading:false});}
+  this.setData({loading:true,items:[],settlements:[],error:'',reviewError:''});
+  if(!owner||!this.orderId){this.setData({loading:false,error:'请登录后从当前订单进入。'});return;}
+  const [offers,overdue]=await Promise.allSettled([service.getRetentionOffers(this.orderId),service.getRotationSettlements(this.orderId)]);
+  if(seq!==this.sequence||!this.visible||owner!==service.blindBoxRequestOwner())return;
+  this.setData({loading:false,items:offers.value||[],settlements:overdue.value||[],
+   error:offers.status==='rejected'?(offers.reason?.message||'请重新读取留用报价。'):'',
+   reviewError:overdue.status==='rejected'?(overdue.reason?.message||'请重新读取轮换结算。'):''});
+ },
+ openBill(event){
+  const id=event.currentTarget.dataset.id;
+  if(id&&this.visible&&this.owner&&this.owner===service.blindBoxRequestOwner()&&
+   this.data.settlements.concat(this.data.items).some(r=>r.billId===id))
+   go('/pages/record/index?type=bills&id='+encodeURIComponent(id));
  },
  async act(event){
   const row=this.data.items.find(r=>r.id===event.currentTarget.dataset.id),owner=this.owner;

@@ -13,17 +13,19 @@ before(async()=>{
  import {MainCarApplicationsPage} from '/src/luxury/applications';
  import {resources} from '/src/resources';
  import {InventorySceneBooking} from '/src/luxury/scene-bookings';
+ import {BlindBoxCustodyPanel} from '/src/luxury/blind-box-custody';
  api.setSession({user:{id:'staff',username:'测试运营',role:'OPERATIONS',permissions:['*']},csrfToken:'synthetic'});
  const fields=resources.find(r=>r.key==='applications').actions.find(a=>a.path==='final-plan').fields;
  const plan=<FinalPlanForm entity={{id:'a',revision:1}} review={{verification:{id:'verified',band:'A'},creditRevision:1}} fields={fields} onSubmit={async body=>{window.plan=body;}} onCancel={()=>{}}/>;
- createRoot(document.getElementById('root')).render(location.search==='?requests'?<MainCarApplicationsPage/>:location.search==='?plan'?plan:<InventorySceneBooking id="booking" vehicleId="car-a" onChanged={()=>{}}/>);`;
+ const custody=<BlindBoxCustodyPanel orderId="box" disabled={false} write={location.search==='?rotation'} refreshKey={0}/>;
+ createRoot(document.getElementById('root')).render(location.search==='?requests'?<MainCarApplicationsPage/>:['?box','?rotation'].includes(location.search)?custody:location.search==='?plan'?plan:<InventorySceneBooking id="booking" vehicleId="car-a" onChanged={()=>{}}/>);`;
  const built=await build({configFile:false,root:fileURLToPath(new URL('..',import.meta.url)),logLevel:'silent',define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api')},plugins:[{name:'r4-ui',resolveId:id=>id==='virtual:r4.tsx'?id:undefined,load:id=>id==='virtual:r4.tsx'?entry:undefined}],build:{write:false,minify:false,rolldownOptions:{input:'virtual:r4.tsx'}}});
  output=((Array.isArray(built)?built[0]:built) as any).output;
  browser=await chromium.launch({headless:true}).catch(()=>chromium.launch({channel:'chrome',headless:true}));
 });
 after(async()=>{await browser?.close();});
 const disclosure={insuranceDetails:'保险详情',insuranceReference:'披露编号',explanationReference:'接收编号'};
-async function fixture(plan=false,prepaid?:'requests'|'quote'|'invalid'){
+async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid'|'rotation'){
  const page=await browser.newPage(),writes:any[]=[],errors:string[]=[];
  page.setDefaultTimeout(6000);page.on('pageerror',e=>errors.push(e.message));
  const origin='https://disclosure.test',hash='a'.repeat(64);
@@ -49,6 +51,37 @@ async function fixture(plan=false,prepaid?:'requests'|'quote'|'invalid'){
     commercialTerms:{vehicleIdentification:'测试实车',customerAddress:'测试地址',handoverArrangement:'现场联系人',mainCarR4:{...disclosure,platformContact:'测试平台联系人',collectionChannel:'约定渠道'}}},missingFields:[],
   }});
   if(path.endsWith('/booking'))return route.fulfill({json:booking});
+  const scope={orderId:'box',custodyId:'active',startsAt:'2031-02-01T00:00:00.000Z',endsAt:'2031-02-04T00:00:00.000Z',checkedAt:'2031-01-30T00:00:00Z',locked:false,canPay:false};
+  const choice={modelId:'chosen',year:2018,label:'跨包车型',availabilityHash:'a'.repeat(64)};
+  if(prepaid==='rotation'&&path.endsWith('/custody'))return route.fulfill({json:{confirmed:[],items:[
+   {id:'late',orderId:'box',vin:'SYNTHETIC-A',deliveredAt:'2030-12-28T00:00:00.000Z',returnedAt:'2031-01-27T03:00:00.000Z',
+    segmentEndAt:scope.endsAt,rotationDueAt:'2031-01-27T00:00:00.000Z',noticeDueAt:'2031-01-24T00:00:00.000Z',rotation:null}
+  ]}});
+  if(path.includes('/late/rotation-settlement')){
+   const result={custodyId:'late',vin:'SYNTHETIC-A',returnedAt:'2031-01-27T03:00:00.000Z',dailyFen:99900,amountFen:0,
+    events:[{dueAt:Date.parse('2031-01-27T00:00:00Z'),endAt:Date.parse('2031-01-27T03:00:00Z'),
+     attributableMinutes:0,excludedMinutes:180,graceMinutes:0,billableMinutes:0,amountFen:0}],
+    notices:[{receivedAt:'2031-01-21T00:00:00.000Z',deadlineAt:'2031-01-27T00:00:00.000Z',exchangeAt:'2031-01-27T00:00:00.000Z',timely:true}],
+    sourceHash:hash,billId:null as string|null,settled:false};
+   if(request.method()==='POST'){
+    const payload=request.postDataJSON();writes.push(payload);
+    Object.assign(result.events[0],{attributableMinutes:180,excludedMinutes:0,graceMinutes:60,billableMinutes:120,amountFen:8325});
+    result.amountFen=8325;
+    if(path.endsWith('/settle')){result.settled=true;result.billId='b08';}
+   }
+   return route.fulfill({json:result});
+  }
+  if(path.endsWith('/custody'))return route.fulfill({json:{confirmed:[],items:[{id:'active',orderId:'box',vin:'TEST',deliveredAt:'2031-01-28T00:00:00Z',returnedAt:null,segmentEndAt:scope.endsAt,rotationDueAt:'2031-02-27T00:00:00Z',noticeDueAt:null,rotation:null}]}});
+  if(path.endsWith('/active/designated-options')){
+   assert.equal(request.method(),'GET');assert.equal(url.searchParams.get('days'),'3');assert.equal(url.searchParams.get('startsAt'),scope.startsAt);
+   return route.fulfill({json:{...scope,items:[choice]}});
+  }
+  if(path.endsWith('/active/designated-preview')){
+   assert.equal(request.method(),'GET');assert.equal(url.searchParams.get('modelId'),'chosen');
+   assert.equal(url.searchParams.get('availabilityHash'),choice.availabilityHash);assert.equal(url.searchParams.get('distanceEvidenceId'),'proof');
+   return route.fulfill({json:{...scope,kind:'R4_DESIGNATED_PREVIEW',sourceHash:'b'.repeat(64),target:{...choice,vehicleId:'next',lessorId:'other',lessorName:'另一出租方',requiresB03:true},returnPlan:{kind:'END_SEGMENT'},
+    quote:{chargeDays:3,dailyDesignatedFen:99900,designatedFeeFen:299700,serviceFeeFen:80000,transportFen:0,totalFen:379700}}});
+  }
   if(path.endsWith('/maincar-offers/offer'))return route.fulfill({json:{id:'offer',vehicleIds:['car-a','car-b']}});
   if(path.endsWith('/vehicles'))return route.fulfill({json:{total:2,items:['car-a','car-b'].map(id=>({id,vin:'VIN-'+id,title:id,status:'PUBLISHED',catalogPublished:true}))}});
   if(path==='/api/admin/files')return route.fulfill({json:{id:'proof',mimeType:'application/pdf'}});
@@ -56,11 +89,12 @@ async function fixture(plan=false,prepaid?:'requests'|'quote'|'invalid'){
   assert.equal(request.method(),'GET');
   return route.fulfill({json:{items:[],total:0}});
  });
- await page.goto(origin+'/'+(prepaid==='requests'?'?requests#luxury-maincar-requests':plan?'?plan':''));
+ if(box)await page.clock.setFixedTime(new Date('2031-01-30T00:00:00Z'));
+ await page.goto(origin+'/'+(prepaid==='requests'?'?requests#luxury-maincar-requests':prepaid==='rotation'?'?rotation':box?'?box':plan?'?plan':''));
  return {page,writes,errors};
 }
 test('main-car prepayment separates selected time, first rent, pause and minimum on request details',async()=>{
- const {page,errors}=await fixture(false,'requests');try{
+ const {page,errors}=await fixture(false,false,'requests');try{
   await page.getByRole('button',{name:'查看申请'}).click();
   const terms=page.getByLabel('按月预付规则');
   for(const t of ['6 个月','180 天','首月租金','30,000.00','实际收车','剩余','12 个月','最低付费 3 个月'])await expect(terms).toContainText(t);
@@ -69,7 +103,7 @@ test('main-car prepayment separates selected time, first rent, pause and minimum
  }finally{await page.close();}
 });
 test('monthly proposal submits the contract length while first rent stays read-only and excludes old R4 fields',async()=>{
- const {page,errors}=await fixture(true,'quote');try{
+ const {page,errors}=await fixture(true,false,'quote');try{
   await expect(page.getByLabel('按月预付规则')).toContainText('首月租金');
   await page.getByText('查看本单月付特别约定').click();
   await expect(page.getByText('本单按签约时确认的补充约定办理。')).toBeVisible();
@@ -85,10 +119,57 @@ test('monthly proposal submits the contract length while first rent stays read-o
  }finally{await page.close();}
 });
 test('monthly quote cannot proceed without an authoritative first month amount',async()=>{
- const {page,errors}=await fixture(true,'invalid');try{
+ const {page,errors}=await fixture(true,false,'invalid');try{
   await expect(page.getByText(/首月租金/)).toBeVisible();
   await expect(page.getByRole('button',{name:'生成待审方案'})).toHaveCount(0);
   assert.deepEqual(errors,[]);
+ }finally{await page.close();}
+});
+test('B08 shows on returned VINs and only submits the current reviewed evidence after an explicit preview',async()=>{
+ const {page,writes,errors}=await fixture(false,true,'rotation');try{
+  await page.getByRole('button',{name:'核算轮换超期'}).click();
+  const panel=page.getByRole('region',{name:'轮换超期核算'});
+  await expect(panel).toContainText('SYNTHETIC-A');
+  await expect(panel).toContainText('已提前送达');
+  await expect(panel.getByRole('button',{name:'确认出账'})).toHaveCount(0);
+  await panel.getByRole('button',{name:'添加时段'}).click();
+  await panel.getByLabel('时段性质').selectOption('CUSTOMER');
+  await panel.getByLabel('核验说明').fill('测试归责');
+  await panel.getByLabel('时段凭据').setInputFiles({name:'fixture.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 synthetic')});
+  await panel.getByRole('button',{name:'试算超期费'}).click();
+  await expect(panel).toContainText('83.25');
+  await panel.getByLabel('核验说明').fill('补充归责证据');
+  await expect(panel.getByRole('button',{name:'确认出账'})).toHaveCount(0);
+  await panel.getByRole('button',{name:'试算超期费'}).click();
+  const submit=panel.getByRole('button',{name:'确认出账'});
+  await expect(submit).toBeDisabled();
+  await panel.getByRole('checkbox',{name:/已核对/}).check();
+  await submit.click();
+  await expect(panel).toContainText('已出账');
+  assert.equal(writes.length,3);
+  assert.deepEqual(writes[2],{intervals:[{kind:'CUSTOMER',reason:'补充归责证据',evidenceFileId:'proof',startsAt:'2031-01-27T00:00:00.000Z',
+   endsAt:'2031-01-27T03:00:00.000Z'}],confirmed:true,sourceHash:'a'.repeat(64)});
+  assert.deepEqual(errors,[]);
+ }finally{await page.close();}
+});
+test('R4 B04 precheck works before the 30-day rotation and does not lock, sign or charge',async()=>{
+ const {page,errors,writes}=await fixture(false,true);try{
+  await page.getByRole('button',{name:'指定换用预核验'}).click();
+  await page.getByLabel('换出时间（北京时间）').fill('2031-02-01T08:00');
+  await page.getByLabel('换用天数').fill('3');
+  await page.getByRole('button',{name:'核对往返车源'}).click();
+  await page.getByLabel('可指定车型').selectOption({index:1});
+  await page.getByLabel('本次运距依据').setInputFiles({name:'fixture.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 synthetic')});
+  await page.getByRole('button',{name:'核验费用与返程'}).click();
+  const result=page.getByRole('region',{name:'指定换用试算结果'});
+  await expect(result).toContainText('3,797.00');
+  await expect(result).toContainText('B03');
+  await expect(result).toContainText('本段结束');
+  await expect(result).toContainText('未锁车');
+  await page.getByLabel('换用天数').fill('4');
+  await expect(result).toHaveCount(0);
+  await expect(page.getByLabel('可指定车型')).toHaveCount(0);
+  assert.deepEqual(errors,[]);assert.deepEqual(writes,[]);
  }finally{await page.close();}
 });
 test('R4 electronic final plan uses the actual application form and skips EV fee inputs',async()=>{

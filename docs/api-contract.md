@@ -924,3 +924,15 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 自实际交付起 720 小时，已签生效留用可更新轮换截止。提前 72 小时按真实签收与可执行交接安排核对。发布、浏览、签收、免费抽取均不会触发实际归还、重启用车周期或自动扣费。正常轮换排除当前实车，积分重抽另排除本次抽中车型所有年款。
 
 交易开关开启时，服务每分钟分批复查已安排、未抽取且交接时间未过的记录。候选变化要求重新签收，车源失效撤回旧通知，恢复后换版重新披露。技术读取失败等待重试，不用推定时间补写签收。距离最晚送达尚余 24 小时的提示仅用于运营排程。未给客户代签，未接短信或微信订阅消息。
+
+### 随机抽卡 R4 实车轮换超期核定（1.3.1）
+
+仅适用已签并归档 R4、已实际交付且已真实收回的本车周期。服务端从真实交还、同一合同 B04 已生效留用区间、有效 B02 通知和认证接收凭据重建核算时段，未签留用或有待复核的留用记录须先核清。客户确认报价、签收通知或抽卡均不代表已经归还。
+
+- `GET /admin/luxury/blind-box/orders/:orderId/custodies/:custodyId/rotation-settlement` 需豪车及账单读权限。返回本次 VIN、交还时点、可核算时段、已核实的通知摘要、核算状态及适用账单。未核定时全部时长暂按排除展示。
+- 上述路径加 `/preview` 或 `/settle`，使用 POST，需豪车及账单写权限。提交 `intervals` 数组，每项含带时区的 `startsAt`、`endsAt`、`kind`、`reason`、`evidenceFileId`。只接受当前经办人上传的费用证据。一项限一个连续超期事件，时段采用左闭右开，最多 100 项。
+- `CUSTOMER` 代表已核实原套餐合格实车、可操作抽卡入口、可接车及客户自身原因同时成立。须有至少提前 72 小时的有效送达和可执行安排。其余分类为 `NO_STOCK`、`ENTRY_OUTAGE`、`CANNOT_RECEIVE`、`SUPPLIER`、`SETTLED`、`UNVERIFIED`。同一时段排除优先，空白不计费。
+- 试算结果的 `events` 含 `dueAt`、`endAt`（Unix 毫秒）、`attributableMinutes`、`excludedMinutes`、`graceMinutes`、`billableMinutes` 和 `amountFen`。每次连续超期先合并归责区间，再扣一次 60 分钟宽限，按 99900 分每日计算并四舍五入至分。总额为各事件之和。
+- 核定需原始时段、`confirmed: true` 和试算返回的 `sourceHash`。交易开关、订单锁、来源复算和实车周期唯一约束均适用。金额由服务端确定，免收只记核定，正额只出一张 `BLIND_BOX_ROTATION_OVERDUE`。该款项不计积分、分润，不触发首车配车。核定后不能重复修改。存在相近手工迟还费用时先核清。
+- `GET /customer/luxury/blind-box/orders/:orderId/rotation-settlements` 限原应用、本订单客户，按核定时间倒序返回 `items`。展示 VIN、实际交还、各事件分钟和金额及 `billId`。不返回经办人、内部说明、原始凭据或签名摘要。仅由现有账单页主动支付。付款前及回执入账时再次核对来源。
+- `BLIND_BOX_OVERDUE_PERIOD` 时段越界。 `BLIND_BOX_ROTATION_EVIDENCE` 凭据不满足要求。 `BLIND_BOX_ROTATION_SOURCE_CHANGED` 来源变化须重新核验。 `BLIND_BOX_ROTATION_FEE_MANAGED` 同性质费用须单独核对，防止重复收取。

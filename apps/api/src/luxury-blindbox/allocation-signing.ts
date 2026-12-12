@@ -134,6 +134,16 @@ export function assertFrozenAllocationDocument(kind:AllocationDocumentKind,ref:F
 export async function requireBlindBoxDeliveryDocuments(tx:Tx,allocationId:string,orderId:string,vehicleId:string,at:Date){
  const source=await readAllocationSigningSource(tx,allocationId);
  ensure(source.row.orderId===orderId&&source.facts.vehicleId===vehicleId,409,'BLIND_BOX_DELIVERY_DOCUMENT_SOURCE','配车文书与本次交付不一致');
+ return verifyDeliveryArchives(tx,source,at);
+}
+
+// A completed VIN must remain verifiable after the vehicle is released, the insurance
+// expires, or its lessor changes. The caller supplies the facts pinned to that draw.
+export async function verifyDeliveryArchives(tx:Tx,source:{
+ row:{id:string;orderId:string;customerId:string};kinds:AllocationDocumentKind[];package:BlindBoxPackageSnapshot;
+ facts:DeliveryBinding;parties:Pick<ArchiveParty,'role'|'partyId'>[];
+},at:Date){
+ const {id:allocationId,orderId}=source.row;
  async function checked(kind:AllocationDocumentKind){
   const key={subjectType,subjectId:allocationId,kind};
   const archive=await tx.documentArchive.findUnique({where:{subjectType_subjectId_kind:key}});

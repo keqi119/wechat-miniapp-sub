@@ -20,6 +20,12 @@ test('R4 retention endpoints refuse unsigned historical order, missing authority
   await h.reject(path,body,h.finance,'FORBIDDEN');
   assert.equal(await h.db.luxuryBlindBoxRetention.count({where:{orderId:order.id}}),0);
   assert.equal(await h.db.bill.count({where:{orderId:order.id,type:'BLIND_BOX_RETENTION_RENT'}}),0);
+  const rotation='/admin/luxury/blind-box/orders/'+order.id+'/custodies/old/rotation-settlement';
+  await h.reject(rotation,undefined,h.reviewer,'BLIND_BOX_R4_CONTRACT_REQUIRED');
+  await h.reject(rotation+'/preview',{intervals:[]},h.reviewer,'BLIND_BOX_R4_CONTRACT_REQUIRED');
+  await h.reject(rotation+'/settle',{intervals:[],confirmed:true,sourceHash:'a'.repeat(64)},h.reviewer,'BLIND_BOX_R4_CONTRACT_REQUIRED');
+  assert.equal(await h.db.luxuryBlindBoxRotationSettlement.count({where:{orderId:order.id}}),0);
+  assert.equal(await h.db.bill.count({where:{orderId:order.id,type:'BLIND_BOX_ROTATION_OVERDUE'}}),0);
   assert.equal(h.payment.providerCalls+h.esignCalls+h.externalCalls,0);
  }finally{if(old===undefined)delete process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED;else process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED=old;await h.close();}
 });
