@@ -46,7 +46,7 @@ export async function lockedCapacity(tx:any,booking:any,change:any,input:Capacit
   await requireVehicleUnrestricted(tx,vehicleId,'ALLOCATION');
   const start=role==='OUTBOUND'?input.startAt:input.endAt,end=role==='OUTBOUND'?input.endAt:input.serviceEndAt;
   if(!own)await requireSceneVehicleWindow(tx,vehicleId,start,end,hold?[hold.id]:[]);
-  const lessorSnapshot=await buildElectronicLessorSnapshot(tx,vehicleId,{startDate:shanghaiDay(start),endDate:shanghaiDay(new Date(+end-1))},sceneSigningKind(input.main));
+  const lessorSnapshot=await buildElectronicLessorSnapshot(tx,vehicleId,{startDate:shanghaiDay(start),endDate:shanghaiDay(new Date(+end-1))},sceneSigningKind(input.main),{startsAt:start,endsAt:end});
   candidates.push({role,vehicleId,vin:vehicle.vin as string,modelDefinitionId:vehicle.modelDefinitionId as string,modelYear:vehicle.modelDefinition.modelYear as number,ownerId:lessorSnapshot.ownerId,agreementId:lessorSnapshot.agreementId,agreementVersionId:lessorSnapshot.agreementVersionId,agreementHash:lessorSnapshot.agreementHash,lessorSnapshot,vehicleIdentification:vehicleIdentification(vehicle)});
  }
  return {old,candidates};

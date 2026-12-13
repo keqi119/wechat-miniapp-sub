@@ -23,9 +23,9 @@ async function availableWindows(tx:Prisma.TransactionClient,rows:CandidateOffer[
  const ready=await readAnnualOfferSources(tx,[...latest.values()]);
  for(const snapshot of ready.values()){
   const candidates=await readCandidates(tx,snapshot,{fromDate,throughDate},true);
-  for(const {vehicleId,validFrom,validUntil} of candidates){
+  for(const {vehicleId,validFrom,validUntil,authorizedFrom,authorizedUntil} of candidates){
    const list=result.get(vehicleId)??[];
-   list.push({start:validFrom?businessMidnight(validFrom):range.start,end:validUntil?new Date(+businessMidnight(validUntil)+DAY_MS):range.end});
+   list.push({start:authorizedFrom??(validFrom?businessMidnight(validFrom):range.start),end:authorizedUntil??(validUntil?new Date(+businessMidnight(validUntil)+DAY_MS):range.end)});
    result.set(vehicleId,list);
   }
  }

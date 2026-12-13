@@ -4,7 +4,7 @@ import {effectiveVehiclePowertrain} from './powertrain';
 import type {StaffActor} from '../auth/staff.types';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {ensure} from '../common/errors';
-import {readSimpleAgreementSnapshot} from '../partners/simple-agreements';
+import {readLuxuryAgreementSnapshot} from '../partners/simple-agreements';
 import {cooperationRegistration,readPartnerRegistrationCandidates,type RegisteredPartner} from './partner-registration';
 
 const text=(max:number)=>z.string().trim().max(max).refine(value=>!value.includes('\u0000'),'筛选不可含空字符');
@@ -51,10 +51,10 @@ async function operator(tx:any,actor:StaffActor,query?:Record<string,unknown>){
  if(query&&Object.keys(query).some(key=>advanced.has(key)))ensure(full,403,'FORBIDDEN','当前岗位无车辆台账筛选权限');
  return full;
 }
-async function cooperation(tx:any,vehicleId:string,asOf:string):Promise<CooperationOwner|null>{
+async function cooperation(tx:any,vehicleId:string,at:Date):Promise<CooperationOwner|null>{
  const binding=await tx.partnerAgreementVehicle.findUnique({where:{vehicleId}});
  if(binding){
-  const effective=await readSimpleAgreementSnapshot(tx,vehicleId,{startDate:asOf,endDate:asOf});if(!effective)return null;
+  const effective=await readLuxuryAgreementSnapshot(tx,vehicleId,{startsAt:at,endsAt:new Date(+at+1)});if(!effective)return null;
   const owner=await tx.vehicleOwner.findUnique({where:{id:effective.ownerId}});
   return owner?{id:owner.id,name:owner.name,source:'SIMPLE_AGREEMENT'}:null;
  }
@@ -63,19 +63,20 @@ async function cooperation(tx:any,vehicleId:string,asOf:string):Promise<Cooperat
  if(legacy?.status!=='APPROVED'||!legacy.reviewedBy||!legacy.reviewedAt||!owner||owner.status==='SUSPENDED'||owner.cooperationMode==='SIMPLE')return null;
  return{id:owner.id,name:owner.name,source:'LEGACY_OWNER_BINDING'};
 }
-async function ownerVehicleIds(tx:any,ownerId:string,asOf:string){
+async function ownerVehicleIds(tx:any,ownerId:string,at:Date){
  const [simple,legacy]=await Promise.all([tx.partnerAgreementVehicle.findMany({where:{ownerId},select:{vehicleId:true}}),tx.ownerVehicle.findMany({where:{ownerId,status:'APPROVED'},select:{vehicleId:true}})]);
  const ids:string[]=[];
- for(const vehicleId of new Set<string>([...simple,...legacy].map(row=>row.vehicleId))){if((await cooperation(tx,vehicleId,asOf))?.id===ownerId)ids.push(vehicleId);}
+ for(const vehicleId of new Set<string>([...simple,...legacy].map(row=>row.vehicleId))){if((await cooperation(tx,vehicleId,at))?.id===ownerId)ids.push(vehicleId);}
  return ids;
 }
-async function projection(tx:any,row:any,asOf:string,full:boolean,registeredPartners:RegisteredPartner[]=[]){
+async function projection(tx:any,row:any,at:Date,full:boolean,registeredPartners:RegisteredPartner[]=[]){
+ const asOf=shanghaiDay(at);
  const {modelDefinition,assetProfile,ownerBinding,...vehicle}=row;
  Object.assign(vehicle,currentVehicleLabel(row,modelDefinition));
  vehicle.powertrainType=effectiveVehiclePowertrain(row);
  if(!full)return vehicle;
  const firstRegistrationDate=dateValue(assetProfile?.firstRegistrationDate);
- const cooperationOwner=await cooperation(tx,row.id,asOf);
+ const cooperationOwner=await cooperation(tx,row.id,at);
  return {...vehicle,modelYear:modelDefinition?.modelYear??null,registrationYear:row.year,registeredOwnerName:assetProfile?.registeredOwnerName??null,
   batteryCapacityKwh:assetProfile?.batteryCapacityKwh?.toString()??null,batteryOwnership:assetProfile?.batteryOwnership??'UNKNOWN',
   firstRegistrationDate,ageMonths:vehicleAgeMonths(firstRegistrationDate,asOf),cooperationOwner,cooperationRegistration:cooperationRegistration(registeredPartners,cooperationOwner?.id)};
@@ -104,14 +105,14 @@ export async function readAdminVehicles(tx:any,actor:StaffActor,raw:unknown,now=
   else and.push({assetProfile:{is:{firstRegistrationDate:{lte:upper,...(lower?{gt:lower}:{})}}}});
  }
  if(and.length)where.AND=and;
- if(q.cooperationOwnerId)where.id={in:await ownerVehicleIds(tx,q.cooperationOwnerId,asOf)};
+ if(q.cooperationOwnerId)where.id={in:await ownerVehicleIds(tx,q.cooperationOwnerId,now)};
  const [rows,total]=await Promise.all([tx.vehicle.findMany({where,skip:(q.page-1)*q.pageSize,take:q.pageSize,orderBy:[{createdAt:'desc'},{id:'desc'}],...(q.view?{select:selection}:full?{include:relations}:{include:{modelDefinition:relations.modelDefinition}})}),tx.vehicle.count({where})]);
  if(q.view==='pricing-selection')return{items:rows.map((row:any)=>({id:row.id,...currentVehicleLabel(row,row.modelDefinition),modelDefinitionId:row.modelDefinitionId,powertrainType:effectiveVehiclePowertrain(row),
   modelYear:row.modelDefinition?.modelYear??null,mileageKm:row.mileageKm,plateNumber:row.plateNumber,vin:row.vin,
   registeredOwnerName:row.assetProfile?.registeredOwnerName??null,batteryOwnership:row.assetProfile?.batteryOwnership??'UNKNOWN',
   batteryCapacityKwh:row.assetProfile?.batteryCapacityKwh?.toString()??null,ageMonths:vehicleAgeMonths(dateValue(row.assetProfile?.firstRegistrationDate),asOf)})),total,page:q.page,pageSize:q.pageSize,ageAsOf:asOf};
  const registrations=full?await readPartnerRegistrationCandidates(tx,rows.map((row:any)=>row.id)):new Map<string,RegisteredPartner[]>();
- const items=[];for(const row of rows){const value=await projection(tx,row,asOf,full,registrations.get(row.id));if(q.view)delete value.year;items.push(value);}
+ const items=[];for(const row of rows){const value=await projection(tx,row,now,full,registrations.get(row.id));if(q.view)delete value.year;items.push(value);}
  return{items,total,page:q.page,pageSize:q.pageSize,ageAsOf:asOf};
 }
 /** Resolve the same effective cooperation as the ledger; drafts/registrants never become filter owners. */
@@ -119,12 +120,12 @@ export async function readVehicleFilterOptions(tx:any,actor:StaffActor,raw:unkno
  await operator(tx,actor,{view:'product-selection'});
  const q=z.object({cooperationSearch:text(200).optional(),page:integer(10000).refine(v=>v>=1).default(1),pageSize:integer(100).refine(v=>v>=1).default(100)}).strict().parse(raw),ageAsOf=shanghaiDay(now);
  const [simple,legacy]=await Promise.all([tx.partnerAgreementVehicle.findMany({select:{vehicleId:true}}),tx.ownerVehicle.findMany({where:{status:'APPROVED'},select:{vehicleId:true}})]),owners=new Map<string,{id:string;name:string}>();
- for(const vehicleId of new Set<string>([...simple,...legacy].map(row=>row.vehicleId))){const current=await cooperation(tx,vehicleId,ageAsOf);if(current)owners.set(current.id,{id:current.id,name:current.name});}
+ for(const vehicleId of new Set<string>([...simple,...legacy].map(row=>row.vehicleId))){const current=await cooperation(tx,vehicleId,now);if(current)owners.set(current.id,{id:current.id,name:current.name});}
  const needle=q.cooperationSearch?.toLocaleLowerCase(),all=[...owners.values()].filter(owner=>!needle||owner.name.toLocaleLowerCase().includes(needle)).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN')||a.id.localeCompare(b.id));
  return{items:all.slice((q.page-1)*q.pageSize,q.page*q.pageSize),total:all.length,page:q.page,pageSize:q.pageSize,ageAsOf};
 }
 export async function readAdminVehicle(tx:any,actor:StaffActor,id:string,now=new Date()){
  const full=await operator(tx,actor),vehicle=await tx.vehicle.findUnique({where:{id},...(full?{include:relations}:{include:{modelDefinition:relations.modelDefinition}})});
  ensure(vehicle,404,'NOT_FOUND','车辆不存在');const registrations=full?await readPartnerRegistrationCandidates(tx,[id]):new Map<string,RegisteredPartner[]>();
- return projection(tx,vehicle,shanghaiDay(now),full,registrations.get(id));
+ return projection(tx,vehicle,now,full,registrations.get(id));
 }

@@ -2,6 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {Db} from '../src/common/db';
+import {readAdminVehicle} from '../src/vehicles/admin-query';
+import {requireMainCarStockAgreement} from '../src/luxury-maincar/holds';
+import {requireFrozenSimpleAgreement} from '../src/partners/simple-agreements';
+import {readRevenueRuleSnapshot} from '../src/partners/revenue-rules';
+import {snapshotLuxuryRevenueRule,requireFrozenLuxuryAgreement} from '../src/partners/luxury-authority';
 import {unbindPartnerVehicle} from '../src/partners/cooperation-exit';
 import {SimpleAgreementService,readSimpleAgreementSnapshot,readSimpleAgreementFile,readLuxuryAgreementSnapshot,historicalLuxuryWindow} from '../src/partners/simple-agreements';
 import {cooperationContentHash,activateElectronicCooperation,assertElectronicCooperationCurrent,reconcileElectronicCooperation} from '../src/electronic-documents/cooperation';
@@ -212,15 +217,45 @@ for(const perCar of [false,true])test(perCar?'R4 合作双模式签署原件、�
    assert.equal((await readLuxuryAgreementSnapshot(db,f.vehicle.id,{startsAt:archivedAt,endsAt:contractEnd}))?.luxuryTerm?.termHash,a?.luxuryTerm?.termHash);
    assert.equal(await readLuxuryAgreementSnapshot(db,f.vehicle.id,{startsAt:archivedAt,endsAt:new Date(+contractEnd+1)}),null);
    assert.equal('monthlyAmountFen' in a!.luxuryTerm!,false);
+   const adminCar=(at:Date)=>readAdminVehicle(db,f.actor,f.vehicle.id,at);
+   assert.equal((await adminCar(new Date(+archivedAt-1))).cooperationOwner,null);
+   assert.equal((await adminCar(archivedAt)).cooperationOwner?.id,f.owner.id);
+   assert.equal((await adminCar(contractEnd)).cooperationOwner,null);
+   const range={startDate:'2030-04-01',endDate:'2030-06-29'};
+   for(const current of [a!,b!]){
+    const id=current.vehicleId,bind=await db.partnerAgreementVehicle.findUniqueOrThrow({where:{vehicleId:id}});
+    await requireMainCarStockAgreement(db,id,range.startDate,3,true);
+    const lessor={version:4,mode:'SIMPLE_AGREEMENT',executionMode:'ELECTRONIC',ownerId:current.ownerId,
+     vehicleId:id,bindingRevision:bind.revision,agreementId:current.agreementId,agreementVersionId:current.agreementVersionId,
+     agreementHash:current.contentHash,partnerRateBps:current.partnerRateBps,luxuryTerm:current.luxuryTerm,leaseRange:range};
+    const revenue=await db.serial(tx=>snapshotLuxuryRevenueRule(tx,lessor.ownerId,id,range,lessor));
+    assert.deepEqual(revenue,current);
+    await assert.rejects(readRevenueRuleSnapshot(db,current.ownerId,id,range.startDate,range.endDate),code('SIMPLE_AGREEMENT_REQUIRED'));
+    await assert.rejects(requireFrozenSimpleAgreement(db,id,lessor,revenue,range),code('SIMPLE_AGREEMENT_SNAPSHOT_MISMATCH'));
+    const check=(l:any,r:any,dates:any=range)=>requireFrozenLuxuryAgreement(db,id,l,r,dates);
+    assert.equal((await check(lessor,revenue)).id,current.agreementVersionId);
+    for(const changed of [
+     {...lessor,luxuryTerm:{...current.luxuryTerm,termHash:'0'.repeat(64)}},
+     {...lessor,luxuryTerm:undefined},{...lessor,bindingRevision:bind.revision+1},
+     {...lessor,partnerRateBps:0},{...lessor,vehicleId:id===a!.vehicleId?b!.vehicleId:a!.vehicleId}
+    ])await assert.rejects(check(changed,revenue),code('LUXURY_AGREEMENT_CHANGED'));
+    await assert.rejects(check(lessor,{...revenue,luxuryTerm:{...current.luxuryTerm,mode:'UNKNOWN'}}),code('LUXURY_AGREEMENT_CHANGED'));
+    await assert.rejects(check(lessor,{...revenue,partnerRateBps:0}),code('LUXURY_AGREEMENT_CHANGED'));
+    await assert.rejects(check(lessor,revenue,{startsAt:archivedAt,endsAt:new Date(+contractEnd+1)}),code('LUXURY_AGREEMENT_CHANGED'));
+    assert.equal((await check(lessor,revenue,{startsAt:archivedAt,endsAt:contractEnd})).id,current.agreementVersionId);
+   }
    await reconcileElectronicCooperation(db);
    const binding=await db.partnerAgreementVehicle.findUniqueOrThrow({where:{vehicleId:f.vehicle.id}});
    const secondBinding=await db.partnerAgreementVehicle.findUniqueOrThrow({where:{vehicleId:otherVehicle.id}});
+   const synthetic=await seedV31Subscription(db,{...f,platform,v31Sources:products,draft:saved});
+   await verifySimpleCooperationMainCar(db,f,synthetic,platform,writer,true);
    const again=await db.serial(tx=>f.service.save(tx,f.actor,f.owner.id,{...request,idempotencyKey:randomUUID(),
     replacements:[binding,secondBinding].map(({vehicleId,revision,agreementId})=>({vehicleId,revision,agreementId}))}));
    await assert.rejects(db.serial(tx=>prepareElectronicDocument(tx,{...input,resourceId:again.latestVersion.id,revision:again.revision,idempotencyKey:randomUUID()},f.actor.id,writer,{resolveParties,fontPath:'C:/Windows/Fonts/msyh.ttc'})),code('LUXURY_TERM_OVERLAP'));
    const exit={revision:binding.revision,idempotencyKey:randomUUID(),reason:'合成退出测试'};
    await db.serial(tx=>unbindPartnerVehicle(tx,f.actor,f.owner.id,saved.id,f.vehicle.id,exit));
    assert.equal(await readLuxuryAgreementSnapshot(db,f.vehicle.id),null);
+   await assert.rejects(requireMainCarStockAgreement(db,f.vehicle.id,range.startDate,3,true),code('VEHICLE_UNAVAILABLE'));
    assert.equal((await readLuxuryAgreementSnapshot(db,otherVehicle.id))?.partnerRateBps,7600);
    const historical=await historicalLuxuryWindow(db,saved.latestVersion.id,f.vehicle.id,f.owner.id);
    const afterExit=await db.serial(tx=>f.service.detail(tx,f.actor,f.owner.id));

@@ -117,7 +117,9 @@ export async function proposeScenarioAmendment(tx:any,actor:StaffActor,id:string
    pin={...base,kind:i.kind,newMainCarSnapshotHash:replacement.snapshotHash};
   }
   const through=pin.kind==='RETURN_EXTENSION'?pin.returnAt:+b.serviceEndAt;
-  const candidates=src.s.candidates.map((c:any)=>c.role==='OUTBOUND'?{...c,lessorSnapshot:{...c.lessorSnapshot,leaseRange:{...c.lessorSnapshot.leaseRange,endDate:shanghaiDay(new Date(through-1))}}}:c);
+  const candidates=src.s.candidates.map((c:any)=>c.role==='OUTBOUND'?{...c,lessorSnapshot:{...c.lessorSnapshot,
+   ...(c.lessorSnapshot.authorityPeriod?{authorityPeriod:{...c.lessorSnapshot.authorityPeriod,endsAt:new Date(through).toISOString()}}:{}),
+   leaseRange:{...c.lessorSnapshot.leaseRange,endDate:shanghaiDay(new Date(through-1))}}}:c);
   for(const candidate of candidates)await verifyScenarioVehicleAuthority(tx,candidate,candidate.lessorSnapshot.leaseRange.startDate);
   const snapshot={...src.s,schema:'LUXURY_SCENE_AMENDMENT_V1',leg:null,agreementMode:'OWN_SIGNED',originalAssignmentId:assignment.id,priorTermsVersionId:terms.id,priorTermsHash:chain.termsHash,outboundChangeId:src.change.id,outboundContractId:proof.contractId,outboundArchiveVersionId:proof.archiveVersionId,targetLessorSnapshot:candidates.find((c:any)=>c.role==='OUTBOUND').lessorSnapshot,previousReturnAt:due,returnChangeId:ret.id,returnQuoteId:rq.id,returnQuoteHash:rq.commercialHash,returnHoldId:hold.id,luxuryFulfillmentAmendment:pin,extensionCharge:charge,replacementPromise:replacement,candidates,template:await readSceneTemplate(tx,src.order),reasonNote:i.reason};
   const commercialHash=canonicalHash(snapshot);

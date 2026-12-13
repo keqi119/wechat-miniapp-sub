@@ -16,7 +16,8 @@ import {electronicPlatformParty} from '../electronic-documents/initial-terms';
 import {archiveCommand} from '../offline-documents/command';
 import {newOrderContractMode} from '../offline-documents/mode';
 import {lessorIdentityHash} from '../owner-signing/lessor';
-import {readSimpleAgreementSnapshot} from '../partners/simple-agreements';
+import {periodFacts} from '../partners/luxury-authority';
+import {readLuxuryAgreementSnapshot} from '../partners/simple-agreements';
 import {shanghaiDay} from '../usage/rules';
 import {approvedBlindBoxDocument,parseBlindBoxPackageSnapshot} from './package-policy';
 import {blindBoxKind,blindBoxReservationOrderSource,bindBlindBoxReservationOrder,type BlindBoxReservation,type BlindBoxReservationOwner} from './reservations';
@@ -57,7 +58,7 @@ async function initialParties(tx:InitialTx,reservation:BlindBoxReservation,now:D
  const {customerId,vehicleId,supplySnapshot,packageSnapshot}=reservation;
  const firstWindow=blindBoxSupplyWindows(reservation.ruleVersionId,reservation)[0];
  const leaseRange={startDate:shanghaiDay(firstWindow.startsAt),endDate:shanghaiDay(new Date(+firstWindow.endsAt-1))};
- const agreement=await readSimpleAgreementSnapshot(tx,vehicleId,leaseRange);
+ const agreement=await readLuxuryAgreementSnapshot(tx,vehicleId,{startsAt:firstWindow.startsAt,endsAt:firstWindow.endsAt});
  const templateRef=packageSnapshot.documents.subscription;
  const [owner,binding,template,[notice],customer,platform]=await Promise.all([
   tx.vehicleOwner.findUnique({where:{id:supplySnapshot.lessorId}}),
@@ -84,7 +85,8 @@ async function initialParties(tx:InitialTx,reservation:BlindBoxReservation,now:D
   subjectType:owner.subjectType,ownerId:owner.id,name:owner.name,creditCode:owner.creditCode,address:owner.address,
   phone:owner.contactPhone,profileRevision:owner.revision,vehicleId,bindingRevision:binding.revision,
   agreementId:agreement.agreementId,agreementVersionId:agreement.agreementVersionId,agreementHash:agreement.contentHash,
-  partnerRateBps:agreement.partnerRateBps,leaseRange,templateId:template.id,templateVersion:template.version,templateHash:hash(template.content),
+  partnerRateBps:agreement.partnerRateBps,...(agreement.luxuryTerm?{luxuryTerm:agreement.luxuryTerm,authorityPeriod:periodFacts(firstWindow)}:{}),
+  leaseRange,templateId:template.id,templateVersion:template.version,templateHash:hash(template.content),
   sharingNotice:{id:notice.id,version:notice.version,title:notice.title,content,contentHash:hash(content),templateHash:hash(notice.content)},
  };
  const partiesSnapshot=[

@@ -23,6 +23,8 @@ import {requireCurrentRisk} from '../applications/risk-review';
 import {requireOrderQualification} from '../customers/order-qualification';
 import {snapshotProduct,assertProductQuote} from '../products/snapshot';
 import {buildOfflineLessorSnapshot,lessorIdentityHash} from '../owner-signing/lessor';
+import {plannedMonthlyPeriod,dateSpan,snapshotLuxuryRevenueRule,requireFrozenLuxuryAgreement,actualLuxuryPeriod} from '../partners/luxury-authority';
+import {isMonthlyMainCar} from '../luxury-subscription/monthly-policy';
 import {snapshotRevenueRule} from '../partners/revenue-rules';
 import {approvedPartner} from '../partners/types';
 import {ownerCooperationReady,readOwnerCooperationReady,lockOrder} from '../offline-documents/readiness';
@@ -33,7 +35,7 @@ import {requireVehicleUnrestricted} from '../vehicles/operational-restrictions';
 import {readCurrentOfflineVehicleSource} from '../vehicle-changes/offline-effective';
 import {readCurrentRenewalVehicleSource} from '../order-renewals/effective';
 
-type OrdinaryQuoteSnapshots={riskSnapshot:RiskSnapshot;productSnapshot:ProductSnapshot;lessorSnapshot:Awaited<ReturnType<typeof buildOfflineLessorSnapshot>>;revenueRuleSnapshot:Awaited<ReturnType<typeof snapshotRevenueRule>>};
+type OrdinaryQuoteSnapshots={riskSnapshot:RiskSnapshot;productSnapshot:ProductSnapshot;lessorSnapshot:Awaited<ReturnType<typeof buildOfflineLessorSnapshot>>;revenueRuleSnapshot:Awaited<ReturnType<typeof snapshotLuxuryRevenueRule>>};
 type QuoteSnapshots=OrdinaryQuoteSnapshots|Awaited<ReturnType<typeof requireVirtualQuoteReview>>;
 export type QuoteGate=GateResult&{snapshots?:QuoteSnapshots};
 export type DeliveryBusinessGate=GateResult&{coverageEvidence?:{checkedAt:string;vehicleId:string;productVersionId:string;policyVersionIds:string[];requirementIds:string[]}};
@@ -69,14 +71,15 @@ export async function quoteReady(tx:any,applicationId:string,planRevision:number
   if(!plan.acceptancePricing)assertProductQuote(productSnapshot,plan,app.mainCarSnapshot);if(plan.contractMode==='ELECTRONIC'){ensure(isSegmentedMainCar(app.mainCarSnapshot)?plan.months===app.mainCarRequestedMonths&&Number.isInteger(plan.months)&&plan.months>=1&&(app.mainCarSnapshot.billingPolicy?plan.months===app.mainCarSnapshot.months:plan.months<=productSnapshot.months):plan.months===productSnapshot.months&&productSnapshot.minimumTermMonths!=null&&validTermMonths(plan.months,productSnapshot.minimumTermMonths),409,'PRODUCT_TERMS_CHANGED','实际期限须匹配已确认的产品及本次启用月份');assertAgreedFeeComponents(productSnapshot,plan,app.mainCarSnapshot);}
  }catch(error){blockers.push(gateError(error,'products',obj(plan.productSnapshot).productId||app.subscriptionPlanId));}
  try{
-  const range=leaseRange(plan.startDate,plan.months);lessorSnapshot=plan.contractMode==='ELECTRONIC'?await buildElectronicLessorSnapshot(tx,app.vehicleId,range,mainCarSigningKind(app)):await buildOfflineLessorSnapshot(tx,app.vehicleId,range);
+  const range=leaseRange(plan.startDate,plan.months);lessorSnapshot=plan.contractMode==='ELECTRONIC'?await buildElectronicLessorSnapshot(tx,app.vehicleId,range,mainCarSigningKind(app),app.mainCarSnapshot?.billingPolicy?dateSpan(plannedMonthlyPeriod(range.startDate,plan.months)):undefined):await buildOfflineLessorSnapshot(tx,app.vehicleId,range);
   if(mainCarApplication(app)){
    const gate=await readMainCarReadiness(tx,{application:app,plan,mainCarSnapshot:app.mainCarSnapshot});
    ensure(gate.ready,409,gate.blockers[0]?.code||'MAINCAR_NOT_READY',gate.blockers[0]?.message);
    lessorSnapshot={...lessorSnapshot,mainCarContractSource:plan.lessorSnapshot.mainCarContractSource} as any;
   }
   ensure(plan.lessorSnapshot&&lessorIdentityHash(plan.lessorSnapshot)===lessorIdentityHash(lessorSnapshot),409,'OWNER_LESSOR_CHANGED','出租方资格、合作范围或告知已变化，请重新出具方案');
-  revenueRuleSnapshot=await snapshotRevenueRule(tx,lessorSnapshot.ownerId,app.vehicleId,range.startDate,range.endDate);
+  revenueRuleSnapshot=mainCarApplication(app)?await snapshotLuxuryRevenueRule(tx,lessorSnapshot.ownerId,app.vehicleId,lessorSnapshot.leaseRange,lessorSnapshot)
+   :await snapshotRevenueRule(tx,lessorSnapshot.ownerId,app.vehicleId,range.startDate,range.endDate);
   ensure(plan.revenueRuleSnapshot&&plan.revenueRuleSnapshot.versionId===revenueRuleSnapshot.versionId&&plan.revenueRuleSnapshot.contentHash===revenueRuleSnapshot.contentHash,409,'REVENUE_RULE_CHANGED','适用合作约定已变化，请重新出具方案');
  }catch(error){blockers.push(gateError(error,'partners',obj(plan.lessorSnapshot).ownerId||app.vehicleId));}
  return blockers.length||!riskSnapshot||!productSnapshot||!lessorSnapshot||!revenueRuleSnapshot?{ready:false,blockers}:{ready:true,blockers:[],snapshots:{riskSnapshot,productSnapshot,lessorSnapshot,revenueRuleSnapshot}};
@@ -115,7 +118,10 @@ async function inspectDeliveryBusiness(tx:any,orderId:string,at:Date,locking:boo
   if(lessor.mode==='SIMPLE_AGREEMENT'){
    const actual=shanghaiDay(at),anchor=order.serviceAnchor??{firstStartDay:actual,anchorDay:Number(actual.slice(-2)),ruleVersion:'V31'},end=servicePeriods(anchor,1,terms.months).at(-1)!.endDayExclusive;
    const range=currentRange??(order.contractMode==='ELECTRONIC'?{startDate:anchor.firstStartDay,endDate:new Date(new Date(end+'T00:00:00Z').getTime()-86400000).toISOString().slice(0,10)}:leaseRange(terms.startDate,terms.months));
-   const version=await requireFrozenSimpleAgreement(tx,order.vehicleId,lessor,obj(terms.revenueRuleSnapshot),range);
+   const main=order.businessKind==='LUXURY_MAINCAR'&&order.contractMode==='ELECTRONIC';
+   const actualRange=main&&lessor.luxuryTerm&&segment&&isMonthlyMainCar(order)?actualLuxuryPeriod(at,segment.snapshot):range;
+   const version=main?await requireFrozenLuxuryAgreement(tx,order.vehicleId,lessor,obj(terms.revenueRuleSnapshot),actualRange)
+    :await requireFrozenSimpleAgreement(tx,order.vehicleId,lessor,obj(terms.revenueRuleSnapshot),range);
    if(order.contractMode==='ELECTRONIC'){
     const binding=await tx.partnerAgreementVehicle.findUnique({where:{vehicleId:order.vehicleId}}),agreement=await tx.partnerAgreement.findUnique({where:{id:version.agreementId}}),owner=await tx.vehicleOwner.findUnique({where:{id:lessor.ownerId}});
     ensure(owner&&owner.status!=='SUSPENDED'&&owner.name===lessor.name&&owner.subjectType===lessor.subjectType&&owner.creditCode===lessor.creditCode,409,'OWNER_LESSOR_CHANGED','实际出租主体已变化或停止合作');
