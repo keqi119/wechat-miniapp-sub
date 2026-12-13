@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import type {JourneyHarness} from './seven-module-journey-fixtures';
+import {BillingService} from '../src/billing/billing';
+
+export async function lateJourney(h:JourneyHarness,customer:any,other:any,path:string,paymentId:string,backId:string){
+ const statements=path+'/settlements',ops=statements.replace('/customer/','/admin/')+'/'+paymentId;
+ const preview=ops+'/late-preview',confirm=ops+'/late-confirm';
+ const read=async()=>(await h.get(statements,customer)).items.find((s:any)=>s.paymentId===paymentId).late;
+ const pending=await read(),due=Date.parse(pending.dueAt);
+ assert.equal(pending.status,'PENDING');assert.equal(Date.parse(pending.returnedAt)-due,180*60000);
+ const at=(n:number)=>new Date(due+n*60000).toISOString();
+ const proof=await h.proof(h.reviewer,'evidence',true);
+ const row={startsAt:at(0),endsAt:at(180),kind:'CUSTOMER',reason:'凭据核对在客户占有下',evidenceFileId:proof.id};
+ const facts={intervals:[row,{...row,startsAt:at(30),endsAt:at(60),kind:'CANNOT_RECEIVE',reason:'场地未具备收车条件'}]};
+ await h.reject(preview,facts,h.maker,'FORBIDDEN');await h.reject(preview,facts,h.finance,'FORBIDDEN');
+ await h.reject(preview,{intervals:[{...row,evidenceFileId:randomUUID()}]},h.reviewer,'BLIND_BOX_DESIGNATION_LATE_EVIDENCE');
+ await h.reject(preview,{intervals:[{...row,startsAt:at(-1)}]},h.reviewer,'BLIND_BOX_DESIGNATION_LATE_PERIOD');
+ const over=await h.post(preview,{intervals:[row]},h.reviewer);
+ assert.equal(over.collection,'OVER_LIMIT');
+ const result=await h.post(preview,facts,h.reviewer);
+ assert.equal(result.collection,'AUTHORIZED');assert.equal(result.authority.limitFen,7500);
+ assert.equal(result.excludedMs,30*60000);assert.equal(result.graceMs,60*60000);
+ assert.equal(result.billableMs,90*60000);assert.equal(result.amountFen,6250);assert.equal(result.billId,null);
+ const approval={...facts,sourceHash:result.sourceHash,confirmed:true};
+ await h.reject(confirm,{...approval,intervals:[row]},h.reviewer,'BLIND_BOX_DESIGNATION_LATE_CHANGED');
+ const submit=()=>h.post(confirm,approval,h.reviewer);
+ const [one,two]=await Promise.all([submit(),submit()]);
+ assert.deepEqual(one,two);assert.ok(one.billId);assert.equal(one.status,'FINAL');
+ assert.deepEqual(await read(),one);
+ assert.ok(!JSON.stringify(one).includes(proof.id));
+ await h.reject(statements,undefined,other,'NOT_FOUND');
+ const {billId,amountFen}=one;
+ const record=await h.db.luxuryBlindBoxDesignationLate.findUniqueOrThrow({where:{returnId:backId}});
+ const order=await h.db.order.findUniqueOrThrow({where:{id:record.orderId}});
+ const customerId=customer.id;
+ assert.equal(await h.db.bill.count({where:{orderId:record.orderId,type:'BLIND_BOX_DESIGNATION_LATE'}}),1);
+ const detail=await h.get('/customer/records/bills/'+billId,customer);
+ assert.equal(detail.title,'指定车迟还附加费');
+ await h.reject('/customer/records/bills/'+billId,undefined,other,'NOT_FOUND');
+ let clock=new Date();
+ const service=new BillingService(h.db,h.payment,()=>clock);
+ const payable=()=>h.db.serial(async tx=>(service as any).paymentGuards(tx,await tx.bill.findUniqueOrThrow({where:{id:billId}}),order));
+ await payable();
+ await h.db.bill.update({where:{id:billId},data:{amount:amountFen+1}});
+ await assert.rejects(payable());
+ await h.db.bill.update({where:{id:billId},data:{amount:amountFen}});
+ clock=new Date(result.authority.endsAt);
+ await assert.rejects(payable());
+ return async()=>{
+  clock=new Date();
+  await payable();
+  const identity=await h.db.wechatIdentity.findUniqueOrThrow({where:{customerId_appId:{customerId,appId:order.originAppId!}}});
+  const key={appId:identity.appId,payerOpenId:identity.openId,merchantId:'synthetic-merchant'};
+  const receipt=await h.db.payment.create({data:{billId,customerId,amount:amountFen,status:'PENDING',
+   createdAt:clock,idempotencyKey:randomUUID(),...key}});
+  const paid={...key,amount:amountFen,transactionId:'synthetic-'+randomUUID(),status:'SUCCEEDED' as const,succeededAt:clock.toISOString()};
+  assert.equal((await service.settle(receipt.id,paid)).reconciliationRequired,false);
+  await service.settle(receipt.id,paid);
+  assert.equal((await h.db.bill.findUniqueOrThrow({where:{id:billId}})).paidAmount,6250);
+  assert.equal(await h.db.partnerRevenueEvent.count({where:{paymentId:receipt.id}}),0);
+  assert.deepEqual(await read(),one);
+ };
+}

@@ -2,7 +2,8 @@ import {useCallback,useRef,useState,type FormEvent} from 'react';
 import {api,can,money} from '../core';
 import {ErrorNotice} from '../ui';
 import {useRead} from './workspace';
-import {beijingField} from './blind-box-custody-model';
+import {lateAuthorizationInput,type LateAuthority} from './designation-settlement-model';
+import {beijingField,beijingInstant} from './blind-box-custody-model';
 import type {Designation} from './blind-box-designation-requests';
 import {AllocationDocuments} from './blind-box-allocation-documents';
 
@@ -16,7 +17,7 @@ type Kind='BLIND_BOX_DESIGNATED_RETURN'|'BLIND_BOX_DESIGNATED'|'BLIND_BOX_CROSS_
 type Party={role:keyof typeof roles;name:string};
 type Payload={
  orderId:string;designationId:string;offerId:string;offerRevision:number;fingerprint:string;receiptAt:string;parties:Party[];
- signing:null|{id:string;revision:number;ready:boolean;canPay:boolean;paymentMessage?:string;channel:string;authorizationEndsAt:string|null;
+ signing:null|{lateAuthority?:LateAuthority;id:string;revision:number;ready:boolean;canPay:boolean;paymentMessage?:string;channel:string;authorizationEndsAt:string|null;
   documents:{id:string|null;kind:Kind;code:string;revision:number;status:string}[];
   lines:(Selection&{label:string;amountFen:number;key:Fee})[]};
 };
@@ -63,19 +64,23 @@ export function DesignationSigning(props:Props){
   {request.offer?.returnDocument&&<small>返程由原订阅出租方、客户和平台确认。若返程另换出租方，须按返程实车另办跨方签署。</small>}
   {s.ready&&s.paymentMessage&&<span>{s.paymentMessage}</span>}
   <div className="blind-application-route">{s.lines.map(l=><span key={l.key}>{l.label} {money(l.amountFen)} · 债权人 {l.creditor} · 开票 {l.issuer} · 退款 {l.refundPayer} · 代收 {l.collectionAgent} · 代退 {l.refundAgent}</span>)}</div>
+  {s.lateAuthority&&<small>指定车普通迟还 · {s.lateAuthority.creditor} 委托 {s.lateAuthority.agent} 代收退 · 上限 {money(s.lateAuthority.limitFen)} · 至 {beijingField(s.lateAuthority.endsAt).slice(0,16).replace('T',' ')}</small>}
   <div className="blind-application-line"><AllocationDocuments row={{id:s.id,revision:s.revision,requiredDocuments:s.documents.map(x=>x.kind),
     documents:s.documents.flatMap(x=>x.id?[{...x,id:x.id}]:[])}} write={writable&&!stopped} refresh={read.retry}/></div>
  </div>;
 }
 
 function FeeForm({url,request:v,parties,refresh,fingerprint}:Props&{parties:Party[];refresh:()=>void}){
+ const [late,enableLate]=useState(false),[limit,setLimit]=useState(''),[deadline,setDeadline]=useState('');
  const [fees,change]=useState({rent:blank(),service:blank(),transport:blank()});
  const [until,date]=useState(''),[confirmed,confirm]=useState(false),[busy,working]=useState(false),[error,fail]=useState<unknown>();
  const retry=useRef({hash:'',key:''}),guard=useRef(false);
  const charges=items(v),o=v.offer!;
  const delegated=charges.some(({key})=>fees[key].collectionAgent==='PLATFORM'||fees[key].refundAgent==='PLATFORM');
  const expiry=Date.parse(until+':00+08:00');
- const ready=confirmed&&charges.every(({key})=>allFields.every(k=>fees[key][k]))&&(!delegated||expiry>Date.parse(v.endsAt));
+ let lateTerms:ReturnType<typeof lateAuthorizationInput>|undefined;
+ try{lateTerms=lateAuthorizationInput(late,limit,deadline?beijingInstant(deadline):'',o.requiresB03,v.endsAt);}catch{/* Show the requirements below the optional fields. */}
+ const ready=!!lateTerms&&confirmed&&charges.every(({key})=>allFields.every(k=>fees[key][k]))&&(!delegated||expiry>Date.parse(v.endsAt));
  function select(key:Fee,k:Field,value:string){
   confirm(false);fail(undefined);
   const row={...fees[key],[k]:value};
@@ -89,7 +94,7 @@ function FeeForm({url,request:v,parties,refresh,fingerprint}:Props&{parties:Part
   guard.current=true;working(true);fail(undefined);
   try{
    if(Date.now()>=Date.parse(o.expiresAt))throw Error('预留已到期，请刷新订单。');
-   const body={offerRevision:o.revision,fingerprint,confirmed:true,fees:{...fees,transport:o.transportFen?fees.transport:null},
+   const body={...lateTerms,offerRevision:o.revision,fingerprint,confirmed:true,fees:{...fees,transport:o.transportFen?fees.transport:null},
     authorizationEndsAt:delegated?new Date(expiry).toISOString():null};
    const hash=JSON.stringify(body);
    if(retry.current.hash!==hash)retry.current={hash,key:crypto.randomUUID()};
@@ -113,6 +118,13 @@ function FeeForm({url,request:v,parties,refresh,fingerprint}:Props&{parties:Part
     </select></label>;
    })}
   </div>)}</div>
+  <div className="blind-application-line">
+   <label><input type="checkbox" checked={late} disabled={busy} onChange={e=>{enableLate(e.target.checked);confirm(false);}}/>另行签署指定车普通迟还代收退授权</label>
+   {late?<><span>{parties.find(p=>p.role===(o.requiresB03?'ACTUAL_OWNER':'OWNER'))?.name} 委托平台，按实际归还核定</span>
+    <label>金额上限（元）<input type="text" inputMode="decimal" value={limit} disabled={busy} onChange={e=>{setLimit(e.target.value);confirm(false);}}/></label>
+    <label>授权截止（北京时间）<input type="datetime-local" disabled={busy} value={deadline} min={beijingField(v.endsAt).slice(0,16)} onChange={e=>{setDeadline(e.target.value);confirm(false);}}/></label>
+    {!lateTerms&&<small>请填写正金额，授权截止须晚于约定归还。</small>}</>:<small>未勾选时不代收该项。此项不计入换车预付。</small>}
+  </div>
   <div className="blind-application-line">
    {delegated&&<label>授权截止（北京时间）<input type="datetime-local" value={until} disabled={busy} min={beijingField(v.endsAt).slice(0,16)}
     onChange={e=>{date(e.target.value);confirm(false);}}/>{!(expiry>Date.parse(v.endsAt))&&<small>须晚于换用结束时间</small>}</label>}

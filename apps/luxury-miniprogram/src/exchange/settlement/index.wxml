@@ -51,6 +51,20 @@
       </block>
       <view wx:elif="{{row.transferStarted}}" class="luxury-note">{{row.performance ? '指定车已归还。平台将按交还记录核对费用，你可以在这里查看明细和退款进度。' : '交接已开始。归还指定车后，这里会显示实际使用时间和结算明细。'}}</view>
       <view wx:elif="{{!row.unapplied}}" class="luxury-note">{{row.canRequest ? '如需取消本次换车，请在交车前提出。' : '已收到申请。平台核实未交车后，再释放预约车辆。'}}只结算有凭证且无法避免的实际净成本。原订阅继续。</view>
+      <view wx:if="{{row.late}}" class="late">
+        <view class="detail"><text>指定车迟还</text><text>{{row.late.pending ? '待核对' : '¥' + row.late.amount}}</text></view>
+        <view class="kicker">仅计本人原因的超出时长。每次扣除一次 60 分钟宽限，按每天 ¥1,000 折算。</view>
+        <block wx:if="{{!row.late.pending}}">
+          <view class="late-time">
+            <view><text>超出</text>{{row.late.total}} 分</view><view><text>剔除</text>{{row.late.excluded}} 分</view>
+            <view><text>宽限</text>{{row.late.grace}} 分</view><view><text>计费</text>{{row.late.billable}} 分</view>
+          </view>
+          <view class="kicker" wx:for="{{row.late.spans}}" wx:key="key">{{item.label}}　{{item.range}}</view>
+          <view class="kicker" wx:if="{{row.late.agent}}">{{row.late.creditor}} 委托 {{row.late.agent}} 代收</view>
+        </block>
+        <view class="luxury-note">{{row.late.note}}</view>
+        <button wx:if="{{row.late.billId}}" class="quiet" bindtap="lateBill">查看迟还账单 ↗</button>
+      </view>
       <view class="section">原付款明细</view>
       <view class="component" wx:for="{{row.lines}}" wx:key="key">
         <view class="detail"><text>{{item.label}}</text><text>¥{{item.total}}</text></view>

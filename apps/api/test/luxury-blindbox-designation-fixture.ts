@@ -9,7 +9,7 @@ import type {LuxuryBlindBoxCustody} from '@prisma/client';
 import type {JourneyHarness} from './seven-module-journey-fixtures';
 import {alternateMainCar} from './luxury-scenario-fixture';
 
-export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCustody,customer:any,other:any,archive:(kind:DesignationKind,id:string,revision:number)=>Promise<void>,exchange:'PAY'|'EXPIRED'|'DELIVER'|null=null,ctx?:import('node:test').TestContext,flows?:import('./luxury-blindbox-transfer-fixture').RecoveryFlows){
+export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCustody,customer:any,other:any,archive:(kind:DesignationKind,id:string,revision:number)=>Promise<void>,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|null=null,ctx?:import('node:test').TestContext,flows?:import('./luxury-blindbox-transfer-fixture').RecoveryFlows){
  const orderId=used.orderId;
  const first=await h.db.vehicle.findUniqueOrThrow({where:{id:used.vehicleId}});
  const agreement=await h.db.partnerAgreementVehicle.findFirstOrThrow({where:{vehicleId:first.id}});
@@ -248,6 +248,7 @@ export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCus
     collectionAgent:'PLATFORM',refundAgent:'PLATFORM'};
    const result=await h.post(self.replace('/customer/','/admin/')+'/signing',{...terms,fingerprint:details.fingerprint,
     authorizationEndsAt:new Date(Date.parse(details.endsAt)+86400000).toISOString(),
+    ...(exchange==='LATE'?{lateAuthority:{creditor:company,endsAt:new Date(Date.parse(details.endsAt)+86400000).toISOString(),limitFen:7500}}:{}),
     fees:{rent:delegated,service:delegated,transport:delegated},idempotencyKey:randomUUID()});
    const secondId=result.signing.id;
    assert.notEqual(secondId,signingId);
@@ -261,6 +262,7 @@ export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCus
     await archive(kind,secondId,0);
    }
    const check=(await h.get(self+'/signing',customer)).signing;
+   assert.equal(check.lateAuthority?.limitFen,exchange==='LATE'?7500:undefined);
    assert.equal(check.ready,true);assert.equal(check.canPay,!!exchange);assert.equal(check.documents.length,required.length);
    assert.ok(check.lines.every((l:any)=>l.collectionAgent!=='无'&&l.refundAgent!=='无'));
    assert.equal((await h.db.serial(tx=>requireDesignationArchives(tx,secondId,new Date()))).length,required.length);

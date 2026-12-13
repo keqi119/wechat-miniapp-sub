@@ -76,8 +76,12 @@ function readSigning(row,v){
    lines.every(l=>(l.collect||l.creditor)===name('PLATFORM')&&(l.refund||l.refundPayer)===name('PLATFORM')));
  }
  check(!s.paymentMessage||line(s.paymentMessage,240));
+ const a=s.lateAuthority;
+ if(a)check(a.creditor===v.lessor&&a.agent===name('PLATFORM')&&Number.isInteger(a.limitFen)&&a.limitFen>0&&
+  a.limitFen<=2147483647&&Date.parse(a.endsAt)>Date.parse(v.endsAt));
+ const late=a?{creditor:a.creditor,agent:a.agent,limit:(a.limitFen/100).toFixed(2),until:local(a.endsAt)}:null;
  const archived=code=>s.documents.some(d=>d.code===code&&d.status==='ARCHIVED');
- return {id:s.id,crossArchived:archived('B03'),returnArchived:archived('B05'),canPay:s.canPay,documents,lines,groups,channel:s.channel,ready:s.ready,expiry:agency?local(s.authorizationEndsAt):'',
+ return {id:s.id,late,crossArchived:archived('B03'),returnArchived:archived('B05'),canPay:s.canPay,documents,lines,groups,channel:s.channel,ready:s.ready,expiry:agency?local(s.authorizationEndsAt):'',
   hint:stopped?'本次签署已停止，请联系平台核对。':s.canPay?'文件已归档。请在预留到期前完成预付，到账并核对车源后确认预约。':s.ready?(s.paymentMessage||'所需文件已归档，付款及预约确认另行办理。'):'请逐份核对原文。轮到您签署时，可进入文件办理。'};
 }
 function readCheckout(row,v,s){

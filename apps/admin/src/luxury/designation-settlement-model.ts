@@ -12,7 +12,43 @@ export type UsageForm={cause:keyof typeof performanceCauses|'';reason:string;tra
  adjustmentId:string;transportId:string;confirmed:boolean};
 export type Proposed={paidFen:number;usage?:Usage;lines:{key:string;costFen:number;paidFen:number;refundFen:number;disputedFen:number}[];basisId:string;cause:keyof typeof causes;sourceHash:string;refundFen:number;costFen:number;disputedFen:number;
  costs:{detail:string;kind:keyof typeof kinds;line:string;incurredFen:number;avoidedFen:number;returnedFen:number;netFen:number;disputedFen:number;evidenceId:string}[]};
-export type Statement={startsAt:string;endsAt:string;performance?:Performance;transferStarted?:boolean;paymentId:string;billId:string;paidAt:string;stage:keyof typeof stages;revision:number;unapplied:boolean;reviewRequired:boolean;
+export const lateReasons={UNVERIFIED:'暂未核实',CUSTOMER:'客户原因',CANNOT_RECEIVE:'现场无法接收',SUPPLIER:'供方原因',AGREED:'已同意延期',SETTLED:'同项已结清'};
+export const collections={ZERO:'无需支付',AUTHORIZED:'单独代收',OVER_LIMIT:'超过授权上限',EXPIRED:'授权到期',NO_AUTHORITY:'未授权线上代收'};
+export type LateAuthority={creditor:string;agent:string;limitFen:number;endsAt:string};
+export type LateScope={dueAt:string;returnedAt:string;authority:LateAuthority|null;dailyFen:number};
+export type LateResult=LateScope&{status:'PREVIEW'|'FINAL';billId:string|null;collection:keyof typeof collections;expired:boolean;
+ graceMs:number;excludedMs:number;attributableMs:number;billableMs:number;amountFen:number;sourceHash?:string;
+ spans:{startsAt:string;endsAt:string;kind:keyof typeof lateReasons}[]};
+export type LateStatement=(LateScope&{status:'PENDING'})|LateResult;
+export function lateAuthorizationInput(enabled:boolean,limit:string,expiry:string,cross:boolean,due:string){
+ if(!enabled)return {};
+ const limitFen=fen(limit);
+ if(!limitFen||!(Date.parse(expiry)>Date.parse(due)))throw Error('请填写本单迟还代收退上限及晚于约定归还的授权截止时间');
+ return {lateAuthority:{creditor:cross?'ACTUAL_OWNER':'OWNER',limitFen,endsAt:new Date(expiry).toISOString()}};
+}
+export function verifyLate<T extends LateStatement>(value:T,scope:Pick<LateScope,'dueAt'|'returnedAt'>){
+ const {dueAt,returnedAt,authority:a}=value;
+ valid(Date.parse(dueAt)===Date.parse(scope.dueAt)&&Date.parse(returnedAt)===Date.parse(scope.returnedAt)&&
+  Date.parse(dueAt)<Date.parse(returnedAt)&&value.dailyFen===100000&&(!a||typeof a.creditor==='string'&&a.creditor.trim()&&typeof a.agent==='string'&&a.agent.trim()&&
+   amount(a.limitFen)&&a.limitFen>0&&Date.parse(a.endsAt)>Date.parse(dueAt)));
+ if(value.status==='PENDING')return value;
+ const v=value as LateResult;
+ let t=Date.parse(dueAt),liability=0;
+ valid(Array.isArray(v.spans)&&v.spans.every(p=>{
+  const end=Date.parse(p.endsAt);
+  if(t!==Date.parse(p.startsAt)||!(end>t)||!Object.hasOwn(lateReasons,p.kind))return false;
+  if(p.kind==='CUSTOMER')liability+=end-t;
+  t=end;return true;
+ }));
+ valid(t===Date.parse(returnedAt)&&v.attributableMs===liability&&v.excludedMs===t-Date.parse(dueAt)-liability&&
+  v.graceMs===Math.min(liability,3600000)&&v.billableMs===liability-v.graceMs&&amount(v.amountFen)&&
+  v.amountFen===Math.floor((v.billableMs+432)/864)&&Object.hasOwn(collections,v.collection)&&
+  (v.amountFen===0)===(v.collection==='ZERO')&&(v.collection!=='AUTHORIZED'||a&&a.limitFen>=v.amountFen)&&
+  (v.status==='PREVIEW'?!v.billId&&/^[a-f0-9]{64}$/.test(v.sourceHash??''):
+   v.status==='FINAL'&&(v.collection==='AUTHORIZED'?identifier(v.billId):!v.billId)));
+ return value;
+}
+export type Statement={late?:LateStatement;startsAt:string;endsAt:string;performance?:Performance;transferStarted?:boolean;paymentId:string;billId:string;paidAt:string;stage:keyof typeof stages;revision:number;unapplied:boolean;reviewRequired:boolean;
  amountFen:number;authorizedFen:number;refundedFen:number;pendingFen:number;canAssess:boolean;canReview:boolean;assessment:Proposed|null;
  lines:{key:string;label:string;amountFen:number;refundPayer:string;refundAgent:string}[];
  events:{revision:number;kind:keyof typeof actions;note:string;at:string;assessment?:Proposed}[];
@@ -59,6 +95,10 @@ export function verifySettlement(s:Statement,paymentId?:string){
   s.obligations?.every(o=>identifier(o.id)&&Array.isArray(o.refundIds)&&o.refundIds.every(identifier)&&amount(o.amountFen)&&amount(o.availableFen)&&amount(o.refundedFen)&&o.availableFen+o.refundedFen<=o.amountFen)&&
   s.obligations.reduce((n,o)=>n+o.amountFen,0)===s.authorizedFen&&s.obligations.reduce((n,o)=>n+o.refundedFen,0)===s.refundedFen);
  verifyActual(s);
+ if(s.late){
+  valid(s.performance&&s.late.status!=='PREVIEW');
+  verifyLate(s.late,{dueAt:s.endsAt,returnedAt:s.performance.returnedAt});
+ }
  const a=s.assessment;
  if(s.performance){
   const history=s.events.filter(e=>e.assessment);

@@ -7,7 +7,7 @@ import type {ElectronicPreparationContext} from '../electronic-documents/prepare
 import {readDesignationDisclosure} from './designation-disclosure';
 import {designationKinds,designationLabels,designationSubject,type DesignationKind} from './designation-document-kinds';
 import {designationParties,readSigningSource,unchangedSource,type DesignationSource,type DesignationScope} from './designation-document-source';
-import {designationLines,designationSections} from './designation-sheets';
+import {designationLines,designationSections,lateAuthorization} from './designation-sheets';
 import {matchesBlindBoxR4Ref} from './r4-documents';
 import {requireBlindBoxInitialEnabled} from './initial-input';
 
@@ -125,5 +125,5 @@ export async function signingView(tx:Tx,scope:DesignationScope,owner:{customerId
  const checkout=ready?await tx.luxuryBlindBoxDesignationCheckout.findUnique({where:{signingId:s.id},select:{status:true}}):null;
  const paymentMessage=checkout&&checkout.status!=='AWAITING_PAYMENT'?'本单已有收款记录，请联系平台核对，暂勿重复支付。':issue;
  return {...head,signing:{id:s.id,revision:f.offerRevision,ready,canPay:ready&&!paymentMessage,paymentMessage,documents,channel:f.baseTerms.channel,
-  lines:designationLines(f),authorizationEndsAt:f.terms.authorizationEndsAt}};
+  lines:designationLines(f),authorizationEndsAt:f.terms.authorizationEndsAt,...(f.terms.lateAuthority?{lateAuthority:lateAuthorization(f)}:{})}};
 }

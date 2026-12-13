@@ -50,7 +50,12 @@
             <view wx:if="{{item.collect}}">代收方　{{item.collect}}</view>
             <view wx:if="{{item.refund}}">代退方　{{item.refund}}</view>
           </view>
-          <view class="luxury-note">{{signing.expiry ? '平台受托授权至 ' + signing.expiry + '（北京时间）' : '各方自行办理收款及退款'}}</view>
+          <view class="luxury-note">{{signing.expiry ? '预付款代收退授权至 ' + signing.expiry + '（北京时间）' : '预付款由各方自行办理收退'}}</view>
+          <view wx:if="{{signing.late}}" class="fee-owner">
+            <view class="luxury-row"><text>指定车迟还　·　不计入预付</text></view>
+            <view>仅计本人原因造成的迟还。扣一次 60 分钟宽限后，按每天 ¥1,000 折算。</view>
+            <view>{{signing.late.creditor}} 委托 {{signing.late.agent}} 代收退，上限 ¥{{signing.late.limit}}，至 {{signing.late.until}}（北京时间）。</view>
+          </view>
       </block>
       <button wx:if="{{signing.canPay}}" class="luxury-primary" loading="{{busy}}" disabled="{{busy}}" bindtap="checkout">查看预付账单　¥{{view.total}}</button>
       <view class="section"><text>本车保险</text><text>{{view.policies.length}} 份保单</text></view>

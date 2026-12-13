@@ -1,3 +1,4 @@
+import {reviewDesignationLate} from './designation-late';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {requireCancellationRefundStaff} from '../billing/renewal-cancellation-refunds';
 import {performanceInput} from './designation-performance';
@@ -129,6 +130,21 @@ export class BlindBoxDesignationController{
   });
   res.setHeader('Cache-Control','private, no-store');
   return streamFile(file,res,{relativeToStorageRoot:true});
+ }
+ private late(raw:SettlementPath,req:unknown,input:unknown,confirm:boolean){
+  return this.db.serial(async tx=>{
+   const {orderId,designationId,actor}=await this.accessSettlement(tx,req,raw,true,true);
+   await requireCurrentStaff(tx,(req as {admin:Parameters<typeof requireCurrentStaff>[1]}).admin,'bills',true);
+   return reviewDesignationLate(tx,{orderId,designationId,paymentId:initialId.parse(raw.paymentId)},actor,input,confirm,new Date());
+  });
+ }
+ @Post('admin/luxury/blind-box/orders/:orderId/designations/:id/settlements/:paymentId/late-preview')
+ previewLate(@Param() raw:SettlementPath,@Req() req:unknown,@Body() input:unknown){
+  return this.late(raw,req,input,false);
+ }
+ @Post('admin/luxury/blind-box/orders/:orderId/designations/:id/settlements/:paymentId/late-confirm')
+ confirmLate(@Param() raw:SettlementPath,@Req() req:unknown,@Body() input:unknown){
+  return this.late(raw,req,input,true);
  }
  @Post('admin/luxury/blind-box/orders/:orderId/designations/:id/settlements/:paymentId/assessment')
  assessmentSettlement(@Param() raw:SettlementPath,@Req() req:unknown,@Body() input:unknown){

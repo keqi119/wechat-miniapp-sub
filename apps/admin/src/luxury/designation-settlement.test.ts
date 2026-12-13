@@ -1,7 +1,26 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {usageProposal,assessment,blankCost,fen,verifySettlement,type Statement} from './designation-settlement-model.ts';
+import {lateAuthorizationInput,verifyLate,usageProposal,assessment,blankCost,fen,verifySettlement,type Statement} from './designation-settlement-model.ts';
 
+const after=(minutes:number)=>new Date(Date.UTC(2026,11,1,7,minutes)).toISOString();
+test('ordinary late authorization is not implied by prepayment or a blank form',()=>{
+ assert.deepEqual(lateAuthorizationInput(false,'','',true,after(0)),{});
+ assert.equal(lateAuthorizationInput(true,'189.56',after(5),true,after(0)).lateAuthority?.limitFen,18956);
+ assert.equal(lateAuthorizationInput(true,'500',after(5),false,after(0)).lateAuthority?.creditor,'OWNER');
+ for(const [limit,ends] of [['0',after(5)],['100',after(0)],['100',''],['1e2',after(6)]])
+  assert.throws(()=>lateAuthorizationInput(true,limit,ends,true,after(0)));
+});
+test('late review is keyed by actual return and never creates an implicit payment action',()=>{
+ const value={dueAt:after(0),returnedAt:after(150),status:'FINAL' as const,amountFen:6250,dailyFen:100000,excludedMs:0,
+  attributableMs:9000000,billableMs:5400000,graceMs:3600000,billId:null,authority:null,collection:'NO_AUTHORITY' as const,expired:false,
+  spans:[{startsAt:after(0),endsAt:after(150),kind:'CUSTOMER' as const}]};
+ assert.equal(verifyLate(value,value).amountFen,6250);
+ const signed={...value,authority:{creditor:'合成出租方',agent:'合成代收方',limitFen:7000,endsAt:after(200)},billId:'late',collection:'AUTHORIZED' as const};
+ assert.equal(verifyLate(signed,value).billId,'late');
+ for(const changes of [{billId:'extra'},{dailyFen:99900},{billableMs:0},{graceMs:0},{amountFen:6251},
+  {dueAt:after(5)},{spans:[]},{collection:'AUTHORIZED' as const}])
+  assert.throws(()=>verifyLate({...value,...changes},value));
+});
 const row={paymentId:'pay',billId:'bill',revision:1,stage:'REQUESTED',unapplied:false,amountFen:379700,authorizedFen:0,refundedFen:0,pendingFen:0,
  lines:[{key:'rent',label:'租金',amountFen:299700},{key:'service',label:'服务费',amountFen:80000}],obligations:[],events:[{revision:1,kind:'REQUEST'}]} as unknown as Statement;
 test('B07 converts yuan without floating point rounding or manufactured fees',()=>{

@@ -27,7 +27,14 @@ export function designationLines(f:DesignationSource){
    refundAgent:roles.refundAgent==='DIRECT'?'无':name('PLATFORM')}];
  });
 }
+export function lateAuthorization(f:DesignationSource){
+ const a=f.terms.lateAuthority;
+ if(!a)return null;
+ const creditor=person(f.parties,a.creditor).name!,agent=person(f.parties,'PLATFORM').name!;
+ return {creditor,agent,limitFen:a.limitFen,endsAt:a.endsAt};
+}
 function authorization(f:DesignationSource){
+ if(f.terms.lateAuthority)return f.terms.authorizationEndsAt?'预付款各明列费用自全部签署生效后至北京时间 '+time(f.terms.authorizationEndsAt)+'，以各项金额为限。迟还另列，不含保证金。':'预付款不新增代收代退，迟还另列。';
  return f.terms.authorizationEndsAt?'本次所需各份文件全部签署生效后至北京时间 '+time(f.terms.authorizationEndsAt)+'，限下列明示授权项目及各项金额，不含保证金':
   '本次不新增平台代收、代退授权';
 }
@@ -41,6 +48,7 @@ function returnPlan(f:DesignationSource){
 export function designationSections(f:DesignationSource,kind?:DesignationKind){
  if(kind==='BLIND_BOX_DESIGNATED_RETURN')return plannedReturnSections(f);
  const m=f.manifest,b=f.baseTerms,r=f.prior;
+ const late=lateAuthorization(f);
  const items=designationLines(f),period=time(m.startsAt)+' 至 '+time(m.endsAt);
  const rows=[
   ['指定换车与主合同','A类 主动指定换用。订单 '+f.orderId+' / B01 '+f.mainNumber+' / 用车段 '+f.segmentId],
@@ -68,6 +76,10 @@ export function designationSections(f:DesignationSource,kind?:DesignationKind){
   {title:'收退与开票 · 仅限本次交易',rows:[
     {label:'结算渠道',value:b.channel+'。原合同收退依据 '+b.authorityReference},
     {label:'授权期限',value:authorization(f)},
+    ...(late?[{label:'指定车普通迟还附加费 · 单独授权',value:
+     '仅限 B01 第15.1款本次指定车。债权人、票据出具及退款义务人 '+late.creditor+'，授权 '+late.agent+
+     ' 代收代退。自本次所需文件全部签署生效至北京时间 '+time(late.endsAt)+'，代收及相应代退各以 '+money(late.limitFen)+
+     ' 为限。按每日1,000元对可归责分钟扣一次60分钟后计收，不含段后占用价、指定续费或轮换超期费，不计入预付。'}]:[]),
     ...items.map(l=>({label:l.label+' '+money(l.amountFen),value:'债权人 '+l.creditor+'，开票方 '+l.issuer+'，退款义务人 '+l.refundPayer+
      '，代收方 '+l.collectionAgent+'，代退方 '+l.refundAgent+'。授权限该行列明的代办事项及金额。'}))]},
   {title:'本次实车保险及租赁用途资料',rows:m.policies.map(p=>({label:p.insurer+' / '+p.number,
@@ -104,7 +116,9 @@ export function fillDesignationDocument(kind:DesignationKind,body:string,f:Desig
   '指定、留用及服务费用':['A类主动指定',details,interval+'，'+details],
   '运输及里程费用':[m.transportFen?details+'，实际运输据实登记':'外环内免费',String(f.kilometersPerMonth)+'公里','无另行约定'],
   '履约保证金与退款':[b.payee,(f.depositPaid/100).toFixed(2),(f.depositAvailable/100).toFixed(2),'不另收或抵扣',details+' / '+b.channel],
-  '丙方代收退权限':[f.terms.authorizationEndsAt?details:'无',byRole.map(l=>l.label+' '+money(l.amountFen)+' '+details).join('、'),authorization(f)],
+  '丙方代收退权限':[f.terms.authorizationEndsAt||f.terms.lateAuthority?details:'无',
+   byRole.map(l=>l.label+' '+money(l.amountFen)+' '+details).join('、')+(f.terms.lateAuthority?'。指定车普通迟还附加费单列，'+details:''),
+   f.terms.lateAuthority?'预付款及迟还代收退期间分别见本单分项授权':authorization(f)],
  };
  const pendingKeys=new Set(Object.keys(map));
  const filled=lines.map(line=>{
