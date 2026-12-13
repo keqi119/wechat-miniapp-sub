@@ -29,7 +29,7 @@ export async function checkServiceRent(page:Page,root:Locator,out:string,width:n
    {...ready,lines:[{...lines[0],ownerId:'else'},lines[1]]};
   return route.fulfill({json:{...identity,months:[item]}});
  });
- const region=root.getByRole('region',{name:'月租归集试算'}),query=root.getByRole('button',{name:'试算服务月租金'});
+ const region=root.getByRole('region',{name:'月租归集试算'}).first(),query=region.getByRole('button',{name:'试算服务月租金'});
  await expect(query).toHaveCount(1);
  const refresh=async()=>{await query.click();};
  await refresh();

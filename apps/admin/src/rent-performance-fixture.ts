@@ -17,7 +17,7 @@ export async function checkPerformance(page:Page,out:string,width:number,fit:()=
  const a=drive(1,'MAIN',t('10-28T09:30'),t('11-08T12:30'),t('11-01T00:00'),t('11-08T12:30'));
  const b=drive(2,'DESIGNATED',t('11-17T12:30'),t('11-20T12:30'),t('11-17T12:30'),t('11-20T12:30'));
  const c=drive(3,'DRAW',t('06-01T09:00'),t('07-01T11:00'),t('07-01T00:00'),t('07-01T11:00'));
- const entries=[{...a,canReviewBase:true},{...b,canReviewAdditional:true}];
+ const entries=[{...a,canReviewBase:true},{...b,canReviewBase:true,canReviewAdditional:true}];
  await page.route('**/admin/partners/owner/rent-performance?*',async route=>{
   const req=route.request(),p=new URL(req.url()).searchParams;
   assert.equal(req.method(),'GET');
@@ -26,7 +26,7 @@ export async function checkPerformance(page:Page,out:string,width:number,fit:()=
   const none=month==='2026-10';
   return route.fulfill({json:{ownerId:month==='2026-09'?'other':'owner',vehicleId:'v2',agreementVersionId:'version-id',
    vin:'TEST0000000000002',plateNumber:'沪·示例02',month,number:'ND-03-B',version:'1.0',
-   confirmedMs:month==='2026-07'?c.durationMs:none?0:a.durationMs+b.durationMs,entries:month==='2026-07'?[{...c,canReviewAdditional:true}]:none?[]:month==='2026-08'?[a,{...b,receiptId:a.receiptId}]:entries,asOf:t('12-13T15:00'),
+   confirmedMs:month==='2026-07'?c.durationMs:none?0:a.durationMs+b.durationMs,entries:month==='2026-07'?[{...c,canReviewBase:true,canReviewAdditional:true}]:none?[]:month==='2026-08'?[a,{...b,receiptId:a.receiptId}]:entries,asOf:t('12-13T15:00'),
    pendingCount:none?0:3,open:none?0:1,conflicts:none?0:1}});
  });
  const button=page.getByRole('button',{name:'核对履约',exact:true});
