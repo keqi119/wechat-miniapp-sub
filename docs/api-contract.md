@@ -1,5 +1,20 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 固定保底月结 1.4.4
+
+在已结束的自然月，按当时签约双方、合作商、C02 版本、车辆和月份编制 C04 固定保底明细。主驾、抽卡、客户账单、普通人工结算和旧协议规则均保持原状。以下写操作沿用后台登录、CSRF、当前岗位能力、`revision` 和 `idempotencyKey`。以下路径以 `/admin/partner-settlements` 为前缀。
+
+| 请求 | 行为 |
+| --- | --- |
+| `POST /owners/:ownerId/fixed-rent` | 需结算写权限，从版本 0 创建。传 `accountVersionId` 和 1 至 20 项同月 `items`，每项含上一节原始试算请求 `input`、试算摘要 `previewDigest`、已上传的供车凭证 `evidenceFileIds`。服务端按签约归档重算，仅计可付部分，金额用整数分。不能提交自填单价和合计。 |
+| `GET /:id` | 需结算读权限。返回冻结来源、`c04.statementHash`、确认凭证和单据状态。收款信息、付款明细按各自读取权限返回。合作商门户沿用原有受限的只读投影。 |
+| `POST /:id/discard-rent` | 结算写权限，限未提交草稿，传 `reason`。撤回后释放当前占用，保留原单、快照和日志。 |
+| `POST /:id/submit` | 原提交入口。核验签约、有效期间、收款账户、凭证及实存文件，变为 `SUBMITTED`。此时尚未取得双方确认。 |
+| `POST /:id/rent-confirmation` | 结算写权限。登记真实线下确认，传 `statementHash`、`documentNumber`、`ownerSigner`、`platformSigner`、`ownerAuthority`、`platformAuthority`、`confirmedAt` 及 `evidenceFileIds`。时间用含秒的北京时间和 +08:00 偏移。不得早于提交或晚于当前时刻。禁止以供车原件、同一份文件或重复凭证替代本单双方确认。 |
+| `POST /:id/review` | 独立复核权限。传 `decision` 和 `reason`。通过前须有双方确认和无争议依据，核验金额、版本、权限、摘要及原文件。经办、提交、凭证上传、确认登记本人及其其他账号均不能复核。未取得凭证可退回。审核不发起付款。 |
+
+同一车同一原约定同月仅有一笔有效占用，撤回或退回释放。已确认的历史原件和明细不可覆盖。单据阶段 `DRAFT`、`SUBMITTED`、`RECORDED`、`VERIFIED`、`REJECTED` 与实际付款分开。仅在双方确认并完成复核后显示待付余额。零应付无需支付，不创建抵扣事项。正数应付在本版沿用原有全额线下付款登记与复核入口。凭证登记不会代替签约人签署或核验法律授权，仍须由经办与独立复核人员核查原件。
+
 ## 固定保底按车试算 1.4.3
 
 运营或管理员在已签生效的逐车保底约定下调用 `POST /admin/partners/:ownerId/fixed-rent/preview`。这是只读试算，沿用后台登录、岗位校验和 CSRF。未写入正式应收应付、付款、客户账单或分成。合作方核对只可使用另外保存并审核的事实，不能以本次试算代替。

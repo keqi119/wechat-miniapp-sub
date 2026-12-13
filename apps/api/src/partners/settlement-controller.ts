@@ -7,6 +7,7 @@ import {ensure} from '../common/errors';
 import {archiveCommand} from '../offline-documents/command';
 import {saveFile,streamFile,validMime} from '../files/storage';
 import {RevenueRuleService,PartnerAccountService} from './revenue-rules';
+import {createFixedDraft,confirmRent,discardRent,serialMonthly} from './monthly-statements';
 import {SettlementService} from './settlements';
 import {SettlementPaymentService} from './settlement-payments';
 import {getSettlementSources} from './settlement-sources';
@@ -38,6 +39,15 @@ export class PartnerSettlementController{
  @Get()list(@Req()r:any,@Query('ownerId')ownerId?:string){return this.db.serial(tx=>this.settlements.list(tx,r.admin,ownerId));}
  @Get('partners')partners(@Req()r:any){return this.db.serial(async tx=>{const staff=await tx.adminUser.findUnique({where:{id:r.admin.id}}),capability=getPartnerCapabilities(staff).find(key=>['partner.rules.read','partner.accounts.read','partner.settlements.read','partner.payments.read'].includes(key));ensure(capability,403,'FORBIDDEN','未获授合作资料查询权限');await requirePartnerCapability(tx,r.admin,capability);return tx.vehicleOwner.findMany({orderBy:{createdAt:'desc'},take:200,select:{id:true,name:true,subjectType:true,status:true}});});}
  @Post()create(@Req()r:any,@Body()raw:unknown){const{ownerId,...body}=ownerBody.parse(raw);return this.db.serial(tx=>this.settlements.create(tx,r.admin,ownerId,body));}
+ @Post('owners/:ownerId/fixed-rent')fixedDraft(@Req()r:any,@Param('ownerId')ownerId:string,@Body()body:unknown){
+  return serialMonthly(this.db,tx=>createFixedDraft(tx,r.admin,ownerId,body));
+ }
+ @Post(':id/rent-confirmation')confirmRent(@Req()r:any,@Param('id')id:string,@Body()body:unknown){
+  return serialMonthly(this.db,tx=>confirmRent(tx,r.admin,id,body));
+ }
+ @Post(':id/discard-rent')discardRent(@Req()r:any,@Param('id')id:string,@Body()body:unknown){
+  return serialMonthly(this.db,tx=>discardRent(tx,r.admin,id,body));
+ }
  @Get('sources')sources(@Req()r:any,@Query()raw:unknown){const q=z.object({ownerId:z.string().min(1),start:z.iso.date(),end:z.iso.date()}).strict().parse(raw);return this.db.serial(async tx=>{await requireFinance(tx,r.admin,false);return getSettlementSources(tx,q.ownerId,q);});}
  @Get('accounts/:ownerId')accountList(@Req()r:any,@Param('ownerId')id:string){return this.db.serial(tx=>this.accounts.list(tx,r.admin,id));}
  @Post('accounts/:ownerId')accountSubmit(@Req()r:any,@Param('ownerId')id:string,@Body()body:unknown){return this.db.serial(tx=>this.accounts.submit(tx,r.admin,id,body));}

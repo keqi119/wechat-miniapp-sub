@@ -19,6 +19,7 @@ function fixture(capabilities:string[],role='OPERATIONS',kind='OWNER_COOPERATION
  const archive:any={id:'archive',kind,subjectType:kind==='OWNER_COOPERATION'?'OWNER':'ORDER',ownerId:'owner',orderId:kind==='OWNER_COOPERATION'?null:'order',createdBy:'maker',revision:0,versions:[version]};
  const audits:any[]=[],commands=new Map<string,any>(),feedback:any[]=[];
  const tx:any={
+  vehicleInspectionFile:{count:async()=>0},electronicFileQuarantine:{count:async()=>0},renewalCancellationFact:{count:async()=>0},
   vehicleDocumentFile:{count:async()=>0},assetPrivateFile:{findUnique:async()=>null,count:async()=>0},
   $queryRaw:async()=>[],adminUser:{findUnique:async({where}:any)=>staff.find(s=>s.id===where.id),findMany:async({where}:any)=>staff.filter(s=>where.id.in.includes(s.id))},
   documentArchive:{findUnique:async()=>structuredClone(archive),findMany:async()=>[archive],count:async()=>1,update:async({data}:any)=>{Object.assign(archive,{...data,revision:archive.revision+(data.revision?.increment||0)});return archive;}},
@@ -28,7 +29,7 @@ function fixture(capabilities:string[],role='OPERATIONS',kind='OWNER_COOPERATION
   archiveFeedback:{create:async({data}:any)=>{const row={id:'feedback',status:'OPEN',...data};feedback.push(row);return row;},findFirst:async()=>feedback[0],update:async({data}:any)=>Object.assign(feedback[0],data)},
   legalDocument:{findUnique:async()=>({id:'template',type:`OFFLINE_${kind}`,status:'PUBLISHED',version:1,confirmedBy:'legal',confirmedAt:new Date(),content:'{}'})},
   vehicleOwner:{findUnique:async()=>({id:'owner',revision:0})},
-  storedFile:{findUnique:async()=>file,create:async({data}:any)=>({id:'new-file',...data})},archiveFile:{create:async()=>({})},
+  storedFile:{count:async()=>0,findUnique:async()=>file,create:async({data}:any)=>({id:'new-file',...data})},archiveFile:{create:async()=>({})},
   order:{findUnique:async()=>({id:'order',customerId:'customer',finalPlanSnapshot:{commercialHash:'hash'}})},
  };
  const db:any={...tx,serial:async(fn:any)=>fn(tx)},context:any={resolve:async()=>({businessSnapshotHash:'hash',requiredSigners:['OWNER','PLATFORM'],partiesSnapshot:[],scopeSnapshot:{},ownerId:'owner'})};
@@ -112,7 +113,7 @@ test('external detail hides candidate drafts and OWNER files recheck the indepen
 });
 function generic(file:any,capabilities:string[],financialKind?:string,cooperation=false){
  const zero={count:async()=>0},f=fixture(capabilities);f.db.partnerAgreementVersion=zero;let streamed=false;
- const db:any={vehicleDocumentFile:{count:async()=>0},assetPrivateFile:{findUnique:async()=>null,count:async()=>0},...f.db,storedFile:{findUnique:async()=>file},partnerSettlementFile:{findUnique:async()=>financialKind?{fileId:file.id,kind:financialKind,ownerId:'owner'}:null},archiveFile:{count:async()=>0},archiveVersion:{count:async()=>0},insurancePolicyFile:zero,partnerCooperationDraft:{findMany:async()=>cooperation?[{payload:{subjectEvidenceFileIds:[file.id]}}]:[]},partnerCooperationSubmission:{findMany:async()=>[]},paymentReconciliation:zero,customerQualificationVersion:zero,partnerIdentityBinding:zero,partnerVerification:zero,partnerVehicleBindingProposal:zero,ownerVehicle:zero,partnerVehicleBindingHistory:zero,offlineCancellationReview:zero,orderRenewalCancellation:zero,contract:zero,ownerSigningTask:zero,handover:zero,vehicleReceiptEvent:zero};
+ const db:any={vehicleDocumentFile:{count:async()=>0},assetPrivateFile:{findUnique:async()=>null,count:async()=>0},...f.db,storedFile:{count:async()=>0,findUnique:async()=>file},technicalAcceptance:zero,bill:zero,partnerSettlementFile:{findUnique:async()=>financialKind?{fileId:file.id,kind:financialKind,ownerId:'owner'}:null},archiveFile:{count:async()=>0},archiveVersion:{count:async()=>0},insurancePolicyFile:zero,partnerCooperationDraft:{findMany:async()=>cooperation?[{payload:{subjectEvidenceFileIds:[file.id]}}]:[]},partnerCooperationSubmission:{findMany:async()=>[]},paymentReconciliation:zero,customerQualificationVersion:zero,partnerIdentityBinding:zero,partnerVerification:zero,partnerVehicleBindingProposal:zero,ownerVehicle:zero,partnerVehicleBindingHistory:zero,offlineCancellationReview:zero,orderRenewalCancellation:zero,contract:zero,ownerSigningTask:zero,handover:zero,vehicleReceiptEvent:zero};
  return{controller:new FilesController(db),out:{setHeader(){},sendFile(){streamed=true;}},streamed:()=>streamed,db};
 }
 test('generic evidence uses actual financial binding kind and rejects cross-domain grants',async()=>{

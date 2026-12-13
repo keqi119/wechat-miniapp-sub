@@ -28,6 +28,7 @@ import {verifySimpleCooperationMainCar} from './simple-cooperation-maincar-fixtu
 import {renderSimpleCooperationDocument} from '../src/electronic-documents/simple-cooperation-document';
 import {PartnerAdminController} from '../src/partners/controller';
 import {SimplePartnerRevenueController} from '../src/partners/simple-revenue.controller';
+import {verifyFixedSettlement} from './partner-fixed-settlement-fixture';
 
 const code=(value:string)=>(error:any)=>error?.getResponse?.().error?.code===value;
 async function fixture(db:Db){
@@ -239,6 +240,7 @@ for(const perCar of [false,true])test(perCar?'R4 合作双模式签署原件、�
    await assert.rejects(preview.previewFixed(req,ownerId,{...original,deployments:[...original.deployments,...original.deployments]}),code('FIXED_RENT_SOURCE_REPEAT'));
    await assert.rejects(preview.previewFixed(req,ownerId,{...original,deployments:[{...original.deployments[0],startsAt:'2032-01-01T00:00:00+08:00'}]}),code('FIXED_RENT_EVENT_TIME'));
    assert.equal(await db.partnerSettlement.count({where:{ownerId}}),0);
+   await verifyFixedSettlement(db,ownerId,original,f.actor,platform.id);
    const adminCar=(at:Date)=>readAdminVehicle(db,f.actor,f.vehicle.id,at);
    assert.equal((await adminCar(new Date(+archivedAt-1))).cooperationOwner,null);
    assert.equal((await adminCar(archivedAt)).cooperationOwner?.id,f.owner.id);
@@ -289,7 +291,7 @@ for(const perCar of [false,true])test(perCar?'R4 合作双模式签署原件、�
    assert.equal(past.agreement.endsAt,historical!.endsAt.toISOString());
    assert.equal(past.calculation.coveredMs,+historical!.endsAt-ms);
    assert.equal(past.agreement.signedSha256,fixedPreview.agreement.signedSha256);
-   assert.equal(await db.partnerSettlement.count({where:{ownerId}}),0);
+   assert.equal(await db.partnerSettlement.count({where:{ownerId}}),3);
    await assert.rejects(historicalLuxuryWindow(db,saved.latestVersion.id,f.vehicle.id,platform.id),code('LUXURY_TERM_OWNER'));
    return;
   }

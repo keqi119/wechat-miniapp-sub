@@ -11,6 +11,15 @@ export function validMime(buffer:Buffer,mime:string){
  if(mime==='application/pdf')return buffer.subarray(0,5).toString()==='%PDF-';
  return false;
 }
+export async function assertStoredFinanceBytes(file:any){
+ const {sha256,storagePath,size,mimeType}=file;
+ ensure(typeof storagePath==='string'&&/^[0-9a-f]{64}$/.test(sha256)&&
+  resolve(storagePath)===resolve(root,sha256.slice(0,2),sha256)&&size>0&&size<=10*1024*1024,
+  409,'SETTLEMENT_EVIDENCE_CHANGED','财务凭证存储信息已变化');
+ const bytes=await fs.readFile(storagePath).catch(()=>null);
+ ensure(bytes&&bytes.length===size&&validMime(bytes,mimeType)&&createHash('sha256').update(bytes).digest('hex')===sha256,
+  409,'SETTLEMENT_EVIDENCE_CHANGED','财务凭证缺失或内容已变化，请核查原件');
+}
 export async function saveFile(file:Express.Multer.File){
  const sha256=createHash('sha256').update(file.buffer).digest('hex'),storagePath=resolve(root,sha256.slice(0,2),sha256);
  await fs.mkdir(resolve(root,sha256.slice(0,2)),{recursive:true});await fs.writeFile(storagePath,file.buffer,{flag:'w',mode:0o600});
