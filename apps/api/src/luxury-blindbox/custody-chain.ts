@@ -17,7 +17,9 @@ const message='请核对本单配车确认单、签署归档、实车交还和�
 
 // B01 establishes the signed pool, not a promise to drive the reservation's fallback VIN.
 // Replay B02/B03 + actual handovers. No change to the original commercial terms is implied.
-export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,parties:ArchiveParty[],now:Date){
+export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,parties:ArchiveParty[],now:Date,
+ verifiedSupplies?:import('../partners/rent-performance-policy').Supply[]){
+ const authorized:NonNullable<typeof verifiedSupplies>=[];
  const rows=await tx.luxuryBlindBoxCustody.findMany({where:{orderId:order.id},orderBy:[{deliveredAt:'asc'},{id:'asc'}],
   include:{delivery:true,returned:true,allocation:{include:{draws:{orderBy:{revision:'asc'}}}},reservation:true,assignment:true}});
  const assignments=await tx.vehicleAssignment.count({where:{orderId:order.id}});
@@ -71,6 +73,9 @@ export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,pa
   const checklist=h.checklist as {label:string;value:string}[];
   ensure(Array.isArray(checklist)&&checklist.some(i=>i.label==='车辆确认单档案版本'&&i.value===docs.allocation.archiveVersionId)&&
    (!docs.crossLessor||checklist.some(i=>i.label==='跨出租方确认单档案版本'&&i.value===docs.crossLessor!.archiveVersionId)),409,mismatch,message);
+  if(verifiedSupplies)authorized.push({source:'DRAW',segmentId:c.segmentReservationId,assignmentId:c.assignmentId,
+   ownerId:lessorId,vehicleId:c.vehicleId,vin:c.vin,agreementVersionId,contentHash:agreementHash,
+   archiveIds:[docs.allocation.archiveVersionId,...(docs.crossLessor?[docs.crossLessor.archiveVersionId]:[])]});
   if(!c.returnedAt){
    const role=lessorId===original.partyId?'OWNER':'ACTUAL_OWNER';
    const approved=await tx.archiveVersion.findUniqueOrThrow({where:{id:docs.allocation.archiveVersionId},select:{partiesSnapshot:true}});
@@ -90,7 +95,7 @@ export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,pa
    ensure(receipt&&receipt.readingKm===assignment.endReadingKm&&receipt.evidenceFileIds.length,409,mismatch,message);
    await verifyReceiptFact(tx,receipt);
    if(c.returnKind==='EXCHANGE_RETURN'){
-    extra=await (await import('./designation-transfer-facts')).exchangeHead(tx,c,now);
+    extra=await (await import('./designation-transfer-facts')).exchangeHead(tx,c,now,verifiedSupplies?authorized:undefined);
     counted+=extra.count;
    }
   }else ensure(assignment.status==='ACTIVE'&&!assignment.endAt&&!returned&&!c.receiptEventId,409,mismatch,message);
@@ -98,5 +103,7 @@ export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,pa
  }
  const last=rows[rows.length-1];
  ensure(counted===assignments&&order.currentAssignmentId===(extra?extra.assignmentId:last.returnedAt?null:last.assignmentId),409,mismatch,message);
+ // Release proof references only after the complete custody chain checks out.
+ if(verifiedSupplies)verifiedSupplies.push(...authorized);
  return {vehicleId:extra?.vehicleId??last.vehicleId,assignmentId:order.currentAssignmentId,supply};
 }

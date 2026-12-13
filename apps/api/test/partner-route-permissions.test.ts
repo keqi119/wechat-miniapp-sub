@@ -18,6 +18,12 @@ test('recovery options, recording and independent review require the correspondi
   await assert.rejects(guard('OPERATIONS',[permission],route,method),forbidden);
  }
 });
+test('逐车履约查询沿用合作商运营读入口，授权不能由其他角色的旧凭证代替',async()=>{
+ const url='/admin/partners/p/rent-performance';
+ for(const role of ['ADMIN','OPERATIONS'])assert.equal(await guard(role,[],url),true);
+ for(const role of ['SUPPORT','FIELD','FINANCE'])await assert.rejects(guard(role,['partner.cooperation.read'],url),forbidden);
+ await assert.rejects(guard('OPERATIONS',[],url,'POST'),forbidden);
+});
 test('ADMIN and operations directly manage simple partners without legacy cooperation grants',async()=>{
  const routes=[['/admin/partners','GET'],['/admin/partners','POST'],['/admin/partners/p','GET'],['/admin/partners/p/profile','PATCH'],['/admin/partners/p/agreements','GET'],['/admin/partners/p/agreements','POST'],['/admin/partners/p/agreements/a/stop','POST'],['/admin/partners/p/agreements/a/files/f','GET'],['/admin/partners/p/company-admin','GET'],['/admin/partners/p/company-admin/invitation','POST'],['/admin/partners/p/company-admin/disable','POST'],['/admin/partners/p/revenue','GET']];
  for(const role of ['ADMIN','OPERATIONS'])for(const[path,method]of routes)assert.equal(await guard(role,[],path,method),true,`${role} ${method} ${path}`);

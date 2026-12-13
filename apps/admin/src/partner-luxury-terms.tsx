@@ -5,6 +5,7 @@ import {ErrorNotice} from './ui';
 import {choices,luxuryBody,luxuryInitial,luxuryInputs,modeLabel,rateHint,setMode,vehicleSummary} from './partner-luxury-terms-model';
 import './partner-luxury-terms.css';
 import {FixedRentPreview} from './partner-fixed-rent';
+import {RentPerformance} from './rent-performance';
 
 type Props={owner:Row;agreement?:Row;source?:Row;after:()=>Promise<void>;initiallyOpen?:boolean;onResult?:(value:unknown)=>void;disabled?:boolean};
 const vehicleTitle=(v:Row)=>[v.plateNumber,[v.year&&v.year+' 款',v.brand,v.model||v.title].filter(Boolean).join(' ')].filter(Boolean).join(' · ')||'车辆待核对';
@@ -27,6 +28,9 @@ export function LuxuryTermsSummary({source}:{source:Row}){
      <><span>部分到账　{lookup(choices.partialReceipt,t.partialReceipt)}</span><span>分配尾差　{lookup(choices.rounding,t.rounding)}</span>
       <span>主驾场景补差　{lookup(choices.participation,t.sceneDifference)}</span><span>超里程费　{lookup(choices.participation,t.excessMileage)}</span></>}
    </div>
+   {t.mode==='REVENUE_SHARE'&&source.id&&source.ownerId&&source.status==='ACTIVE'&&write('partners')&&
+    <RentPerformance key={[source.ownerId,source.id,t.vehicleId,t.vin].join('/')}
+     identity={{ownerId:source.ownerId,agreementVersionId:source.id,vehicleId:t.vehicleId,vin:t.vin}}/>}
    {t.mode==='FIXED_RENT'&&source.id&&source.ownerId&&source.status==='ACTIVE'&&write('partners')&&
     <FixedRentPreview key={[source.ownerId,source.id,t.vehicleId,t.vin].join('/')} monthlyAmountFen={t.monthlyAmountFen}
      identity={{ownerId:source.ownerId,agreementVersionId:source.id,vehicleId:t.vehicleId,vin:t.vin}}/>}

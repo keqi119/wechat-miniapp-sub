@@ -85,6 +85,17 @@ test('六个月档月付主驾按签约费率虚拟签署和首付，实交启�
   const paused=await read();
   assert.equal(paused.monthlyUse.status,'PAUSED');
   assert.equal(paused.monthlyUse.usedMs,10*day);
+  const binding=await h.db.partnerAgreementVehicle.findUniqueOrThrow({where:{vehicleId:vehicle.id}});
+  const query=new URLSearchParams({vehicleId:vehicle.id,agreementVersionId:binding.agreementVersionId,month:'2026-12'});
+  const performance=()=>h.get('/admin/partners/'+binding.ownerId+'/rent-performance?'+query);
+  const report=await performance();
+  assert.equal(report.pendingCount,0,'已收回的首段有双方交接单和实际收车凭证');
+  assert.equal(report.confirmedMs,10*day);
+  assert.equal(report.entries.length,1);
+  assert.equal(report.entries[0].source,'MAIN');
+  assert.equal(report.entries[0].orderId,order.id);
+  assert.ok(report.entries[0].receiptId);
+  assert.ok(!JSON.stringify(report).includes(customer.id));
   assert.equal(paused.monthlyUse.remainingMs,170*day);
   assert.equal(paused.monthlyPayment.prepaidRemainingMs,20*day);
   assert.equal(paused.depositAvailableAmount,2*fee);
@@ -119,11 +130,20 @@ test('六个月档月付主驾按签约费率虚拟签署和首付，实交启�
   const resumed=await read();
   assert.equal(resumed.monthlyUse.status,'ACTIVE');
   assert.equal(resumed.monthlyPayment.prepaidRemainingMs,20*day);
+  const resumedReport=await performance();
+  assert.equal(resumedReport.confirmedMs,10*day);
+  assert.deepEqual(resumedReport.entries,report.entries);
   assert.equal(resumed.monthlyPayment.nextDueAt,new Date(resumedAt+20*day).toISOString());
   assert.equal(resumed.validUntil,first.validUntil);
   assert.equal(await h.db.vehicleAssignment.count({where:{orderId:order.id,status:'CLOSED'}}),1);
   assert.equal(await h.db.vehicleAssignment.count({where:{orderId:order.id,status:'ACTIVE'}}),1);
   t.mock.timers.setTime(resumedAt+17*day-1);
+  query.set('month',requestedStartDate.slice(0,7));
+  const pendingReport=await performance();
+  assert.equal(pendingReport.confirmedMs,0);
+  assert.equal(pendingReport.pendingCount,1);
+  assert.equal(pendingReport.open,1);
+  assert.deepEqual(pendingReport.entries,[]);
   assert.equal(await scan(),false);
   t.mock.timers.setTime(resumedAt+17*day);
   assert.equal(await scan(),true);
@@ -147,7 +167,7 @@ test('六个月档月付主驾按签约费率虚拟签署和首付，实交启�
   assert.equal(paid.monthlyPayment.prepaidRemainingMs,33*day);
   assert.equal(paid.monthlyPayment.nextDueAt,new Date(resumedAt+50*day).toISOString());
   assert.equal(h.externalCalls+h.realSmsSends,0);
- },undefined,{dailyRent:true,prepaidMonths:6});
+ },undefined,{dailyRent:true,prepaidMonths:6,signedRevenue:true});
 });
 
 test('十二个月档按所选月费执行，实用满三十天即暂停，未付的下期预测撤销，到期仅抵两个月且不重复扣收',{skip:missingDocuments('maincar')||process.env.NODE_ENV!=='test'},async t=>{

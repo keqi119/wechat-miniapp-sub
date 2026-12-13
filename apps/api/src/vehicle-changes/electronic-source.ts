@@ -17,7 +17,7 @@ export function assertElectronicSwapCommercial(change:any,q:any){
 }
 
 /** Original archive plus every applied03, actual delivery, financial source and prior-terms link. */
-export async function requireElectronicSwapChain(tx:any,order:any){
+export async function requireElectronicSwapChain(tx:any,order:any,verifiedSupplies?:import('../partners/rent-performance-policy').Supply[]){
  ensure(order?.contractMode==='ELECTRONIC',409,'ELECTRONIC_BUSINESS_CHANGED');
  const ready=await readElectronicSubscriptionOrigin(tx,order.id);
  ensure(ready.ready&&ready.contractId&&ready.archiveId&&ready.versionId,409,ready.blockers[0]||'ELECTRONIC_ARCHIVE_REQUIRED');
@@ -72,12 +72,14 @@ export async function requireElectronicSwapChain(tx:any,order:any){
    if(h?.assignmentId&&h.assignmentId!==assignmentId&&(!versions.length||h.actualAt>versions.at(-1).effectiveAt)){const baseline=await segmentChainBaseline(tx,order,latest.id,assignmentId);vehicleId=baseline.vehicleId;assignmentId=baseline.assignmentId;}
   }
  }
+ const replayed:typeof verifiedSupplies=verifiedSupplies?[]:undefined;
  if(order.businessKind==='LUXURY_BLIND_BOX'&&order.finalPlanSnapshot?.blindBoxPackageSnapshot?.ruleVersionId==='BLIND_BOX_R4'){
   ensure(!versions.length,409,'ELECTRONIC_EFFECTIVE_CHAIN_REQUIRED','请核对抽卡合同生效版本与后续变更');
   const {verifiedCustodyHead}=await import('../luxury-blindbox/custody-chain');
-  const head=await verifiedCustodyHead(tx,order,ready.contractId,original.partiesSnapshot,new Date());
+  const head=await verifiedCustodyHead(tx,order,ready.contractId,original.partiesSnapshot,new Date(),replayed);
   if(head){vehicleId=head.vehicleId;assignmentId=head.assignmentId;}
  }
  ensure((order.effectiveTermsVersionId??null)===priorId&&order.vehicleId===vehicleId&&(!assignmentId||!order.currentAssignmentId||order.currentAssignmentId===assignmentId),409,'ELECTRONIC_EFFECTIVE_CHAIN_REQUIRED','订单当前条款或车辆不属于实际生效链');
+ if(replayed)verifiedSupplies!.push(...replayed);
  return{ready:true as const,blockers:[],original:{contractId:ready.contractId!,archiveId:ready.archiveId!,archiveVersionId:ready.versionId!,businessHash:original.businessSnapshotHash},termsVersionId:priorId,termsHash:hash(prior),amendmentVersionIds};
 }

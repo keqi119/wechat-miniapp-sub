@@ -1,5 +1,14 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 逐车分成履约核对 1.4.8
+
+`GET /admin/partners/:ownerId/rent-performance?agreementVersionId=…&vehicleId=…&month=YYYY-MM`。管理端从已签署的逐车分成约定进入，要求合作商管理权限和有效后台身份。仅接收这三项查询条件。按北京时间自然月和已发生的合作期间核对，含起不含止。
+
+- 返回 `ownerId, vehicleId, agreementVersionId, number, version, vin, plateNumber, month, asOf` 以及 `confirmedMs, entries[], pendingCount, open, conflicts`。`pendingCount` 中扣除未归还和重叠后是其余待核事项数。待核记录只返回数量。
+- 每条 `entries` 含 `orderId, assignmentId, source, deliveredAt, returnedAt, from, to, durationMs, deliveryId, returnId, receiptId, digest`。时间戳为 ISO 8601。前两项时间是完整实际交接，后两项截取当月。摘要用于核对来源变化，不代替签署文件或实收凭证。来源包括主驾 MAIN、场景 SCENE、换回 RESTORE、抽卡 DRAW、付费指定 DESIGNATED。
+- 冻结原始签约、实车、交接和收车事实。退出后的历史记录按履约时有效的约定核对。将主驾、场景和抽卡的实际交接分别追溯至签约配车或换用文书，尾款及分成不在此接口计算。没有交接的预约与待抽取记录不计时。
+- 协议无效、无权归属或固定保底返回 `C03_NOT_APPLICABLE`，月份超出已发生的有效期间返回 `C03_OUTSIDE`。日期、比例、应付金额不可由查询方补传。此接口只读，不改写合同或对账单。
+
 ## 固定保底调减返还与抵销 1.4.7
 
 适用于已确认并复核、尚有余额的固定保底调减单。运营核实线下依据与实际执行事实后登记，再由其他人员独立复核。接口不会发起转账，不会生成负付款，不会调整客户应收。

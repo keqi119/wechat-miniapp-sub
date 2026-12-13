@@ -225,6 +225,16 @@ for(const perCar of [false,true])test(perCar?'R4 合作双模式签署原件、�
    const original={agreementVersionId:saved.latestVersion.id,vehicleId:f.vehicle.id,month,events:[],
     deployments:[{id:'示例投放交接',startsAt:'2025-01-01T00:00:00+08:00',endsAt:null}]};
    const fixedPreview=await preview.previewFixed(req,ownerId,original);
+   const query={agreementVersionId:original.agreementVersionId,vehicleId:otherVehicle.id,month};
+   const report=await preview.performance(req,ownerId,query);
+   assert.deepEqual(report.entries,[]);assert.equal(report.confirmedMs,0);
+   assert.equal(report.plateNumber,scope.simpleCooperation.luxury.vehicles.find((v:any)=>v.vehicleId===otherVehicle.id).plateNumber);assert.equal(report.vin,b!.luxuryTerm!.vin);
+   assert.equal(report.pendingCount,0);assert.ok(!JSON.stringify(report).includes(a!.luxuryTerm!.vin));
+   await assert.rejects(preview.performance({admin:{...f.actor,authVersion:-1}},ownerId,query),code('STAFF_SESSION_CHANGED'));
+   await assert.rejects(preview.performance(req,platform.id,query),code('LUXURY_TERM_OWNER'));
+   await assert.rejects(preview.performance(req,ownerId,{...query,vehicleId:original.vehicleId}),code('C03_NOT_APPLICABLE'));
+   await assert.rejects(preview.performance(req,ownerId,{...query,month:'2024-02'}),code('C03_OUTSIDE'));
+   await assert.rejects(preview.performance(req,ownerId,{...query,shareAmount:1}),{name:'ZodError'});
    assert.equal(fixedPreview.mode,'PREVIEW');
    assert.equal(fixedPreview.calculation.monthlyAmountFen,3000000);
    assert.equal(fixedPreview.agreement.startsAt,archivedAt.toISOString());
