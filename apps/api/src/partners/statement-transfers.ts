@@ -25,6 +25,7 @@ async function act(tx:any,actor:RevenueActor,id:string,action:string,body:{revis
   changedRevision(row,body.revision);
   const lines=await tx.partnerSettlementLine.findMany({where:{settlementId:id}});
   ensure(isMonthly(lines),409,'C04_REQUIRED','该结算单沿用原付款登记方式');
+  ensure(row.payableAmount>0,409,'C04_NOT_PAYABLE','调减或零金额单据不能登记向合作商付款');
   const ledger=await transferLedger(tx,row,lines);
   ensure(!ledger.prior,409,'C04_LEGACY_PAYMENT','请完成原先的付款核对，不能重复登记付款申请');
   return work({row,lines,ledger});

@@ -52,6 +52,17 @@ export function previewBody(identity:Identity,value:Inputs){
   ...(row.kind!=='VACANT'&&row.endsAt?{restoredRef:required(row.restoredRef,'恢复凭证')}:{ })}));
  return {agreementVersionId,vehicleId,month:value.month,deployments,events};
 }
+type Facts=Pick<ReturnType<typeof previewBody>,'month'|'deployments'|'events'>;
+export type Correction={id:string;revision:number;originalLineId:string;statementHash:string;previousFen:number;facts:Facts};
+export function restoreInputs(facts:Facts):Inputs{
+ const time=(iso:string)=>beijingTime(iso).replace(' ','T');
+ const interval=(row:{startsAt:string;endsAt:string|null})=>({startsAt:time(row.startsAt),endsAt:row.endsAt?time(row.endsAt):''});
+ return {
+  month:facts.month,
+  deployments:facts.deployments.map(d=>({...deployment(),...d,...interval(d)})),
+  events:facts.events.map(e=>({...eventRow(),...e,...interval(e)})),
+ };
+}
 export const reasons={AVAILABLE:'可供',VACANT:'空置计租',PAYABLE:'依约计付',SUPPLIER:'供方停供',CONFLICT:'依据冲突',REVIEW:'责任待核',PARTIAL_DAY:'部分日待核'};
 export type Slice={day:string;startsAt:string;endsAt:string;state:'PAYABLE'|'SUSPENDED'|'REVIEW';reason:keyof typeof reasons;
  durationMs:number;sourceIds:string[];deploymentId:string};

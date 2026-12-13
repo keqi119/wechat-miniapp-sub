@@ -6,6 +6,7 @@ import {ensure} from '../common/errors';
 import {fixedRentPreview,fixedRentPreviewRequest} from './fixed-rent-preview';
 import {fixedRentMonthBounds} from './fixed-rent-window';
 import {accountHash,assertAccountFrozen,assertSettlementTotal,commandFields,evidenceIds,financeCommand,requireFinance,type RevenueActor} from './revenue-types';
+import {validateAdjustment} from './fixed-rent-adjustment-source';
 import {checkedEvidence,confirmInput,isMonthly,registerConfirmation,statementHash,validateConfirmation,withStatement} from './monthly-statement-evidence';
 
 // A concurrent request can first meet the SQL unique guard on an old
@@ -30,7 +31,7 @@ function monthPeriod(month:string){
  const [year,m]=month.split('-').map(Number);
  return {periodStart:new Date(Date.UTC(year,m-1,1)),periodEnd:new Date(Date.UTC(year,m,1))};
 }
-async function statementParties(tx:any,preview:Preview){
+export async function monthlyParties(tx:any,preview:Preview){
  const {archiveVersionId,ownerId}=preview.agreement;
  const archive=await tx.archiveVersion.findUnique({where:{id:archiveVersionId},select:{partiesSnapshot:true,contractNumber:true}});
  const parties=Array.isArray(archive?.partiesSnapshot)?archive.partiesSnapshot:[];
@@ -39,7 +40,7 @@ async function statementParties(tx:any,preview:Preview){
   owners[0].name?.trim()&&platforms[0].name?.trim(),409,'C04_PARTIES','合作归档缺少唯一的双方主体信息，请核查原签约文件');
  return {ownerName:owners[0].name,platformName:platforms[0].name,platformId:platforms[0].partyId,contractNumber:archive.contractNumber};
 }
-async function approvedAccount(tx:any,ownerId:string,id:string){
+export async function monthlyAccount(tx:any,ownerId:string,id:string){
  const account=await tx.partnerAccountVersion.findUnique({where:{id}});
  ensure(account?.ownerId===ownerId,404,'NOT_FOUND','收款对象不属于本合作商');
  assertAccountFrozen(account,id,accountHash(account));
@@ -54,7 +55,7 @@ export async function createFixedDraft(tx:any,actor:RevenueActor,ownerId:string,
   ensure(input.revision===0,409,'REVISION_CONFLICT','编制月结单须从版本 0 开始');
   const {accountVersionId,items}=input,month=items[0].input.month;
   ensure(Date.now()>=fixedRentMonthBounds(month).end,409,'C04_MONTH_OPEN','本月尚未结束，可试算，暂不能编制月结单');
-  const account=await approvedAccount(tx,ownerId,accountVersionId);
+  const account=await monthlyAccount(tx,ownerId,accountVersionId);
   const lines=[],keys=new Set<string>();
   let statementPartyId:string|undefined;
   for(const {input:facts,previewDigest,evidenceFileIds} of items){
@@ -66,7 +67,7 @@ export async function createFixedDraft(tx:any,actor:RevenueActor,ownerId:string,
    ensure(!keys.has(sourceId)&&!await tx.partnerSettlementLine.findUnique({where:{rentClaimKey:sourceId}}),
     409,'C04_DUPLICATE','该车本约定当月已制单，请查阅原单');
    keys.add(sourceId);
-   const parties=await statementParties(tx,preview);
+   const parties=await monthlyParties(tx,preview);
    const partyId=canonicalHash([parties.ownerName,parties.platformId,parties.platformName]);
    statementPartyId??=partyId;
    ensure(statementPartyId===partyId,409,'C04_PARTIES','同一结算单只可归集原签约双方一致的约定');
@@ -95,24 +96,26 @@ function monthSnapshot(p:Preview){
 }
 export async function validateMonthlyStatement(tx:any,row:any,lines:any[],beforeProof=false){
  if(!isMonthly(lines))return false;
- const account=await approvedAccount(tx,row.ownerId,row.accountVersionId);
+ const account=await monthlyAccount(tx,row.ownerId,row.accountVersionId);
  ensure(row.accountHash===account.accountHash&&canonicalHash(row.accountSnapshot)===canonicalHash(account.accountSnapshot),
   409,'SETTLEMENT_ACCOUNT_CHANGED','冻结收款资料与已复核版本不一致');
  assertSettlementTotal(lines,row.payableAmount);
  for(const line of lines){
   const original:Preview=line.sourceSnapshot?.preview;
-  ensure(original&&line.ownerId===row.ownerId&&line.category==='FIXED_RENT'&&line.sourceType==='C02_FIXED'&&
-   !line.orderId&&!line.ruleVersionId&&!line.originalSettlementLineId&&line.sourceShareAmount===0&&
-   line.sourceId===sourceKey(original)&&line.rentClaimKey===line.sourceId,
+  const correction=!!line.sourceSnapshot?.adjustment;
+  ensure(original&&line.ownerId===row.ownerId&&line.sourceType==='C02_FIXED'&&
+   !line.orderId&&!line.ruleVersionId&&line.sourceShareAmount===0&&line.rentClaimKey===line.sourceId&&
+   (correction?lines.length===1:line.category==='FIXED_RENT'&&!line.originalSettlementLineId&&line.sourceId===sourceKey(original)),
    409,'C04_SOURCE','固定保底明细不属于本期或来源已变化');
+  if(correction)await validateAdjustment(tx,row,line,original);
   const {agreement,calculation,facts,digest}=original;
   const {periodStart,periodEnd}=monthPeriod(facts.month);
   ensure(+row.periodStart===+periodStart&&+row.periodEnd===+periodEnd&&calculation.completeMonth&&
-   calculation.payableFen===line.payableAmount&&canonicalHash({agreement,calculation,facts})===digest,
+   (correction||calculation.payableFen===line.payableAmount)&&canonicalHash({agreement,calculation,facts})===digest,
    409,'C04_DIGEST','月结原始数据与账期或金额不一致');
   const current=await fixedRentPreview(tx,row.ownerId,{agreementVersionId:agreement.agreementVersionId,vehicleId:agreement.vehicleId,...facts});
   ensure(monthSnapshot(current)===monthSnapshot(original),409,'C04_PREVIEW_CHANGED','供车依据变化，请退回后重新编制');
-  ensure(canonicalHash(line.sourceSnapshot.parties)===canonicalHash(await statementParties(tx,current)),
+  ensure(canonicalHash(line.sourceSnapshot.parties)===canonicalHash(await monthlyParties(tx,current)),
    409,'C04_PARTIES','合作归档中签署主体发生变化，请核查原件');
   const evidence=await checkedEvidence(tx,row.ownerId,line.evidenceFileIds);
   ensure(canonicalHash(evidence)===canonicalHash(line.sourceSnapshot.evidence),409,'SETTLEMENT_EVIDENCE_CHANGED','原始供车凭证已变化');

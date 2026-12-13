@@ -1,5 +1,24 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 固定保底月结更正 1.4.6
+
+后台在上一张已复核固定保底单的车辆明细下制单。不得直接改写原已确认金额或付款。原有合约、付款和签署流程均保留。更正不影响客户账单。
+
+`POST /admin/partner-settlements/:id/fixed-adjustment` 需要结算读写，沿用后台认证、CSRF 与合作商范围。详情页面另需 `partners.write` 试算权限及已复核账户读取权限。路径指向上次对账单或上次更正单。提交下列字段。
+
+| 字段 | 含义 |
+| --- | --- |
+| `idempotencyKey, revision, originalLineId, statementHash` | 唯一请求标识、上一张单的当前版本、被更正行 ID、原单摘要。已复核的固定保底行只允许一张未退回的直接后续更正。 |
+| `input, previewDigest` | 保底试算时提交的完整供车及停供事实和服务端返回的摘要，合作方、同一 VIN、同一约定版本、已结束自然月须与上一张相符。 |
+| `accountVersionId` | 同一主体已复核的收款账户版本。 |
+| `occurredOn, documentNumber, reason, evidenceFileIds` | 新事实发生日（北京时间 YYYY-MM-DD，不晚于当天）、原件编号、具体差异、新事实凭证。至少一份新增原件，与上次双方确认凭证分开。 |
+
+返回 `id, revision, status, payableAmount, statementHash`。状态为 `DRAFT`，金额为整数分。客户端不得指定应付额。服务器复算本月完整金额后减去上次核定的整月金额，只结算相差部分。新发生的未决争议先登记反馈、核清责任，不能据此调减已确认金额。无事实和计算变化时拒绝重复编制。
+
+详情 `c04.adjustments[]` 返回直接后续单的 `id, status, payableAmount, createdAt, originalLineId`，包含已退回或撤回单。更正行保留 `sourceType=C02_FIXED`、`category=ADJUSTMENT`、`originalSettlementLineId`。其 `sourceSnapshot.adjustment` 保存首次及上次单号、明细、版本、摘要、确认凭证、原因与金额。按 `previousFen, updatedFen, deltaFen, increaseFen, decreaseFen` 分列上次和本次整月计付、差额、调增、调减。固定保底内部更正的 `customerRefundFen, platformRevenueFen` 均为零。
+
+更正单沿用提交、双方确认、独立复核和撤回入口。调增经复核后按差额登记付款，金额不变时无需付款。调减复核后为 `OFFSET_REQUIRED`，本版本不登记返还或抵销，不产生负付款，不自动扣减其他单据。每次后续更正均应从最新有效明细发起。
+
 ## 固定保底付款追踪 1.4.5
 
 本节承接下节的已复核 C04 固定保底月结单。只登记线下业务，所有接口均不向银行发起付款。写入口沿用后台身份、CSRF、结算读和付款读权限，均提交当前 `revision` 及唯一的 `idempotencyKey`。金额为整数分，时间使用带秒的北京时间，例如 `2026-12-03T11:26:20+08:00`。路径前缀为 `/admin/partner-settlements/:id/payments`。
