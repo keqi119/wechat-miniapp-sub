@@ -2,8 +2,8 @@ import {consentRecords,loginDocumentTypes,smsPayload} from './model.ts';
 import type {LegalDocument} from './model.ts';
 export type CompanyTab='overview'|'vehicles'|'orders'|'revenue';
 export interface InvitationPreview {mode?:'ELECTRONIC_LEGAL';previewToken:string;companyName:string;ownerId:string;maskedMobile:string;expiresAt:string}
-export interface CompanyAgreement {id:string;status:string;versionId:string;version:number;title:string;referenceNumber:string;partnerRateBps:number;validFrom:string|null;validUntil:string|null;vehicleCount:number;files:{id:string;name:string;mimeType:string;size:number}[]}
-export interface CompanyVehicle {vehicleId:string;plateNumber:string;modelId:string|null;modelName:string;status:string;agreementId:string;agreementTitle:string;partnerRateBps:number;cooperationActive:boolean}
+export interface CompanyAgreement {id:string;status:string;versionId:string;version:number;title:string;referenceNumber:string;partnerRateBps:number|null;perVehicle?:boolean;validFrom:string|null;validUntil:string|null;vehicleCount:number;files:{id:string;name:string;mimeType:string;size:number}[]}
+export interface CompanyVehicle {vehicleId:string;plateNumber:string;modelId:string|null;modelName:string;status:string;agreementId:string;agreementTitle:string;partnerRateBps:number|null;luxuryTerm?:import('./cooperation-label.ts').PerVehicleTerm;cooperationActive:boolean}
 export interface CompanyVehicles {items:CompanyVehicle[];total:number;page:number;pageSize:number;models:{id:string;name:string}[];agreements:{id:string;title:string}[]}
 export interface RevenueTotals {receivedAmount:number;refundedAmount:number;netAmount:number;partnerAmount:number;platformAmount:number}
 export interface RevenueItem {id:string;sourceType:'PAYMENT'|'REFUND';sourceId:string;agreementId:string;agreementVersionId:string;agreementTitle:string;vehicleId:string;modelId:string|null;modelName:string;plateNumber:string;partnerRateBps:number;amount:number;partnerAmount:number;platformAmount:number;occurredAt:string}

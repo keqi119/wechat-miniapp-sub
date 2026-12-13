@@ -14,9 +14,27 @@ function fixture(){
  const match=(row:any,where:any={})=>Object.entries(where).every(([key,v]:any)=>v&&typeof v==='object'&&Array.isArray(v.in)?v.in.includes(row[key]):row[key]===v);
  const select=(row:any,fields:any)=>row&&fields?Object.fromEntries(Object.keys(fields).filter(k=>fields[k]===true).map(k=>[k,row[k]])):row;
  const model=(list:any[])=>({findMany:async(q:any={})=>{let rows=list.filter(r=>match(r,q.where));if(q.orderBy?.version==='desc')rows=rows.sort((a,b)=>b.version-a.version);if(q.take)rows=rows.slice(0,q.take);return rows.map(r=>select(r,q.select));},findUnique:async(q:any)=>select(list.find(r=>match(r,q.where))||null,q.select),count:async(q:any={})=>list.filter(r=>match(r,q.where)).length});
- const tx:any={adminUser:{findUnique:async()=>({...actor,active:true})},vehicleOwner:model(owners),vehicle:model(vehicles),partnerAgreement:model(agreements),partnerAgreementVersion:model(versions),partnerAgreementVehicle:model(bindings),ownerVehicle:{findMany:async()=>[]},storedFile:{findMany:async(q:any)=>q.where.id.in.includes('f')?[{id:'f',adminId:'ops',purpose:'contract',mimeType:'application/pdf',sha256:'b'.repeat(64)}]:[]},vehicleDocumentFile:{count:async()=>0},assetPrivateFile:{count:async()=>0}};
+ const tx:any={adminUser:{findUnique:async()=>({...actor,active:true})},vehicleOwner:model(owners),vehicle:model(vehicles),partnerAgreement:model(agreements),partnerAgreementVersion:model(versions),partnerAgreementVehicle:model(bindings),ownerVehicle:{findMany:async()=>[]},storedFile:{findMany:async(q:any)=>q.where.id.in.includes('f')?[{id:'f',adminId:'ops',purpose:'contract',mimeType:'application/pdf',sha256:'b'.repeat(64)}]:[]},vehicleDocumentFile:{count:async()=>0},assetPrivateFile:{count:async()=>0},vehicleInspectionFile:{count:async()=>0},electronicFileQuarantine:{count:async()=>0}};
+ tx.storedFile.count=async()=>0;
  return{actor,owners,vehicles,agreements,versions,bindings,add,tx,service:new SimpleAgreementService()};
 }
+test('list batches vehicle, agreement and file lookups and still verifies private file boundaries',async()=>{
+ const f=fixture(),one=f.versions.find(v=>v.id==='live-1');
+ for(let i=0;i<60;i++){
+  const id='more-'+i;f.vehicles.push({...f.vehicles[0],id});one.vehicleIds.push(id);f.bindings.push({...f.bindings[0],vehicleId:id});
+ }
+ let lookups=0;
+ for(const model of ['partnerAgreementVehicle','partnerAgreement','partnerAgreementVersion','storedFile','vehicle']){
+  for(const method of ['findUnique','findMany']){
+   const read=f.tx[model][method];if(read)f.tx[model][method]=async(...args:any[])=>{lookups++;return read(...args);};
+  }
+ }
+ const list=await f.service.list(f.tx,f.actor);
+ assert.equal(list.find((o:any)=>o.id==='p').vehicleCount,61);
+ assert.ok(lookups<=8,'list reads '+lookups+' times');
+ f.tx.vehicleInspectionFile.count=async()=>1;
+ await assert.rejects(f.service.list(f.tx,f.actor),(error:any)=>error.getResponse?.().error?.code==='VEHICLE_INSPECTION_ROUTE_REQUIRED');
+});
 test('pending relation list and detail use only own latest draft, deduplicate and exclude effective vehicles',async()=>{
  const f=fixture(),detail=await f.service.detail(f.tx,f.actor,'p'),list=await f.service.list(f.tx,f.actor);
  assert.equal(detail.vehicleCount,1);assert.equal(detail.pendingVehicleCount,1);

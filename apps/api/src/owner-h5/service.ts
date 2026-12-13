@@ -22,7 +22,8 @@ import {newOrderContractMode,assertNewEsignAllowed,assertEnterpriseOnboardingAll
 import {partnerLoginEligibility,requireOfflinePartnerCustomer} from './offline-access';
 import {PartnerPortalSession,validPartnerScopes,requirePartnerReadAccess} from '../partners/portal-session';
 import {requireElectronicOwnerSession} from './electronic-access';
-import {readSimpleAgreementFile,readSimpleAgreementSnapshot} from '../partners/simple-agreements';
+import {readLuxuryTerms} from '../partners/luxury-terms';
+import {readSimpleAgreementFile,readLuxuryAgreementSnapshot} from '../partners/simple-agreements';
 import {assertNotAssetFiles} from '../files/asset-files';
 import {publicVehicleMediaFileFilter,publicVehicleMediaStatuses,readPublicVehicleMedia} from '../files/files';
 import {virtualActorScope,requireVirtualEnterpriseOrDefault} from '../virtual-acceptance/actors';
@@ -33,7 +34,6 @@ const companyVehicleQuery=z.object({
  effectiveOnly:z.enum(['true','false']).optional(),
  page:z.coerce.number().int().min(1).default(1),pageSize:z.coerce.number().int().min(1).max(100).default(20),
 }).strict();
-const shanghaiDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'});
 type CompanyAgreementSource={agreement:PartnerAgreement;version:PartnerAgreementVersion};
 export type CompanyCooperationAccess=PartnerPortalSession|{legalSessionId:string;legalCustomerId:string};
 
@@ -62,15 +62,16 @@ export class OwnerH5Service {
   }
   return shared;
  }
- private async companyVehicle(tx:Prisma.TransactionClient,ownerId:string,binding:PartnerAgreementVehicle,source:CompanyAgreementSource,today:string){
+ private async companyVehicle(tx:Prisma.TransactionClient,ownerId:string,binding:PartnerAgreementVehicle,source:CompanyAgreementSource){
   const {agreement,version}=source;
   if(binding.releasedAt||binding.ownerId!==ownerId||agreement.ownerId!==ownerId||agreement.status!=='ACTIVE'||agreement.id!==binding.agreementId||
     agreement.currentVersionId!==version.id||version.id!==binding.agreementVersionId||version.ownerId!==ownerId||
     version.agreementId!==agreement.id||version.status!=='ACTIVE'||!version.vehicleIds.includes(binding.vehicleId))return null;
   const vehicle=await tx.vehicle.findUnique({where:{id:binding.vehicleId},include:{modelDefinition:true}});
   if(!vehicle)return null;
-  const snapshot=await readSimpleAgreementSnapshot(tx,vehicle.id,{startDate:today,endDate:today});
+  const snapshot=await readLuxuryAgreementSnapshot(tx,vehicle.id);
   const cooperationActive=snapshot?.ownerId===ownerId&&snapshot.agreementId===agreement.id&&snapshot.agreementVersionId===version.id;
+  const term=cooperationActive&&snapshot.luxuryTerm?readLuxuryTerms(version)?.vehicles.find(t=>t.vehicleId===vehicle.id):null;
   const vin=cooperationActive&&vehicle.vin&&/^[A-HJ-NPR-Z0-9]{17}$/.test(vehicle.vin)?vehicle.vin:null;
   const publicMedia=cooperationActive&&!vehicle.virtualAcceptanceScopeId&&publicVehicleMediaStatuses.some(status=>status===vehicle.status);
   const mediaIds=publicMedia?[...new Set([vehicle.coverFileId,...vehicle.mediaFileIds].filter((id):id is string=>!!id))]:[];
@@ -78,18 +79,21 @@ export class OwnerH5Service {
     vehicleId:vehicle.id,plateNumber:vehicle.plateNumber||'',vinSuffix:vin?.slice(-6)??null,modelId:vehicle.modelDefinitionId||null,
     modelName:vehicle.modelDefinition?.name||vehicle.model||vehicle.title,status:vehicle.status,
     agreementId:agreement.id,agreementTitle:version.title,agreementVersionId:version.id,agreementVersion:version.version,
-    agreementValidFrom:version.validFrom||null,agreementValidUntil:version.validUntil||null,partnerRateBps:version.partnerRateBps,
+    agreementValidFrom:version.validFrom||null,agreementValidUntil:version.validUntil||null,partnerRateBps:cooperationActive?snapshot.partnerRateBps:version.partnerRateBps,
+    ...(term&&snapshot?.luxuryTerm?{luxuryTerm:{mode:term.mode,number:term.number,version:term.version,
+     startsAt:snapshot.luxuryTerm.startsAt,endsAt:snapshot.luxuryTerm.endsAt,
+     ...(term.mode==='FIXED_RENT'?{monthlyAmountFen:term.monthlyAmountFen}:{})}}:{}),
     cooperationActive,
   }};
  }
  private async currentCompanyVehicles(tx:Prisma.TransactionClient,ownerId:string){
   const agreements=new Map((await this.sharedCompanyAgreements(tx,ownerId)).map(source=>[source.agreement.id,source]));
-  const bindings=await tx.partnerAgreementVehicle.findMany({where:{ownerId}}),today=shanghaiDate.format(new Date());
+  const bindings=await tx.partnerAgreementVehicle.findMany({where:{ownerId}});
   const items=[];
   for(const binding of bindings){
    const source=agreements.get(binding.agreementId);
    if(!source)continue;
-   const row=await this.companyVehicle(tx,ownerId,binding,source,today);
+   const row=await this.companyVehicle(tx,ownerId,binding,source);
    if(row)items.push(row);
   }
   return items.sort((a,b)=>a.record.plateNumber.localeCompare(b.record.plateNumber)||a.record.vehicleId.localeCompare(b.record.vehicleId));
@@ -119,14 +123,14 @@ export class OwnerH5Service {
   const [agreement,version]=await Promise.all([
    tx.partnerAgreement.findUnique({where:{id:binding.agreementId}}),tx.partnerAgreementVersion.findUnique({where:{id:binding.agreementVersionId}}),
   ]);
-  const row=agreement&&version?await this.companyVehicle(tx,ownerId,binding,{agreement,version},shanghaiDate.format(new Date())):null;
+  const row=agreement&&version?await this.companyVehicle(tx,ownerId,binding,{agreement,version}):null;
   ensure(row?.record.cooperationActive,404,'NOT_FOUND','未找到该车辆的有效合作');
   return row;
  }
  private async companyAgreementView(tx:Prisma.TransactionClient,ownerId:string,{agreement,version}:CompanyAgreementSource,vehicleCount:number){
   await assertNotAssetFiles(tx,version.fileIds);
   const files=version.executionMode==='ELECTRONIC'?[await sharedElectronicCooperationFile(tx,ownerId,version)]:await tx.storedFile.findMany({where:{id:{in:version.fileIds}},select:{id:true,name:true,mimeType:true,size:true}});
-  return{id:agreement.id,status:agreement.status,versionId:version.id,version:version.version,title:version.title,referenceNumber:version.referenceNumber,partnerRateBps:version.partnerRateBps,validFrom:version.validFrom,validUntil:version.validUntil,vehicleCount,executionMode:version.executionMode,files:files.map(file=>({id:file.id,name:file.name,mimeType:file.mimeType,size:file.size}))};
+  return{id:agreement.id,status:agreement.status,versionId:version.id,version:version.version,title:version.title,referenceNumber:version.referenceNumber,partnerRateBps:version.partnerRateBps,...(readLuxuryTerms(version)?{perVehicle:true}:{}),validFrom:version.validFrom,validUntil:version.validUntil,vehicleCount,executionMode:version.executionMode,files:files.map(file=>({id:file.id,name:file.name,mimeType:file.mimeType,size:file.size}))};
  }
  async portalAgreements(session:PartnerPortalSession,ownerId:string){
   return this.db.serial(async(tx:any)=>{
