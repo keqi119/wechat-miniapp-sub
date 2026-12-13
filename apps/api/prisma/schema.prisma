@@ -1033,6 +1033,7 @@ model Contract {
  @@unique([id,orderId,customerId],map:"Contract_electronic_scope_key")
 }
 model Bill {
+ designationCheckout LuxuryBlindBoxDesignationCheckout?
  blindBoxRotationSettlement LuxuryBlindBoxRotationSettlement?
  luxuryCustomerCharge LuxuryCustomerChargeClaim?
  sceneEarlyReturnSettlement LuxurySceneEarlyReturnSettlement?
@@ -1080,6 +1081,7 @@ model Bill {
   @@unique([id,orderId,customerId,serviceStageId],map:"Bill_cancellation_source_key")
 }
 model Payment {
+ designationCheckout LuxuryBlindBoxDesignationCheckout?
  depositApplications DepositApplication[]
  appId String?
  merchantId String?
@@ -2574,7 +2576,40 @@ model LuxuryBlindBoxCustody {
  @@index([orderId,deliveredAt])
 }
 
+model LuxuryBlindBoxDesignationCheckout {
+ id String @id @default(cuid())
+ orderId String
+ customerId String
+ appId String
+ offerId String @unique(map:"LBDPay_offer_key")
+ offer LuxuryBlindBoxDesignationOffer @relation(fields:[offerId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LBDPay_offer_fkey")
+ signingId String @unique(map:"LBDPay_signing_key")
+ signing LuxuryBlindBoxDesignationSigning @relation(fields:[signingId,offerId],references:[id,offerId],onDelete:Restrict,onUpdate:Restrict,map:"LBDPay_signing_fkey")
+ billId String @unique(map:"LBDPay_bill_key")
+ bill Bill @relation(fields:[billId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LBDPay_bill_fkey")
+ paymentId String? @unique(map:"LBDPay_payment_key")
+ payment Payment? @relation(fields:[paymentId,billId,customerId],references:[id,billId,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LBDPay_payment_fkey")
+ amountFen Int
+ status String @default("AWAITING_PAYMENT")
+ source Json
+ sourceHash String
+ idempotencyKey String
+ createdAt DateTime
+ expiresAt DateTime
+ paidAt DateTime?
+ confirmedAt DateTime?
+ voidedAt DateTime?
+ @@unique([signingId,offerId],map:"LBDPay_signing_scope_key")
+ @@unique([offerId,orderId,customerId],map:"LBDPay_offer_scope_key")
+ @@unique([billId,orderId,customerId],map:"LBDPay_bill_scope_key")
+ @@unique([paymentId,billId,customerId],map:"LBDPay_payment_scope_key")
+ @@unique([customerId,appId,idempotencyKey],map:"LBDPay_command_key")
+ @@index([orderId,status],map:"LBDPay_order_idx")
+}
+
 model LuxuryBlindBoxDesignationSigning {
+ checkout LuxuryBlindBoxDesignationCheckout?
+ @@unique([id,offerId],map:"LBDSign_scope_key")
  id String @id @default(cuid())
  offerId String @unique(map:"LBDSign_offer_key")
  receiptId String
@@ -2605,6 +2640,7 @@ model LuxuryBlindBoxDesignationReceipt {
 }
 
 model LuxuryBlindBoxDesignationOffer {
+ checkout LuxuryBlindBoxDesignationCheckout?
  receipts LuxuryBlindBoxDesignationReceipt[]
  @@unique([id,orderId,customerId],map:"LBDO_customer_key")
  id String @id @default(cuid())

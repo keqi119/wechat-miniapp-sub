@@ -23,6 +23,13 @@ export async function releaseHeldOffer(tx:Tx,offer:LuxuryBlindBoxDesignationOffe
    data:{status:'RELEASED',releasedAt:now}});
   ensure(car.count===1&&held.count===1,409,'BLIND_BOX_OFFER_CHANGED','预留状态异常，请核对两程车源后再释放');
  }
+ const checkout=await tx.luxuryBlindBoxDesignationCheckout.findUnique({where:{offerId:offer.id}});
+ if(checkout?.status==='AWAITING_PAYMENT'){
+  const voidBill=await tx.bill.updateMany({where:{id:checkout.billId,orderId:offer.orderId,customerId:offer.customerId,
+   status:'PENDING',amount:checkout.amountFen,paidAmount:0},data:{status:'VOID'}});
+  ensure(voidBill.count===1,409,'BLIND_BOX_DESIGNATION_BILL','请先核对本次换车的实际收款');
+  await tx.luxuryBlindBoxDesignationCheckout.update({where:{id:checkout.id,status:'AWAITING_PAYMENT'},data:{status:'VOID',voidedAt:now}});
+ }else ensure(!checkout||checkout.status==='REVIEW',409,'BLIND_BOX_DESIGNATION_BILL','预约已确认，请核对实际收退款');
  const expired=offer.expiresAt<=now;
  const row=await tx.luxuryBlindBoxDesignationOffer.update({where:{id:offer.id,status:'HELD',revision:offer.revision},
   data:{status:expired?'EXPIRED':'RELEASED',revision:{increment:1},releasedAt:now,releasedBy:actor,releaseReason:expired?'预留时间已到':reason}});
@@ -32,7 +39,8 @@ export async function releaseHeldOffer(tx:Tx,offer:LuxuryBlindBoxDesignationOffe
 }
 
 export async function releaseCustodyOffer(tx:Tx,orderId:string,custodyId:string,now:Date,actor:string,reason:string,actorType='ADMIN'){
- const active=await tx.luxuryBlindBoxDesignationOffer.findFirst({where:{orderId,status:'HELD',designation:{custodyId,status:'REQUESTED'}}});
+ const active=await tx.luxuryBlindBoxDesignationOffer.findFirst({where:{orderId,status:{in:['HELD','CONFIRMED']},designation:{custodyId}}});
+ ensure(active?.status!=='CONFIRMED',409,'BLIND_BOX_DESIGNATION_BOOKED','已预付指定换车，请先在本次预约核对交接或退款');
  if(active)await releaseHeldOffer(tx,active,now,actor,reason,actorType);
 }
 

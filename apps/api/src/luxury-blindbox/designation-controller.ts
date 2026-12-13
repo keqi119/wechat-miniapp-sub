@@ -10,6 +10,8 @@ import {customerScope,staffActor} from '../luxury-maincar/controller';
 import {initialId,requireBlindBoxInitialEnabled} from './initial-input';
 import {readDesignatedAvailability} from './designated-preview';
 import {signingView} from './designation-documents';
+import {checkoutInput} from './designation-checkout-policy';
+import {startDesignationCheckout} from './designation-checkout';
 import {registerSigning} from './designation-document-source';
 import {offerInput,releaseInput} from './designation-offer-state';
 import {holdDesignation,withdrawOffer} from './designation-offers';
@@ -83,6 +85,14 @@ export class BlindBoxDesignationController{
    const actor=await designationOwner(tx,req,orderId);
    await lockOrder(tx,orderId);
    return decideDesignation(tx,orderId,initialId.parse(id),{action:'CANCELLED',actor,...cancelInput.parse(raw)},new Date());
+  });
+ }
+ @Post('customer/luxury/blind-box/orders/:orderId/designations/:id/offers/:offerId/checkout')
+ checkout(@Param() raw:FileScope,@Body() body:unknown,@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   const scope=offerScope(raw),actor=await designationOwner(tx,req,scope.orderId);
+   await lockOrder(tx,scope.orderId);
+   return startDesignationCheckout(tx,scope,actor,checkoutInput.parse(body),new Date());
   });
  }
  @Get('customer/luxury/blind-box/orders/:orderId/designations/:id/offers/:offerId/disclosure')

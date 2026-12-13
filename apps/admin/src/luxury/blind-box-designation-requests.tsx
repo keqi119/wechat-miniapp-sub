@@ -6,13 +6,13 @@ import {beijingField,type Custody} from './blind-box-custody-model';
 import {DesignationSigning} from './blind-box-designation-signing';
 import {DesignatedPrecheck} from './blind-box-designated';
 
-const statuses={REQUESTED:'待办理',CANCELLED:'已撤回',DECLINED:'已退回',EXPIRED:'已过期',CLOSED:'已关闭'};
+const statuses={CONFIRMED:'已预付 · 待交接',REQUESTED:'待办理',CANCELLED:'已撤回',DECLINED:'已退回',EXPIRED:'已过期',CLOSED:'已关闭'};
 const when=(v:string)=>beijingField(v).slice(0,16).replace('T',' ');
 export type Designation={
  id:string;orderId:string;custodyId:string;modelId:string;label:string;year:number;
- fromOriginalPool:boolean;revision:number;status:keyof typeof statuses;reason:string|null;
+ paymentReview?:boolean;fromOriginalPool:boolean;revision:number;status:keyof typeof statuses;reason:string|null;
  startsAt:string;endsAt:string;days:number;outboundLocation:string;returnLocation:string;
- offer?:{id:string;revision:number;sourceHash:string;status:'HELD'|'RELEASED'|'EXPIRED';expiresAt:string;createdAt:string;
+ offer?:{id:string;revision:number;sourceHash:string;status:'HELD'|'RELEASED'|'EXPIRED'|'CONFIRMED';expiresAt:string;createdAt:string;
   requiresB03:boolean;lessorName:string;transportFen:number;totalFen:number;region:string;distanceMeters:number;canPay:false;
   returnKind:'END_SEGMENT'|'ORIGINAL_MODEL'|'PACKAGE_REDRAW';reason?:string};
  locked:boolean;canPay:false;dailyFen:number;designatedFeeFen:number;serviceFeeFen:number;subtotalFen:number;
@@ -20,15 +20,15 @@ export type Designation={
 export function verifyDesignation(v:Designation,orderId:string){
  if(v?.orderId!==orderId||!v.id||!v.modelId||!v.custodyId||!v.label||!Number.isInteger(v.year)||!v.outboundLocation||
   !v.returnLocation||typeof v.fromOriginalPool!=='boolean'||!Object.hasOwn(statuses,v.status)||
-  !Number.isSafeInteger(v.revision)||v.revision<0||v.canPay!==false||v.locked!==(v.offer?.status==='HELD')||
+  !Number.isSafeInteger(v.revision)||v.revision<0||v.canPay!==false||v.locked!==(v.offer?.status==='HELD'||v.offer?.status==='CONFIRMED')||(v.status==='CONFIRMED')!==(v.offer?.status==='CONFIRMED')||
   !Number.isInteger(v.days)||v.days<3||v.days>14||Date.parse(v.endsAt)-Date.parse(v.startsAt)!==v.days*86400000||
   v.dailyFen!==99900||v.serviceFeeFen!==80000||v.designatedFeeFen!==v.dailyFen*v.days||v.subtotalFen!==v.serviceFeeFen+v.designatedFeeFen)
   throw Error('换车申请内容与本单或计费规则不一致，请刷新核对。');
  const o=v.offer;
  if(o&&(!o.id||!/^[0-9a-f]{64}$/.test(o.sourceHash)||!Number.isSafeInteger(o.revision)||o.revision<0||
-   !['HELD','EXPIRED','RELEASED'].includes(o.status)||o.canPay!==false||!o.lessorName||typeof o.requiresB03!=='boolean'||
+   !['HELD','EXPIRED','RELEASED','CONFIRMED'].includes(o.status)||o.canPay!==false||!o.lessorName||typeof o.requiresB03!=='boolean'||
    !(Date.parse(o.expiresAt)>Date.parse(o.createdAt)&&Date.parse(o.expiresAt)<=Date.parse(v.startsAt))||
-   (v.locked&&v.status!=='REQUESTED')||!['END_SEGMENT','ORIGINAL_MODEL','PACKAGE_REDRAW'].includes(o.returnKind)||
+   (v.locked&&v.status!=='REQUESTED'&&(v.status!=='CONFIRMED'||v.revision!==1||o.revision!==1))||!['END_SEGMENT','ORIGINAL_MODEL','PACKAGE_REDRAW'].includes(o.returnKind)||
    !Number.isSafeInteger(o.distanceMeters)||o.distanceMeters<0||o.distanceMeters>2147483647||
    (o.region!=='INSIDE_OUTER_RING'&&(o.region!=='OUTSIDE_OUTER_RING'||!o.distanceMeters))||
    o.transportFen!==(o.region==='INSIDE_OUTER_RING'?0:Math.floor((o.distanceMeters*750+500)/1000))||
@@ -133,14 +133,25 @@ export function DesignationRequests({orderId,path,rows,write,refreshKey}:{orderI
   const result=await api.request<{orderId:string;items:Designation[]}>(path+'/designations',{signal,permission:'luxury.read'});
   if(result.orderId!==orderId||!Array.isArray(result.items))throw Error('未取得本单指定换车申请，请刷新。');
   const items=result.items.map(row=>verifyDesignation(row,orderId));
-  if(items.filter(r=>r.status==='REQUESTED').length>1)throw Error('本单待处理申请有冲突，请刷新核对。');
+  if(items.filter(r=>r.status==='REQUESTED'||r.status==='CONFIRMED').length>1)throw Error('本单待处理申请有冲突，请刷新核对。');
   return items;
  },[orderId,path,refreshKey]);
  const read=useRead(load);
  if(read.error)return <div className="blind-application"><ErrorNotice error={read.error}/><button type="button" className="text-button" onClick={read.retry}>重读指定换车申请</button></div>;
  if(!read.value?.length)return null;
- const pending=read.value.find(r=>r.status==='REQUESTED'),prior=read.value.filter(r=>r!==pending);
+ const pending=read.value.find(r=>r.status==='REQUESTED'),booked=read.value.find(r=>r.status==='CONFIRMED');
+ const prior=read.value.filter(r=>r!==pending&&r!==booked);
  return <section className="blind-application" aria-label="客户指定换车申请">
+  {read.value.some(v=>v.paymentReview===true)&&<div role="alert">有换车款到账待核对。请按本订单的支付记录核对原预留和流水，处理前请勿再次收款或据此交车。</div>}
+  {booked&&booked.offer&&<div>
+   <div className="blind-application-line"><strong>指定换车 · 已预付 {money(booked.offer.totalFen)}</strong>
+    <span>{booked.label} · {booked.year} 款 · {booked.days} 天</span><span>{booked.offer.lessorName}</span>
+    <button type="button" className="text-button" onClick={read.retry}>刷新交接状态</button></div>
+   <div className="blind-application-route"><span>换出　{when(booked.startsAt)} · {booked.outboundLocation}</span>
+    <span>交还　{when(booked.endsAt)} · {booked.returnLocation}</span>
+    <span>{booked.offer.returnKind==='END_SEGMENT'?'段末直接归还':booked.offer.returnKind==='ORIGINAL_MODEL'?'返程已留原车型':'返程已留套餐车源，待免费抽取'}</span>
+    <span>待实际交接 · 原车仍在用</span></div>
+  </div>}
   {pending&&<Pending key={[pending.id,pending.revision,pending.offer?.id,pending.offer?.status].join('-')} path={path} request={pending} row={rows.find(c=>c.id===pending.custodyId&&c.orderId===orderId)} write={write} reload={read.retry}/>}
   {!!prior.length&&<details><summary>历史指定换车申请 · {prior.length} 笔　最近{statuses[prior[0].status]}</summary>
    {prior.map(v=><div key={v.id} className="blind-application-route"><span>{v.label} · {v.year} 款</span><span>{when(v.startsAt)} · {v.days} 天</span>

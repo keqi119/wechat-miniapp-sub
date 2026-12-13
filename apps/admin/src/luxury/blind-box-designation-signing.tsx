@@ -16,7 +16,7 @@ type Kind='BLIND_BOX_DESIGNATED'|'BLIND_BOX_CROSS_DESIGNATED'|'BLIND_BOX_DESIGNA
 type Party={role:keyof typeof roles;name:string};
 type Payload={
  orderId:string;designationId:string;offerId:string;offerRevision:number;fingerprint:string;receiptAt:string;parties:Party[];
- signing:null|{id:string;revision:number;ready:boolean;canPay:false;channel:string;authorizationEndsAt:string|null;
+ signing:null|{id:string;revision:number;ready:boolean;canPay:boolean;paymentMessage?:string;channel:string;authorizationEndsAt:string|null;
   documents:{id:string|null;kind:Kind;code:string;revision:number;status:string}[];
   lines:(Selection&{label:string;amountFen:number;key:Fee})[]};
 };
@@ -36,7 +36,7 @@ function checked(d:Payload,{request:v,fingerprint,receiptAt}:Props){
  if(d.orderId!==v.orderId||d.designationId!==v.id||d.offerId!==o.id||d.offerRevision!==o.revision||
   d.fingerprint!==fingerprint||d.receiptAt!==receiptAt||d.parties.length!==expected.length||
   !expected.every(role=>d.parties.some(p=>p.role===role&&p.name))||
-  (s!==null&&(!s.id||s.revision!==o.revision||s.canPay!==false||!s.channel||
+  (s!==null&&(!s.id||s.revision!==o.revision||typeof s.canPay!=='boolean'||s.canPay&&(!s.ready||!!s.paymentMessage)||s.paymentMessage!=null&&typeof s.paymentMessage!=='string'||!s.channel||
    s.documents.length!==kinds.length||!kinds.every(kind=>s.documents.some(x=>x.kind===kind&&
     x.code===(kind==='BLIND_BOX_DESIGNATED_LESSOR'?'B03':'B04')&&Number.isSafeInteger(x.revision)&&x.revision>=0&&
     (x.status==='PENDING'?x.id===null:!!x.id)))||s.ready!==s.documents.every(x=>x.status==='ARCHIVED')||
@@ -56,9 +56,10 @@ export function DesignationSigning(props:Props){
  if(!s)return writable?<FeeForm {...props} parties={d.parties} refresh={read.retry}/>:<span>待有豪车及电子文书办理权限的人员核对费用主体</span>;
  const stopped=s.documents.some(doc=>['WITHDRAWN','DECLINED','EXPIRED','RETIRED'].includes(doc.status));
  return <div className="designation-signing">
-  <div className="blind-application-line"><strong>{stopped?'签署已停止，请释放预留后重新办理':s.ready?'已归档 · 待开放付款':'换用文件签署'}</strong>
+  <div className="blind-application-line"><strong>{stopped?'签署已停止，请释放预留后重新办理':s.canPay?'已归档 · 待客户预付':s.ready?'已归档 · 待核对收款':'换用文件签署'}</strong>
    <span>{s.channel}{s.authorizationEndsAt?' · 授权至 '+beijingField(s.authorizationEndsAt).replace('T',' '):''}</span>
    <button type="button" className="text-button" onClick={read.retry}>刷新文件状态</button></div>
+  {s.ready&&s.paymentMessage&&<span>{s.paymentMessage}</span>}
   <div className="blind-application-route">{s.lines.map(l=><span key={l.key}>{l.label} {money(l.amountFen)} · 债权人 {l.creditor} · 开票 {l.issuer} · 退款 {l.refundPayer} · 代收 {l.collectionAgent} · 代退 {l.refundAgent}</span>)}</div>
   <div className="blind-application-line"><AllocationDocuments row={{id:s.id,revision:s.revision,requiredDocuments:s.documents.map(x=>x.kind),
     documents:s.documents.flatMap(x=>x.id?[{...x,id:x.id}]:[])}} write={writable&&!stopped} refresh={read.retry}/></div>

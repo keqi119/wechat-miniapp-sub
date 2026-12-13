@@ -15,6 +15,17 @@ const offer={id:'o',sourceHash:'e'.repeat(64),revision:0,status:'HELD',createdAt
  lessorName:'合成租赁公司',requiresB03:true,returnKind:'ORIGINAL_MODEL',region:'OUTSIDE_OUTER_RING',distanceMeters:12600,
  transportFen:9450,totalFen:389150,canPay:false};
 const held={...record,locked:true,offer};
+test('a confirmed pair remains in view after quote expiry and cannot be withdrawn as a free pending offer',()=>{
+ const booked={...held,revision:1,status:'CONFIRMED',offer:{...offer,revision:1,status:'CONFIRMED'}};
+ const list={...info,current:null,checkedAt:end,items:[booked]};
+ const state=readList(list,'order');
+ assert.equal(state.pending.booked,true);assert.equal(state.pending.statusText,'已预付 · 待交接');
+ assert.equal(state.items.length,0);
+ assert.equal(readList({...list,items:[{...record,status:'CANCELLED',paymentReview:true}]},'order').paymentReview,true);
+ assert.equal(readList({...list,items:[{...booked,paymentReview:false}]},'order').paymentReview,false);
+ for(const bad of [{offer},{offer:null,locked:false},{revision:0},{status:'REQUESTED'}])
+  assert.throws(()=>readList({...list,items:[{...booked,...bad}]},'order'));
+});
 function fixture(context={}){
  let page,owner='self';
  const calls=[],nav=[];

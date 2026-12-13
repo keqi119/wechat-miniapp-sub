@@ -5,7 +5,7 @@
     <view class="road-scrim"></view>
     <text wx:if="{{view.image}}" class="art-label">AI 场景示意</text>
     <view class="road-caption">
-      <text class="luxury-tag">指定换车　/　{{view.receiptText ? '已查收' : '签前核对'}}</text>
+      <text class="luxury-tag">指定换车　/　{{signing.canPay ? '待预付' : signing.ready ? '已归档' : view.receiptText ? '已查收' : '签前核对'}}</text>
       <view class="luxury-title">{{view ? view.model : '实车与报价'}}</view>
     </view>
   </view>
@@ -16,7 +16,7 @@
       <view class="vehicle-line"><text>{{view.plate}}</text><text>{{view.year}} 款</text></view>
       <view class="vin">VIN　{{view.vin}}</view>
       <view class="luxury-row"><text>实际出租方</text><text>{{view.lessor}}</text></view>
-      <view wx:if="{{view.cross}}" class="luxury-tag">跨出租方，需另签实际出租方确认文件。</view>
+      <view wx:if="{{view.cross}}" class="luxury-tag">{{signing.ready ? '跨出租方用车确认单已归档。' : '跨出租方，需另签实际出租方确认文件。'}}</view>
       <view class="condition"><text>车况说明　</text>{{view.condition}}</view>
       <view wx:if="{{view.receiptText}}" class="received">
         <text class="luxury-tag">已查收　{{view.receiptText}}</text>
@@ -30,7 +30,7 @@
           <view class="luxury-note">{{signing.hint}}</view>
         </block>
         <view wx:elif="{{!problem}}">平台正在核对签署安排，请稍后刷新。</view>
-        <view class="luxury-note">预约确认前可返回申请页免费撤回。</view>
+        <view class="luxury-note">{{signing.canPay ? '付款处理中请先核对结果，避免重复支付。' : '预约确认前可返回申请页免费撤回。'}}</view>
       </view>
       <view class="section"><text>交接安排</text><text>{{view.days}} 天 · 北京时间</text></view>
       <view class="leg"><text>换出</text><text>{{view.start}}</text><text>{{view.from}}</text></view>
@@ -51,6 +51,7 @@
           </view>
           <view class="luxury-note">{{signing.expiry ? '平台受托授权至 ' + signing.expiry + '（北京时间）' : '各方自行办理收款及退款'}}</view>
       </block>
+      <button wx:if="{{signing.canPay}}" class="luxury-primary" loading="{{busy}}" disabled="{{busy}}" bindtap="checkout">查看预付账单　¥{{view.total}}</button>
       <view class="section"><text>本车保险</text><text>{{view.policies.length}} 份保单</text></view>
       <view class="policy" wx:for="{{view.policies}}" wx:key="id" wx:for-item="policy">
         <view class="insurer">{{policy.insurer}}</view>
@@ -63,7 +64,7 @@
         </button>
       </view>
       <view class="luxury-note">{{view.scope}}</view>
-      <view class="luxury-note footnote" wx:if="{{view.receiptText}}">{{signing ? '已查收，签署进度见上方「换用文件」。' : '已记录本次查收，尚未扣款。'}}</view>
+      <view class="luxury-note footnote" wx:if="{{view.receiptText}}">{{signing.canPay ? '预付仅确认预约，实际换车以双方交接为准。' : signing ? '已查收，签署进度见上方「换用文件」。' : '已记录本次查收，尚未扣款。'}}</view>
       <block wx:else>
         <checkbox-group bindchange="toggle">
           <label class="luxury-check"><checkbox value="reviewed" color="#493219" checked="{{reviewed}}" disabled="{{busy}}" />

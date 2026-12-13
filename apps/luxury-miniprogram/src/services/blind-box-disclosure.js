@@ -48,6 +48,11 @@ function createDisclosureApi(config,request,platform){
   check(row&&path(row)===path(v)&&row.fingerprint===v.fingerprint);
   return row;
  }
+ async function checkoutDesignation(v,s){
+  check(sha256(v.fingerprint)&&s?.canPay===true&&s.ready===true&&typeof s.id==='string'&&/^[\w-]{1,128}$/.test(s.id));
+  const body={signingId:s.id,fingerprint:v.fingerprint,idempotencyKey:'exchange-'+v.fingerprint};
+  return t.call('POST',path(v).replace(/\/disclosure$/,'/checkout'),body);
+ }
  async function acknowledgeDesignation(v){
   check(sha256(v.fingerprint));
   const r=await t.call('POST',path(v)+'/receipt',{acknowledged:true,reviewedQuote:true,fingerprint:v.fingerprint});
@@ -75,6 +80,6 @@ function createDisclosureApi(config,request,platform){
   return file.mimeType.startsWith('image/')?native('previewImage',{urls:[result.tempFilePath],current:result.tempFilePath}):
    native('openDocument',{filePath:result.tempFilePath,fileType:types[file.mimeType],showMenu:false});
  }
- return {getAllocationDisclosure,acknowledgeAllocationDisclosure,openAllocationPolicy,getDesignationDisclosure,getDesignationSigning,acknowledgeDesignation,openDesignationPolicy};
+ return {getAllocationDisclosure,acknowledgeAllocationDisclosure,openAllocationPolicy,getDesignationDisclosure,getDesignationSigning,checkoutDesignation,acknowledgeDesignation,openDesignationPolicy};
 }
 module.exports={createDisclosureApi,disclosureView,policyRows};

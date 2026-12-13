@@ -76,20 +76,25 @@ export function requestView(row:LuxuryBlindBoxDesignation&{offers?:LuxuryBlindBo
   modelId:s.modelId,label:s.label,year:s.year,days:s.days,fromOriginalPool:s.fromOriginalPool,returnKind:s.returnKind,
   outboundLocation:s.outboundLocation,returnLocation:s.returnLocation,startsAt:s.startsAt,endsAt:s.endsAt,
   dailyFen:s.dailyFen,designatedFeeFen:s.designatedFeeFen,serviceFeeFen:s.serviceFeeFen,subtotalFen:s.subtotalFen,
-  createdAt:row.createdAt,closedAt:row.closedAt,reason:row.closeReason,canPay:false,locked:offer?.status==='HELD',...(offer?{offer}:{})};
+  createdAt:row.createdAt,closedAt:row.closedAt,reason:row.closeReason,canPay:false,locked:offer?.status==='HELD'||offer?.status==='CONFIRMED',...(offer?{offer}:{})};
 }
 
 export async function listDesignations(tx:Tx,orderId:string,now:Date){
  const signed=await requireSignedBlindBoxR4(tx,orderId);
  const scope={orderId,customerId:signed.customerId,appId:signed.appId,contractId:signed.contractId};
  const rows=await tx.luxuryBlindBoxDesignation.findMany({where:scope,include:lastOffer,orderBy:[{createdAt:'desc'},{id:'desc'}]});
- const items=rows.map(r=>requestView(r,now));
+ const reviews=await tx.luxuryBlindBoxDesignationCheckout.findMany({
+  where:{orderId,customerId:signed.customerId,appId:signed.appId,status:'REVIEW',payment:{reconciliationRequired:true}},
+  select:{offer:{select:{designationId:true}}}});
+ const flagged=new Set(reviews.map(r=>r.offer.designationId));
+ const items=rows.map(r=>({...requestView(r,now),...(flagged.has(r.id)?{paymentReview:true}:{})}));
  const custody=await tx.luxuryBlindBoxCustody.findFirst({where:{orderId,customerId:signed.customerId,contractId:signed.contractId,
   returnedAt:null,assignment:{status:'ACTIVE',endAt:null},allocation:{status:'CONFIRMED',appId:signed.appId}},
   select:{id:true,segmentEndAt:true,rotationDueAt:true,reservation:{select:{packageSnapshot:true}},
    assignment:{select:{order:{select:{status:true,currentAssignmentId:true}},id:true}}}});
  const base={orderId,checkedAt:now.toISOString(),items};
  const blocked=(message:string)=>({...base,current:null,message});
+ if(items.some(r=>r.status==='CONFIRMED'))return blocked('已预付指定换车，请按约定时间和地点交接。');
  if(items.some(r=>r.status==='REQUESTED'))return blocked(items.some(i=>i.locked)?'两程安排及费用已更新，预留期间可免费撤回。':'已有申请待处理，撤回后可重新选择。');
  if(!custody||custody.assignment.order.status!=='ACTIVE'||custody.assignment.order.currentAssignmentId!==custody.assignment.id)
   return blocked('实际交付并开始用车后可申请指定换车。');

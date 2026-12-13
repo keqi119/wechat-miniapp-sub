@@ -45,7 +45,13 @@ export function recordView(type: string, item: any) {
   const safe=Object.fromEntries(['id','orderId','status','createdAt','updatedAt','amount','paidAmount','grossAmount','serviceReductionAmount','effectiveReceivableAmount','netCashAppliedAmount','creditAmount','payableAmount','cashRefundDueAmount','balanceReview','balanceCanPay','dueDate','sequence','description','title','readingKm','location','providerName','contact','note','content','readAt','reconciliationRequired','serviceRequestId','kind','unit','totalQuantity','availableQuantity','reservedQuantity','usedQuantity','expiredQuantity','pendingServiceCount','provider','conditions','validity','activatedAt','expiredAt','revision','benefitVersionId'].filter(k=>item[k]!==undefined).map(k=>[k,item[k]]));
   return { ...safe, ...(type==='bills'?{billType:item.type,period:item.period??null,cancellation:item.cancellation??null}:{}),type, title: (type==='bills'?billReason(item):item.title) || (type==='contracts'&&item.kind==='AMENDMENT'?'订阅变更补充协议':type === 'services' ? item.type === 'rescue' ? '道路救援申请' : '事故报案' : labels[type]), subtitle: item.orderId || '', status, statusText, amountText: type==='bills'&&item.balanceReview?'待核对':item.amount == null ? '' : fen(type==='bills'&&status==='PENDING'?(item.payableAmount??Math.max(0,item.amount-item.paidAmount)):item.amount), details, timeline: [{ title: statusText, description: item.note || item.content || '', done: true }], actions, documents: [...(item.evidenceFileIds || []),item.sourceFileId,item.signedFileId].filter(Boolean).map(id => ({ id, title: type === 'bills' ? '费用证据' : '合同文件', url: `/api/customer/files/${id}` })) };
 }
-async function customerBillView(tx:any,item:any){const state=await readRenewalBillCancellation(tx,item);ensure(item.status!=='VOID'||state.voidReadable,404,'NOT_FOUND','记录不存在');const [display]=await withBillPeriods(tx,[item]);return {...recordView('bills',{...display,...state}),id:item.id,cancellation:state.cancellation};}
+async function customerBillView(tx:any,item:any){const state=await readRenewalBillCancellation(tx,item);ensure(item.status!=='VOID'||state.voidReadable,404,'NOT_FOUND','记录不存在');const [display]=await withBillPeriods(tx,[item]);
+ if(item.type==='BLIND_BOX_DESIGNATION_PREPAY'&&state.canPay){
+  const row=await tx.luxuryBlindBoxDesignationCheckout.findUnique({where:{billId:item.id},select:{status:true,expiresAt:true,amountFen:true,offer:{select:{status:true}}}});
+  state.canPay=!!row&&row.status==='AWAITING_PAYMENT'&&row.amountFen===item.amount&&row.offer.status==='HELD'&&
+   row.expiresAt>new Date()&&process.env.LUXURY_BLIND_BOX_CHECKOUT_ENABLED==='true'&&process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED==='true';
+ }
+ return {...recordView('bills',{...display,...state}),id:item.id,cancellation:state.cancellation};}
 @Controller('customer')
 export class CustomerController {
   constructor(@Inject(Db) private db: Db) {}

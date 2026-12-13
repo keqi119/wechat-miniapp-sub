@@ -42,5 +42,5 @@ export async function withBillPeriods(tx:any,bills:any[],knownOrder?:any){
 }
 export function billReason(b:any):string{
  if(b.type==='SUBSCRIPTION')return b.period?.sequence===1?'首期租金':sequence(b.period?.sequence)?`第${b.period.sequence}期租金`:'租金';
- return ({LUXURY_SCENE:'场景用车费用',LUXURY_SETTLEMENT:'场景履约结算',LUXURY_EXTENSION:'场景延期升级差额',DEPOSIT:'押金',DEPOSIT_ADJUSTMENT:'押金调整',SWAP_ADJUSTMENT:'换车补差',DELAY_ADJUSTMENT:'延期费用',RETURN_SETTLEMENT:'还车结算费用',MILEAGE_EXCESS:'超里程费用',EXTRA_FEE:'附加费用',MILEAGE_PACK:'里程包费用',SWAP_CREDIT:'换车次数费用',PAYMENT_TEST:'测试支付'} as Record<string,string>)[b.type]||'其他费用';
+ return ({BLIND_BOX_DESIGNATION_PREPAY:'指定换车预付',BLIND_BOX_RETENTION_RENT:'原车留用附加租金',BLIND_BOX_ROTATION_OVERDUE:'轮换超期费用',LUXURY_SCENE:'场景用车费用',LUXURY_SETTLEMENT:'场景履约结算',LUXURY_EXTENSION:'场景延期升级差额',DEPOSIT:'押金',DEPOSIT_ADJUSTMENT:'押金调整',SWAP_ADJUSTMENT:'换车补差',DELAY_ADJUSTMENT:'延期费用',RETURN_SETTLEMENT:'还车结算费用',MILEAGE_EXCESS:'超里程费用',EXTRA_FEE:'附加费用',MILEAGE_PACK:'里程包费用',SWAP_CREDIT:'换车次数费用',PAYMENT_TEST:'测试支付'} as Record<string,string>)[b.type]||'其他费用';
 }
