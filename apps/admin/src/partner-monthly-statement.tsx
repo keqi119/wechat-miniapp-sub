@@ -7,6 +7,8 @@ import {beijingTime,exactTime,yuan,kinds,reasons} from './partner-fixed-rent-mod
 import './partner-monthly-statement.css';
 import {Difference} from './fixed-adjustment';
 import {FixedRentPreview} from './partner-fixed-rent';
+import {RecoveryTrace} from './statement-recovery-view';
+import {RecoveryActions} from './statement-recovery-editor';
 import {MonthlyTransferActions,TransferTrace,paymentStage} from './statement-transfer-view';
 
 const cap=(name:string)=>hasPartnerCapability(api.session?.user,'partner.'+name);
@@ -19,8 +21,8 @@ function stage(row:Row){
  if(row.status==='REJECTED')return row.reviewedBy?'已退回':'已撤回';
  if(row.status==='DRAFT')return '草稿';
  if(row.status==='SUBMITTED')return row.c04.confirmation?'待财务复核':'待双方确认';
- if(row.status==='OFFSET_REQUIRED')return '调减待处理';
  if(paymentStage(row))return paymentStage(row);
+ if(row.status==='OFFSET_REQUIRED')return '调减待处理';
  return row.status==='PAID'?'已付清':row.status==='PAYMENT_RECORDED'?'付款凭证待核':'已复核';
 }
 const address=(ownerId:string,id:string)=>'#partner-settlements?ownerId='+encodeURIComponent(ownerId)+'&record='+encodeURIComponent(id)+'&view=details';
@@ -41,15 +43,16 @@ function CorrectionLinks({row,line}:{row:Row;line:Row}){
 function CorrectionSummary({row,change:x,paper,reviewed,paid}:{row:Row;change:Row;paper:boolean;reviewed:boolean;paid:number}){
  return <>
   <Difference previous={x.previousFen} updated={x.updatedFen} material/>
-  <section className="c04-history">
+  <section className="c04-adjustment-history">
    <div className="c04-pair"><h4>第 {x.sequence} 次更正　·　{x.occurredOn}</h4>
     {!paper&&<a href={address(row.ownerId,x.originalSettlementId)}>查看上次单据</a>}</div>
    <p>新事实凭证　{x.documentNumber}　·　{x.reason}</p>
    <p>上次双方确认　{x.originalDocumentNumber}　·　单据 {x.originalSettlementId}　·　第 {x.originalRevision} 版</p>
    <p>原明细　{x.originalLineId}　·　上次明细金额 {yuan(x.originalAmountFen)}</p>
    {x.rootSettlementId!==x.originalSettlementId&&<p>首次对账单　{paper?x.rootSettlementId:<a href={address(row.ownerId,x.rootSettlementId)}>{x.rootSettlementId}</a>}</p>}
-   <p className="c04-consequence">{x.deltaFen<0?'调减单独处理，未自动抵销，也未改动原付款。':
-    x.deltaFen===0?'本次只更正核算依据，无需另行付款。':reviewed?'本单已付 '+yuan(paid)+'　·　待付 '+yuan(x.deltaFen-paid):'调增仅涉及差额，需双方确认并通过独立复核后再付款。'}
+   <p className="c04-consequence">{x.deltaFen<0?(row.c04.recoveryProgress?'返还、抵销及未处理余额单独列示，原付款记录保留。':'调减单独处理，未自动抵销，也未改动原付款。'):
+    x.deltaFen===0?'本次只更正核算依据，无需另行付款。':reviewed?'本单已付 '+yuan(paid)+(row.c04.balance?.offsetFen?'　·　已抵销 '+yuan(row.c04.balance.offsetFen):'')+
+     '　·　待付 '+yuan(row.c04.balance?.unpaidFen??x.deltaFen-paid):'调增仅涉及差额，需双方确认并通过独立复核后再付款。'}
     <span>客户退款 {yuan(x.customerRefundFen)}　·　平台收入变动 {yuan(x.platformRevenueFen)}</span></p>
    {paper?<><p>上次对账单摘要　<code>{x.originalStatementHash}</code></p><p>上次确认摘要　<code>{x.originalProofHash}</code></p></>:
     <details><summary>核对上次单据摘要</summary>
@@ -89,7 +92,7 @@ function LineDetail({row,line,paper,payment}:{row:Row;line:Row;paper:boolean;pay
    {pending.map((s:Row,i:number)=><div key={i}>{s.day}　{reasons[s.reason as keyof typeof reasons]}　{[s.deploymentId,...s.sourceIds].join(' · ')}</div>)}</div>}
   <p>{a.taxBasis}　·　每月 {a.statementDay} 日对账　·　{a.paymentTerms}</p>
   <p>开票约定　{a.invoiceTerms}</p>
-  {!paper&&payment&&<p className="c04-paid">该车已付 {yuan(payment.paidFen)}　·　待付 {yuan(payment.unpaidFen)}
+  {!paper&&payment&&<p className="c04-paid">该车已付 {yuan(payment.paidFen)}{payment.offsetFen?'　·　已抵销 '+yuan(payment.offsetFen):''}　·　待付 {yuan(payment.unpaidFen)}
    {payment.dueOn&&'　·　约定付款日 '+payment.dueOn}</p>}
   {paper?factsBlock:<details><summary>核对签约、投放与停供原件</summary>{factsBlock}</details>}
   {!paper&&<CorrectionLinks row={row} line={line}/>}
@@ -113,9 +116,10 @@ function Statement({row,paper=false}:{row:Row;paper?:boolean}){
    <div>{reviewed?'已复核应付':'拟对账金额'}<strong>{yuan(row.payableAmount)}</strong></div>
    <div>待核参考额<strong>{yuan(pending)}</strong></div>
    <div>已核实付款<strong>{yuan(paid)}</strong></div>
-   <div>待付余额<strong>{reviewed?yuan(row.payableAmount-paid):'待复核'}</strong></div>
+   <div>待付余额<strong>{reviewed?yuan(row.c04.balance?.unpaidFen??row.payableAmount-paid):'待复核'}</strong></div>
   </div>}
   {row.lines.map((line:Row)=><LineDetail row={row} line={line} paper={paper} key={line.id} payment={row.c04.balance?.lines?.find((l:Row)=>l.lineId===line.id)}/>)}
+  <RecoveryTrace row={row} paper={paper}/>
   <TransferTrace row={row} paper={paper}/>
   <section className="c04-proof">
    <h4>双方确认</h4>
@@ -150,6 +154,7 @@ export function MonthlyStatement({row,reload}:{row:Row;reload:()=>Promise<void>}
  const common={revision:row.revision,after:reload};
  return <>
   <Statement row={row}/>
+  <RecoveryActions row={row} path={base+'/recoveries'} reload={reload}/>
   <MonthlyTransferActions row={row} path={base+'/payments'} reload={reload}/>
   {createPortal(<Statement row={row} paper/>,document.body)}
   <DetailActions>

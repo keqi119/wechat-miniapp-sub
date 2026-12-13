@@ -5,32 +5,56 @@ export interface ArchiveFile {id:string;name:string;mimeType:string;size:number;
 export interface ArchiveVersion {id:string;version:number;status:string;signedOn?:string;contractNumber?:string;files:ArchiveFile[]}
 export interface ArchiveDetail extends ArchiveSummary {versions:ArchiveVersion[]}
 export interface PartnerOrder {orderId:string;mode:string;stage:string;stageText:string;vehicleTitle?:string;nextAction:{code:string;label:string;enabled:boolean};contracts:ArchiveSummary[];billing:{id:string;status:string;amount:number;paidAmount:number;dueDate:string}[];handovers:{id:string;type:string;status:string}[];parties:{role:string;name:string}[];capabilities:{canReadArchive:boolean;canFeedback:boolean}}
-export interface Settlement {paymentProgress?:PaymentProgress;id:string;status:string;periodStart:string;periodEnd:string;payableAmount:number;explanation:string;lines?:{id:string;orderId?:string;category:string;payableAmount:number;explanation:string}[];account?:{accountName?:string;bankName?:string;maskedNumber?:string;accountNumber?:string};feedback?:{id:string;status:string;message:string;resolution?:string}[]}
-export type PaymentProgress={phase:string;currentState:string|null;paidFen:number;unpaidFen:number;inFlightFen:number};
+export interface Settlement {recoveryProgress?:RecoveryProgress;paymentProgress?:PaymentProgress;id:string;status:string;periodStart:string;periodEnd:string;payableAmount:number;explanation:string;lines?:{id:string;orderId?:string;category:string;payableAmount:number;explanation:string}[];account?:{accountName?:string;bankName?:string;maskedNumber?:string;accountNumber?:string};feedback?:{id:string;status:string;message:string;resolution?:string}[]}
+export type RecoveryProgress={phase:string;returnedFen:number;offsetFen:number;outstandingFen:number;reviewFen:number};
+export type PaymentProgress={phase:string;currentState:string|null;paidFen:number;unpaidFen:number;inFlightFen:number;
+ offsetFen?:number;pendingOffsetFen?:number};
+const fen=(n:number)=>Number.isSafeInteger(n)&&n>=0;
+export function recoveryDetail(row:Settlement):RecoveryProgress|null{
+ const r=row.recoveryProgress;
+ if(!r||row.paymentProgress!==undefined||row.payableAmount>=0||
+  ![-row.payableAmount,r.returnedFen,r.offsetFen,r.outstandingFen,r.reviewFen].every(fen)||
+  r.returnedFen+r.offsetFen+r.outstandingFen!==-row.payableAmount||r.reviewFen>r.outstandingFen)return null;
+ if(!r.outstandingFen)return row.status==='RECOVERED'&&r.phase==='RECOVERED'?r:null;
+ if(row.status!=='OFFSET_REQUIRED')return null;
+ return r.phase===(r.reviewFen?'IN_REVIEW':r.returnedFen||r.offsetFen?'PARTIAL':'OPEN')?r:null;
+}
 export function settlementProgress(row:Settlement):PaymentProgress|null{
  const p=row.paymentProgress;
- if(!p||![row.payableAmount,p.paidFen,p.unpaidFen,p.inFlightFen].every(v=>Number.isSafeInteger(v)&&v>=0)
-   ||p.paidFen+p.unpaidFen!==row.payableAmount||p.inFlightFen>p.unpaidFen)return null;
+ if(!p||row.recoveryProgress!==undefined)return null;
+ const offset=p.offsetFen===undefined?0:p.offsetFen,pending=p.pendingOffsetFen===undefined?0:p.pendingOffsetFen;
+ if(![row.payableAmount,p.paidFen,p.unpaidFen,p.inFlightFen,offset,pending].every(fen)||
+  p.paidFen+p.unpaidFen+offset!==row.payableAmount||p.inFlightFen+pending>p.unpaidFen)return null;
  const state=p.currentState;
  if(p.inFlightFen){
-  if(row.status!=='PAYMENT_RECORDED'||!state)return null;
+  if(row.status!=='PAYMENT_RECORDED'||!state||pending)return null;
   if(p.phase==='IN_REVIEW'&&['FAILED','PAID'].includes(state))return p;
   return p.phase==='IN_FLIGHT'&&['UNKNOWN','NOT_CREDITED','REQUESTED','RETURNED'].includes(state)?p:null;
  }
- if(row.status==='PAID')return p.phase==='PAID'&&state==='CONFIRMED_PAID'&&p.paidFen>0&&!p.unpaidFen?p:null;
+ if(row.status==='PAID')return !offset&&p.phase==='PAID'&&state==='CONFIRMED_PAID'&&p.paidFen>0&&!p.unpaidFen?p:null;
+ const finished=state==='CONFIRMED_FAILED'||(p.paidFen?state==='CONFIRMED_PAID':state===null);
+ if(!finished)return null;
+ if(row.status==='SETTLED')return p.phase==='SETTLED'&&offset>0&&!p.unpaidFen?p:null;
  if(row.status!=='APPROVED')return null;
  if(!row.payableAmount)return !state&&p.phase==='NO_PAYMENT'?p:null;
  if(!p.unpaidFen)return null;
- if(p.paidFen)return p.phase==='PARTIAL'&&(state==='CONFIRMED_FAILED'||state==='CONFIRMED_PAID')?p:null;
+ if(pending)return p.phase==='OFFSET_REVIEW'?p:null;
+ if(p.paidFen||offset)return p.phase==='PARTIAL'?p:null;
  return (p.phase==='FAILED'&&state==='CONFIRMED_FAILED'||p.phase==='UNPAID'&&!state)?p:null;
 }
-const phases:Record<string,string>={PAID:'已全额核付',PARTIAL:'部分已付',NO_PAYMENT:'本期无需付款',UNPAID:'已复核，待付款',FAILED:'付款失败，待重新安排'};
+const phases:Record<string,string>={SETTLED:'含抵销，已结清',OFFSET_REVIEW:'抵销待复核',PAID:'已全额核付',PARTIAL:'部分已付',NO_PAYMENT:'本期无需付款',UNPAID:'已复核，待付款',FAILED:'付款失败，待重新安排'};
 const current:Record<string,string>={REQUESTED:'已登记付款申请',UNKNOWN:'付款结果待查询',NOT_CREDITED:'未到账，正在核查',
  RETURNED:'付款结果重新核查中',FAILED:'失败结果待复核',PAID:'付款凭证待复核'};
 export function settlementLabel(row:Settlement){
- if(row.paymentProgress===undefined)return partnerStatus(row.status);
+ if(row.recoveryProgress!==undefined||row.status==='RECOVERED'){
+  const r=recoveryDetail(row);
+  if(!r)return '处理进度待核实';
+  return r.phase==='RECOVERED'?'调减已结清':r.phase==='IN_REVIEW'?'调减待复核':r.phase==='PARTIAL'?'调减部分处理':'调减待处理';
+ }
+ if(row.paymentProgress===undefined)return row.status==='SETTLED'?'付款进度待核实':partnerStatus(row.status);
  const p=settlementProgress(row);
  if(!p)return '付款进度待核实';
+ if(p.phase==='PARTIAL'&&p.offsetFen)return '已部分结清，含抵销';
  return phases[p.phase]||current[p.currentState!]||'付款进度待核实';
 }
 export function maskedSettlementAccount(account:NonNullable<Settlement['account']>){const value=account.maskedNumber||account.accountNumber||'';return /^[*•xX]{1,64}\d{4}$/.test(value)?value:'尾号待核对';}

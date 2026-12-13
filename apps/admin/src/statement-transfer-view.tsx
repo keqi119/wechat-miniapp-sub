@@ -12,15 +12,20 @@ const states:Record<string,string>={
  REQUESTED:'已登记付款申请',UNKNOWN:'付款结果待查询',NOT_CREDITED:'未到账，正在核查',RETURNED:'已退回，待重新回查',
  FAILED:'失败结果待复核',PAID:'付款凭证待复核',CONFIRMED_PAID:'已核实付款',CONFIRMED_FAILED:'已确认付款失败',
 };
-const phases:Record<string,string>={NO_PAYMENT:'本期无需付款',UNPAID:'已复核，待付款',PARTIAL:'部分已付',PAID:'已付清',
+const phases:Record<string,string>={SETTLED:'含抵销，已结清',OFFSET_REVIEW:'抵销待复核',NO_PAYMENT:'本期无需付款',UNPAID:'已复核，待付款',PARTIAL:'部分已付',PAID:'已付清',
  FAILED:'付款失败，待重新安排',IN_REVIEW:'银行结果待复核',IN_FLIGHT:'付款处理中'};
 export function paymentStage(row:Row){
+ const p=row.c04?.recoveryProgress||row.recoveryProgress;
+ if(p)return p.phase==='RECOVERED'?'调减已结清':p.phase==='PARTIAL'?'调减部分处理':p.phase==='IN_REVIEW'?'调减待复核':'调减待处理';
  const balance=row.c04?.balance||row.paymentProgress;
  if(!balance)return '';
+ if(balance.phase==='PARTIAL'&&balance.offsetFen)return '已部分结清，含抵销';
  const state=row.c04?.transfers?.at(-1)?.state||balance.currentState;
  return (balance.inFlightFen&&states[state])||phases[balance.phase]||'待核对付款';
 }
 export function settlementAmounts(row:Row){
+ const p=row.c04?.recoveryProgress||row.recoveryProgress;
+ if(p)return '待处理 '+yuan(p.outstandingFen);
  const balance=row.c04?.balance||row.paymentProgress;
  return balance?yuan(balance.paidFen)+' / '+yuan(balance.unpaidFen):'—';
 }
@@ -128,7 +133,7 @@ export function MonthlyTransferActions(props:Props){
    </div>}
   </DetailSummary>
   <DetailActions>
-   {row.status==='APPROVED'&&balance.unpaidFen>0&&!balance.inFlightFen&&<Request {...props} key={'request-'+row.id+'-'+row.revision}/>}
+   {row.status==='APPROVED'&&balance.unpaidFen>0&&!balance.inFlightFen&&!balance.pendingOffsetFen&&<Request {...props} key={'request-'+row.id+'-'+row.revision}/>}
    {row.status==='PAYMENT_RECORDED'&&!!balance.inFlightFen&&t&&
     <Inquiry {...props} t={t} key={t.id+'-'+row.revision} path={path+'/'+encodeURIComponent(t.id)}/>}
   </DetailActions>

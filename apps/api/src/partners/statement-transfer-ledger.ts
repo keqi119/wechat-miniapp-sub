@@ -1,3 +1,5 @@
+import {applyOffsets} from './statement-recovery-policy';
+import {recoveryEntries,recoveryRecord} from './statement-recovery-ledger';
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {transferKey,transferSummary,type Allocation} from './statement-transfer-policy';
@@ -38,7 +40,7 @@ function checkEvents(transfer:Transfer,payment:any){
  }else intact(!payment);
  return state;
 }
-export async function transferLedger(tx:any,row:any,lines:any[]){
+export async function transferLedger(tx:any,row:any,lines:any[],excludeRecovery?:string){
  const settlementId=row.id;
  const records:Transfer[]=await tx.partnerStatementTransfer.findMany({where:{settlementId},orderBy:{version:'asc'}});
  const payments:any[]=await tx.partnerSettlementPayment.findMany({where:{settlementId},orderBy:{version:'desc'}});
@@ -58,20 +60,25 @@ export async function transferLedger(tx:any,row:any,lines:any[]){
   return transfer;
  });
  intact(payments.every(p=>!p.statementTransferId||matched.has(p.id)));
- const balance=transferSummary(lines,transfers.map(t=>({
+ const cash=transferSummary(lines,transfers.map(t=>({
   state:t.state,amountFen:t.amount,allocations:t.request.allocations as Allocation[]})));
- if(transfers.length)intact(row.status===(balance.inFlightFen?'PAYMENT_RECORDED':balance.unpaidFen?'APPROVED':'PAID'));
- return {transfers,balance,prior,paymentVersion:payments[0]?.version??0};
+ const offsets=await recoveryEntries(tx,row.ownerId,{targetId:settlementId,...(excludeRecovery?{id:{not:excludeRecovery}}:{})});
+ intact(!prior||!offsets.length);
+ const balance=applyOffsets(cash,offsets.map(o=>({decision:o.decision,amount:o.amount,targetLineId:o.targetLineId!,
+  targetDueOn:o.entry.targetDueOn,targetDueBasis:o.entry.targetDueBasis})));
+ if(transfers.length||offsets.some(o=>o.decision!=='REJECT')||row.status==='SETTLED')intact(row.status===(
+  balance.inFlightFen?'PAYMENT_RECORDED':balance.unpaidFen?'APPROVED':balance.offsetFen?'SETTLED':'PAID'));
+ return {transfers,balance,prior,offsets,paymentVersion:payments[0]?.version??0};
 }
 export async function transferDetail(tx:any,row:any,lines:any[],readEvidence:boolean){
- if(!['APPROVED','PAYMENT_RECORDED','PAID'].includes(row.status))return {};
- const {balance,transfers,prior}=await transferLedger(tx,row,lines);
+ if(!['APPROVED','PAYMENT_RECORDED','PAID','SETTLED'].includes(row.status))return {};
+ const {balance,transfers,prior,offsets}=await transferLedger(tx,row,lines);
  if(prior)return {legacyPayment:true};
- const {phase,totalFen,paidFen,unpaidFen,inFlightFen}=balance;
- if(!readEvidence)return {balance:{phase,totalFen,paidFen,unpaidFen,inFlightFen}};
+ const {phase,totalFen,paidFen,unpaidFen,inFlightFen,offsetFen,pendingOffsetFen}=balance;
+ if(!readEvidence)return {balance:{phase,totalFen,paidFen,unpaidFen,inFlightFen,offsetFen,pendingOffsetFen}};
  // A settlement reader may see aggregates. Only authorized payment staff
  // can see request IDs, evidence and the operator timeline.
- return {balance,transfers:transfers.map(({request,...row})=>{
+ return {balance,offsets:offsets.map(recoveryRecord),transfers:transfers.map(({request,...row})=>{
   const {accountHash,accountVersionId,...safe}=request;
   return {...row,request:safe};
  })};

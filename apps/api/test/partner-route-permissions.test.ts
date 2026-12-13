@@ -9,6 +9,15 @@ async function guard(role:string,capabilities:string[],path:string,method='GET')
  const db:any={adminSession:{findUnique:async()=>({admin,authVersion:1,expiresAt:new Date(Date.now()+10000),csrfToken:'csrf'})}};
  return new Access(db).canActivate({switchToHttp:()=>({getRequest:()=>request,getResponse:()=>({setHeader(){}})})} as any);
 }
+test('recovery options, recording and independent review require the corresponding payment grants',async()=>{
+ const path='/admin/partner-settlements/negative/recoveries',read=['partner.settlements.read','partner.payments.read'];
+ for(const [route,method,permission] of [[path+'/options','GET','partner.payments.record'],[path,'POST','partner.payments.record'],
+  [path+'/op/review','POST','partner.payments.review']]){
+  assert.equal(await guard('FINANCE',[...read,permission],route,method),true);
+  await assert.rejects(guard('FINANCE',[...read,'partner.settlements.write','partner.settlements.review'],route,method),forbidden);
+  await assert.rejects(guard('OPERATIONS',[permission],route,method),forbidden);
+ }
+});
 test('ADMIN and operations directly manage simple partners without legacy cooperation grants',async()=>{
  const routes=[['/admin/partners','GET'],['/admin/partners','POST'],['/admin/partners/p','GET'],['/admin/partners/p/profile','PATCH'],['/admin/partners/p/agreements','GET'],['/admin/partners/p/agreements','POST'],['/admin/partners/p/agreements/a/stop','POST'],['/admin/partners/p/agreements/a/files/f','GET'],['/admin/partners/p/company-admin','GET'],['/admin/partners/p/company-admin/invitation','POST'],['/admin/partners/p/company-admin/disable','POST'],['/admin/partners/p/revenue','GET']];
  for(const role of ['ADMIN','OPERATIONS'])for(const[path,method]of routes)assert.equal(await guard(role,[],path,method),true,`${role} ${method} ${path}`);

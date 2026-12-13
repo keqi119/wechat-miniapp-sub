@@ -1,10 +1,10 @@
 import {useEffect,useRef,useState} from 'react';
 import {OwnerApiError,OwnerClient} from './client';
-import {partnerDate,partnerMoney,partnerStatus,maskedSettlementAccount,settlementLabel,settlementProgress,type Settlement} from './partner-model';
+import {partnerDate,partnerMoney,partnerStatus,maskedSettlementAccount,settlementLabel,recoveryDetail,settlementProgress,type Settlement} from './partner-model';
 import './statement-progress.css';
 
 type Props={api:OwnerClient;ownerId:string;onExpired:()=>void;isCurrent:()=>boolean};
-const visible=(s:Settlement)=>['APPROVED','PAYMENT_RECORDED','PAID','OFFSET_REQUIRED'].includes(s.status);
+const visible=(s:Settlement)=>['APPROVED','PAYMENT_RECORDED','PAID','OFFSET_REQUIRED','SETTLED','RECOVERED'].includes(s.status);
 export function MonthlyStatements(props:Props){
  const [open,setOpen]=useState(false);
  return <div className="c04-disclosure">
@@ -17,27 +17,39 @@ export function MonthlyStatements(props:Props){
 
 function endLabel(item:Settlement){
  const end=partnerDate(item.periodEnd);
- if(!settlementProgress(item))return end+'（不含）';
+ if(!settlementProgress(item)&&!recoveryDetail(item))return end+'（不含）';
  const ms=Date.parse(end+'T00:00:00Z');
  return Number.isFinite(ms)?new Date(ms-86400000).toISOString().slice(0,10):'待核对';
 }
 
 function Result({selected}:{selected:Settlement}){
- const p=settlementProgress(selected);
+ const p=settlementProgress(selected),r=recoveryDetail(selected);
  return <section className="partner-settlement-detail" aria-live="polite">
-  <div className="c04-summary"><h3>{p?'付款明细':'结算明细'}</h3></div>
+  <div className="c04-summary"><h3>{r?'调减明细':p?'付款明细':'结算明细'}</h3></div>
+  {r&&<>
+   <dl className="c04-paid">
+    <div><dt>已核实返还</dt><dd>{partnerMoney(r.returnedFen)}</dd></div>
+    <div><dt>已抵销</dt><dd>{partnerMoney(r.offsetFen)}</dd></div>
+    <div><dt>待处理余额</dt><dd>{partnerMoney(r.outstandingFen)}</dd></div>
+    {!!r.reviewFen&&<div className="c04-subtotal"><dt>其中待复核</dt><dd>{partnerMoney(r.reviewFen)}</dd></div>}
+   </dl>
+   <p className="fineprint">返还和抵销分别列示，原付款记录保留。{r.reviewFen?'待复核款项尚未扣减。':''}</p>
+  </>}
   {p&&<dl className="c04-paid">
    <div><dt>已核实付款</dt><dd>{partnerMoney(p.paidFen)}</dd></div>
+   {!!p.offsetFen&&<div><dt>已抵销</dt><dd>{partnerMoney(p.offsetFen)}</dd></div>}
    <div><dt>待付余额</dt><dd>{partnerMoney(p.unpaidFen)}</dd></div>
-   {p.inFlightFen>0&&<div><dt>其中处理中</dt><dd>{partnerMoney(p.inFlightFen)}</dd></div>}
+   {!!p.pendingOffsetFen&&<div className="c04-subtotal"><dt>其中抵销待复核</dt><dd>{partnerMoney(p.pendingOffsetFen)}</dd></div>}
+   {p.inFlightFen>0&&<div className="c04-subtotal"><dt>其中处理中</dt><dd>{partnerMoney(p.inFlightFen)}</dd></div>}
   </dl>}
+  {!!p?.pendingOffsetFen&&<p className="fineprint">抵销待复核金额已包含在待付余额内。</p>}
   {!!p?.inFlightFen&&<p className="fineprint">处理中金额已包含在待付余额内，回单复核通过后计入已付。</p>}
   {p?.phase==='PARTIAL'&&p.currentState==='CONFIRMED_FAILED'&&<p>最近一笔付款失败，待重新安排。</p>}
   {selected.explanation&&<p>{selected.explanation}</p>}
   {selected.lines?.map(line=><div key={line.id} className="c04-line">
    <span>{line.explanation}</span><strong>{partnerMoney(line.payableAmount)}</strong>
   </div>)}
-  {selected.account&&<p className="fineprint">收款信息　{[selected.account.accountName,selected.account.bankName,maskedSettlementAccount(selected.account)].filter(Boolean).join(' · ')}</p>}
+  {!r&&selected.account&&<p className="fineprint">收款信息　{[selected.account.accountName,selected.account.bankName,maskedSettlementAccount(selected.account)].filter(Boolean).join(' · ')}</p>}
   {selected.feedback?.map(f=><p className="partner-note" key={f.id}>{partnerStatus(f.status)}　{f.message}{f.resolution&&'　答复 '+f.resolution}</p>)}
  </section>;
 }

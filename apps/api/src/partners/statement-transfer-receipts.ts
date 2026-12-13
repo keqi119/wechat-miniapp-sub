@@ -12,7 +12,9 @@ export async function rejectVerifiedReceipt(tx:Prisma.TransactionClient,referenc
  const receiptKey=canonicalHash(bankReference(reference)),hashes=files.map(f=>f.sha256);
  const repeated=await tx.partnerStatementTransferEvent.findFirst({
   where:{OR:[{receiptKey},{receiptSha256:{hasSome:hashes}}]},select:{id:true}});
- ensure(!repeated,409,'C04_RECEIPT_DUPLICATE','相同回单编号或文件已入账，请查阅原记录');
+ const recovered=await tx.partnerStatementRecoveryReview.findFirst({
+  where:{OR:[{postingKey:receiptKey},{proofSha256:{hasSome:hashes}}]},select:{recoveryId:true}});
+ ensure(!repeated&&!recovered,409,'C04_RECEIPT_DUPLICATE','相同回单编号或文件已入账，请查阅原记录');
 }
 
 export async function rejectLegacyReceipt(tx:Prisma.TransactionClient,reference:string,hashes:string[]){

@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {build} from 'vite';
+import {checkRecovery} from './statement-recovery-ui-fixture.ts';
 import {chromium,expect,type Browser} from '@playwright/test';
 
 test('已确认月结按原车预填新事实，差额、上次原件、不同状态与打印一致',async()=>{
@@ -175,6 +176,7 @@ test('已确认月结按原车预填新事实，差额、上次原件、不同�
     await page.emulateMedia({media:'print'});await page.locator('body').evaluate(el=>el.classList.add('c04-printing'));
     await page.pdf({path:join(out,'adjustment.pdf'),format:'A4',margin:{top:'14mm',left:'16mm',right:'16mm',bottom:'14mm'}});
    }
+   await checkRecovery(page,out,width,visit,fit,change(-200000),change(100000));
    assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);await page.close();
   }
  }finally{await browser?.close();}

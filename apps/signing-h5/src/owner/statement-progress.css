@@ -21,7 +21,7 @@
 .c04-paid div{padding:5px 0}
 .c04-paid dt{color:#655e54}
 .c04-paid dd{margin:0;font-weight:600}
-.c04-paid div:nth-child(3){font-size:13px;color:#655e54;padding-left:10px}
+.c04-paid .c04-subtotal{font-size:13px;color:#655e54;padding-left:10px}
 @media(max-width:640px){
  .c04-item>button span:first-child{flex-basis:100%;color:#655e54;font-size:13px}
  .c04-item>button{padding:14px 0;gap:5px 10px}

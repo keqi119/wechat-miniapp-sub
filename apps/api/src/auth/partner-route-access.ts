@@ -33,6 +33,13 @@ export function partnerRouteAllowed(staff:any,path:string,method:string):boolean
  if(resource==='partner-revenue-rules')return has(read?'partner.rules.read':end==='review'?'partner.rules.review':'partner.rules.write');
  if(read&&parts[1]==='partners')return financeReads.some(has);
  if(parts[1]==='accounts')return has(read?'partner.accounts.read':end==='review'?'partner.accounts.review':'partner.accounts.write');
+ if(parts[2]==='recoveries'){
+  if(!has('partner.settlements.read')||!has('partner.payments.read'))return false;
+  if(read)return parts.length===4&&end==='options'&&has('partner.payments.record');
+  if(method!=='POST')return false;
+  if(parts.length===3)return has('partner.payments.record');
+  return parts.length===5&&end==='review'&&has('partner.payments.review');
+ }
  if(!read&&parts[2]==='payments')return has(end==='reconcile'?'partner.payments.review':'partner.payments.record');
  return has(read?'partner.settlements.read':end==='review'?'partner.settlements.review':'partner.settlements.write');
 }

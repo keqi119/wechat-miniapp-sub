@@ -7,6 +7,7 @@ import {ensure} from '../common/errors';
 import {archiveCommand} from '../offline-documents/command';
 import {saveFile,streamFile,validMime} from '../files/storage';
 import {RevenueRuleService,PartnerAccountService} from './revenue-rules';
+import {recoveryOptions,recordRecovery,resolveRecovery} from './statement-recoveries';
 import {adjustRent} from './fixed-rent-adjustments';
 import {createFixedDraft,confirmRent,discardRent,serialMonthly} from './monthly-statements';
 import {SettlementService} from './settlements';
@@ -65,6 +66,16 @@ export class PartnerSettlementController{
  @Post(':id/feedback')feedback(@Req()r:any,@Param('id')id:string,@Body()body:unknown){return this.db.serial(tx=>this.settlements.recordFeedback(tx,r.admin,id,body));}
  @Post(':id/submit')submit(@Req()r:any,@Param('id')id:string,@Body()body:unknown){return this.db.serial(tx=>this.settlements.submit(tx,r.admin,id,body));}
  @Post(':id/review')review(@Req()r:any,@Param('id')id:string,@Body()body:unknown){return this.db.serial(tx=>this.settlements.review(tx,r.admin,id,body));}
+ @Get(':id/recoveries/options')recoveryOptions(@Req()r:any,@Param('id')id:string){
+  return this.db.serial(tx=>recoveryOptions(tx,r.admin,id));
+ }
+ @Post(':id/recoveries')recordRecovery(@Req()r:any,@Param('id')id:string,@Body()body:unknown){
+  return serialMonthly(this.db,tx=>recordRecovery(tx,r.admin,id,body));
+ }
+ @Post(':id/recoveries/:recoveryId/review')resolveRecovery(@Req()r:any,@Param('id')id:string,
+   @Param('recoveryId')recoveryId:string,@Body()body:unknown){
+  return serialMonthly(this.db,tx=>resolveRecovery(tx,r.admin,id,recoveryId,body));
+ }
  @Post(':id/payments/requests')startTransfer(@Req()r:any,@Param('id')id:string,@Body()body:unknown){
   return serialMonthly(this.db,tx=>startTransfer(tx,r.admin,id,body));
  }
@@ -83,7 +94,7 @@ export class PartnerSettlementController{
 export class PartnerFinanceWorkspaceController{
  constructor(@Inject(Db)private db:Db){}
  @Get('revenue-rules')rules(@Req()r:any,@Param('ownerId')ownerId:string){return this.db.serial(async(tx:any)=>{await requirePartnerReadAccess(tx,r.partnerPortalSession,ownerId);const versions=await tx.partnerRevenueRuleVersion.findMany({where:{ownerId,status:'APPROVED'},orderBy:{createdAt:'desc'},take:100});return versions.map((v:any)=>({id:v.id,ruleId:v.ruleId,version:v.version,validFrom:v.validFrom,validUntil:v.validUntil,vehicleIds:v.vehicleIds,terms:v.terms}));});}
- @Get('settlements')settlements(@Req()r:any,@Param('ownerId')ownerId:string){return this.db.serial(async(tx:any)=>{await requirePartnerReadAccess(tx,r.partnerPortalSession,ownerId);const items=await tx.partnerSettlement.findMany({where:{ownerId,status:{in:['APPROVED','PAYMENT_RECORDED','PAID','OFFSET_REQUIRED']}},select:{id:true,status:true,periodStart:true,periodEnd:true,payableAmount:true,explanation:true,createdAt:true},orderBy:{createdAt:'desc'},take:100});return withPaymentProgress(tx,items,ownerId);});}
- @Get('settlements/:id')settlement(@Req()r:any,@Param('ownerId')ownerId:string,@Param('id')id:string){return this.db.serial(async(tx:any)=>{await requirePartnerReadAccess(tx,r.partnerPortalSession,ownerId);const row=await tx.partnerSettlement.findUnique({where:{id}});ensure(row?.ownerId===ownerId&&['APPROVED','PAYMENT_RECORDED','PAID','OFFSET_REQUIRED'].includes(row.status),404,'NOT_FOUND','结算单不存在');const lines=await tx.partnerSettlementLine.findMany({where:{settlementId:id},select:{id:true,orderId:true,category:true,payableAmount:true,explanation:true}});const [{paymentProgress}]=await withPaymentProgress(tx,[row],ownerId);return{...(paymentProgress?{paymentProgress}:{}),id:row.id,status:row.status,periodStart:row.periodStart,periodEnd:row.periodEnd,payableAmount:row.payableAmount,explanation:row.explanation,account:maskedAccount(row.accountSnapshot),lines,feedback:await tx.partnerSettlementFeedback.findMany({where:{settlementId:id},select:{id:true,status:true,message:true,resolution:true,createdAt:true}})};});}
+ @Get('settlements')settlements(@Req()r:any,@Param('ownerId')ownerId:string){return this.db.serial(async(tx:any)=>{await requirePartnerReadAccess(tx,r.partnerPortalSession,ownerId);const items=await tx.partnerSettlement.findMany({where:{ownerId,status:{in:['APPROVED','PAYMENT_RECORDED','PAID','OFFSET_REQUIRED','SETTLED','RECOVERED']}},select:{id:true,status:true,periodStart:true,periodEnd:true,payableAmount:true,explanation:true,createdAt:true},orderBy:{createdAt:'desc'},take:100});return withPaymentProgress(tx,items,ownerId);});}
+ @Get('settlements/:id')settlement(@Req()r:any,@Param('ownerId')ownerId:string,@Param('id')id:string){return this.db.serial(async(tx:any)=>{await requirePartnerReadAccess(tx,r.partnerPortalSession,ownerId);const row=await tx.partnerSettlement.findUnique({where:{id}});ensure(row?.ownerId===ownerId&&['APPROVED','PAYMENT_RECORDED','PAID','OFFSET_REQUIRED','SETTLED','RECOVERED'].includes(row.status),404,'NOT_FOUND','结算单不存在');const lines=await tx.partnerSettlementLine.findMany({where:{settlementId:id},select:{id:true,orderId:true,category:true,payableAmount:true,explanation:true}});const [{paymentProgress,recoveryProgress}]=await withPaymentProgress(tx,[row],ownerId);return{...(recoveryProgress?{recoveryProgress}:{}),...(paymentProgress?{paymentProgress}:{}),id:row.id,status:row.status,periodStart:row.periodStart,periodEnd:row.periodEnd,payableAmount:row.payableAmount,explanation:row.explanation,account:maskedAccount(row.accountSnapshot),lines,feedback:await tx.partnerSettlementFeedback.findMany({where:{settlementId:id},select:{id:true,status:true,message:true,resolution:true,createdAt:true}})};});}
  @Post('settlements/:id/feedback')feedback(@Req()r:any,@Param('ownerId')ownerId:string,@Param('id')_id:string,@Body()_raw:unknown){return this.db.serial(async(tx:any)=>{await requirePartnerReadAccess(tx,r.partnerPortalSession,ownerId);ensure(false,403,'PARTNER_READ_ONLY','合作商中心仅提供只读查看，请联系平台运营登记反馈');});}
 }
