@@ -18,8 +18,9 @@ const time=(t:Date|null,asOf:number):t is Date=>t instanceof Date&&Number.isFini
 
 // Under this policy a credit or reduction can target only a particular period.
 // Never turn a change in the bill total into an assumed pro-rata refund.
-export function paidBaseRent(b:Bill,orderId:string,customerId:string,fee:number,asOf:number):BaseRentFunds{
- monthSource(b.id&&b.type==='SUBSCRIPTION'&&b.orderId===orderId&&b.customerId===customerId&&
+export function paidBaseRent(b:Bill,orderId:string,customerId:string,fee:number,asOf:number,
+ kind:'SUBSCRIPTION'|'BLIND_BOX_RETENTION_RENT'='SUBSCRIPTION'):BaseRentFunds{
+ monthSource(b.id&&b.type===kind&&['SUBSCRIPTION','BLIND_BOX_RETENTION_RENT'].includes(kind)&&b.orderId===orderId&&b.customerId===customerId&&
   b.amount===fee&&Number.isSafeInteger(fee)&&fee>0&&fee<=2147483647&&Number.isSafeInteger(b.sequence)&&b.sequence>0);
  const base={billId:b.id,billSequence:b.sequence,grossFen:b.amount};
  const hold:BaseRentFunds={...base,verified:false,cashFen:0,depositFen:0,payments:[]};

@@ -17,7 +17,7 @@ for(const [r4,exchange] of [[false,null],[true,null],[true,'PAY'],[true,'EXPIRED
  {skip:(r4&&missingDocuments('blindbox'))||process.env.NODE_ENV!=='test'},async ctx=>{
   const h=new JourneyHarness();
   const flags=['WECHAT_MINIPROGRAM_APP_ID','WECHAT_ADDITIONAL_MINIPROGRAMS_JSON','LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED',
-   'LUXURY_BLIND_BOX_RESERVATIONS_ENABLED','NEW_ORDER_CONTRACT_MODE','CUSTOMER_IDENTITY_POLICY','FADADA_PLATFORM_CUSTOMER_ID'] as const;
+   'LUXURY_BLIND_BOX_RESERVATIONS_ENABLED','NEW_ORDER_CONTRACT_MODE','CUSTOMER_IDENTITY_POLICY','FADADA_PLATFORM_CUSTOMER_ID','FADADA_PLATFORM_SIGNATURE_ID'] as const;
   const previous=flags.map(flag=>process.env[flag]);
   let packageId:string|undefined;
   const documentIds:string[]=[];
@@ -36,11 +36,26 @@ for(const [r4,exchange] of [[false,null],[true,null],[true,'PAY'],[true,'EXPIRED
    const platform=await h.db.vehicleOwner.create({data:{
     name:'上海宁达信息科技有限公司',address:'合成地址',subjectType:'ENTERPRISE',createdBy:h.maker.id,creditCode:'SYN'+randomUUID().replaceAll('-','').slice(0,15).toUpperCase(),
    }});
-   const platformAccount=await h.db.ownerESignAccount.create({data:{ownerId:platform.id,providerCustomerId:'synthetic-'+randomUUID()}});
-   process.env.FADADA_PLATFORM_CUSTOMER_ID=platformAccount.providerCustomerId!;
-
-   const {vehicle}=await mainCarSources(h);
-   if(r4)await prepareRotationCars(h,vehicle);
+   const signedC03=exchange==='RETAIN'||exchange==='DELIVER';
+   const {vehicle,ownerId}=await mainCarSources(h,undefined,signedC03);
+   const paired=r4?await prepareRotationCars(h,vehicle,signedC03):null;
+   if(signedC03&&paired){
+    const {seedVirtualEnterpriseProof}=await import('./v31-virtual-fixture');
+    const {signJourneyRevenue}=await import('./partner-rent-journey-fixture');
+    const agent=await h.customer('平台经办');
+    const enterprise=await seedVirtualEnterpriseProof(h,platform.id,agent.id);
+    process.env.FADADA_PLATFORM_CUSTOMER_ID=enterprise.account.providerCustomerId!;
+    process.env.FADADA_PLATFORM_SIGNATURE_ID=enterprise.seal.providerSignatureId;
+    for(const [v,id] of [[vehicle,ownerId],[paired.second,paired.owner.id]] as const){
+     const signer=await h.customer('供车经办'+v.id.slice(-3));
+     await seedVirtualEnterpriseProof(h,id,signer.id);
+     const car=await h.db.vehicle.findUniqueOrThrow({where:{id:v.id}});
+     await signJourneyRevenue(h,v.id,id,signer.id,platform.id,agent.id,car.plateNumber!);
+    }
+   }else{
+    const platformAccount=await h.db.ownerESignAccount.create({data:{ownerId:platform.id,providerCustomerId:'synthetic-'+randomUUID()}});
+    process.env.FADADA_PLATFORM_CUSTOMER_ID=platformAccount.providerCustomerId!;
+   }
    const now=new Date(),startsAt=new Date(+now+172_800_000),expiresAt=new Date(+now+86_400_000);
    const documents=Object.fromEntries(await Promise.all(Object.entries(blindBoxDocumentTypes).map(async([role,type])=>{
     const max=await h.db.legalDocument.aggregate({where:{type},_max:{version:true}});

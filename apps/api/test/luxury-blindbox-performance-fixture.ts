@@ -36,7 +36,7 @@ export async function performanceJourney(h:JourneyHarness,customer:any,other:any
  const review={revision:view.revision,idempotencyKey:randomUUID(),decision:'APPROVE',note:'复核提前归还差额',sourceHash:view.assessment.sourceHash};
  const finance='/admin/payments/'+paymentId+'/reconciliations';
  await h.reject(staff+'/'+paymentId+'/review',review,h.maker);
- return async()=>{
+ return async(rentUrl?:string)=>{
   const record=await h.db.luxuryBlindBoxDesignationTransfer.findUniqueOrThrow({where:{handoverId:backId}});
   const tamper=async(hash:string)=>h.db.luxuryBlindBoxDesignationTransfer.update({where:{id:record.id},data:{sourceHash:hash}});
   await tamper('0'.repeat(64));
@@ -79,6 +79,11 @@ export async function performanceJourney(h:JourneyHarness,customer:any,other:any
   assert.equal((await readBillBalance(h.db,pay.billId)).cashRefundDueAmount,0);
   assert.equal(await h.db.refundObligation.count({where:{paymentId}}),1);
   assert.equal(await net(),before); // transport only
+  if(rentUrl){
+   const {result}=await h.get(rentUrl);
+   assert.equal(result.state,'READY');assert.equal(result.line.basisFen,299700);
+   assert.equal(result.line.reductionFen,0);
+  }
   const adjustment={...proposal,revision:2,cause:'SUPPLIER_ADJUSTMENT',reason:'依据核实的减免约定调整租金及服务费',
    adjustedRentFen:199800,adjustedServiceFen:0,adjustmentEvidenceId:(await h.proof(h.maker)).id,idempotencyKey:randomUUID()};
   await h.post(submit,adjustment);
@@ -89,9 +94,16 @@ export async function performanceJourney(h:JourneyHarness,customer:any,other:any
   assert.equal(second.amount,179900);
   const money=await h.post('/admin/refunds',{...body,amount:second.amount,obligationId:second.id,idempotencyKey:randomUUID()},h.finance);
   assert.equal(await net(),before); // approval is not a receipt
+  const pendingRent=rentUrl?(await h.get(rentUrl)).result:null;
+  if(rentUrl){
+   assert.equal(pendingRent.state,'READY');
+   assert.equal(pendingRent.line.reductionFen,99900);
+   assert.equal(pendingRent.line.partnerFen,151848);
+  }
   process.env.LUXURY_POINTS_ACCRUAL_ENABLED='false';
   await h.post('/admin/refunds/'+money.id+'/approve',{},reviewer);
   assert.equal((await read()).refundedFen,185150);
+  if(rentUrl)assert.deepEqual((await h.get(rentUrl)).result,pendingRent,'原路退款到账不得再次减少实车分成');
   assert.equal(await net(),before-179900);
   const {recordLuxuryPointsRefund}=await import('../src/luxury-points/financial-sources');
   for(const id of [r.id,money.id])await h.db.serial(tx=>recordLuxuryPointsRefund(tx,id,new Date()));

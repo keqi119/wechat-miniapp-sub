@@ -197,7 +197,28 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  await assert.rejects(checkChain());
  await h.db.luxuryBlindBoxAllocation.update({where:{id:ready.id},data:{readinessSnapshot:ready.readinessSnapshot as any}});
  assert.ok((await checkChain()).ready);
- await finishRefund();
+ const view=supplySequence[1];
+ const rentUrl='/admin/partners/'+view.ownerId+'/additional-rent?'+new URLSearchParams({assignmentId:view.assignmentId,
+  vehicleId:view.vehicleId,agreementVersionId:view.agreementVersionId});
+ if(!late){
+  const waiting=await h.get(rentUrl);
+  assert.equal(waiting.result.state,'REVIEW');
+  assert.equal(waiting.result.line,undefined);
+ }
+ await finishRefund(late?undefined:rentUrl);
+ if(!late){
+  const {result}=await h.get(rentUrl);
+  assert.equal(result.state,'READY');
+  assert.equal(result.kind,'DESIGNATION');
+  assert.equal(result.line.receivedFen,299700);
+  assert.equal(result.line.reductionFen,99900);
+  assert.equal(result.line.basisFen,199800);
+  assert.equal(result.line.partnerFen,151848);
+  assert.equal(result.line.serviceFen,80000);
+  assert.equal(result.line.transportFen,9450);
+  assert.equal(result.line.sourceHash,(await h.get(rentUrl)).result.line.sourceHash);
+  assert.equal((await h.raw(rentUrl+'&partnerRateBps=9900')).status,400);
+ }
  assert.equal(await points(),beforePoints+(late?379700:199800));
  assert.equal(await journal(),postings+(late?3:6));
  assert.ok((await checkChain()).ready);

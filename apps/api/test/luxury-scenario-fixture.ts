@@ -39,14 +39,16 @@ export async function sceneInsurance(h:JourneyHarness,vehicleId:string){
  await h.db.insurancePolicyFile.create({data:{policyId:policy.id,fileId:file.id,uploadedBy:h.maker.id,vehicleIds:[vehicleId]}});
  await h.db.insurancePolicyVersion.create({data:{policyId:policy.id,version:1,status:'APPROVED',effectiveAt:new Date(Date.now()-DAY),startAt:new Date(Date.now()-DAY),endAt:new Date(Date.now()+366*DAY),policyholder:'合成',insuredParty:'合成',vehicleIds:[vehicleId],coverageItems:['COMPULSORY_TRAFFIC','COMMERCIAL'].map(code=>({code,label:code,amount:100000000,deductible:'无',terms:'合成保险'})),terms:'仅本地',fileIds:[file.id],requirementVersionIds:[],reviewChecks:[{vehicleId,fileId:file.id,confirmed:true,note:'合成凭据'}],createdBy:h.maker.id,reviewedBy:h.reviewer.id,reviewedAt:new Date()}});
 }
-export async function alternateMainCar(h:JourneyHarness,main:any,ownerId:string){
+export async function alternateMainCar(h:JourneyHarness,main:any,ownerId:string,deferAgreement=false){
  const id=randomUUID(),vehicle=await h.db.vehicle.create({data:{brand:main.brand,model:main.model,title:main.title,year:main.year,city:main.city,modelDefinitionId:main.modelDefinitionId,mileageKm:505,status:'PUBLISHED',catalogPublished:true,vin:'TEST'+id.replaceAll('-','').slice(0,13).toUpperCase()}});
  const createdBy=h.maker.id,proof=await h.proof(h.maker);
  await h.db.vehicleConditionAssessment.create({data:{vehicleId:vehicle.id,createdBy,assessedBy:createdBy,fireDamage:false,floodDamage:false,structuralDamage:false}});
- const agreement=await h.db.partnerAgreement.create({data:{ownerId,status:'ACTIVE',createdBy}});
- const av=await h.db.partnerAgreementVersion.create({data:{agreementId:agreement.id,ownerId,version:1,status:'ACTIVE',title:'合成返程车授权',fileIds:[proof.id],vehicleIds:[vehicle.id],partnerRateBps:8000,contentHash:canonicalHash({vehicleId:vehicle.id,ownerId,proof:proof.id}),createdBy}});
- await h.db.partnerAgreement.update({where:{id:agreement.id},data:{currentVersionId:av.id}});
- await h.db.partnerAgreementVehicle.create({data:{vehicleId:vehicle.id,ownerId,agreementId:agreement.id,agreementVersionId:av.id,assignedBy:createdBy}});
+ if(!deferAgreement){
+  const agreement=await h.db.partnerAgreement.create({data:{ownerId,status:'ACTIVE',createdBy}});
+  const av=await h.db.partnerAgreementVersion.create({data:{agreementId:agreement.id,ownerId,version:1,status:'ACTIVE',title:'合成返程车授权',fileIds:[proof.id],vehicleIds:[vehicle.id],partnerRateBps:8000,contentHash:canonicalHash({vehicleId:vehicle.id,ownerId,proof:proof.id}),createdBy}});
+  await h.db.partnerAgreement.update({where:{id:agreement.id},data:{currentVersionId:av.id}});
+  await h.db.partnerAgreementVehicle.create({data:{vehicleId:vehicle.id,ownerId,agreementId:agreement.id,agreementVersionId:av.id,assignedBy:createdBy}});
+ }
  await sceneInsurance(h,vehicle.id);
  return vehicle;
 }

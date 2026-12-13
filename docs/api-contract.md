@@ -11,6 +11,14 @@
 - `INCOMPLETE` 未满完整服务月，`HANDOVER` 实际交接尚未核齐，`FUNDS` 收退款、核销或扣减需核实，`PARTIAL` 部分收款的归属待核，`AGREEMENT` 须核对另行签署的尾差规则。上述状态明细为空，合计字段零值不代表结算结果。
 - 时段冲突、使用其他签约规则、缺少必要资料、归属或签署证据变化时拒绝试算。试算不生成付款、结算或客户账单，不提供手填时段、金额或分成比例的入口。
 
+## 抽卡指定与留用租金试算 1.4.10
+
+`GET /admin/partners/:ownerId/additional-rent?agreementVersionId=…&vehicleId=…&assignmentId=…`。管理范围、登录和实车归属校验同服务月试算。履约列表的 `canReviewAdditional` 表示可核对指定或留用租金。
+
+- 返回原查询标识、订单、VIN、合作比例、已核交接摘要 `driveHash` 及 `result`。结果包含 `kind`（`DESIGNATION` 指定或 `RETENTION` 留用）和 `state`。仅 `READY` 有试算明细。其余为 `REVIEW` 结算待核、`FUNDS` 收付款待核、`AGREEMENT` 核对书面尾差约定、`NONE` 无计费留用。
+- `line.billId, intervals[{from,to}], minutes, sourceHash` 对应原账单、实际时段、留用分钟数及依据摘要。金额均为分。`cashFen,depositFen` 表示原收款及已核销保证金。`receivedFen, reductionFen, basisFen` 分别为原租金、累计租金冲减和本车净租金。`partnerFen, partnerReductionFen, platformFen` 分别为试算分成、分成冲减和净租金对应的平台余额。
+- `serviceFen,transportFen` 仅列示原收服务费和运输费。按已生效的租金结算冲减一次，退款履行不重复扣减。未核收款、付款有冲突、凭证无效或时段重叠时不能试算。正常轮换与超期责任不计留用。此接口不生成付款、对账单或新账单。
+
 ## 逐车分成履约核对 1.4.8
 
 `GET /admin/partners/:ownerId/rent-performance?agreementVersionId=…&vehicleId=…&month=YYYY-MM`。管理端从已签署的逐车分成约定进入，要求合作商管理权限和有效后台身份。仅接收这三项查询条件。按北京时间自然月和已发生的合作期间核对，含起不含止。

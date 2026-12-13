@@ -16,8 +16,8 @@ type Line={assignmentId:string;ownerId:string;agreementVersionId:string;vehicleI
  from:string;to:string;durationMs:number;basisFen:number;partnerFen:number;platformFen:number;digest:string};
 type Month={month:number;state:keyof typeof reasons;billId:string;billSequence:number;grossFen:number;cashFen:number;depositFen:number;
  usedMs:number;coveredMs:number;vehicleMs:number;basisFen:number;partnerFen:number;lines:Line[];sourceHash:string};
-type IdentityWithRate=Identity&{partnerRateBps:number};
-type Focus={assignmentId:string;orderId:string;digest:string};
+export type IdentityWithRate=Identity&{partnerRateBps:number};
+export type Focus={assignmentId:string;orderId:string;digest:string};
 type Result=IdentityWithRate&{orderId:string;assignmentId:string;months:Month[]};
 
 const duration=30*86400000;
@@ -80,8 +80,17 @@ function Preview({m,rate}:{m:Month;rate:number}){
   <footer>每个服务月累计用车 30 天，暂停期间不计时。{ready?'按本车各段分别计算到分后合计。试算不产生付款。':'待核实后再计算本车分成。'}</footer>
  </article>;
 }
-export function ServiceRent({identity,focus}:{identity:IdentityWithRate;focus:Focus}){
- const [rows,setRows]=useState<Month[]>(),[error,fail]=useState<unknown>(),[busy,setBusy]=useState(false);
+type Props={identity:IdentityWithRate;focus:Focus};
+export function ServiceRent({identity,focus}:Props){
+ return <RentRead<Result,Month[]> identity={identity} focus={focus} path="service-rent" label="月租归集试算"
+  action="试算服务月租金" validate={response=>validated(response,identity,focus)}
+  render={months=>months.map(m=><Preview key={m.billId} m={m} rate={identity.partnerRateBps}/>)}/>;
+}
+
+type ReadProps<T,V>=Props&{path:'service-rent'|'additional-rent';label:string;action:string;
+ validate:(response:T)=>V;render:(value:V)=>React.ReactNode};
+export function RentRead<T,V>({identity,focus,path,label,action,validate,render}:ReadProps<T,V>){
+ const [rows,setRows]=useState<V>(),[error,fail]=useState<unknown>(),[busy,setBusy]=useState(false);
  const active=useRef<AbortController|null>(null);
  useEffect(()=>()=>{active.current?.abort();active.current=null;},[]);
  const load=async()=>{
@@ -90,15 +99,15 @@ export function ServiceRent({identity,focus}:{identity:IdentityWithRate;focus:Fo
   setBusy(true);fail(undefined);setRows(undefined);
   try{
    const params=new URLSearchParams({assignmentId:focus.assignmentId,agreementVersionId:identity.agreementVersionId,vehicleId:identity.vehicleId});
-   const result=await api.request<Result>('/admin/partners/'+encodeURIComponent(identity.ownerId)+'/service-rent?'+params,
+   const result=await api.request<T>('/admin/partners/'+encodeURIComponent(identity.ownerId)+'/'+path+'?'+params,
     {permission:'partners.write',signal:req.signal});
-   if(active.current===req)setRows(validated(result,identity,focus));
+   if(active.current===req)setRows(validate(result));
   }catch(e){if(active.current===req)fail(e);}
   finally{if(active.current===req){active.current=null;setBusy(false);}}
  };
- return <section aria-label="月租归集试算" className="service-rent">
-  <button type="button" onClick={load} disabled={busy}>{busy?'正在核对…':'试算服务月租金'}</button>
+ return <section aria-label={label} className="service-rent">
+  <button type="button" onClick={load} disabled={busy}>{busy?'正在核对…':action}</button>
   <div aria-live="polite">{!!error&&<ErrorNotice error={error}/>}
-   {rows?.map(m=><Preview key={m.billId} m={m} rate={identity.partnerRateBps}/>)}</div>
+   {rows!==undefined&&render(rows)}</div>
  </section>;
 }

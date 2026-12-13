@@ -1,5 +1,6 @@
 import {Body,Controller,Get,Inject,Param,Post,Query,Req} from '@nestjs/common';
 import {fixedRentPreview} from './fixed-rent-preview';
+import {previewAdditionalRent} from './rent-additional-preview';
 import {previewServiceRent} from './rent-service-preview';
 import {reviewRentPerformance} from './rent-performance';
 import {Db} from '../common/db';
@@ -10,6 +11,13 @@ import {readSimpleRevenue} from './simple-revenue';
 @Controller()
 export class SimplePartnerRevenueController {
  constructor(@Inject(Db)private db:Db){}
+ @Get('admin/partners/:ownerId/additional-rent')
+ additionalRent(@Req()request:any,@Param('ownerId')ownerId:string,@Query()query:unknown){
+  return this.db.serial(async tx=>{
+   await requireSimplePartnerOperator(tx,request.admin);
+   return previewAdditionalRent(tx,ownerId,query);
+  });
+ }
  @Get('admin/partners/:ownerId/service-rent')
  serviceRent(@Req()request:any,@Param('ownerId')ownerId:string,@Query()query:unknown){
   return this.db.serial(async tx=>{

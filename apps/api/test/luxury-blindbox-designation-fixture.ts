@@ -228,9 +228,21 @@ export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCus
   assert.equal(nextOwner===source.ownerId,facts.requiresB03);
   const extras=[];
   for(let i=0;i<2;i++){
-   const car=await alternateMainCar(h,first,nextOwner);
+   const car=await alternateMainCar(h,first,nextOwner,exchange==='DELIVER');
    const extra=await h.db.vehicle.update({where:{id:car.id},data:{plateNumber:'合成'+h.prefix.slice(-4)+(i+5),
     conditionDisclosure:'核验用换车车况',coverFileId:first.coverFileId,mediaFileIds:first.mediaFileIds}});
+   if(exchange==='DELIVER'){
+    const {signJourneyRevenue}=await import('./partner-rent-journey-fixture');
+    const party=await h.db.ownerESignAccount.findUniqueOrThrow({where:{ownerId:nextOwner}});
+    const platform=await h.db.ownerESignAccount.findFirstOrThrow({where:{providerCustomerId:process.env.FADADA_PLATFORM_CUSTOMER_ID}});
+    // The local calendar has advanced past the first delivery. Simulate a fresh
+    // enterprise verification for the new cooperation documents, on both sides.
+    const scope={ownerId:{in:[nextOwner,platform.ownerId]}};
+    await h.db.ownerESignAccount.updateMany({where:scope,data:{checkedAt:new Date(),certCheckedAt:new Date(),
+     certValidUntil:new Date(Date.now()+370*86400000)}});
+    await h.db.ownerSeal.updateMany({where:scope,data:{checkedAt:new Date()}});
+    await signJourneyRevenue(h,extra.id,nextOwner,party.managerCustomerId!,platform.ownerId,platform.managerCustomerId!,extra.plateNumber!);
+   }
    extras.push(extra.id);
   }
   assert.notEqual(target.id,support.id);

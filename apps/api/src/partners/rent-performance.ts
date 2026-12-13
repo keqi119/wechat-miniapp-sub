@@ -40,5 +40,15 @@ export async function reviewRentPerformance(tx:Prisma.TransactionClient,ownerId:
   }
  }
  const report=summarizePerformance(w,month,confirmed,pending,+now);
- return {...report,entries:report.entries.map(e=>({...e,canReviewBase:monthly.has(e.orderId)}))};
+ const draws=report.entries.filter(e=>e.source==='DRAW').map(e=>e.assignmentId);
+ const retained=new Set<string>();
+ if(draws.length){
+  const custody=await tx.luxuryBlindBoxCustody.findMany({where:{vehicleId,assignmentId:{in:draws}},select:{id:true,assignmentId:true}});
+  const terms=await tx.luxuryBlindBoxRetention.findMany({where:{vehicleId,custodyId:{in:custody.map(c=>c.id)},
+   status:{in:['EFFECTIVE','REVIEW','AWAITING_SIGNATURE']}},select:{custodyId:true}});
+  const ids=new Set(terms.map(r=>r.custodyId));
+  for(const c of custody)if(ids.has(c.id))retained.add(c.assignmentId);
+ }
+ return {...report,entries:report.entries.map(e=>({...e,canReviewBase:monthly.has(e.orderId),
+  canReviewAdditional:e.source==='DESIGNATED'||retained.has(e.assignmentId)}))};
 }
