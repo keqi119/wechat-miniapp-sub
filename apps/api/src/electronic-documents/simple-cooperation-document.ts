@@ -1,3 +1,5 @@
+import {assertLuxuryPeriods,assertLegacyReplacement} from '../partners/luxury-periods';
+import {luxuryRegistrationGroups,readLuxuryTerms,assertLuxurySource} from '../partners/luxury-terms';
 import {readFile,realpath} from 'node:fs/promises';
 import {resolve,sep} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -21,12 +23,13 @@ import type {ContractPdfArtifactWriterService} from '../contract/contract-pdf-ar
 
 export const SIMPLE_COOPERATION_DOCUMENT='SIMPLE_COOPERATION_DOCUMENT_V1';
 export function simpleCooperationSnapshot(version:any){
- const template=cooperationTemplateRef(version);
- return{schema:SIMPLE_COOPERATION_SCHEMA,versionId:version.id,agreementId:version.agreementId,ownerId:version.ownerId,title:version.title,referenceNumber:version.referenceNumber,partnerRateBps:version.partnerRateBps,validFrom:version.validFrom,validUntil:version.validUntil,notes:version.notes,vehicleIds:[...version.vehicleIds].sort(),contentHash:version.contentHash,sourceFiles:cooperationSourceFiles(version),...(template?{template}:{})};
+ const template=cooperationTemplateRef(version),luxury=readLuxuryTerms(version);
+ return{schema:SIMPLE_COOPERATION_SCHEMA,versionId:version.id,agreementId:version.agreementId,ownerId:version.ownerId,title:version.title,referenceNumber:version.referenceNumber,partnerRateBps:version.partnerRateBps,validFrom:version.validFrom,validUntil:version.validUntil,notes:version.notes,vehicleIds:[...version.vehicleIds].sort(),contentHash:version.contentHash,sourceFiles:cooperationSourceFiles(version),...(luxury?{luxury}:{}),...(template?{template}:{})};
 }
 export function simpleCooperationPreparationHash(source:{scope:any;parties:any}){return canonicalHash({source:source.scope.simpleCooperation,parties:source.parties,vehicles:source.scope.vehicleFacts});}
 
 async function currentSimpleSource(tx:any,business:any,archiveVersion?:any){
+ await assertLuxurySource(tx,business);
  const template=cooperationTemplateRef(business)?await requireCurrentSimpleCooperationTemplate(tx,business,undefined,archiveVersion):undefined;
  if(!template)await assertSimpleCooperationFilesCurrent(tx,business);
  await assertSimpleCooperationVehicleBindings(tx,business);
@@ -50,11 +53,12 @@ export async function simpleCooperationVehicleFacts(tx:any,ids:string[]){
 
 /** Current assignment conflicts require the same explicit, revision-bound replacement at preparation and activation. */
 export async function assertSimpleCooperationVehicleBindings(tx:any,version:any){
+ await assertLuxuryPeriods(tx,version);
  for(const vehicleId of [...version.vehicleIds].sort()){
   const binding=await tx.partnerAgreementVehicle.findUnique({where:{vehicleId}}),replacement=version.electronicTerms.replacements.find((row:any)=>row.vehicleId===vehicleId);
   await assertCooperationVehicleRelease(tx,version.agreementId,vehicleId,binding,replacement);
   if(replacement)ensure(binding?.agreementId===replacement.agreementId&&binding?.revision===replacement.revision,409,'REVISION_CONFLICT','车辆合作关系已变化，请重新核对替换范围');
-  if(binding&&binding.agreementId!==version.agreementId){const previous=await tx.partnerAgreement.findUnique({where:{id:binding.agreementId}});ensure(previous?.status!=='ACTIVE'||replacement,409,'SIMPLE_VEHICLE_CONFLICT','车辆已有其他有效合作协议，请逐车确认替换');}
+  if(binding&&binding.agreementId!==version.agreementId){const previous=await tx.partnerAgreement.findUnique({where:{id:binding.agreementId}});ensure(previous?.status!=='ACTIVE'||replacement,409,'SIMPLE_VEHICLE_CONFLICT','车辆已有其他有效合作协议，请逐车确认替换');if(!version.electronicTerms.luxury)await assertLegacyReplacement(tx,binding);}
   const legacy=!binding?await tx.ownerVehicle.findUnique({where:{vehicleId}}):null;
   ensure(!legacy||legacy.status!=='APPROVED',409,'ELECTRONIC_LEGACY_COOPERATION','请先核对现有历史合作归属');
  }
@@ -96,13 +100,28 @@ export async function renderSimpleCooperationDocument(tx:any,source:ElectronicPr
  if(template)doc.fontSize(13).text('签约信息').moveDown(.5);
  for(const party of source.parties)doc.fontSize(11).text(`${party.role==='OWNER'?'合作商':'平台'}：${party.name}；统一社会信用代码：${party.creditCode}`).moveDown(.5);
  if(template)doc.text(`平台服务费比例：${((10000-facts.partnerRateBps)/100).toFixed(2)}%`).moveDown(.5);
- doc.text(`合作商分润比例：${(facts.partnerRateBps/100).toFixed(2)}%`).moveDown(.5);
+ if(facts.luxury){
+  doc.fontSize(10).text(`合同约定期间　${facts.validFrom} 至 ${facts.validUntil}`).moveDown(.4);
+  for(const group of luxuryRegistrationGroups(facts.luxury)){
+   const size=(index:number)=>index===0?12:index===group.length-1?9:10;
+   const height=group.reduce((n,line,i)=>n+doc.fontSize(size(i)).heightOfString(line,{lineGap:2})+4,12);
+   const bottom=doc.page.height-doc.page.margins.bottom;
+   if(doc.y+Math.min(height,bottom-doc.page.margins.top)>bottom)doc.addPage();
+   doc.moveTo(48,doc.y).lineTo(doc.page.width-48,doc.y).lineWidth(.45).stroke('#b7c1cf');
+   doc.y+=7;
+   group.forEach((line,i)=>doc.fontSize(size(i)).fillColor(i===0?'#142f4d':'#141414').text(line,{lineGap:2}).moveDown(.25));
+   doc.y+=5;
+  }
+  doc.fillColor('black').lineWidth(1).strokeColor('black').fontSize(11);
+ }else doc.text(`合作商分润比例：${(facts.partnerRateBps/100).toFixed(2)}%`).moveDown(.5);
+ if(!facts.luxury){
  if(facts.validFrom)doc.text(`${template?'合作起日':'登记起日'}：${facts.validFrom}`).moveDown(.5);
  if(facts.validUntil)doc.text(`${template?'合作止日':'登记止日'}：${facts.validUntil}`).moveDown(.5);
  if(facts.referenceNumber)doc.text(`协议原编号：${facts.referenceNumber}`).moveDown(.5);
  doc.text('关联车辆：');
  for(const vehicle of source.scope.vehicleFacts){
   doc.text(`${vehicle.plateNumber||'未登记车牌'}；VIN ${vehicle.vin}${template?'；登记所有人 '+vehicle.registeredOwnerName:''}`).moveDown(.3);
+ }
  }
  if(!template&&facts.notes)doc.text(`登记备注：${facts.notes}`).moveDown(.5);
  if(template)doc.moveDown().fontSize(13).text(template.title).moveDown(.5).fontSize(11).text(template.body,{lineGap:4});

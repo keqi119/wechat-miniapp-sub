@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {Db} from '../src/common/db';
-import {SimpleAgreementService,readSimpleAgreementSnapshot,readSimpleAgreementFile} from '../src/partners/simple-agreements';
-import {cooperationContentHash,activateElectronicCooperation,assertElectronicCooperationCurrent} from '../src/electronic-documents/cooperation';
+import {unbindPartnerVehicle} from '../src/partners/cooperation-exit';
+import {SimpleAgreementService,readSimpleAgreementSnapshot,readSimpleAgreementFile,readLuxuryAgreementSnapshot,historicalLuxuryWindow} from '../src/partners/simple-agreements';
+import {cooperationContentHash,activateElectronicCooperation,assertElectronicCooperationCurrent,reconcileElectronicCooperation} from '../src/electronic-documents/cooperation';
 import PDFDocument from 'pdfkit';
 import {ContractPdfArtifactWriterService} from '../src/contract/contract-pdf-artifact-writer.service';
 import {prepareElectronicDocument} from '../src/electronic-documents/prepare';
@@ -133,7 +134,7 @@ test('simple source files remain scoped to the operator and exact partner; new v
 }));
 
 async function originalPdf(){const doc=new PDFDocument({size:'A4'}),chunks:Buffer[]=[];const done=new Promise<Buffer>(resolve=>{doc.on('data',b=>chunks.push(b));doc.on('end',()=>resolve(Buffer.concat(chunks)));});doc.text('SYNTHETIC ORIGINAL AGREEMENT PAGE ONE');doc.addPage().text('SYNTHETIC ORIGINAL AGREEMENT PAGE TWO');doc.end();return done;}
-test('simple agreement preparation uses all uploaded original pages and frozen facts without a V31 template or product whitelist',()=>electronic(async db=>{
+for(const perCar of [false,true])test(perCar?'R4 合作双模式签署原件、替换冲突、逐车退出与历史隔离':'simple agreement preparation uses all uploaded original pages and frozen facts without a V31 template or product whitelist',()=>electronic(async db=>{
  const f=await fixture(db),writer=new ContractPdfArtifactWriterService(db),bytes=await originalPdf();
  const file=await writer.persistPdf(bytes,{customerId:null,name:'合成完整协议.pdf',purpose:'contract'});await db.storedFile.update({where:{id:file.id},data:{adminId:f.actor.id}});
  await db.vehicleOwner.update({where:{id:f.owner.id},data:{address:'合成地址',creditCode:'SYN'+randomUUID().replaceAll('-','').slice(0,15).toUpperCase()}});
@@ -144,7 +145,22 @@ test('simple agreement preparation uses all uploaded original pages and frozen f
   const products=await seedV31CooperationSources(db,f.actor.id,f.owner,platform,f.vehicle);
   await db.partnerAccountVersion.deleteMany({where:{ownerId:f.owner.id}});
   const otherVehicle=await db.vehicle.create({data:{title:'合成B车',brand:'Synthetic',model:'Other',year:2026,city:'合成城市',mileageKm:0,vin:'SYN'+randomUUID().replaceAll('-','').slice(0,14),assetProfile:{create:{registeredOwnerName:f.owner.name,createdBy:f.actor.id,updatedBy:f.actor.id}}}});
-  const saved=await db.serial(tx=>f.service.save(tx,f.actor,f.owner.id,{...f.body,fileIds:[file.id],vehicleIds:[f.vehicle.id,otherVehicle.id]}));
+  if(perCar)await db.vehicle.update({where:{id:otherVehicle.id},data:{plateNumber:'合成测试003'}});
+  const deal={version:'签署测试版',startsAt:'2025-01-01T00:00:00+08:00',endsAt:'2032-01-01T00:00:00+08:00',
+   fileId:file.id,taxBasis:'示例含税口径',invoiceTerms:'示例发票',paymentTerms:'依原附件约定',statementDay:10};
+  const terms=perCar?{partnerRateBps:null,referenceNumber:'C01-TEST',validFrom:'2025-01-01',validUntil:'2031-12-31',
+   luxuryTerms:{schema:'LUXURY_COOPERATION_R4',frameworkVersion:'v1',frameworkFileId:file.id,vehicles:[
+    {...deal,number:'C02-A',vehicleId:f.vehicle.id,mode:'FIXED_RENT',monthlyAmountFen:3000000,partialDay:'ELAPSED_TIME',suspensionTerms:'示例供方停供'},
+    {...deal,number:'C03-B',vehicleId:otherVehicle.id,mode:'REVENUE_SHARE',partnerRateBps:7600,rounding:'LARGEST_REMAINDER',partialReceipt:'SOURCE_LINE',sceneDifference:'EXCLUDE',excessMileage:'ACTUAL_VIN'}
+   ]}}:{};
+  const request={...f.body,fileIds:[file.id],vehicleIds:[f.vehicle.id,otherVehicle.id],...terms};
+  const saved=await db.serial(tx=>f.service.save(tx,f.actor,f.owner.id,request));
+  if(perCar){
+   assert.deepEqual(saved.missingFields,[]);
+   assert.equal((await db.serial(tx=>f.service.save(tx,f.actor,f.owner.id,request))).latestVersion.id,saved.latestVersion.id);
+   await assert.rejects(db.serial(tx=>f.service.save(tx,f.actor,f.owner.id,{...request,title:'明细已变'})),code('IDEMPOTENCY_CONFLICT'));
+   await assert.rejects(db.serial(tx=>f.service.save(tx,{...f.actor,role:'FINANCE'},f.owner.id,request)),code('STAFF_SESSION_CHANGED'));
+  }
   const resolveParties=async()=>signingParties().filter(p=>p.role!=='CUSTOMER').map(p=>({...p,subjectId:p.role==='OWNER'?f.owner.id:platform.id,autoAuthority:null,certificate:{...p.certificate,checkedAt:new Date().toISOString()}}));
   const input={kind:'COOPERATION',resourceId:saved.latestVersion.id,revision:saved.revision,idempotencyKey:randomUUID()};
   const prepared=await db.serial(tx=>prepareElectronicDocument(tx,input,f.actor.id,writer,{resolveParties,fontPath:'C:/Windows/Fonts/msyh.ttc'}));
@@ -156,7 +172,7 @@ test('simple agreement preparation uses all uploaded original pages and frozen f
   for(const role of ['OWNER','PLATFORM'])assert.equal(scope.electronicDocument.positions[role][0].pagenum,pdf.getPageCount()-1,'provider uses zero-based final-page positions');
   const names=pdf.catalog.lookup(PDFName.of('Names'),PDFDict).lookup(PDFName.of('EmbeddedFiles'),PDFDict).lookup(PDFName.of('Names'),PDFArray),embedded=names.lookup(1,PDFDict).lookup(PDFName.of('EF'),PDFDict).lookup(PDFName.of('F'),PDFRawStream);
   assert.deepEqual(Buffer.from(decodePDFRawStream(embedded).decode()),bytes,'the original PDF is also preserved byte-for-byte as an attachment');
-  await mkdir('../../.runtime/simple-cooperation-review',{recursive:true});await writeFile('../../.runtime/simple-cooperation-review/synthetic-cooperation-source.pdf',pdfBytes);
+  await mkdir('../../.runtime/simple-cooperation-review',{recursive:true});await writeFile(perCar?'../../.runtime/simple-cooperation-review/synthetic-luxury-terms.pdf':'../../.runtime/simple-cooperation-review/synthetic-cooperation-source.pdf',pdfBytes);
   assert.deepEqual(task.parties.map(p=>p.role).sort(),['OWNER','PLATFORM']);assert.equal(task.status,'PREPARED');
   const [preparedAgreement]=await db.serial(tx=>f.service.agreements(tx,f.actor,f.owner.id));
   assert.equal(preparedAgreement.latestVersion.allowedActions?.discard,false);
@@ -164,7 +180,7 @@ test('simple agreement preparation uses all uploaded original pages and frozen f
   assert.equal(await readSimpleAgreementSnapshot(db,f.vehicle.id),null);
   assert.equal((await db.serial(tx=>prepareElectronicDocument(tx,input,f.actor.id,writer,{resolveParties,fontPath:'C:/Windows/Fonts/msyh.ttc'}))).taskId,task.id);
   await db.vehicle.update({where:{id:f.vehicle.id},data:{plateNumber:'合成变更002'}});
-  await assert.rejects(db.serial(tx=>prepareElectronicDocument(tx,{...input,idempotencyKey:randomUUID()},f.actor.id,writer,{resolveParties,fontPath:'C:/Windows/Fonts/msyh.ttc'})),code('ELECTRONIC_BUSINESS_CHANGED'));
+  await assert.rejects(db.serial(tx=>prepareElectronicDocument(tx,{...input,idempotencyKey:randomUUID()},f.actor.id,writer,{resolveParties,fontPath:'C:/Windows/Fonts/msyh.ttc'})),code(perCar?'LUXURY_TERM_VEHICLE_CHANGED':'ELECTRONIC_BUSINESS_CHANGED'));
   await db.vehicle.update({where:{id:f.vehicle.id},data:{plateNumber:'合成测试001'}});
   await db.vehicleOwner.update({where:{id:f.owner.id},data:{name:'合成变更主体'}});
   await assert.rejects(db.serial(tx=>prepareElectronicDocument(tx,{...input,idempotencyKey:randomUUID()},f.actor.id,writer,{resolveParties,fontPath:'C:/Windows/Fonts/msyh.ttc'})),code('ELECTRONIC_BUSINESS_CHANGED'));
@@ -181,6 +197,40 @@ test('simple agreement preparation uses all uploaded original pages and frozen f
   });
   const [signedAgreement]=await db.serial(tx=>f.service.agreements(tx,f.actor,f.owner.id));
   await assert.rejects(db.serial(tx=>f.service.discardDraft(tx,f.actor,f.owner.id,saved.id,saved.latestVersion.id,{revision:signedAgreement.revision,idempotencyKey:randomUUID()})),code('PARTNER_AGREEMENT_DRAFT_NOT_DISCARDABLE'));
+  if(perCar){
+   const a=await readLuxuryAgreementSnapshot(db,f.vehicle.id),b=await readLuxuryAgreementSnapshot(db,otherVehicle.id);
+   assert.equal(scope.simpleCooperation.luxury.vehicles.length,2);
+   assert.equal(a?.partnerRateBps,null);assert.equal(a?.luxuryTerm?.mode,'FIXED_RENT');
+   const ownerView=await db.serial(tx=>f.service.detail(tx,f.actor,f.owner.id));
+   assert.equal(ownerView.vehicleCount,2);
+   assert.equal(ownerView.vehicles.find((v:any)=>v.vehicleId===f.vehicle.id)?.luxuryTerm.mode,'FIXED_RENT');
+   assert.equal(b?.partnerRateBps,7600);assert.equal(b?.luxuryTerm?.mode,'REVENUE_SHARE');
+   assert.equal(await readSimpleAgreementSnapshot(db,f.vehicle.id),null,'ordinary agreements do not inherit new luxury terms');
+   assert.equal(await readSimpleAgreementSnapshot(db,otherVehicle.id),null);
+   const archivedAt=new Date(a!.luxuryTerm!.startsAt),contractEnd=new Date(a!.luxuryTerm!.endsAt);
+   assert.equal(await readLuxuryAgreementSnapshot(db,f.vehicle.id,{startsAt:new Date(+archivedAt-1),endsAt:contractEnd}),null);
+   assert.equal((await readLuxuryAgreementSnapshot(db,f.vehicle.id,{startsAt:archivedAt,endsAt:contractEnd}))?.luxuryTerm?.termHash,a?.luxuryTerm?.termHash);
+   assert.equal(await readLuxuryAgreementSnapshot(db,f.vehicle.id,{startsAt:archivedAt,endsAt:new Date(+contractEnd+1)}),null);
+   assert.equal('monthlyAmountFen' in a!.luxuryTerm!,false);
+   await reconcileElectronicCooperation(db);
+   const binding=await db.partnerAgreementVehicle.findUniqueOrThrow({where:{vehicleId:f.vehicle.id}});
+   const secondBinding=await db.partnerAgreementVehicle.findUniqueOrThrow({where:{vehicleId:otherVehicle.id}});
+   const again=await db.serial(tx=>f.service.save(tx,f.actor,f.owner.id,{...request,idempotencyKey:randomUUID(),
+    replacements:[binding,secondBinding].map(({vehicleId,revision,agreementId})=>({vehicleId,revision,agreementId}))}));
+   await assert.rejects(db.serial(tx=>prepareElectronicDocument(tx,{...input,resourceId:again.latestVersion.id,revision:again.revision,idempotencyKey:randomUUID()},f.actor.id,writer,{resolveParties,fontPath:'C:/Windows/Fonts/msyh.ttc'})),code('LUXURY_TERM_OVERLAP'));
+   const exit={revision:binding.revision,idempotencyKey:randomUUID(),reason:'合成退出测试'};
+   await db.serial(tx=>unbindPartnerVehicle(tx,f.actor,f.owner.id,saved.id,f.vehicle.id,exit));
+   assert.equal(await readLuxuryAgreementSnapshot(db,f.vehicle.id),null);
+   assert.equal((await readLuxuryAgreementSnapshot(db,otherVehicle.id))?.partnerRateBps,7600);
+   const historical=await historicalLuxuryWindow(db,saved.latestVersion.id,f.vehicle.id,f.owner.id);
+   const afterExit=await db.serial(tx=>f.service.detail(tx,f.actor,f.owner.id));
+   assert.equal(afterExit.vehicleCount,1);
+   const fixed=historical?.term;
+   assert.equal(fixed?.mode==='FIXED_RENT'&&fixed.monthlyAmountFen,3000000);
+   assert.equal(historical?.term.mode,'FIXED_RENT');assert.ok(historical!.endsAt<=new Date());
+   await assert.rejects(historicalLuxuryWindow(db,saved.latestVersion.id,f.vehicle.id,platform.id),code('LUXURY_TERM_OWNER'));
+   return;
+  }
   assert.equal((await readSimpleAgreementSnapshot(db,f.vehicle.id))?.agreementVersionId,saved.latestVersion.id);
   const current=await resolveV31SourceIds(db,{ownerId:f.owner.id,cooperationVersionId:saved.latestVersion.id,vehicleId:f.vehicle.id,productVersionId:products.productVersionIds[0]});
   assert.deepEqual(current.missing,[],'new signed simple agreements do not acquire product, deposit, account or per-vehicle contractual authorization forms');

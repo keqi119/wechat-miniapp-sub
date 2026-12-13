@@ -1,3 +1,6 @@
+import {assertLegacyReplacement,readSignedWindow} from './luxury-periods';
+import {readLuxuryTerms,vehicleTermFor,type TermRange} from './luxury-terms';
+import {canonicalHash} from '../customers/types';
 import {changeIdentityMaterials} from '../owner-signing/identity-materials';
 import {readPartnerEnterpriseVerifications} from './enterprise-verification';
 import {enterpriseContractProfileInput} from '../contract-terms/types';
@@ -97,27 +100,94 @@ async function pendingPartnerVehicles(tx:any,owner:any,effectiveVehicleIds:Set<s
  return rows.filter(row=>row.vehicle?.id===row.vehicleId).sort((a,b)=>a.vehicleId.localeCompare(b.vehicleId));
 }
 
+// A read-only cache, local to one list operation and its transaction. Keep
+// currentAgreement as the single authority for status, coverage and proof.
+type Listing={binding:any;agreement:any;version:any;vehicle:any;owner:any;fileIds:Set<string>;proof:(version:any)=>Promise<any>};
+async function listSummary(tx:any,owners:any[]){
+ const byId=(items:any[])=>new Map<string,any>(items.map(v=>[v.id,v]));
+ const ids=owners.map(o=>o.id),byOwner=byId(owners);
+ const [bindings,agreements]=await Promise.all([
+  tx.partnerAgreementVehicle.findMany({where:{ownerId:{in:ids}}}),
+  tx.partnerAgreement.findMany({where:{ownerId:{in:ids},status:{in:['ACTIVE','DRAFT']}}}),
+ ]);
+ const byAgreement=byId(agreements);
+ const [versions,drafts]=await Promise.all([
+  tx.partnerAgreementVersion.findMany({where:{id:{in:[...new Set(bindings.map((b:any)=>b.agreementVersionId))]}}}),
+  tx.partnerAgreementVersion.findMany({where:{agreementId:{in:agreements.filter((a:any)=>a.status==='DRAFT').map((a:any)=>a.id)}},
+   orderBy:{version:'desc'},select:{agreementId:true,ownerId:true,status:true,vehicleIds:true,version:true}}),
+ ]);
+ const latest=new Map<string,any>(),byVersion=byId(versions);
+ for(const row of drafts)if(!latest.has(row.agreementId))latest.set(row.agreementId,row);
+ const vehicleIds=new Set<string>([...bindings.map((b:any)=>b.vehicleId),...[...latest.values()].flatMap(v=>v.vehicleIds)]);
+ const idsOnPaper=[...new Set<string>(versions.filter((v:any)=>v.executionMode!=='ELECTRONIC').flatMap((v:any)=>v.fileIds||[]))];
+ const [vehicles,files]=await Promise.all([
+  tx.vehicle.findMany({where:{id:{in:[...vehicleIds]}},select:{id:true,plateNumber:true,vin:true,year:true,brand:true,model:true,title:true,modelDefinitionId:true}}),
+  idsOnPaper.length?tx.storedFile.findMany({where:{id:{in:idsOnPaper}},select:{id:true,adminId:true,customerId:true,purpose:true,mimeType:true,sha256:true}}):[],
+ ]);
+ const byVehicle=byId(vehicles),fileIds=new Set<string>(files.filter(validFile).map((f:any)=>f.id));
+ const proofs=new Map<string,Promise<any>>();
+ const proof=(version:any)=>{
+  if(!proofs.has(version.id))proofs.set(version.id,requireElectronicCooperationProof(tx,version));
+  return proofs.get(version.id)!;
+ };
+ const summary=new Map(owners.map(o=>[o.id,{active:new Set<string>(),pending:new Set<string>(),agreements:new Set<string>()}]));
+ const checkedFiles=new Set<string>(),now=new Date(),range={startsAt:now,endsAt:new Date(+now+1)};
+ for(const binding of bindings){
+  const {vehicleId,ownerId,agreementId,agreementVersionId}=binding;
+  const owner=byOwner.get(ownerId),version=byVersion.get(agreementVersionId);
+  const source=await currentAgreement(tx,vehicleId,true,range,
+   {binding,owner,agreement:byAgreement.get(agreementId),version,vehicle:byVehicle.get(vehicleId),fileIds,proof});
+  if(!source)continue;
+  if(version.executionMode!=='ELECTRONIC')for(const id of version.fileIds)checkedFiles.add(id);
+  summary.get(ownerId)!.active.add(vehicleId);summary.get(ownerId)!.agreements.add(agreementId);
+ }
+ // All five private-file checks run for the union before any results leave this read.
+ await assertNotAssetFiles(tx,[...checkedFiles]);
+ for(const [agreementId,v] of latest){
+  const owner=byOwner.get(v.ownerId),agreement=byAgreement.get(agreementId);
+  if(!owner||owner.status==='SUSPENDED'||agreement?.status!=='DRAFT'||v.status!=='DRAFT'||agreement.ownerId!==owner.id)continue;
+  const stats=summary.get(owner.id)!;
+  for(const id of v.vehicleIds)if(byVehicle.has(id)&&!stats.active.has(id))stats.pending.add(id);
+ }
+ return summary;
+}
+
 export class SimpleAgreementService{
  async list(tx:any,actor:PartnerActor){
   await requireSimplePartnerOperator(tx,actor);const owners=await tx.vehicleOwner.findMany({orderBy:{createdAt:'desc'},take:500});
   const verifications=await readPartnerEnterpriseVerifications(tx,owners);
-  return Promise.all(owners.map(async(owner:any)=>{
-   const bindings=await tx.partnerAgreementVehicle.findMany({where:{ownerId:owner.id}});
-   const snapshots=await Promise.all(bindings.map((binding:any)=>readSimpleAgreementSnapshot(tx,binding.vehicleId)));
-   const effective=snapshots.filter((row):row is SimpleAgreementSnapshot=>row?.ownerId===owner.id);
-   const pending=await pendingPartnerVehicles(tx,owner,new Set(effective.map(row=>row.vehicleId)));
-   return{...owner,enterpriseVerification:verifications.get(owner.id),agreementCount:new Set(effective.map(row=>row.agreementId)).size,vehicleCount:effective.length,pendingVehicleCount:pending.length};
-  }));
+  const summaries=await listSummary(tx,owners);
+  return owners.map((owner:any)=>{
+   const counts=summaries.get(owner.id)!;
+   return{...owner,enterpriseVerification:verifications.get(owner.id),agreementCount:counts.agreements.size,
+    vehicleCount:counts.active.size,pendingVehicleCount:counts.pending.size};
+  });
  }
  async detail(tx:any,actor:PartnerActor,ownerId:string){
   await requireSimplePartnerOperator(tx,actor);const owner=await ownerRecord(tx,ownerId),agreements=await this.agreements(tx,actor,ownerId),bindings=await tx.partnerAgreementVehicle.findMany({where:{ownerId}});
   const vehicles=await Promise.all(bindings.map(async(binding:any)=>{
-   const [vehicle,snapshot]=await Promise.all([tx.vehicle.findUnique({where:{id:binding.vehicleId},include:{modelDefinition:true}}),readSimpleAgreementSnapshot(tx,binding.vehicleId)]);
+   const [vehicle,snapshot]=await Promise.all([tx.vehicle.findUnique({where:{id:binding.vehicleId},include:{modelDefinition:true}}),readLuxuryAgreementSnapshot(tx,binding.vehicleId)]);
    const active=snapshot?.ownerId===ownerId&&snapshot.agreementId===binding.agreementId&&snapshot.agreementVersionId===binding.agreementVersionId;
-   return{...binding,vehicle,active};
+   return{...binding,vehicle,active,...(active&&snapshot.luxuryTerm?{luxuryTerm:snapshot.luxuryTerm}:{})};
   }));
   const assignments=await tx.partnerAgreementVehicle.findMany();
-  const vehicleAssignments=await Promise.all(assignments.map(async(binding:any)=>{const [current,version,assignedOwner]=await Promise.all([tx.partnerAgreement.findUnique({where:{id:binding.agreementId}}),tx.partnerAgreementVersion.findUnique({where:{id:binding.agreementVersionId}}),tx.vehicleOwner.findUnique({where:{id:binding.ownerId}})]);return{vehicleId:binding.vehicleId,ownerId:binding.ownerId,ownerName:assignedOwner?.name||'',agreementId:binding.agreementId,agreementTitle:readableFileName(version?.title||''),revision:binding.revision,active:!binding.releasedAt&&current?.status==='ACTIVE'&&current.currentVersionId===version?.id&&version?.status==='ACTIVE'&&version.vehicleIds.includes(binding.vehicleId)};}));
+  // Only current linkage metadata is needed for the replacement check. An
+  // unbounded series of 3N queries could exhaust the transaction before save.
+  const ids=(key:string)=>Array.from(new Set<string>(assignments.map((b:any)=>b[key])));
+  const indexed=(rows:any[])=>new Map(rows.map(r=>[r.id,r] as const));
+  const [currentById,versionById,ownerById]=await Promise.all([
+   tx.partnerAgreement.findMany({where:{id:{in:ids('agreementId')}},select:{id:true,status:true,currentVersionId:true,ownerId:true}}).then(indexed),
+   tx.partnerAgreementVersion.findMany({where:{id:{in:ids('agreementVersionId')}},select:{id:true,title:true,status:true,agreementId:true,ownerId:true,vehicleIds:true}}).then(indexed),
+   tx.vehicleOwner.findMany({where:{id:{in:ids('ownerId')}},select:{id:true,name:true}}).then(indexed),
+  ]);
+  const vehicleAssignments=assignments.map((binding:any)=>{
+   const current=currentById.get(binding.agreementId),version=versionById.get(binding.agreementVersionId);
+   const matches=current?.ownerId===binding.ownerId&&version?.ownerId===binding.ownerId&&version?.agreementId===binding.agreementId;
+   return{vehicleId:binding.vehicleId,ownerId:binding.ownerId,ownerName:ownerById.get(binding.ownerId)?.name||'',
+    agreementId:binding.agreementId,agreementTitle:readableFileName(matches?version.title||'':''),revision:binding.revision,
+    active:!binding.releasedAt&&matches&&current.status==='ACTIVE'&&current.currentVersionId===version.id&&
+     version.status==='ACTIVE'&&version.vehicleIds.includes(binding.vehicleId)};
+  });
   const simpleVehicles=new Set(assignments.map((binding:any)=>binding.vehicleId)),legacy=await tx.ownerVehicle.findMany({where:{status:'APPROVED',reviewedBy:{not:null},reviewedAt:{not:null}},include:{owner:true}});
   for(const binding of legacy)if(!simpleVehicles.has(binding.vehicleId)&&binding.owner?.status!=='SUSPENDED')vehicleAssignments.push({vehicleId:binding.vehicleId,ownerId:binding.ownerId,ownerName:binding.owner?.name||'',agreementId:`legacy:${binding.id}`,agreementTitle:'历史有效合作关系',revision:binding.revision,active:true});
   const effective=vehicles.filter(vehicle=>vehicle.active);
@@ -161,6 +231,7 @@ export class SimpleAgreementService{
     if(replacement)ensure(binding?binding.agreementId===replacement.agreementId&&binding.revision===replacement.revision:legacy&&`legacy:${legacy.id}`===replacement.agreementId&&legacy.revision===replacement.revision,409,'REVISION_CONFLICT','车辆协议关系已变化，请重新确认替换');
     if(legacy?.status==='APPROVED'&&legacy.reviewedBy&&legacy.reviewedAt&&legacy.owner?.status!=='SUSPENDED')ensure(replacement,409,'SIMPLE_VEHICLE_CONFLICT','车辆已有历史有效合作归属，请明确确认替换');
     if(binding&&binding.agreementId!==agreement?.id){
+     await assertLegacyReplacement(tx,binding);
      const existing=await tx.partnerAgreement.findUnique({where:{id:binding.agreementId}}),version=await tx.partnerAgreementVersion.findUnique({where:{id:binding.agreementVersionId}});
      const effective=!binding.releasedAt&&existing?.status==='ACTIVE'&&existing.currentVersionId===version?.id&&version?.status==='ACTIVE'&&version.vehicleIds.includes(vehicleId)&&(!version.validUntil||version.validUntil>=today);
      ensure(!effective||replacement,409,'SIMPLE_VEHICLE_CONFLICT','车辆已关联其他有效协议，请确认当前关系后明确替换');
@@ -241,16 +312,64 @@ export async function requireFrozenSimpleAgreement(tx:any,vehicleId:string,lesso
  return version;
 }
 
+export type LuxuryAgreementSnapshot=Omit<SimpleAgreementSnapshot,'partnerRateBps'>&{
+ partnerRateBps:number|null;
+ luxuryTerm?:{schema:'LUXURY_COOPERATION_R4';mode:'FIXED_RENT'|'REVENUE_SHARE';number:string;version:string;
+  vin:string;startsAt:string;endsAt:string;termHash:string;archiveVersionId:string;signedSha256:string}
+};
+
+// This is only for historical settlement. Never use a previous signed window to
+// approve a new booking. The owner and the version come from the original line.
+export async function historicalLuxuryWindow(tx:any,agreementVersionId:string,vehicleId:string,ownerId:string){
+ const version=await tx.partnerAgreementVersion.findUnique({where:{id:agreementVersionId}});
+ ensure(version&&version.ownerId===ownerId,409,'LUXURY_TERM_OWNER','车辆合作归属与原履约记录不一致');
+ if(!readLuxuryTerms(version))return null;
+ const [proof,exits]=await Promise.all([requireElectronicCooperationProof(tx,version),
+  tx.partnerCooperationExit.findMany({where:{ownerId,agreementId:version.agreementId,agreementVersionId,OR:[{vehicleId},{vehicleId:null}]}})]);
+ return readSignedWindow(version,vehicleId,proof,exits);
+}
+
 export async function readSimpleAgreementSnapshot(tx:any,vehicleId:string,range?:SimpleAgreementRange):Promise<SimpleAgreementSnapshot|null>{
- const binding=await tx.partnerAgreementVehicle?.findUnique({where:{vehicleId}});if(!binding||binding.releasedAt)return null;
- const [agreement,version,owner,vehicle]=await Promise.all([
+ const source=await currentAgreement(tx,vehicleId,false,range);
+ if(!source||source.luxuryTerm||source.partnerRateBps===null)return null;
+ return {...source,partnerRateBps:source.partnerRateBps};
+}
+export async function readLuxuryAgreementSnapshot(tx:any,vehicleId:string,range?:TermRange):Promise<LuxuryAgreementSnapshot|null>{
+ return currentAgreement(tx,vehicleId,true,range);
+}
+const chinaDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'});
+async function currentAgreement(tx:any,vehicleId:string,allowLuxury:boolean,range?:TermRange,list?:Listing):Promise<LuxuryAgreementSnapshot|null>{
+ const binding=list?list.binding:await tx.partnerAgreementVehicle?.findUnique({where:{vehicleId}});if(!binding||binding.releasedAt)return null;
+ const [agreement,version,owner,vehicle]=list?[list.agreement,list.version,list.owner,list.vehicle]:await Promise.all([
   tx.partnerAgreement.findUnique({where:{id:binding.agreementId}}),tx.partnerAgreementVersion.findUnique({where:{id:binding.agreementVersionId}}),
   tx.vehicleOwner.findUnique({where:{id:binding.ownerId}}),tx.vehicle.findUnique({where:{id:vehicleId},include:{modelDefinition:true}})
  ]);
- if(!owner||owner.status==='SUSPENDED'||!vehicle||agreement?.status!=='ACTIVE'||agreement.ownerId!==owner.id||agreement.currentVersionId!==version?.id||version?.status!=='ACTIVE'||version.agreementId!==agreement.id||version.ownerId!==owner.id||!version.vehicleIds.includes(vehicleId)||!Number.isInteger(version.partnerRateBps)||version.partnerRateBps<0||version.partnerRateBps>10000)return null;
- const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date()),start=range?.startDate||today,end=range?.endDate||today;
- if(version.validFrom&&version.validFrom>start||version.validUntil&&version.validUntil<end)return null;
- if(version.executionMode==='ELECTRONIC'){try{await requireElectronicCooperationProof(tx,version);}catch{return null;}}
+ if(!owner||owner.status==='SUSPENDED'||!vehicle||agreement?.status!=='ACTIVE'||agreement.ownerId!==owner.id||agreement.currentVersionId!==version?.id||version?.status!=='ACTIVE'||version.agreementId!==agreement.id||version.ownerId!==owner.id||!version.vehicleIds.includes(vehicleId))return null;
+ const now=new Date(),period=range??{startsAt:now,endsAt:new Date(now.getTime()+1)};
+ if('startsAt' in period&&!(period.startsAt<period.endsAt))return null;
+ const start='startsAt' in period?chinaDate.format(period.startsAt):period.startDate;
+ const end='endsAt' in period?chinaDate.format(new Date(period.endsAt.getTime()-1)):period.endDate;
+ if(start>end||version.validFrom&&version.validFrom>start||version.validUntil&&version.validUntil<end)return null;
+ const base={mode:'SIMPLE_AGREEMENT' as const,ownerId:owner.id,agreementId:agreement.id,agreementVersionId:version.id,versionId:version.id,contentHash:version.contentHash,title:version.title,vehicleId,modelId:vehicle.modelDefinitionId||null,modelName:vehicle.modelDefinition?.name||vehicle.model||vehicle.title,plateNumber:vehicle.plateNumber||'',validFrom:version.validFrom||null,validUntil:version.validUntil||null};
+ if(version.electronicTerms&&Object.hasOwn(version.electronicTerms,'luxury')){
+  if(!allowLuxury)return null;
+  try{
+   const row=vehicleTermFor(version,vehicle,period);if(!row)return null;
+   const proof=await (list?list.proof(version):requireElectronicCooperationProof(tx,version));
+   const window=readSignedWindow(version,vehicleId,proof,[]);
+   if(!window||'startsAt' in period&&period.startsAt<window.startsAt||
+    'startDate' in period&&period.startDate<chinaDate.format(window.startsAt))return null;
+   return{...base,partnerRateBps:row.mode==='REVENUE_SHARE'?row.partnerRateBps:null,
+    luxuryTerm:{schema:'LUXURY_COOPERATION_R4',mode:row.mode,number:row.number,version:row.version,vin:row.vin,
+     startsAt:window.startsAt.toISOString(),endsAt:window.endsAt.toISOString(),termHash:canonicalHash(row),
+     archiveVersionId:window.archiveVersionId,signedSha256:window.signedSha256}};
+  }catch{return null;}
+ }
+ if(!Number.isInteger(version.partnerRateBps)||version.partnerRateBps<0||version.partnerRateBps>10000)return null;
+ if(version.executionMode==='ELECTRONIC'){try{await (list?list.proof(version):requireElectronicCooperationProof(tx,version));}catch{return null;}}
+ else if(list){
+  if(!version.fileIds.length||new Set(version.fileIds).size!==version.fileIds.length||!version.fileIds.every((id:string)=>list.fileIds.has(id)))return null;
+ }
  else{if(!version.fileIds.length)return null;const files=await tx.storedFile.findMany({where:{id:{in:version.fileIds}}});if(files.length!==version.fileIds.length||!files.every(validFile))return null;await assertNotAssetFiles(tx,version.fileIds);}
- return{mode:'SIMPLE_AGREEMENT',ownerId:owner.id,agreementId:agreement.id,agreementVersionId:version.id,versionId:version.id,contentHash:version.contentHash,title:version.title,partnerRateBps:version.partnerRateBps,vehicleId,modelId:vehicle.modelDefinitionId||null,modelName:vehicle.modelDefinition?.name||vehicle.model||vehicle.title,plateNumber:vehicle.plateNumber||'',validFrom:version.validFrom||null,validUntil:version.validUntil||null};
+ return{...base,partnerRateBps:version.partnerRateBps};
 }

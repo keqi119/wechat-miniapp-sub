@@ -1,3 +1,4 @@
+import {serialRefundNotification} from './refund-notifications';
 import {designationBillType} from '../luxury-blindbox/designation-checkout-policy';
 import {guardDesignationBill,recordDesignationReceipt} from '../luxury-blindbox/designation-checkout';
 import {retentionBillType} from '../luxury-blindbox/retention';
@@ -103,7 +104,7 @@ export class BillingService {
     await recordLuxuryPointsRefund(tx,refund.id,this.clock());
   }
   async settleRefund(refundId: string, event: RefundChannelFacts & { status: 'PROCESSING'|'SUCCEEDED'|'FAILED'; providerRefundId?: string; paymentId: string; amount: number; totalAmount: number; succeededAt?: string }) {
-    return this.db.serial(async tx => {
+    return serialRefundNotification(this.db,event.paymentId,()=>this.db.serial(async tx => {
       const reference = await tx.refund.findUnique({ where: { id: refundId }, include: { payment: { include: { bill: true } } } });
       if(reference)await lockOrder(tx,reference.payment.bill.orderId);
       if(reference?.payment.bill.type==='SWAP_CREDIT')await tx.order.update({where:{id:reference.payment.bill.orderId},data:{revision:{increment:1}}});
@@ -150,7 +151,7 @@ export class BillingService {
       if(refund.obligationId)await refundNotice(tx,updated,event.status);
       await audit(tx, 'payment-provider', 'REFUND_STATUS', 'refunds', refundId, { status: event.status, amount: event.amount }, 'PROVIDER');
       return safeRefund(updated);
-    });
+    }));
   }
   async settle(paymentId: string, event: Partial<PaymentIdentity> & { status: 'PENDING'|'SUCCEEDED'|'FAILED'|'CLOSED'; amount: number; transactionId?: string; succeededAt?: string }) {
     let blindBoxOrderId:string|undefined;

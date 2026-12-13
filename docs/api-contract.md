@@ -1,5 +1,16 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 豪车企业合作逐车约定 1.4.0
+
+调用既有 `POST /admin/partners/:ownerId/agreements`，须具备原有管理或运营权限，主体为未停用企业且电子合作通道开放。请求为 `cooperationMode=SIMPLE`、`status=DRAFT`，新建 `revision=0`，修改传 `agreementId` 和当前修订号，另传 `idempotencyKey`。`referenceNumber` 为 C01 编号，`validFrom`、`validUntil` 为北京自然日，含止日。上传原件使用 `fileIds`，可合并为同一原件。保留 `vehicleIds` 和原替换确认 `replacements`。逐车约定不接受公用模板、旧交易范围或统一分成率，`partnerRateBps` 传 null。
+
+- 新增可选 `luxuryTerms`，包含 `schema=LUXURY_COOPERATION_R4`、`frameworkVersion`、`frameworkFileId` 和 `vehicles`。不传时沿用原请求。不同类型的协议和已生效版本不得原位转换。
+- 每个车辆 ID 对应且仅对应一行，最多 500 辆。必填 `vehicleId, number, version, fileId, startsAt, endsAt, taxBasis, invoiceTerms, statementDay, paymentTerms, mode`。时间格式如 `2026-12-05T14:15:00+08:00`，不含截止时刻，位于 C01 期限内。对账日为 1 至 31 的整数。月末、特殊停供等无法由已签参数确定的情形留待核对。
+- C02 的 `mode=FIXED_RENT`。另传 `monthlyAmountFen` 正整数分、`partialDay=ELAPSED_TIME|AS_SIGNED`、`suspensionTerms`。可供但空置不能等同停供。
+- C03 的 `mode=REVENUE_SHARE`。另传 `partnerRateBps` 整数 0 至 10000，`partialReceipt=SOURCE_LINE|AS_SIGNED`、`rounding=LARGEST_REMAINDER|AS_SIGNED`，以及 `sceneDifference`、`excessMileage` 分别选 `EXCLUDE|ACTUAL_VIN|AS_SIGNED`。显式零比例有效，空值无效。按附件核定不得自动补参数。
+- 返回原协议详情。版本 `electronicTerms.luxury` 由服务端补全车牌、VIN、品牌、实际车型年款及原件摘要，参与签署内容哈希。原准备签署、归档、版本冲突、权限和幂等检查仍生效。准备和生效时分别核对同一 VIN 及时段，拒绝 `LUXURY_TERM_OVERLAP`。未来约定须满足起始时刻，单车使用须再核该车时段。单车退出或整份退出沿用原有权限和审计，历史查询须核对原合作方、原签署版本及退出时刻。
+- 合作商端协议摘要仅增 `perVehicle`。在有效车辆的授权读取中，`luxuryTerm` 仅显示本车模式、编号、版本、生效起止时刻及适用保底月额，分成比例沿用逐车 `partnerRateBps`，保底车为 null。新约定不借用纯电或旧协议的统一比例入口。此版本不自动出账、付款或变更存量订单。
+
 ## 2026-11-10 正式电子签切换
 
 本轮 ELECTRONIC 新订单、纸质写入口关闭、03—06 客户办理与退款人工复核投影见[正式切换接口增补](api-electronic-cutover-20261110.md)。发布状态以实际部署及微信版本证据为准，代码接入不等于生产门禁已启用。
