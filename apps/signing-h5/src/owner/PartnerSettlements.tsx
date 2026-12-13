@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {OwnerApiError,OwnerClient} from './client';
 import {partnerDate,partnerMoney,partnerStatus,maskedSettlementAccount,settlementLabel,recoveryDetail,settlementProgress,type Settlement} from './partner-model';
+import {PartnerStatementLine} from './PartnerStatementLine';
 import './statement-progress.css';
 
 type Props={api:OwnerClient;ownerId:string;onExpired:()=>void;isCurrent:()=>boolean};
@@ -45,10 +46,10 @@ function Result({selected}:{selected:Settlement}){
   {!!p?.pendingOffsetFen&&<p className="fineprint">抵销待复核金额已包含在待付余额内。</p>}
   {!!p?.inFlightFen&&<p className="fineprint">处理中金额已包含在待付余额内，回单复核通过后计入已付。</p>}
   {p?.phase==='PARTIAL'&&p.currentState==='CONFIRMED_FAILED'&&<p>最近一笔付款失败，待重新安排。</p>}
-  {selected.explanation&&<p>{selected.explanation}</p>}
-  {selected.lines?.map(line=><div key={line.id} className="c04-line">
-   <span>{line.explanation}</span><strong>{partnerMoney(line.payableAmount)}</strong>
-  </div>)}
+  {!!selected.lines?.length&&<div className="c04-vehicles">
+   {selected.lines.some(l=>l.summary)&&<h4>逐车明细{selected.lines.length>1&&<span>点击车牌展开或收起</span>}</h4>}
+   {selected.lines.map(line=><PartnerStatementLine key={line.id} line={line} single={selected.lines?.length===1}/>)}
+  </div>}
   {!r&&selected.account&&<p className="fineprint">收款信息　{[selected.account.accountName,selected.account.bankName,maskedSettlementAccount(selected.account)].filter(Boolean).join(' · ')}</p>}
   {selected.feedback?.map(f=><p className="partner-note" key={f.id}>{partnerStatus(f.status)}　{f.message}{f.resolution&&'　答复 '+f.resolution}</p>)}
  </section>;
@@ -94,7 +95,10 @@ export function PartnerSettlements({api,ownerId,onExpired,isCurrent}:Props){
   {loading?<p role="status">正在读取结算…</p>:!items.length&&!error?<p className="empty">暂无已复核的结算单。</p>:
    items.map(item=><div className="c04-item" key={item.id}>
     <button type="button" aria-expanded={selected?.id===item.id} disabled={busy} onClick={()=>void open(item.id)}>
-     <span>{partnerDate(item.periodStart)} 至 {endLabel(item)}</span>
+     <span className="c04-period-label">
+      <small>{partnerDate(item.periodStart)} 至 {endLabel(item)}</small>
+      {item.explanation&&<b>{item.explanation}</b>}
+     </span>
      <strong>{partnerMoney(item.payableAmount)}</strong><span>{settlementLabel(item)}</span>
     </button>
     {selected?.id===item.id&&<Result selected={selected}/>}

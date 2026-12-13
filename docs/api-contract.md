@@ -1,5 +1,14 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 合作商逐车核对 1.4.15
+
+`GET /owner-h5/owners/:ownerId/settlements/:id` 沿用只读会话与实时查看授权。仅展示本方已复核的单据。C04 详情核验双方确认凭证、已确认的单据摘要和逐车金额。保留 `paymentProgress` 与 `recoveryProgress`，旧结算单沿用原行结构。
+
+- 已确认的月结行只返回 `id`、`category`、`payableAmount`、`explanation` 和 `summary`。汇总包含车牌、协议编号和版本、对账日。固定保底 `FIXED` 与更正 `FIXED_ADJUSTMENT` 列明自然月天数、月保底额、应计、暂停、待核及其中可供空置时长和待核上限。待核上限不计入本次应付。
+- 分成 `BASE`、`DESIGNATION`、`RETENTION` 和 `DESIGNATION_ADJUSTMENT` 按原签版本展示 `rateBps`、原收款月 `postedMonth`、`basisFen` 及本车 `periods`。基础月租列出服务月和各段基数、应分。留用只列经确认的实际分钟。更正行提供次数和调整前后应付，指定调减另列调整前后基数。
+- 适用分次付款的行给出 `balance`，含 `paidFen`、`offsetFen`、`unpaidFen` 与可空的 `dueOn`。待复核和处理中款项仍在待付内。负数调减按整张单据核对返还及抵销。全部金额为整数分，比例为基点，固定保底时长为毫秒，区间界面使用北京时间。
+- 月结明细不传客户、订单、VIN、原收款、内部凭证、其他合作商和完整银行账号。授权撤销或版本变化后不可继续读取。无新增写接口，不改变历史应付。
+
 ## 指定租金后续调整 1.4.14
 
 `GET /admin/partner-settlements/:id/additional-adjustment?lineId=…` 要求结算查看权限。从已复核的指定租金行或其最近一张已复核的调整单进入，核对原始分成和最新核定。返回 `revision`、`statementHash`、`originalLineId`、`sourceHash`、核定时间和金额。状态 `READY` 可编制，`UNCHANGED` 未核减租金，`CLAIMED` 已有关联调整并返回 `successorId`。不返回原始收款、客户或账户数据。

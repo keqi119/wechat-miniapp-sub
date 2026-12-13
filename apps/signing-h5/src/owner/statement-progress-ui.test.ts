@@ -5,8 +5,9 @@ import {chromium,expect} from '@playwright/test';
 import {fileURLToPath} from 'node:url';
 import {mkdir} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
+import {examples,verifyDetails} from './partner-statement-portal-fixture.ts';
 
-test('owner revenue opens only reviewed statements, updates payment balances and clears revoked details',{timeout:75000},async()=>{
+test('owner revenue opens only reviewed statements, updates payment balances and clears revoked details',{timeout:120000},async()=>{
  const root=fileURLToPath(new URL('../..',import.meta.url)),out=root+'/.artifacts/c04-portal/';
  await mkdir(out,{recursive:true});
  const server=await createServer({configFile:false,root,logLevel:'error',server:{host:'127.0.0.1',port:0}});
@@ -14,11 +15,11 @@ test('owner revenue opens only reviewed statements, updates payment balances and
  const origin='http://127.0.0.1:'+(server.httpServer!.address() as any).port;
  const browser=await chromium.launch({channel:'chrome',headless:true});
  try{
-  for(const width of [390,1440]){
+  for(const width of [320,390,768,1440]){
    const page=await browser.newPage({viewport:{width,height:1150}});
    const errors:string[]=[];
    page.on('pageerror',e=>errors.push(e.message));
-   let withdrawn=false,opened=0;
+   let withdrawn=false,opened=0,rich=false;
    const partial={id:'reviewed',periodStart:'2026-11-01',periodEnd:'2026-12-01',status:'APPROVED',explanation:'模拟月结单',payableAmount:2500000,
     paymentProgress:{phase:'PARTIAL',currentState:'CONFIRMED_PAID',paidFen:1000000,unpaidFen:1500000,inFlightFen:0}};
    const negative={...partial,id:'recovery',paymentProgress:undefined,status:'RECOVERED',explanation:'固定保底更正 · 第 2 次 · 调减',
@@ -42,6 +43,8 @@ test('owner revenue opens only reviewed statements, updates payment balances and
     else if(path==='/owners/owner/agreements')body={items:[]};
     else if(path==='/owners/owner/cooperation-vehicles')body={items:[],total:0,models:[]};
     else if(path==='/owners/owner/revenue')body={totals:{receivedAmount:0,refundedAmount:0,netAmount:0,partnerAmount:0,platformAmount:0},groups:[],items:[],total:0,page:1,pageSize:20,incompleteCount:0,filters:{agreements:[],models:[],vehicles:[]}};
+    else if(rich&&path.startsWith('/owners/owner/settlements'))body=path.endsWith('/settlements')?
+      examples.map(({lines,...row})=>row):examples.find(e=>path.endsWith('/'+e.id));
     else if(path==='/owners/owner/settlements')body=[partial,negative,cleared,{...partial,id:'secret',status:'DRAFT',explanation:'禁止展示'}];
     else if(path==='/owners/owner/settlements/recovery')body=negative;
     else if(path==='/owners/owner/settlements/cleared')body=cleared;
@@ -73,7 +76,9 @@ test('owner revenue opens only reviewed statements, updates payment balances and
    for(const text of ['已核实付款','400.00','已抵销','600.00','待付余额'])await expect(detail).toContainText(text);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
    await list.screenshot({path:out+'offset-'+width+'.png'});
-   await toggle.click();await expect(list).toHaveCount(0);await toggle.click();await expect(item).toBeVisible();
+   await toggle.click();await expect(list).toHaveCount(0);
+   rich=true;await toggle.click();await verifyDetails(page,list,out,width);
+   await toggle.click();await expect(list).toHaveCount(0);rich=false;await toggle.click();await expect(item).toBeVisible();
    withdrawn=true;await item.click();
    await expect(detail).toHaveCount(0);await expect(item).toHaveCount(0);await expect(list).toHaveCount(0);
    assert.equal(opened,2);assert.deepEqual(errors,[]);await page.close();
