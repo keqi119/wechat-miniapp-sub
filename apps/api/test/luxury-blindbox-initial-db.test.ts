@@ -13,7 +13,7 @@ import {command,JourneyHarness} from './seven-module-journey-fixtures';
 import {blindBoxR4Texts} from '../src/luxury-blindbox/r4-documents';
 import {runR4Delivery,prepareRotationCars} from './luxury-blindbox-delivery-fixture';
 
-for(const [r4,exchange] of [[false,null],[true,null],[true,'PAY'],[true,'EXPIRED'],[true,'DELIVER'],[true,'LATE'],[true,'RETAIN']] as const)test(exchange==='RETAIN'?'R4 same and cross-lessor retention follows the signed physical handover and actual minutes':exchange?'R4 designated exchange '+exchange:r4?'R4 accepted order proceeds through B01, B02 and real delivery and return':'first blind-box quote requires current real risk evidence and confirmation binds one order, draft contract and exact bills',
+for(const [r4,exchange,adjustRent] of [[false,null],[true,null],[true,'PAY'],[true,'EXPIRED'],[true,'DELIVER'],[true,'LATE'],[true,'RETAIN'],[true,'DELIVER',true]] as const)test(adjustRent?'R4 approved designation reduction after partial C04 payment is recovered by original return and offset':exchange==='RETAIN'?'R4 same and cross-lessor retention follows the signed physical handover and actual minutes':exchange?'R4 designated exchange '+exchange:r4?'R4 accepted order proceeds through B01, B02 and real delivery and return':'first blind-box quote requires current real risk evidence and confirmation binds one order, draft contract and exact bills',
  {skip:(r4&&missingDocuments('blindbox'))||process.env.NODE_ENV!=='test'},async ctx=>{
   const h=new JourneyHarness();
   const flags=['WECHAT_MINIPROGRAM_APP_ID','WECHAT_ADDITIONAL_MINIPROGRAMS_JSON','LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED',
@@ -173,7 +173,7 @@ for(const [r4,exchange] of [[false,null],[true,null],[true,'PAY'],[true,'EXPIRED
     ['DEPOSIT',0,8762400,'DRAFT'],...Array.from({length:segmentMonths},(_,i)=>['SUBSCRIPTION',i+1,4381200,'DRAFT']),
    ]);
    assert.equal(h.payment.providerCalls+h.esignCalls+h.externalCalls,0);
-   if(r4)await runR4Delivery(h,ctx,order,customer,other,startsAt,exchange);
+   if(r4)await runR4Delivery(h,ctx,order,customer,other,startsAt,exchange,adjustRent);
   }finally{
    try{
     if(packageId&&!r4)await h.db.serial(async tx=>{

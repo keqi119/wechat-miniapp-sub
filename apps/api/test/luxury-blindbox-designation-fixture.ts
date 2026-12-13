@@ -259,7 +259,8 @@ export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCus
    const company=details.requiresB03?'ACTUAL_OWNER':'OWNER',delegated={...direct,creditor:company,issuer:company,refundPayer:company,
     collectionAgent:'PLATFORM',refundAgent:'PLATFORM'};
    const result=await h.post(self.replace('/customer/','/admin/')+'/signing',{...terms,fingerprint:details.fingerprint,
-    authorizationEndsAt:new Date(Date.parse(details.endsAt)+86400000).toISOString(),
+    // Only the synthetic following-month correction includes a longer, pre-signed collection and refund mandate.
+    authorizationEndsAt:new Date(Date.parse(details.endsAt)+(flows?.adjustRent?45:1)*86400000).toISOString(),
     ...(exchange==='LATE'?{lateAuthority:{creditor:company,endsAt:new Date(Date.parse(details.endsAt)+86400000).toISOString(),limitFen:7500}}:{}),
     fees:{rent:delegated,service:delegated,transport:delegated},idempotencyKey:randomUUID()});
    const secondId=result.signing.id;

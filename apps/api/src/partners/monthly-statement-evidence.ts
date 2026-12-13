@@ -29,7 +29,7 @@ export async function checkedEvidence(tx:any,ownerId:string,ids:string[],kind='S
  return list.map(({id,sha256,size,adminId,mimeType})=>({id,sha256,size,adminId,mimeType}));
 }
 
-export function isMonthly(lines:any[]){return lines.some(l=>l.sourceType==='C02_FIXED'||l.sourceType==='C03_BASE'||l.sourceType==='C03_ADDITIONAL');}
+export function isMonthly(lines:any[]){return lines.some(l=>l.sourceType==='C02_FIXED'||l.sourceType==='C03_BASE'||l.sourceType==='C03_ADDITIONAL'||l.sourceType==='C03_ADJUSTMENT');}
 export function statementHash(row:any,lines:any[]){
  const {id,ownerId,createdBy,createdAt,periodStart,periodEnd,accountVersionId,accountHash,payableAmount,explanation}=row;
  // Ignore display masking, workflow state, and the claim slot released on rejection.
@@ -38,7 +38,7 @@ export function statementHash(row:any,lines:any[]){
  return canonicalHash({version:'C04_V1',id,ownerId,createdBy,createdAt,periodStart,periodEnd,accountVersionId,accountHash,payableAmount,explanation,entries});
 }
 async function adjustmentLinks(tx:any,row:any,lines:any[]){
- const successors=await tx.partnerSettlementLine.findMany({where:{ownerId:row.ownerId,sourceType:'C02_FIXED',
+ const successors=await tx.partnerSettlementLine.findMany({where:{ownerId:row.ownerId,sourceType:{in:['C02_FIXED','C03_ADJUSTMENT']},
   originalSettlementLineId:{in:lines.map(l=>l.id)}},select:{originalSettlementLineId:true,settlementId:true}});
  if(!successors.length)return [];
  const records=await tx.partnerSettlement.findMany({where:{id:{in:successors.map((s:any)=>s.settlementId)},ownerId:row.ownerId},

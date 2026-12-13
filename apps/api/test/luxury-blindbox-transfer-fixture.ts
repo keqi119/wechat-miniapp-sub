@@ -6,9 +6,9 @@ import type {TestContext} from 'node:test';
 import type {LuxuryBlindBoxCustody} from '@prisma/client';
 import type {JourneyHarness} from './seven-module-journey-fixtures';
 
-export type RecoveryFlows={sign:(id:string,rotation:boolean)=>Promise<void>;deliver:(id:string,km:number)=>Promise<LuxuryBlindBoxCustody>};
+export type RecoveryFlows={adjustRent?:boolean;sign:(id:string,rotation:boolean)=>Promise<void>;deliver:(id:string,km:number)=>Promise<LuxuryBlindBoxCustody>};
 export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustody,customer:any,other:any,
- path:string,paymentId:string,d:any,ctx:TestContext,{sign,deliver}:RecoveryFlows,late=false){
+ path:string,paymentId:string,d:any,ctx:TestContext,{sign,deliver,adjustRent}:RecoveryFlows,late=false){
  const {orderId}=used,route=path+'/transfers',ops=route.replace('/customer/','/admin/');
  const head=()=>h.get(ops,h.maker),mine=()=>h.get(route,customer);
  const order=()=>h.db.order.findUniqueOrThrow({where:{id:orderId}});
@@ -205,7 +205,12 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
   assert.equal(waiting.result.state,'REVIEW');
   assert.equal(waiting.result.line,undefined);
  }
- await finishRefund(late?undefined:rentUrl);
+ const prior=adjustRent?async()=>{
+  const {exerciseAdditionalStatement}=await import('./partner-base-statement-fixture');
+  ctx.mock.timers.setTime(Date.now()+35*86400000);
+  return exerciseAdditionalStatement(h.db,()=>h.get(rentUrl),'DESIGNATION',true);
+ }:undefined;
+ await finishRefund(late?undefined:rentUrl,prior);
  if(!late){
   const {result}=await h.get(rentUrl);
   assert.equal(result.state,'READY');
@@ -218,9 +223,11 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
   assert.equal(result.line.transportFen,9450);
   assert.equal(result.line.sourceHash,(await h.get(rentUrl)).result.line.sourceHash);
   assert.equal((await h.raw(rentUrl+'&partnerRateBps=9900')).status,400);
-  const {exerciseAdditionalStatement}=await import('./partner-base-statement-fixture');
-  ctx.mock.timers.setTime(Date.now()+35*86400000);
-  await exerciseAdditionalStatement(h.db,()=>h.get(rentUrl),'DESIGNATION');
+  if(!adjustRent){
+   const {exerciseAdditionalStatement}=await import('./partner-base-statement-fixture');
+   ctx.mock.timers.setTime(Date.now()+35*86400000);
+   await exerciseAdditionalStatement(h.db,()=>h.get(rentUrl),'DESIGNATION');
+  }
  }
  assert.equal(await points(),beforePoints+(late?379700:199800));
  assert.equal(await journal(),postings+(late?3:6));

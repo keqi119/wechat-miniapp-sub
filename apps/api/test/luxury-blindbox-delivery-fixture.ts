@@ -29,7 +29,7 @@ export async function prepareRotationCars(h:JourneyHarness,first:Vehicle,deferAg
  return {owner,second};
 }
 
-export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|'RETAIN'|null=null){
+export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|'RETAIN'|null=null,adjustRent=false){
  ctx.mock.timers.enable({apis:['Date'],now:Date.now()});
  const writer=new ContractPdfArtifactWriterService(h.db);
  const expiration=new Date(+startsAt+90*86400000);
@@ -257,7 +257,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   assert.equal(h.esignCalls+h.externalCalls+h.payment.providerCalls,0);
   return;
  }
- const pendingDesignation=await designationJourney(h,used,customer,other,archive,exchange,ctx,{sign:drawAndSign,deliver});
+ const pendingDesignation=await designationJourney(h,used,customer,other,archive,exchange,ctx,{sign:drawAndSign,deliver,adjustRent});
  if(exchange){
   const refunds=exchange==='DELIVER'?2:exchange==='LATE'?0:1;
   assert.equal(h.payment.refunds.size,refunds);

@@ -1,3 +1,4 @@
+import {checkDesignationAdjustment} from './partner-rent-adjustment-fixture.ts';
 import assert from 'node:assert/strict';
 import {expect,type Page} from '@playwright/test';
 import {join} from 'node:path';
@@ -11,7 +12,7 @@ export async function exerciseExtraRent(page:Page,out:string,width:number,fit:()
  const base='/api/admin/partner-settlements';
  const click=(name:string)=>page.getByRole('button',{name,exact:true}).click();
  const region=page.getByRole('region',{name:'附加租金试算'});
- let requests=0,retained=false;
+ let requests=0,retained=false,sample:any;
  const designate={billId:'BILL-D-pilot',receivedFen:699300,serviceFen:80000,transportFen:75000,cashFen:854300,depositFen:0,
   reductionFen:399600,basisFen:299700,partnerReductionFen:311688,partnerFen:233766,platformFen:65934,minutes:null,sourceHash:'c'.repeat(64),
   intervals:[{from:'2026-11-17T10:00:00+08:00',to:'2026-11-20T10:00:00+08:00'}]};
@@ -52,9 +53,11 @@ export async function exerciseExtraRent(page:Page,out:string,width:number,fit:()
    payments:[{id:'PAY-01',paymentId:'PAY-01',sourceHash:'1'.repeat(64),kind:'CASH',amountFen:line.cashFen,
     occurredAt:retained?'2026-11-21T01:00:00Z':'2026-11-03T01:00:00Z'}],
    handover:{assignmentId,deliveryId:'OUT-01',returnId:'RETURN-01',receiptId:'REF-01',archiveIds:['ARCHIVE-01'],digest:driveHash}};
-  return route.fulfill({json:{...header,payments:[],feedback:[],c04:{status,statementHash:'e'.repeat(64)},
+  const detail={...header,payments:[],feedback:[],c04:{status,statementHash:'e'.repeat(64)},
    lines:[{id:'line',category:'REVENUE',sourceType:'C03_ADDITIONAL',payableAmount:line.partnerFen,sourceShareAmount:line.basisFen,evidenceFileIds:[],
-    sourceSnapshot:{preview,evidence:[],parties:{ownerName:'合成合作商',platformName:'合成平台',contractNumber:'C01-101'}}}]}});
+    sourceSnapshot:{preview,evidence:[],parties:{ownerName:'合成合作商',platformName:'合成平台',contractNumber:'C01-101'}}}]};
+  if(!retained)sample=detail;
+  return route.fulfill({json:detail});
  });
  for(const r of [false,true]){
   retained=r;status='DRAFT';
@@ -93,4 +96,5 @@ export async function exerciseExtraRent(page:Page,out:string,width:number,fit:()
   }
  }
  assert.equal(requests,2);
+ await checkDesignationAdjustment(page,out,width,fit,sample);
 }

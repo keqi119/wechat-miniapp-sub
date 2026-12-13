@@ -1,5 +1,16 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 指定租金后续调整 1.4.14
+
+`GET /admin/partner-settlements/:id/additional-adjustment?lineId=…` 要求结算查看权限。从已复核的指定租金行或其最近一张已复核的调整单进入，核对原始分成和最新核定。返回 `revision`、`statementHash`、`originalLineId`、`sourceHash`、核定时间和金额。状态 `READY` 可编制，`UNCHANGED` 未核减租金，`CLAIMED` 已有关联调整并返回 `successorId`。不返回原始收款、客户或账户数据。
+
+`POST /admin/partner-settlements/:id/additional-adjustment` 另需结算编制和账户查看权限。仅传上述四个定位与核对字段、`accountVersionId` 和 `idempotencyKey`。返回调整草稿的 `id`、`revision`、`status`、整数分 `payableAmount` 及 `statementHash`。调整归入 B07 复核所在的北京时间自然月，关联原收款月、原单、原签实际车、支付及核销依据，原单不修改。
+
+- `C03_ADJUSTMENT` 每次对应一笔原明细。已核定净租金的前后差额写入 `sourceShareAmount`，原分成比例下两次累计应分的差额写入 `payableAmount`。服务与运输核减分列。客户退款回执不会再次冲减。无分成差额的尾分变化只更正归集依据。
+- 原单摘要、试算或流程版本过期时阻止提交。重复制单返回 `C04_DUPLICATE`。双方凭证、独立复核、退回释放及只读原件沿用 C04。历史原单按当时的 B07 验证，未复核草稿使用最新核定。留用与基础月租不适用本入口。
+- 调减单复核通过后，沿用 `recoveries` 按原付款逐行返还，或按同一双方、已确认且无异议的应付余额核对抵销。未完成核对返回 `C04_ADJUSTMENT_PENDING`，限制原行新增付款，保留既有回单核对。不得凭调减自动扣款。
+- 先应用 `202612140006_luxury_c04_designation_adjustment`。若回退旧服务，应先暂停新入口和关联付款，确保存量调整继续可核验，保留原凭证及数据库约束。
+
 ## 指定与留用租金分成制单 1.4.13
 
 `GET /admin/partners/:ownerId/additional-rent` 在已核定结果中增加 `result.posting`。按原收款及实际核销的北京时间判断所属自然月。`ELIGIBLE` 和 `OPEN` 带 `month`，分别表示可编制及收款月未结束。`CHECK` 为归属待核，`CLAIMED` 为原租金已被占用。试算不返回原始支付流水和内部结算附件。

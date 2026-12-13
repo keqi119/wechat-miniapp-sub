@@ -8,6 +8,8 @@ import {fixedRentMonthBounds} from './fixed-rent-window';
 import {assertSettlementTotal,commandFields,evidenceIds,financeCommand,requireFinance,type RevenueActor} from './revenue-types';
 import {validateAdjustment} from './fixed-rent-adjustment-source';
 import {monthlyAccount,monthlyParties,monthPeriod} from './statement-origin';
+import {extraAdjustmentType} from './rent-adjustment-policy';
+import {validateExtraAdjustment} from './rent-adjustment-source';
 import {isRentShare,validateRentStatement} from './rent-statement';
 export {monthlyAccount,monthlyParties} from './statement-origin';
 import {checkedEvidence,confirmInput,isMonthly,registerConfirmation,statementHash,validateConfirmation,withStatement} from './monthly-statement-evidence';
@@ -82,6 +84,11 @@ export async function validateMonthlyStatement(tx:any,row:any,lines:any[],before
  ensure(row.accountHash===account.accountHash&&canonicalHash(row.accountSnapshot)===canonicalHash(account.accountSnapshot),
   409,'SETTLEMENT_ACCOUNT_CHANGED','冻结收款资料与已复核版本不一致');
  assertSettlementTotal(lines,row.payableAmount);
+ if(lines.some(l=>l.sourceType===extraAdjustmentType)){
+  await validateExtraAdjustment(tx,row,lines);
+  if(!beforeProof)await validateConfirmation(tx,row,lines);
+  return true;
+ }
  if(lines.some(l=>isRentShare(l.sourceType))){
   await validateRentStatement(tx,row,lines);
   if(!beforeProof)await validateConfirmation(tx,row,lines);
