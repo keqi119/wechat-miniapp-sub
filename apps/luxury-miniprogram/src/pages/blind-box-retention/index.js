@@ -28,10 +28,10 @@ Page({
    if(row.taskId){
     const task=await service.getElectronicDocument(row.taskId);
     if(!this.visible||owner!==service.blindBoxRequestOwner())return;
-    if(task.id!==row.taskId||task.orderId!==this.orderId||task.archive?.sourceKind!=='BLIND_BOX_RETENTION')throw Error('签署资料已更新，请刷新本单。');
+    if(task.id!==row.taskId||task.orderId!==this.orderId||task.kind!==row.signingKind||task.archive?.sourceKind!=='BLIND_BOX_RETENTION')throw Error('签署资料已更新，请刷新本单。');
     go('/pages/electronic-contracts/index?orderId='+encodeURIComponent(this.orderId)+'&taskId='+encodeURIComponent(row.taskId));
    }else if(row.status==='OFFERED'){
-    if(!await confirm('确认原车留用报价？',row.startsText+' 至 '+row.endsText+'，预计 '+row.estimate+' 元。三方签署后按实际分钟结算。'))return;
+    if(!await confirm('确认原车留用报价？',row.startsText+' 至 '+row.endsText+'，预计 '+row.estimate+' 元。'+row.partiesText+'签署生效后，按实际留用分钟结算。'))return;
     if(!this.visible||owner!==service.blindBoxRequestOwner())return;
     await service.confirmRetention(row);
     if(this.visible&&owner===service.blindBoxRequestOwner())await this.reload();

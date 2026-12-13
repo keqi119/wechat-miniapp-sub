@@ -100,7 +100,12 @@ export async function resolveElectronicPreparation(tx:any,kind:ElectronicDocumen
  if(kind==='EARLY_TERMINATION')return terminationPreparation(tx,resourceId);
  if(kind==='PRE_DELIVERY_CANCELLATION')return cancellation04Preparation(tx,resourceId);
  if(kind==='RENEWAL')return electronicRenewalPreparation(tx,resourceId);
- if(kind==='VEHICLE_SWAP'&&resourceId.startsWith('b04_'))return (await import('../luxury-blindbox/retention-signing')).retentionSigning(tx,resourceId);
+ if(kind==='BLIND_BOX_CROSS_RETENTION'||kind==='VEHICLE_SWAP'&&resourceId.startsWith('b04_')){
+  ensure(resourceId.startsWith('b04_'),409,'BLIND_BOX_RETENTION_CONFIRM','请从本次已确认的留用报价办理');
+  const source=await (await import('../luxury-blindbox/retention-signing')).retentionSigning(tx,resourceId);
+  ensure(source.kind===kind,409,'BLIND_BOX_RETENTION_PARTIES','签署方已变化，请刷新留用报价');
+  return source;
+ }
  if(kind==='VEHICLE_SWAP')return ['LUXURY_SCENE','LUXURY_SCENE_AMENDMENT'].includes((await tx.orderChange.findUnique({where:{id:resourceId},select:{kind:true}}))?.kind)?scenarioPreparation(tx,resourceId):electronicSwapPreparation(tx,resourceId);
  ensure(kind==='SUBSCRIPTION',409,'ELECTRONIC_PREPARATION_NOT_READY','本类电子协议准备入口尚未完成业务接入');
  await tx.$queryRaw`SELECT id FROM "Order" WHERE id=${resourceId} FOR UPDATE`;
@@ -160,7 +165,7 @@ export async function prepareElectronicDocument(tx:any,raw:unknown,actorId:strin
   const retention=source.scope.retentionSource;
   const allocationDoc=source.scope.allocationDocument;
   const designationDoc=source.scope.designationDocument;
-  if(allocationDoc||designationDoc)await requireCurrentStaff(tx,{id:actorId,role:staff.role,authVersion:staff.authVersion},'electronic-documents',true);
+  if(allocationDoc||designationDoc||retention)await requireCurrentStaff(tx,{id:actorId,role:staff.role,authVersion:staff.authVersion},'electronic-documents',true);
   const dedicatedSource=mainCarSource||sceneAgreement||blindBox||retention||allocationDoc||designationDoc;
   const v31Sources=dedicatedSource?null:source.sealGrantId?(await tx.electronicSealGrant.findUniqueOrThrow({where:{id:source.sealGrantId}})).sourceSnapshot:await freezeV31Preparation(tx,{kind:input.kind==='COOPERATION_GRANT'?'COOPERATION':input.kind,resourceId:input.resourceId,revision:['PRE_DELIVERY_CANCELLATION','EARLY_TERMINATION'].includes(input.kind)?source.scope.confirmedRevision:['VEHICLE_SWAP','RENEWAL'].includes(input.kind)?source.scope.quoteRevision:input.revision,businessHash:source.businessHash});
   const old=source.sealGrantId?await tx.electronicSigningTask.findUnique({where:{sealGrantId:source.sealGrantId},include:{parties:true}}):source.cooperationVersionId?await tx.electronicSigningTask.findUnique({where:{cooperationVersionId:source.cooperationVersionId},include:{parties:true}}):source.contract?.electronicTask;

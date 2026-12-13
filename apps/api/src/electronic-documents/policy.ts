@@ -12,12 +12,13 @@ const fresh=(value:unknown,now:Date,maxAgeMs=24*60*60*1000)=>{const time=electro
 
 export function requiredSignerRoles(kind:ElectronicDocumentKind):SignerRole[]{
   ensure(electronicDocumentKinds.includes(kind),409,'ELECTRONIC_KIND_INVALID','此类记录不属于电子合同签署范围');
-  if(isFourPartyAllocation(kind)||crossDesignation(kind))return ['CUSTOMER','OWNER','ACTUAL_OWNER','PLATFORM'];
+  if(isFourPartyAllocation(kind)||crossDesignation(kind)||kind==='BLIND_BOX_CROSS_RETENTION')return ['CUSTOMER','OWNER','ACTUAL_OWNER','PLATFORM'];
   return kind.startsWith('COOPERATION')?['OWNER','PLATFORM']:['CUSTOMER','OWNER','PLATFORM'];
 }
 export function assertElectronicParties(parties:Array<{role:SignerRole;subjectId:string}>,kind:ElectronicDocumentKind){
   const roles=requiredSignerRoles(kind);
   ensure(Array.isArray(parties)&&parties.length===roles.length&&roles.every(role=>parties.filter(p=>p?.role===role&&electronicId(p.subjectId)).length===1),409,'ELECTRONIC_PARTIES_MISMATCH','本文件的必需签署主体不完整或重复');
+  if(kind==='BLIND_BOX_CROSS_RETENTION')ensure(new Set(parties.map(p=>p.subjectId)).size===4,409,'ELECTRONIC_PARTIES_MISMATCH','跨出租方留用须由四个不同主体签署');
 }
 export function electronicIdentityReady(p:SigningPartyInput,now:Date):boolean{
   const cert=p?.certificate,at=now.getTime();

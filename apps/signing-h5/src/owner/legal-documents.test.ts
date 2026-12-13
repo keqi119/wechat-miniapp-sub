@@ -5,7 +5,7 @@ import type {LegalTask} from './legal-client.ts';
 test('cross lessor sees its own signing slot only on a matching four party confirmation',()=>{
  const other={role:'ACTUAL_OWNER',mode:'MANUAL',status:'PENDING',signedAt:null};
  const frozenSources={parties:{ACTUAL_OWNER:{id:'actual'}}};
- for(const [kind,code] of [['BLIND_BOX_CROSS_DESIGNATED','B04'],['BLIND_BOX_DESIGNATED_LESSOR','B03'],
+ for(const [kind,code] of [['BLIND_BOX_CROSS_RETENTION','B04'],['BLIND_BOX_CROSS_DESIGNATED','B04'],['BLIND_BOX_DESIGNATED_LESSOR','B03'],
   ['BLIND_BOX_CROSS_ALLOCATION','B02'],['BLIND_BOX_CROSS_LESSOR','B03']]){
   const v=task({kind,frozenSources,parties:[...task().parties,other],nextAction:{kind:'SIGN',role:'ACTUAL_OWNER'}});
   assert.ok(legalDocumentTitle(kind).startsWith(code));

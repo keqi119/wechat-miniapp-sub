@@ -65,7 +65,7 @@ function patchContractPlan(script,template,service){
 function patchElectronicContracts(script,template){
   const customerDocuments={
     BLIND_BOX_ALLOCATION:'B02 配车确认单',BLIND_BOX_CROSS_ALLOCATION:'B02 跨出租方配车确认单',BLIND_BOX_CROSS_LESSOR:'B03 跨出租方确认单',
-    BLIND_BOX_DESIGNATED:'B04 指定换用确认单',BLIND_BOX_CROSS_DESIGNATED:'B04 指定换用确认单',BLIND_BOX_DESIGNATED_LESSOR:'B03 指定换用跨出租方确认单'
+    BLIND_BOX_CROSS_RETENTION:'B04 原车留用确认单',BLIND_BOX_DESIGNATED:'B04 指定换用确认单',BLIND_BOX_CROSS_DESIGNATED:'B04 指定换用确认单',BLIND_BOX_DESIGNATED_LESSOR:'B03 指定换用跨出租方确认单'
   };
   script=once(script,'const CUSTOMER_KINDS=[',"const CUSTOMER_KINDS=["+JSON.stringify(Object.keys(customerDocuments)).slice(1,-1)+",");
   script=once(script,'const KINDS = {','const KINDS = {'+JSON.stringify(customerDocuments).slice(1,-1)+',');

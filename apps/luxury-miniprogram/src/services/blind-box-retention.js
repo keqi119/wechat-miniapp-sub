@@ -1,12 +1,27 @@
 const {sceneTransport}=require('./maincar');
 const {shanghai}=require('./blind-box-requests');
-const labels={OFFERED:'待核对报价',AWAITING_SIGNATURE:'待三方签署',EFFECTIVE:'留用已生效',REVIEW:'需人工复核',CANCELLED:'已取消'};
+const labels={OFFERED:'待核对报价',AWAITING_SIGNATURE:'待签署',EFFECTIVE:'留用已生效',REVIEW:'需人工复核',CANCELLED:'已取消'};
 function check(value){if(!value)throw Error('留用资料已变化，请刷新本单。');}
 function retentionRow(row,orderId){
  check(row&&row.orderId===orderId&&row.id&&Object.hasOwn(labels,row.status)&&Number.isInteger(row.revision)&&
    /^[a-f0-9]{64}$/.test(row.sourceHash)&&row.vin&&row.ownerName&&Number.isSafeInteger(row.estimatedFen)&&row.estimatedFen>=0&&
    Number.isSafeInteger(row.monthlyFen)&&row.monthlyFen>0&&Date.parse(row.endsAt)>Date.parse(row.startsAt));
- return {...row,label:labels[row.status],estimate:(row.estimatedFen/100).toFixed(2),monthly:(row.monthlyFen/100).toFixed(2),
+ const crossLessor=row.signingKind==='BLIND_BOX_CROSS_RETENTION';
+ check(typeof row.ownerName==='string'&&row.ownerName.trim()&&(crossLessor?
+  typeof row.subscriptionOwnerName==='string'&&row.subscriptionOwnerName.trim():
+  (row.signingKind===undefined||row.signingKind==='VEHICLE_SWAP')&&row.subscriptionOwnerName===undefined));
+ const partiesText=crossLessor?'四方':'三方';
+ const detail=row.statement;
+ let actual={};
+ if(detail!==undefined){
+  check(row.status==='EFFECTIVE'&&row.settled===true&&detail&&Number.isSafeInteger(detail.amountFen)&&detail.amountFen>=0&&
+   Number.isFinite(detail.actualMinutes)&&detail.actualMinutes>=0&&Number.isSafeInteger(detail.termCount)&&detail.termCount>0&&
+   (detail.amountFen>0?typeof row.billId==='string'&&row.billId:row.billId===null));
+  const seconds=Math.round(detail.actualMinutes*60),rest=seconds%60;
+  actual={actualText:(detail.amountFen/100).toFixed(2),durationText:Math.floor(seconds/60)+' 分钟'+(rest?' '+rest+' 秒':'')};
+ }
+ return {...row,...actual,crossLessor,partiesText,signingKind:row.signingKind||'VEHICLE_SWAP',
+   label:row.settled&&row.status==='EFFECTIVE'?'已结算':row.status==='AWAITING_SIGNATURE'?'待'+partiesText+'签署':labels[row.status],estimate:(row.estimatedFen/100).toFixed(2),monthly:(row.monthlyFen/100).toFixed(2),
    startsText:shanghai(Date.parse(row.startsAt)),endsText:shanghai(Date.parse(row.endsAt))};
 }
 function retentionConfirmation(row){

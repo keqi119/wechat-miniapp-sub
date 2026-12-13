@@ -8,7 +8,7 @@ export type ElectronicActor={kind:'ADMIN'|'CUSTOMER'|'OWNER';id:string;ownerId?:
 function companyRole(task:any,ownerId?:string){
  if(!ownerId)return null;
  return ownerId===task.platformSubjectId?'PLATFORM':ownerId===task.ownerId?'OWNER':
-  (isFourPartyAllocation(task.kind)||crossDesignation(task.kind))&&task.parties.some((p:any)=>p.role==='ACTUAL_OWNER'&&p.subjectId===ownerId)?'ACTUAL_OWNER':null;
+  (isFourPartyAllocation(task.kind)||crossDesignation(task.kind)||task.kind==='BLIND_BOX_CROSS_RETENTION')&&task.parties.some((p:any)=>p.role==='ACTUAL_OWNER'&&p.subjectId===ownerId)?'ACTUAL_OWNER':null;
 }
 
 // Dedicated R4 tasks have no V3.1 party map. Only project this authenticated company's own role.

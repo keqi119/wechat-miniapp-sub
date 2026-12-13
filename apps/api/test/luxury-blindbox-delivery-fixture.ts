@@ -28,14 +28,14 @@ export async function prepareRotationCars(h:JourneyHarness,first:Vehicle){
  }});
 }
 
-export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|null=null){
+export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|'RETAIN'|null=null){
  ctx.mock.timers.enable({apis:['Date'],now:Date.now()});
  const writer=new ContractPdfArtifactWriterService(h.db);
  const expiration=new Date(+startsAt+90*86400000);
  const plan=order.finalPlanSnapshot;
  await h.db.adminSession.updateMany({where:{adminId:{in:[h.maker.id,h.finance.id,h.reviewer.id]}},data:{expiresAt:expiration}});
  await h.db.customerSession.updateMany({where:{customerId:{in:[customer.id,other.id]}},data:{expiresAt:expiration}});
- async function archive(kind:'SUBSCRIPTION'|AllocationDocumentKind|DesignationKind,resourceId:string,revision:number){
+ async function archive(kind:'SUBSCRIPTION'|AllocationDocumentKind|DesignationKind|'VEHICLE_SWAP'|'BLIND_BOX_CROSS_RETENTION',resourceId:string,revision:number){
   await h.db.eSignAccount.update({where:{customerId:customer.id},data:{checkedAt:new Date()}});
   const prepared=await h.db.serial(tx=>prepareElectronicDocument(tx,{kind,resourceId,revision,idempotencyKey:randomUUID()},h.maker.id,writer,{
    fontPath:process.env.CONTRACT_CJK_FONT_PATH,
@@ -52,7 +52,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    },
   }));
   ctx.mock.timers.tick(120000);
-  const beforeLastSignature=crossDesignation(kind)||kind==='BLIND_BOX_CROSS_ALLOCATION'||kind==='BLIND_BOX_CROSS_LESSOR'
+  const beforeLastSignature=kind==='BLIND_BOX_CROSS_RETENTION'||crossDesignation(kind)||kind==='BLIND_BOX_CROSS_ALLOCATION'||kind==='BLIND_BOX_CROSS_LESSOR'
    ?async(tx:any,taskId:string)=>{
     assert.equal(await tx.electronicSigningParty.count({where:{taskId,status:'SIGNED'}}),3);
     await tx.$executeRawUnsafe('SAVEPOINT missing_fourth_signature');
@@ -64,6 +64,12 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    await finalizeElectronicArchive(tx,prepared.taskId);
    const task=await tx.electronicSigningTask.findUniqueOrThrow({where:{id:prepared.taskId}});
    if(kind==='SUBSCRIPTION')await activateElectronicSubscription(tx,task);
+   else if(kind==='VEHICLE_SWAP'||kind==='BLIND_BOX_CROSS_RETENTION'){
+    const {activateRetention}=await import('../src/luxury-blindbox/retention-signing');
+    assert.equal(await activateRetention(tx,task),true);
+    assert.equal(await activateRetention(tx,task),true);
+    await assert.rejects(activateRetention(tx,{...task,id:randomUUID()}),(e:any)=>e.getResponse?.().error?.code==='BLIND_BOX_RETENTION_ARCHIVE');
+   }
    else if(designationKind(kind)){
     const bound={...task,kind,orderId:order.id,customerId:customer.id,contractId:task.contractId!};
     await archiveDesignation(tx,bound);
@@ -142,6 +148,85 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  await h.db.legalDocument.update({where:{id:b02},data:{status:'RETIRED'}});
  const used=await deliver(allocation.id,600).finally(()=>h.db.legalDocument.update({where:{id:b02},data:{status:'PUBLISHED'}}));
  assert.equal(+used.rotationDueAt-+used.noticeDueAt!,72*3600000);
+ if(exchange==='RETAIN'){
+  const base='/admin/luxury/blind-box/orders/'+order.id;
+  const customerOffers='/customer/luxury/blind-box/orders/'+order.id+'/retentions';
+  async function retain(current:typeof used){
+   const owner=await h.db.partnerAgreementVehicle.findFirstOrThrow({where:{vehicleId:current.vehicleId}});
+   const cross=owner.ownerId!==plan.lessorSnapshot.ownerId;
+   const end=new Date(+current.rotationDueAt+120*60_000);
+   const request={custodyId:current.id,startsAt:current.rotationDueAt.toISOString(),endsAt:end.toISOString(),
+    handoverLocation:'本地换车场地',idempotencyKey:randomUUID()};
+   const offered=await h.post(base+'/retentions',request);
+   assert.deepEqual(await h.post(base+'/retentions',request),offered);
+   await h.reject(customerOffers,undefined,other,'NOT_FOUND');
+   const item=(await h.get(customerOffers,customer)).items.find((r:any)=>r.id===offered.id);
+   assert.equal(item.signingKind,cross?'BLIND_BOX_CROSS_RETENTION':'VEHICLE_SWAP');
+   assert.equal(item.estimatedFen,8325);
+   assert.equal(item.vin,current.vin);
+   const actual=await h.db.vehicleOwner.findUniqueOrThrow({where:{id:owner.ownerId}});
+   assert.equal(item.ownerName,actual.name);
+   assert.equal(item.subscriptionOwnerName,cross?plan.partiesSnapshot.find((p:any)=>p.role==='OWNER').name:undefined);
+   assert.equal(item.source,undefined);
+   assert.doesNotMatch(JSON.stringify(item),/shareBps|fixedRent|cooperationVersionId|agreementHash/);
+   const accept={revision:item.revision,sourceHash:item.sourceHash,idempotencyKey:randomUUID()};
+   const confirm=customerOffers+'/'+item.id+'/confirm';
+   await h.reject(confirm,accept,other,'NOT_FOUND');
+   const confirmed=await h.post(confirm,accept,customer);
+   assert.deepEqual(await h.post(confirm,accept,customer),confirmed);
+   assert.equal(confirmed.status,'AWAITING_SIGNATURE');
+   const {resolveElectronicPreparation}=await import('../src/electronic-documents/prepare');
+   await assert.rejects(h.db.serial(tx=>resolveElectronicPreparation(tx,cross?'VEHICLE_SWAP':'BLIND_BOX_CROSS_RETENTION',item.id)),
+    (e:any)=>e.getResponse?.().error?.code==='BLIND_BOX_RETENTION_PARTIES');
+   const before=await h.db.bill.count({where:{orderId:order.id}});
+   await archive(item.signingKind,item.id,confirmed.revision);
+   const signed=await h.db.luxuryBlindBoxRetention.findUniqueOrThrow({where:{id:item.id}});
+   assert.equal(signed.status,'EFFECTIVE');
+   assert.equal(signed.ownerId,owner.ownerId);
+   const task=await h.db.electronicSigningTask.findUniqueOrThrow({where:{contractId:signed.contractId!},include:{parties:true}});
+   assert.equal(task.ownerId,plan.lessorSnapshot.ownerId);
+   assert.equal(task.parties.length,cross?4:3);
+   assert.equal(task.parties.every(p=>p.mode==='MANUAL'&&p.status==='SIGNED'),true);
+   assert.equal(task.parties.find(p=>p.role==='ACTUAL_OWNER')?.subjectId,cross?owner.ownerId:undefined);
+   const path=base+'/retentions/'+item.id+'/settle';
+   await h.reject(path,{},h.reviewer,'BLIND_BOX_RETENTION_RETURN');
+   assert.equal(await h.db.bill.count({where:{orderId:order.id}}),before);
+   const unchanged=await h.db.luxuryBlindBoxCustody.findUniqueOrThrow({where:{id:current.id}});
+   assert.equal(+unchanged.rotationDueAt,+current.rotationDueAt);
+   assert.equal(unchanged.returnedAt,null);
+   async function settle(minutes:number,fen:number){
+    const result=await h.post(path,{},h.reviewer);
+    assert.deepEqual(await h.post(path,{},h.reviewer),result);
+    assert.equal(result.actualMinutes,minutes);
+    assert.equal(result.amountFen,fen);
+    const settlement=await h.db.luxuryBlindBoxRetentionSettlement.findUniqueOrThrow({where:{custodyId:current.id}});
+    assert.equal(settlement.billId,result.billId);
+    const listed=(await h.get(customerOffers,customer)).items.find((r:any)=>r.id===item.id);
+    assert.equal(listed.estimatedFen,8325);
+    assert.deepEqual(listed.statement,{actualMinutes:minutes,amountFen:fen,termCount:1});
+    assert.equal(listed.billId,result.billId);
+    assert.equal((settlement.source as any).vehicleId,current.vehicleId);
+    assert.equal((await h.db.bill.findUniqueOrThrow({where:{id:result.billId}})).amount,fen);
+   }
+   return {end,cross,settle};
+  }
+  const first=await retain(used);
+  const rotation=await h.post(base+'/rotations',{custodyId:used.id,exchangeAt:first.end.toISOString(),handoverLocation:'本地换车场地'});
+  await drawAndSign(rotation.id,true);
+  ctx.mock.timers.setTime(+first.end);
+  await receive(allocation.id,'ROTATION_RETURN',630);
+  await first.settle(120,8325);
+  ctx.mock.timers.tick(60_000);
+  const next=await deliver(rotation.id,700);
+  assert.notEqual(next.vehicleId,used.vehicleId);
+  const second=await retain(next);
+  assert.notEqual(first.cross,second.cross);
+  ctx.mock.timers.setTime(+next.rotationDueAt+30*60_000);
+  await receive(rotation.id,'SEGMENT_RETURN',710);
+  await second.settle(30,2081);
+  assert.equal(h.esignCalls+h.externalCalls+h.payment.providerCalls,0);
+  return;
+ }
  const pendingDesignation=await designationJourney(h,used,customer,other,archive,exchange,ctx,{sign:drawAndSign,deliver});
  if(exchange){
   const refunds=exchange==='DELIVER'?2:exchange==='LATE'?0:1;
