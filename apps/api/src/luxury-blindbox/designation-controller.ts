@@ -1,3 +1,7 @@
+import {requireCancellationRefundStaff} from '../billing/renewal-cancellation-refunds';
+import {cancellationInput,customerRequest,reviewInput} from './designation-cancellation-policy';
+import {settlementFile} from './designation-settlement-source';
+import {recordSettlement,readSettlements} from './designation-settlement';
 import {Body,Controller,Get,Inject,Param,Post,Query,Req,Res} from '@nestjs/common';
 import type {Prisma} from '@prisma/client';
 import {blindBoxR4RuleVersion} from './r4-documents';
@@ -26,6 +30,7 @@ export async function designationOwner(tx:Prisma.TransactionClient,req:unknown,o
  return {customerId:actor.customerId,appId:actor.appId};
 }
 
+type SettlementPath={orderId:string;id:string;paymentId?:string};
 type FileScope={orderId:string;id:string;offerId:string};
 function offerScope({orderId,id,offerId}:FileScope){
  return {orderId:initialId.parse(orderId),designationId:initialId.parse(id),offerId:initialId.parse(offerId)};
@@ -34,6 +39,77 @@ function offerScope({orderId,id,offerId}:FileScope){
 @Controller()
 export class BlindBoxDesignationController{
  constructor(@Inject(Db) private db:Db){}
+ private async accessSettlement(tx:Prisma.TransactionClient,req:unknown,raw:SettlementPath,staff:boolean,write=false){
+  const orderId=initialId.parse(raw.orderId),designationId=initialId.parse(raw.id);
+  const actor=staff?(await staffActor(tx,req,write)).id:(await designationOwner(tx,req,orderId)).customerId;
+  await lockOrder(tx,orderId);
+  return {orderId,designationId,actor};
+ }
+ @Get('customer/luxury/blind-box/orders/:orderId/designations/:id/settlements')
+ customerStatements(@Param() raw:SettlementPath,@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   const {orderId,designationId}=await this.accessSettlement(tx,req,raw,false);
+   return readSettlements(tx,orderId,designationId,false);
+  });
+ }
+ @Get('customer/luxury/blind-box/orders/:orderId/designations/:id/settlements/:paymentId/evidence/:fileId')
+ async customerStatementFile(@Param() raw:SettlementPath&{fileId:string},@Req() req:unknown,@Res() res:any){
+  const file=await this.db.serial(async tx=>{
+   const {orderId,designationId}=await this.accessSettlement(tx,req,raw,false);
+   return settlementFile(tx,{orderId,designationId,paymentId:initialId.parse(raw.paymentId)},initialId.parse(raw.fileId));
+  });
+  res.setHeader('Cache-Control','private, no-store');
+  return streamFile(file,res,{relativeToStorageRoot:true});
+ }
+ @Post('customer/luxury/blind-box/orders/:orderId/designations/:id/settlements/:paymentId/request')
+ requestSettlement(@Param() raw:SettlementPath,@Req() req:unknown,@Body() input:unknown){
+  return this.db.serial(async tx=>{
+   const {orderId,designationId,actor}=await this.accessSettlement(tx,req,raw,false,true);
+   return recordSettlement(tx,{orderId,designationId,paymentId:initialId.parse(raw.paymentId)},actor,
+    {kind:'REQUEST',body:customerRequest.parse(input)},new Date());
+  });
+ }
+ @Post('customer/luxury/blind-box/orders/:orderId/designations/:id/settlements/:paymentId/opinion')
+ opinionSettlement(@Param() raw:SettlementPath,@Req() req:unknown,@Body() input:unknown){
+  return this.db.serial(async tx=>{
+   const {orderId,designationId,actor}=await this.accessSettlement(tx,req,raw,false,true);
+   return recordSettlement(tx,{orderId,designationId,paymentId:initialId.parse(raw.paymentId)},actor,
+    {kind:'OPINION',body:customerRequest.parse(input)},new Date());
+  });
+ }
+ @Get('admin/luxury/blind-box/orders/:orderId/designations/:id/settlements')
+ staffStatements(@Param() raw:SettlementPath,@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   const {orderId,designationId}=await this.accessSettlement(tx,req,raw,true);
+   return readSettlements(tx,orderId,designationId,true);
+  });
+ }
+ @Get('admin/luxury/blind-box/orders/:orderId/designations/:id/settlements/:paymentId/evidence/:fileId')
+ async staffStatementFile(@Param() raw:SettlementPath&{fileId:string},@Req() req:unknown,@Res() res:any){
+  const file=await this.db.serial(async tx=>{
+   const {orderId,designationId}=await this.accessSettlement(tx,req,raw,true);
+   return settlementFile(tx,{orderId,designationId,paymentId:initialId.parse(raw.paymentId)},initialId.parse(raw.fileId));
+  });
+  res.setHeader('Cache-Control','private, no-store');
+  return streamFile(file,res,{relativeToStorageRoot:true});
+ }
+ @Post('admin/luxury/blind-box/orders/:orderId/designations/:id/settlements/:paymentId/assessment')
+ assessmentSettlement(@Param() raw:SettlementPath,@Req() req:unknown,@Body() input:unknown){
+  return this.db.serial(async tx=>{
+   const {orderId,designationId,actor}=await this.accessSettlement(tx,req,raw,true,true);
+   return recordSettlement(tx,{orderId,designationId,paymentId:initialId.parse(raw.paymentId)},actor,
+    {kind:'ASSESS',body:cancellationInput.parse(input)},new Date());
+  });
+ }
+ @Post('admin/luxury/blind-box/orders/:orderId/designations/:id/settlements/:paymentId/review')
+ reviewSettlement(@Param() raw:SettlementPath,@Req() req:unknown,@Body() input:unknown){
+  return this.db.serial(async tx=>{
+   const {orderId,designationId,actor}=await this.accessSettlement(tx,req,raw,true,true);
+   await requireCancellationRefundStaff(tx,(req as {admin:unknown}).admin);
+   return recordSettlement(tx,{orderId,designationId,paymentId:initialId.parse(raw.paymentId)},actor,
+    {kind:'REVIEW',body:reviewInput.parse(input)},new Date());
+  });
+ }
  @Get('customer/luxury/blind-box/designation-orders')
  orders(@Req() req:unknown){
   return this.db.serial(async tx=>{

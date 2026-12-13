@@ -26,6 +26,14 @@ test('a confirmed pair remains in view after quote expiry and cannot be withdraw
  for(const bad of [{offer},{offer:null,locked:false},{revision:0},{status:'REQUESTED'}])
   assert.throws(()=>readList({...list,items:[{...booked,...bad}]},'order'));
 });
+test('paid cancellation links B07 after both vehicles are released and never presents an unpaid withdrawal',()=>{
+ const item={...held,status:'CANCELLED',revision:2,locked:false,settlement:'ASSESS',offer:{...offer,status:'CANCELLED',revision:2}};
+ const state=readList({...info,items:[item]},'order'),row=state.items[0];
+ assert.deepEqual(state.followup,{id:row.id,label:row.label,more:0});
+ assert.equal(readList(info,'order').followup,null);
+ assert.equal(row.statusText,'已取消');assert.equal(row.settlement,'ASSESS');assert.equal(row.held,false);
+ assert.throws(()=>readList({...info,items:[{...item,status:'REQUESTED'}]},'order'));
+});
 function fixture(context={}){
  let page,owner='self';
  const calls=[],nav=[];

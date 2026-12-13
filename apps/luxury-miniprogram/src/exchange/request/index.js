@@ -2,7 +2,7 @@ const service=require('../../services/index');
 const {go,confirm}=require('../../utils/page');
 const {selection,readList,readOptions,readRecord,line}=require('./model');
 
-const clear={paymentReview:false,current:null,pending:null,items:[],quote:null,chosen:null,date:'',time:'',days:3,
+const clear={paymentReview:false,followup:null,current:null,pending:null,items:[],quote:null,chosen:null,date:'',time:'',days:3,
  outboundLocation:'',returnLocation:'',same:false,problem:'',message:'',error:'',ok:'',history:false,
  loading:false,busy:false,checking:false,failed:false,unknown:false};
 const periods=Array.from({length:12},(_,i)=>(i+3)+' 天');
@@ -62,6 +62,11 @@ Page({
   const p=this.data.pending;
   if(this.data.busy||!this.current()||!p?.held||p.booked||!p.offerId)return;
   go('/exchange/review/index?orderId='+this.orderId+'&designationId='+p.id+'&offerId='+p.offerId);
+ },
+ settlement(e){
+  if(this.data.busy||!this.current())return;
+  const r=[this.data.pending,...this.data.items].find(x=>x?.id===e.currentTarget.dataset.id);
+  if(r?.settlement)go('/exchange/settlement/index?orderId='+this.orderId+'&designationId='+r.id);
  },
  signIn(){go('/pages/profile/index');},
  history(){if(this.current())this.setData({history:!this.data.history});},

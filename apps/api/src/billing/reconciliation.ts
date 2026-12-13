@@ -4,7 +4,9 @@ import {assertIndependentStaffReview} from '../partners/capabilities';
 import {hasRefundReceipt,refundCashState} from './refund-proof';
 import {canonicalHash} from '../customers/types';
 import {assertNotAssetFiles} from '../files/asset-files';
-import {Body,Controller,Get,Inject,Param,Post,Req} from '@nestjs/common';
+import {streamFile} from '../files/storage';
+import {designationBillType} from '../luxury-blindbox/designation-checkout-policy';
+import {Body,Controller,Get,Inject,Param,Post,Req,Res} from '@nestjs/common';
 import {z} from 'zod';
 import {Db} from '../common/db';
 import {audit,hash,key,text,fileIds} from '../common/data';
@@ -39,7 +41,12 @@ async function evidence(tx:any,ids:string[]){const files=await tx.storedFile.fin
 async function authorizeRefund(tx:any,p:any,input:any){
  const o=await tx.refundObligation.findUnique({where:{id:input.obligationId??''}});
  ensure(o&&o.paymentId===p.id&&o.customerId===p.customerId&&o.orderId===p.bill.orderId&&canonicalHash(o.source)===o.sourceHash&&Number.isSafeInteger(input.refundAmount)&&input.refundAmount>0&&input.refundAmount<=o.amount,409,'REFUND_OBLIGATION_SOURCE');
- const method=input.refundMethod??'WECHAT_ORIGINAL';if(method==='MANUAL_BANK')ensure(input.accountHash&&await tx.refund.count({where:{obligationId:o.id,amount:input.refundAmount,method:'MANUAL_BANK',bankAccount:{path:['hash'],equals:input.accountHash}}}),409,'REFUND_ACCOUNT_CHANGED');
+ const method=input.refundMethod??'WECHAT_ORIGINAL';
+ if(p.bill.type===designationBillType){
+  const {authorizeDesignationRefund}=await import('../luxury-blindbox/designation-refunds');
+  await authorizeDesignationRefund(tx,o,p.id,method);
+ }
+ if(method==='MANUAL_BANK')ensure(input.accountHash&&await tx.refund.count({where:{obligationId:o.id,amount:input.refundAmount,method:'MANUAL_BANK',bankAccount:{path:['hash'],equals:input.accountHash}}}),409,'REFUND_ACCOUNT_CHANGED');
  const target=input.refundId?await tx.refund.findUnique({where:{id:input.refundId}}):null;
  if(input.refundId)ensure(target&&target.paymentId===p.id&&target.obligationId===o.id&&target.amount===input.refundAmount&&['PENDING_APPROVAL','PROCESSING','FAILED'].includes(target.status),409,'REFUND_OBLIGATION_SOURCE');
  if(method==='MANUAL_BANK')ensure(target&&target.bankAccount?.hash===input.accountHash,409,'REFUND_ACCOUNT_CHANGED');
@@ -51,7 +58,9 @@ export class PaymentReconciliationService {
  investigation(tx:any,actor:any,id:string,reviewId:string){return readRefundInvestigation(tx,actor,id,reviewId);}
  appendInvestigation(tx:any,actor:any,id:string,reviewId:string,raw:unknown){return appendRefundInvestigation(tx,actor,id,reviewId,raw);}
  reviewInvestigation(tx:any,actor:any,id:string,reviewId:string,raw:unknown){return reviewRefundInvestigation(tx,actor,id,reviewId,raw);}
- async list(tx:any,actor:any,id:string){await finance(tx,actor);const payment=await tx.payment.findUnique({where:{id},include:{bill:true}});ensure(payment,404,'NOT_FOUND','付款不存在');const items=await tx.paymentReconciliation.findMany({where:{paymentId:id},orderBy:{createdAt:'desc'}});await assertNotAssetFiles(tx,items.flatMap((item:any)=>item.evidenceFileIds||[]));return{items:items.map((r:any)=>r.resolution==='DUPLICATE_REFUND_CHANNEL_RECEIPT'?{...r,investigation:{actions:refundInvestigationActions(id,r.id)}}:r),total:items.length,allowedResolutions:allowedReconciliationResolutions(payment.bill)};}
+ async list(tx:any,actor:any,id:string){await finance(tx,actor);const payment=await tx.payment.findUnique({where:{id},include:{bill:true}});ensure(payment,404,'NOT_FOUND','付款不存在');const items=await tx.paymentReconciliation.findMany({where:{paymentId:id},orderBy:{createdAt:'desc'}});await assertNotAssetFiles(tx,items.flatMap((item:any)=>item.evidenceFileIds||[]));const designation=payment.bill.type===designationBillType&&payment.status==='SUCCEEDED'?
+   {designationSettlement:await (await import('../luxury-blindbox/designation-settlement')).readFinanceSettlement(tx,id)}:{};
+  return{...designation,items:items.map((r:any)=>r.resolution==='DUPLICATE_REFUND_CHANNEL_RECEIPT'?{...r,investigation:{actions:refundInvestigationActions(id,r.id)}}:r),total:items.length,allowedResolutions:allowedReconciliationResolutions(payment.bill)};}
  async submit(tx:any,actor:any,id:string,raw:unknown){const input=submitInput.parse(raw);await finance(tx,actor);const payment=await paymentWithLock(tx,id);const result=await archiveCommand(tx,actor,id,'PAYMENT_RECONCILIATION_SUBMIT',input,async()=>{
   ensure(payment.revision===input.revision,409,'REVISION_CONFLICT','付款记录已变化，请刷新');ensure(payment.reconciliationRequired&&payment.status==='SUCCEEDED',409,'RECONCILIATION_NOT_REQUIRED','当前付款无需异常核对');
   ensure(!await tx.paymentReconciliation.count({where:{paymentId:id,status:'SUBMITTED',resolution:{not:'DUPLICATE_REFUND_CHANNEL_RECEIPT'}}}),409,'RECONCILIATION_PENDING','已有待审核核对记录');await evidence(tx,input.evidenceFileIds);
@@ -88,6 +97,26 @@ export class PaymentReconciliationService {
 @Controller('admin/payments/:id/reconciliations')
 export class PaymentReconciliationController {
  private service=new PaymentReconciliationService();
+ @Post('designation/review') reviewDesignation(@Param('id')id:string,@Body()body:unknown,@Req()r:any){
+  return this.db.serial(async tx=>{
+   await finance(tx,r.admin);
+   const p=await paymentWithLock(tx,id);
+   ensure(p.bill.type===designationBillType,404,'NOT_FOUND');
+   const {recordSettlement,financeSettlementScope}=await import('../luxury-blindbox/designation-settlement');
+   const {reviewInput}=await import('../luxury-blindbox/designation-cancellation-policy');
+   return recordSettlement(tx,await financeSettlementScope(tx,id),r.admin.id,{kind:'REVIEW',body:reviewInput.parse(body)},new Date());
+  });
+ }
+ @Get('designation/evidence/:fileId') async designationEvidence(@Param('id')id:string,@Param('fileId')fileId:string,@Req()r:any,@Res()res:any){
+  const file=await this.db.serial(async tx=>{
+   await finance(tx,r.admin);
+   const {financeSettlementScope}=await import('../luxury-blindbox/designation-settlement');
+   const {settlementFile}=await import('../luxury-blindbox/designation-settlement-source');
+   return settlementFile(tx,await financeSettlementScope(tx,id),fileId);
+  });
+  res.setHeader('Cache-Control','private, no-store');
+  return streamFile(file,res,{relativeToStorageRoot:true});
+ }
  constructor(@Inject(Db)private db:Db){}
  @Get()list(@Param('id')id:string,@Req()r:any){return this.db.serial(tx=>this.service.list(tx,r.admin,id));}
  @Post()submit(@Param('id')id:string,@Body()body:unknown,@Req()r:any){return this.db.serial(tx=>this.service.submit(tx,r.admin,id,body));}

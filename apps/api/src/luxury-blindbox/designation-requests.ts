@@ -87,7 +87,17 @@ export async function listDesignations(tx:Tx,orderId:string,now:Date){
   where:{orderId,customerId:signed.customerId,appId:signed.appId,status:'REVIEW',payment:{reconciliationRequired:true}},
   select:{offer:{select:{designationId:true}}}});
  const flagged=new Set(reviews.map(r=>r.offer.designationId));
- const items=rows.map(r=>({...requestView(r,now),...(flagged.has(r.id)?{paymentReview:true}:{})}));
+ const received=await tx.luxuryBlindBoxDesignationCheckout.findMany({where:{orderId,customerId:signed.customerId,appId:signed.appId,
+  bill:{payments:{some:{status:'SUCCEEDED'}}}},select:{offer:{select:{designationId:true}},bill:{select:{
+   payments:{where:{status:'SUCCEEDED'},select:{reconciliationRequired:true}}}},settlements:{orderBy:{createdAt:'desc'},take:1,select:{kind:true}}}});
+ const paid=new Map<string,string>();
+ for(const r of received){
+  const id=r.offer.designationId;
+  if(r.bill.payments.some(p=>p.reconciliationRequired))flagged.add(id);
+  if(!paid.has(id)||r.settlements.length)paid.set(id,r.settlements[0]?.kind??'PAID');
+ }
+ const items=rows.map(r=>({...requestView(r,now),...(flagged.has(r.id)?{paymentReview:true}:{}),
+  ...(paid.has(r.id)?{settlement:paid.get(r.id)}:{})}));
  const custody=await tx.luxuryBlindBoxCustody.findFirst({where:{orderId,customerId:signed.customerId,contractId:signed.contractId,
   returnedAt:null,assignment:{status:'ACTIVE',endAt:null},allocation:{status:'CONFIRMED',appId:signed.appId}},
   select:{id:true,segmentEndAt:true,rotationDueAt:true,reservation:{select:{packageSnapshot:true}},

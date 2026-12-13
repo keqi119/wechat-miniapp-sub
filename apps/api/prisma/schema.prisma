@@ -1081,6 +1081,7 @@ model Bill {
   @@unique([id,orderId,customerId,serviceStageId],map:"Bill_cancellation_source_key")
 }
 model Payment {
+ designationSettlements LuxuryBlindBoxDesignationSettlement[]
  designationCheckout LuxuryBlindBoxDesignationCheckout?
  depositApplications DepositApplication[]
  appId String?
@@ -2576,7 +2577,30 @@ model LuxuryBlindBoxCustody {
  @@index([orderId,deliveredAt])
 }
 
+model LuxuryBlindBoxDesignationSettlement {
+ id String @id @default(cuid())
+ billId String
+ orderId String
+ customerId String
+ checkout LuxuryBlindBoxDesignationCheckout @relation(fields:[billId,orderId,customerId],references:[billId,orderId,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LBDSet_checkout_fkey")
+ paymentId String
+ payment Payment @relation(fields:[paymentId,billId,customerId],references:[id,billId,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LBDSet_payment_fkey")
+ kind String
+ revision Int
+ actorType String
+ actorId String
+ idempotencyKey String
+ commandHash String
+ source Json
+ sourceHash String
+ createdAt DateTime
+ @@unique([paymentId,revision],map:"LBDSet_revision_key")
+ @@unique([actorType,actorId,idempotencyKey],map:"LBDSet_command_key")
+ @@index([orderId,billId],map:"LBDSet_order_idx")
+}
+
 model LuxuryBlindBoxDesignationCheckout {
+ settlements LuxuryBlindBoxDesignationSettlement[]
  id String @id @default(cuid())
  orderId String
  customerId String

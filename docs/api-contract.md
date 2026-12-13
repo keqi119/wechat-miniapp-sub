@@ -996,3 +996,14 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - 豪车小程序「我的」中的本人账单、付款记录及对应通知支持随机抽卡订单。记录列表和详情仍逐单校验客户归属与应用，订单、交接及其他资料沿用各自的读取权限。
 
 - 指定换车预付款独立核对。缺少基于实际履约情况的应退明细时，通用退款申请不能直接支用该笔实收。
+
+## 2026-12-13 · 豪车 1.3.7 随机抽卡指定换车交车前结算
+
+使用原 R4 订单、指定换车申请和原收款。订单加锁后按每笔实收分别登记 B07 结算，全部金额为整数分。已交车的换用不可走交付前取消流程。
+
+- `GET /{customer|admin}/luxury/blind-box/orders/:orderId/designations/:id/settlements` 返回按原付款区分的 items。列示原定时间、费用行及退还主体、申请与意见、各次费用核定、复核、应退、退款中、实退和应退期限。后台另含退款义务、可申请余额和原退款单号。客户须为同一应用下的订单本人，后台校验在职与当前权限。
+- 在该列表路径后加 `/:paymentId/evidence/:fileId` 读取本笔办理依据或成本凭据。核验附件与原提交者、存储内容和事件的绑定，禁止缓存。运营须先脱敏并确认可向客户披露。
+- 在客户列表路径后加 `/:paymentId/request` 或 `/:paymentId/opinion` 发送 POST。字段为 revision、idempotencyKey、note。提交申请不改变车辆的实际占用或预约。意见可追加，不能直接修改金额。
+- 后台列表后加 `/:paymentId/assessment` 发送 POST。字段含 revision、idempotencyKey、cause、reason、basisId、noDelivery 与 shareEvidence 两项明确确认、costs 数组。仅 CUSTOMER 可登记无法避免的成本，逐笔给出原付款行 line、种类 kind、说明 detail、凭据 evidenceId、unavoidable、incurredFen、avoidedFen、returnedFen、disputedFen。净额为已发生扣除已避免和已退回。供方原因 SUPPLIER 和未用于预约的实收 UNAPPLIED 不扣费。首次核定未交车才成对释放本预约，未应用的额外付款不能取消另一笔已确认预约。
+- 复核 POST `/:paymentId/review`，提交 revision、idempotencyKey、sourceHash、decision（APPROVE 或 REVISE）、note。独立复核通过只建立本次增量退款义务，期限为确认后七个工作日。退回更正不恢复预约。争议可复核后追加退还，各行已核定应退不能减少。命令按版本、参与人、幂等键和内容核对。
+- 财务 GET `/admin/payments/:id/reconciliations` 附 designationSettlement。该路径后加 `/designation/review` 可复核，加 `/designation/evidence/:fileId` 可核对凭据。迟到款先双人核对 REFUND_ONLY，再凭本笔义务、原收款和有效代退权限申请微信原路退款，到账后再按 REFUNDED 核对。退款申请沿用原独立审批与回执查验。已确认退还部分不重新形成应收。不得通过通用退款绕过本次费用核对，也不据此发放积分或分润。

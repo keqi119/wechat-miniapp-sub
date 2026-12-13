@@ -1,0 +1,56 @@
+const assert=require('node:assert/strict');
+const {test}=require('node:test');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const {read}=require('../src/exchange/settlement/model');
+const {create}=require('../src/exchange/settlement/api');
+const scope={orderId:'o',designationId:'d'},at='2027-02-18T00:00:00Z';
+const line={label:'指定换用租金',key:'rent',amountFen:299700,refundPayer:'租赁方',refundAgent:'平台'};
+const measurement={cause:'CUSTOMER',sourceHash:'a'.repeat(64),paidFen:299700,costFen:2000,disputedFen:1500,refundFen:297700,
+ basisId:'basis',costs:[{kind:'TRANSPORT',line:'rent',evidenceId:'proof',detail:'单次运输',incurredFen:2500,avoidedFen:300,
+ returnedFen:200,netFen:2000,disputedFen:1500}],lines:[{key:'rent',paidFen:299700,costFen:2000,disputedFen:1500,refundFen:297700}]};
+const item={amountFen:299700,paidAt:at,offerId:'q',paymentId:'p',billId:'b',revision:1,stage:'REVIEW',unapplied:false,reviewRequired:false,
+ startsAt:at,endsAt:'2027-02-21T00:00:00Z',lines:[line],canRequest:false,canComment:true,authorizedFen:0,pendingFen:0,refundedFen:0,
+ obligations:[],assessment:measurement,events:[{revision:1,kind:'ASSESS',note:'原因',at,assessment:measurement}]};
+const data={...scope,items:[item]};
+test('a proposed refund is never shown as authorized, submitted or received cash',()=>{
+ const [v]=read(data,scope);
+ assert.equal(v.stageText,'费用复核中');assert.equal(v.authorized,'0.00');assert.equal(v.refunded,'0.00');
+ assert.equal(v.detail.refund,'2,977.00');assert.equal(v.detail.disputed,'15.00');assert.equal(v.detail.rows[0].net,'20.00');
+ assert.deepEqual(v.files,['basis','proof']);assert.equal(v.canRequest,false);
+ const done={...item,stage:'APPROVED',revision:2,events:item.events.concat({kind:'APPROVE',revision:2,note:'已核定',at,proposalHash:measurement.sourceHash}),
+  authorizedFen:297700,pendingFen:400,refundedFen:700,obligations:[{amountFen:297700,refundedFen:700,confirmedAt:at,dueAt:null}]};
+ const row=read({...scope,items:[done]},scope)[0];
+ assert.equal(row.refunded,'7.00');assert.equal(row.pending,'4.00');assert.equal(row.authorized,'2,977.00');
+ assert.match(row.dates[0].due,/工作日/);
+ for(const invalid of [{refundedFen:800},{pendingFen:297700},{amountFen:499},{revision:3},{canRequest:true},{paymentId:'../../o'},
+  {assessment:{...measurement,disputedFen:2001}},{lines:[{...line,amountFen:'299700'}]}])
+  assert.throws(()=>read({...scope,items:[{...done,...invalid}]},scope));
+ assert.throws(()=>read({...data,items:[item,item]},scope));assert.throws(()=>read({...data,orderId:'else'},scope));
+});
+test('only note and revision go into the authenticated command, a different owner cannot open evidence',async()=>{
+ let call,owner='first',preview=0;
+ const wx={getStorageSync:()=>({customer:{id:owner},token:'local-fixture',expiresAt:'2035-02-01T00:00:00Z'}),
+  request:o=>{call=o;o.success({statusCode:200,data:o.method==='GET'?data:{id:'entry',revision:2,kind:'OPINION'}});},
+  downloadFile:o=>{owner='other';o.success({statusCode:200,tempFilePath:'tmp',header:{'content-type':'image/jpeg'}});},
+  previewImage:()=>preview++};
+ const api=create({apiBase:'https://fixture.invalid',appId:'app',storageKey:'s'},wx);
+ const [v]=await api.load(scope);const stamp=api.owner();
+ await api.send(scope,v,'opinion','有异议','repeat-123',stamp);
+ assert.deepEqual(call.data,{revision:1,idempotencyKey:'repeat-123',note:'有异议'});
+ assert.match(call.url,/orders\/o\/designations\/d\/settlements\/p\/opinion$/);
+ assert.equal(call.header['X-Miniapp-Appid'],'app');
+ for(const cmd of ['request','assessment','review'])await assert.rejects(api.send(scope,v,cmd,'异议','test-12345',stamp));
+ await assert.rejects(api.open(scope,v,'unknown',stamp));await assert.rejects(api.open(scope,v,'proof',stamp));assert.equal(preview,0);
+});
+test('hiding the statement and switching customer suppresses stale content',async()=>{
+ let page,owner='first',resolve;
+ const api={owner:()=>owner,load:()=>new Promise(r=>{resolve=r;})};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/exchange/settlement/index.js'),'utf8'),{
+  wx:{},Page:p=>{page={...p,setData(fields){Object.assign(this.data,fields);}};},
+  require:id=>id==='./api'?{create:()=>api}:{}
+ });
+ page.onLoad(scope);
+ const inflight=page.onShow();page.onHide();resolve(read(data,scope));await inflight;
+ assert.equal(page.data.row,null);const other=page.onShow();owner='other';resolve(read(data,scope));await other;
+ assert.equal(page.data.row,null);assert.ok(!JSON.stringify(page.data).includes('单次运输'));
+});

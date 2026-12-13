@@ -1,3 +1,4 @@
+import {designationRefundKind} from '../luxury-blindbox/designation-cancellation-policy';
 import {designationBillType} from '../luxury-blindbox/designation-checkout-policy';
 import {refundCashState} from './refund-proof';
 import {readPaymentDepositApplied} from './deposit-applications';
@@ -21,7 +22,7 @@ export async function lockRefund(tx:any,id:string){
 }
 export async function refundObligationGuard(tx:any,payment:any,amount:number,obligationId?:string,excludeId?:string,execution?:{method:string;accountHash?:string;collectAccountOnly?:boolean}){
  const bill=await tx.bill.findUniqueOrThrow({where:{id:payment.billId}});
- ensure(bill.type!==designationBillType,409,'BLIND_BOX_DESIGNATION_REFUND_REQUIRED','请先核对指定换车预约及对应的应退明细，再按原支付记录办理退款');
+ ensure(bill.type!==designationBillType||obligationId,409,'BLIND_BOX_DESIGNATION_REFUND_REQUIRED','请先核对指定换车预约及对应的应退明细，再按原支付记录办理退款');
  const depositApplied=await readPaymentDepositApplied(tx,payment.id);
  if(depositApplied){const refunds=await tx.refund.findMany({where:{paymentId:payment.id,id:{not:excludeId??''}}});ensure(amount<=payment.amount-refundCashState(refunds).reserved-depositApplied,409,'REFUND_DEPOSIT_APPLIED','保证金已用于本单债务，不可重复退还');}
  if(!obligationId){
@@ -34,6 +35,12 @@ export async function refundObligationGuard(tx:any,payment:any,amount:number,obl
   ensure(!payment.reconciliationRequired,409,'PAYMENT_RECONCILIATION_REQUIRED');return null;}
  const o=await tx.refundObligation.findUnique({where:{id:obligationId}});
  ensure(o&&o.paymentId===payment.id&&o.customerId===payment.customerId&&o.orderId===bill.orderId&&bill.customerId===o.customerId&&canonicalHash(o.source)===o.sourceHash&&o.source.originalPaymentAmount===payment.amount&&payment.status==='SUCCEEDED'&&payment.providerTransactionId&&payment.succeededAt,409,'REFUND_OBLIGATION_SOURCE');
+ if(bill.type===designationBillType||o.sourceKind===designationRefundKind){
+  ensure(bill.type===designationBillType&&o.sourceKind===designationRefundKind,409,'BLIND_BOX_DESIGNATION_REFUND_REQUIRED');
+  // Load only for this product. Importing the document stack while the shared file service loads would cycle.
+  const {authorizeDesignationRefund}=await import('../luxury-blindbox/designation-refunds');
+  await authorizeDesignationRefund(tx,o,payment.id,execution?.method??'WECHAT_ORIGINAL');
+ }
  if(o.sourceKind==='LUXURY_REDUCTION'){
   const a=await tx.billAdjustment.findFirst({where:{id:o.source.adjustmentId,billId:bill.id,lineId:o.sourceId,orderId:bill.orderId,customerId:o.customerId},include:{line:{include:{settlement:true}}}});
   ensure(a&&a.line.settlement.status==='EXECUTED'&&a.line.settlement.sourceHash===o.source.settlementHash&&a.line.settlement.id===o.source.settlementId&&a.amount>=o.amount&&o.source.paymentId===payment.id,409,'REFUND_OBLIGATION_SOURCE');

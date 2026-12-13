@@ -46,4 +46,15 @@
 .designation-fees>div label{display:flex;gap:4px;min-width:0;align-items:center;white-space:nowrap;font-size:12px}
 .designation-fees select{flex:1;min-width:0;height:30px;border:1px solid #d1dce9;border-radius:4px;background:#fff;color:inherit;padding:0 4px}
 @container (max-width:915px){.designation-fees>div{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.designation-statement .designation-mini{display:block;flex:1 0 100%;margin:0;border:0;padding:4px 0;min-width:0}
+.designation-statement .blind-application-line{display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px;margin:5px 0}
+.designation-statement .blind-application-line label{display:inline-flex;align-items:center;gap:6px}
+.designation-statement .blind-application-line .flex-note{flex:1 1 300px}
+.designation-statement .blind-application-line .flex-note input{flex:1;min-width:0}
+.designation-statement .cost-entry{border-top:1px solid #dce7f4;margin-top:6px;padding-top:4px}
+.designation-statement .cost-entry input.figure{width:80px;min-width:0}
+.designation-statement .blind-application-line select,.designation-statement .blind-application-line input:not([type=checkbox]){border:1px solid #d1dce9;border-radius:4px;padding:2px 6px;height:30px}
+.designation-statement .blind-application-route{overflow-wrap:anywhere}
+.designation-statement details{margin:5px 0}
+.designation-statement summary{cursor:pointer;color:#0958d9}
 @container (max-width:540px){.designation-fees>div{grid-template-columns:1fr 1fr}.designation-fees>div>:nth-child(-n+4){grid-column:1/-1}}

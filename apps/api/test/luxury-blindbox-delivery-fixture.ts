@@ -144,7 +144,9 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  assert.equal(+used.rotationDueAt-+used.noticeDueAt!,72*3600000);
  const pendingDesignation=await designationJourney(h,used,customer,other,archive,exchange);
  if(exchange){
-  assert.equal(h.payment.providerCalls+h.esignCalls+h.externalCalls,0);
+  assert.equal(h.payment.refunds.size,1);
+  assert.equal(h.payment.providerCalls,2); // isolated refund + its internal synthetic payment query
+  assert.equal(h.esignCalls+h.externalCalls,0);
   return;
  }
  const originalPeriods=await h.db.usagePeriod.findMany({where:{orderId:order.id},orderBy:{sequence:'asc'},select:{id:true,startDate:true,endDate:true}});

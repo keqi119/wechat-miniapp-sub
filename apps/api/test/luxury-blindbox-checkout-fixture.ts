@@ -1,3 +1,4 @@
+import {cancellationJourney} from './luxury-blindbox-cancellation-fixture';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import type {LuxuryBlindBoxCustody} from '@prisma/client';
@@ -67,6 +68,7 @@ export async function checkoutJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
   assert.equal(holds.length,0);
   assert.equal((await h.get(path,customer)).items[0].paymentReview,true);
   assert.equal((await h.db.luxuryBlindBoxDesignationCheckout.findUniqueOrThrow({where:{billId}})).status,'REVIEW');
+  await cancellationJourney(h,customer,other,path+'/'+d.designationId,receipt.id,true);
   return;
  }
  assert.ok(!(await sweepDesignationOffers(h.db,undefined,expiry)).expiredIds.includes(offerId));
@@ -86,4 +88,5 @@ export async function checkoutJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
   assert.equal(viewed?.expiryReviewRequired,false);
   assert.equal((await h.db.vehicle.findUniqueOrThrow({where:{id:leg.vehicleId}})).holdId,leg.id);
  }
+ await cancellationJourney(h,customer,other,path+'/'+d.designationId,receipt.id,false);
 }
