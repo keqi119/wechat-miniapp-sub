@@ -29,8 +29,9 @@ const requiredFacts=z.object({
  reservationId:id,packageHash:z.string().regex(/^[a-f0-9]{64}$/),contractId:id,signedFileId:id,archiveVersionId:id,
  paidBillIds:z.array(id).min(2).max(13),paymentIds:z.array(id).min(2),
 }).strict();
-type Readiness={status:string;reservation:BlindBoxReservation;proof:BlindBoxPromotionProof;rotation?:undefined}|
- {status:string;reservation:BlindBoxReservation;rotation:{proof:RotationProof;source:Awaited<ReturnType<typeof rotationSource>>}};
+type Readiness=({status:string;reservation:BlindBoxReservation;proof:BlindBoxPromotionProof;rotation?:undefined}|
+ {status:string;reservation:BlindBoxReservation;rotation:{proof:RotationProof;source:Awaited<ReturnType<typeof rotationSource>>}})&{recovery?:undefined}|{
+ status:string;reservation:BlindBoxReservation;rotation?:undefined;recovery:Awaited<ReturnType<typeof import('./designation-recovery').readRecovery>>};
 
 export function blindBoxDrawStore(tx:Tx,points?:BlindBoxPoints):DrawStore{
  const reservations=blindBoxReservationStore(tx);
@@ -52,7 +53,10 @@ export function blindBoxDrawStore(tx:Tx,points?:BlindBoxPoints):DrawStore{
    if(!order)return null;
    const pool=poolScopeSchema.safeParse(row.poolSnapshot),status=states.safeParse(row.status);
    ensure(pool.success&&status.success,409,'BLIND_BOX_SOURCE_INVALID','配车单的冻结来源不完整，请联系运营核对');
-   if(row.sourceKey.startsWith('rotation:')){
+   if(row.sourceKey.startsWith('recovery:')){
+    const recovery=await (await import('./designation-recovery')).readRecovery(tx,row,new Date());
+    facts={status:order.status,reservation:recovery.source.reservation,recovery};
+   }else if(row.sourceKey.startsWith('rotation:')){
     const parsed=rotationProof.safeParse(row.readinessSnapshot);
     ensure(parsed.success&&row.sourceKey==='rotation:'+parsed.data.custodyId,
      409,'BLIND_BOX_ROTATION_SOURCE','轮换配车单缺少原车交付来源');
@@ -89,12 +93,20 @@ export function blindBoxDrawStore(tx:Tx,points?:BlindBoxPoints):DrawStore{
     ruleVersionId:row.ruleVersionId,scope:pool.data,status:status.data,revision:row.revision,startsAt:row.startsAt,endsAt:row.endsAt,
     current:row.currentVehicleId&&row.currentHoldId?{vehicleId:row.currentVehicleId,holdId:row.currentHoldId,modelKey:row.currentModelKey}:null,
     redrawCount:row.redrawCount,
+    ...(facts.recovery?{recovery:{custodyId:facts.recovery.proof.custodyId,priorModelKey:facts.recovery.proof.priorModelKey,
+     vehicleId:facts.recovery.proof.vehicleId}}:{}),
     ...(facts.rotation?{rotation:{custodyId:facts.rotation.proof.custodyId,vehicleId:facts.rotation.proof.vehicleId,
      notice:facts.rotation.proof.notice}}:{}),
    };
    return allocation;
   },
   async verifyReady(allocation,at){
+   if(facts?.recovery){
+    ensure(allocation.current&&at<allocation.endsAt,409,'BLIND_BOX_RETURN_WINDOW','返程档期或车源占用已失效，请联系运营核对');
+    await (await import('./designation-recovery')).requireLiveRecovery(tx,facts.recovery.source);
+    verifiedAt=at;
+    return;
+   }
    if(facts?.rotation){
     ensure(allocation.current&&at<allocation.endsAt,409,'BLIND_BOX_ROTATION_CLOSED','轮换档期或车源占用已失效');
     await requireLiveRotation(tx,facts.rotation.source,at);
@@ -130,13 +142,14 @@ export function blindBoxDrawStore(tx:Tx,points?:BlindBoxPoints):DrawStore{
   async eligibleStock(allocation){
    ensure(facts&&verifiedAt,409,'BLIND_BOX_ORDER_NOT_READY','订单尚未满足开盒条件');
    const held=await requireOwnedBlindBoxHold(tx,allocation);
-   const frozen=facts.rotation?.proof.fallback??facts.reservation.supplySnapshot;
-   if(!facts.rotation&&allocation.ruleVersionId===blindBoxR4RuleVersion){
+   const frozen=facts.recovery?.proof.fallback??facts.rotation?.proof.fallback??facts.reservation.supplySnapshot;
+   if(!facts.recovery&&!facts.rotation&&allocation.ruleVersionId===blindBoxR4RuleVersion){
     const segment={...allocation,endsAt:facts.reservation.endsAt};
     const ownHold=held?{id:held.id,vehicleId:held.vehicleId}:undefined;
     verifiedCandidates=(await readBlindBoxSegmentCapacity(tx,segment,allocation.ruleVersionId,verifiedAt,{ownHold})).vehicles;
    }else verifiedCandidates=await readBlindBoxStock(tx,allocation,frozen.lessorId,held?.id??null,verifiedAt);
-   if(allocation.status==='READY'){
+   // A B05 hold protects capacity only. Rebuild eligible return stock at every disclosure and replace it under lock.
+   if(allocation.status==='READY'&&!facts.recovery){
     const fallback=verifiedCandidates.find(vehicle=>vehicle.id===frozen.id);
     ensure(fallback&&canonicalHash(fallback)===canonicalHash(frozen),
      409,'BLIND_BOX_HOLD_CHANGED','首次开盒预留车或合作授权已变化，请联系运营核对');

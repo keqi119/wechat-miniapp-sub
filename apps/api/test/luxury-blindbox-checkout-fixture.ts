@@ -10,7 +10,7 @@ import {readAnnualBlindBoxHolds} from '../src/luxury-scenarios/annual-inventory-
 import type {JourneyHarness} from './seven-module-journey-fixtures';
 
 export async function checkoutJourney(h:JourneyHarness,used:LuxuryBlindBoxCustody,customer:any,other:any,mode:'PAY'|'EXPIRED'|'DELIVER',
- self:string,signingId:string,d:any,ctx?:import('node:test').TestContext){
+ self:string,signingId:string,d:any,ctx?:import('node:test').TestContext,flows?:import('./luxury-blindbox-transfer-fixture').RecoveryFlows){
  const {orderId,customerId}=used,offerId=d.offerId,member=self+'/checkout',path=self.split('/'+d.designationId+'/offers/')[0];
  const command={signingId,fingerprint:d.fingerprint,idempotencyKey:randomUUID()};
  await h.reject(member,command,other,'NOT_FOUND');
@@ -89,6 +89,6 @@ export async function checkoutJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
   assert.equal(viewed?.expiryReviewRequired,false);
   assert.equal((await h.db.vehicle.findUniqueOrThrow({where:{id:leg.vehicleId}})).holdId,leg.id);
  }
- if(mode==='DELIVER')return transferJourney(h,used,customer,other,path+'/'+d.designationId,receipt.id,d,ctx!);
+ if(mode==='DELIVER')return transferJourney(h,used,customer,other,path+'/'+d.designationId,receipt.id,d,ctx!,flows!);
  await cancellationJourney(h,customer,other,path+'/'+d.designationId,receipt.id,false);
 }

@@ -60,6 +60,14 @@ export class BlindBoxDesignationController{
    return (await import('./designation-transfer-service')).transferView(tx,orderId,id,true);
   });
  }
+ @Post('admin/luxury/blind-box/orders/:orderId/designations/:id/return-allocation')
+ prepareReturn(@Param() raw:SettlementPath,@Req() req:unknown,@Body() body:unknown){
+  requireBlindBoxInitialEnabled();
+  return this.db.serial(async tx=>{
+   const {orderId,id,actorId}=await this.transferAccess(tx,req,raw,true);
+   return (await import('./designation-recovery')).prepareRecovery(tx,orderId,id,actorId,body);
+  });
+ }
  @Post('admin/luxury/blind-box/orders/:orderId/designations/:id/transfers')
  registerTransfer(@Param() raw:SettlementPath,@Req() req:unknown,@Body() body:unknown){
   return this.db.serial(async tx=>{
@@ -143,16 +151,21 @@ export class BlindBoxDesignationController{
   return this.db.serial(async tx=>{
    const {customerId,appId}=await customerScope(tx,req);
    ensure(customerId&&appId,401,'SESSION_EXPIRED','请重新登录');
-   const rows=await tx.luxuryBlindBoxCustody.findMany({where:{customerId,returnedAt:null,
+   const rows=await tx.luxuryBlindBoxCustody.findMany({where:{customerId,
+    OR:[{returnedAt:null,assignment:{status:'ACTIVE',endAt:null}},
+     {returnKind:'EXCHANGE_RETURN',designations:{some:{customerId,appId,status:{in:['CONFIRMED','CLOSED']}}}}],
     allocation:{customerId,appId,ruleVersionId:blindBoxR4RuleVersion,status:'CONFIRMED'},
-    assignment:{customerId,status:'ACTIVE',endAt:null,order:{customerId,originAppId:appId,businessKind:'LUXURY_BLIND_BOX',status:'ACTIVE'}}},
-    select:{orderId:true,assignmentId:true,reservation:{select:{packageSnapshot:true}},
+    assignment:{customerId,order:{customerId,originAppId:appId,businessKind:'LUXURY_BLIND_BOX',status:'ACTIVE'}}},
+    select:{orderId:true,assignmentId:true,returnKind:true,reservation:{select:{packageSnapshot:true}},
      assignment:{select:{vehicle:{select:{brand:true,model:true,year:true}},order:{select:{currentAssignmentId:true}}}}},
     orderBy:[{deliveredAt:'desc'},{id:'desc'}]});
+   const seen=new Set<string>();
    return {items:rows.flatMap(row=>{
     const {vehicle,order}=row.assignment;
     const snapshot=row.reservation.packageSnapshot as {designatedScope?:unknown[]};
-    if(row.assignmentId!==order.currentAssignmentId||!snapshot?.designatedScope?.length)return [];
+    if(seen.has(row.orderId)||row.returnKind!=='EXCHANGE_RETURN'&&row.assignmentId!==order.currentAssignmentId||
+     !snapshot?.designatedScope?.length)return [];
+    seen.add(row.orderId);
     return [{orderId:row.orderId,model:[vehicle.brand,vehicle.model,vehicle.year&&vehicle.year+' 款'].filter(Boolean).join(' ')}];
    })};
   });

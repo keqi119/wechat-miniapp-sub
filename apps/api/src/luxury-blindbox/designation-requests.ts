@@ -105,9 +105,15 @@ export async function listDesignations(tx:Tx,orderId:string,now:Date){
   if(r.bill.payments.some(p=>p.reconciliationRequired))flagged.add(id);
   if(!paid.has(id)||r.settlements.length)paid.set(id,r.settlements[0]?.kind??'PAID');
  }
+ const recovered=transfers.size?await tx.luxuryBlindBoxAllocation.findMany({where:{...scope,sourceKey:{in:rows
+  .filter(r=>transfers.has(r.id)).map(r=>'recovery:'+r.custodyId)},status:{in:['READY','DRAWN','CONFIRMED']}},
+  select:{id:true,sourceKey:true,status:true}}):[];
+ const recoveries=new Map(recovered.map(r=>[r.sourceKey,{id:r.id,status:r.status}]));
  const items=rows.map(r=>({...requestView(r,now),...(flagged.has(r.id)?{paymentReview:true}:{}),
   ...(paid.has(r.id)?{settlement:paid.get(r.id)}:{}),...transfers.get(r.id),
-  ...(r.status==='CLOSED'&&transfers.has(r.id)?{transferStage:'RETURNED'}:{})}));
+  ...(transfers.has(r.id)&&recoveries.has('recovery:'+r.custodyId)?{
+   recovery:recoveries.get('recovery:'+r.custodyId),...(r.status==='CLOSED'?{transferStage:'RESTORED'}:{})}:
+   r.status==='CLOSED'&&transfers.has(r.id)?{transferStage:'RETURNED'}:{})}));
  const custody=await tx.luxuryBlindBoxCustody.findFirst({where:{orderId,customerId:signed.customerId,contractId:signed.contractId,
   returnedAt:null,assignment:{status:'ACTIVE',endAt:null},allocation:{status:'CONFIRMED',appId:signed.appId}},
   select:{id:true,segmentEndAt:true,rotationDueAt:true,reservation:{select:{packageSnapshot:true}},
@@ -117,6 +123,7 @@ export async function listDesignations(tx:Tx,orderId:string,now:Date){
  const currentExchange=items.find(r=>r.status==='CONFIRMED');
  if(currentExchange){
   const stage=currentExchange.transferStage;
+  if('recovery' in currentExchange&&currentExchange.recovery)return blocked(stage==='RETURN_DUE'?'指定车已收回，请查看返程安排。':'返程配车单已备好，请按约定归还指定车。');
   return blocked(stage==='RETURN_DUE'?'指定车已收回，请按约定办理返程。':
    stage==='IN_USE'?'指定车使用中，请按约定时间和地点归还。':
    stage==='PUBLISHED'?'请核对指定车的交付凭据。':stage?'本次换车正在交接，请查看交接记录。':'已预付指定换车，请按约定时间和地点交接。');

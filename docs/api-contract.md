@@ -1021,3 +1021,10 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - 同路径仅后台允许 POST，需豪车和交接写权限。按 `ORIGINAL_RETURN`、`DESIGNATED_DELIVERY`、`DESIGNATED_RETURN` 顺序登记。字段为 `leg, version, actualAt, readingKm, agent, location, energy, inspection, accessories, opinion, fileIds, authorityChecked, idempotencyKey`。时间须包含时区，里程按公里整数，凭证须为办理人员上传的交接或证据原件。交付另需 `qualificationChecked`，更正另需 `previousRevision` 和对应客户异议。车辆、车牌、出租方、订单、合同、原预付款与文件档案由服务器核对，客户端不可改写。
 - 两次收车分别写入不可混用的实物接收凭据，与原车、指定车各自里程和实际占用截止关联。交付时按指定时段逐项核对归档、车源、车况和保单，客户通过原交接凭据查看、确认或提出异议。后台沿用 `POST /admin/handovers/:id/complete` 办结，核实终态后才消耗换出车预留。原服务月与里程周期保持，未按指定车辆虚构一次抽卡。
 - 指定车到期或提前收回据实记时。收回不表示已同意结清费用。段末直接归还的预约关闭，其他安排保留返程车源。已登记实车交接后不能再按交车前取消释放库存或发起退款。历史已签版本按原档案核验，返程配车、服务后的费用核算另行处理。
+
+## 2026-12-13 · 豪车 1.3.10 指定换车返程
+
+- `GET /admin/luxury/blind-box/orders/:orderId/designations/:id/transfers` 增加 `canPrepareReturn`。指定车实际交付、仍有后续用车段且尚未安排时可操作。新接口 `POST /admin/luxury/blind-box/orders/:orderId/designations/:id/return-allocation` 需要豪车和交接写权限、交易开关及原交易的签署归档。请求为交接版本摘要 `version` 和 `idempotencyKey`。同一操作人同一命令重试返回现有配车单的 `id,status,revision`，版本冲突须刷新。服务端在同一事务验证交接、保单、合作关系与车源并转移返程预留。无车或冲突时保留原预留。段末直接归还无需另开配车单。
+- 客户本人的换车清单在原车交还后仍可查询本次订单。指定预约附 `recovery:{id,status}`。实车返程完成为 `RESTORED`，直接收车为 `RETURNED`。交接进度可返回 `recovery:{id,status,startsAt,endsAt}`。客户配车列表增加 `kind=RETURN` 与本次 `designationId,location`。新配车单仅关联原合同的套餐、用车段及前序实车记录，沿用现有候选、抽取、披露、确认及签署接口。
+- 返程候选 `mechanism` 为 `ORIGINAL_MODEL` 或 `PACKAGE_REDRAW`。优先按原车型组匹配套餐内有档期的年款，无原车型时在原套餐内等概率免费抽取。当次指定 VIN 不参与匹配。首次免费，积分重抽 `POINTS_REDRAW` 继续排除本次已抽中的整个车型组。返程指纹同时绑定实际候选与合作授权，资料有变更先重新读取，返回内容不包含候选 VIN。
+- 返程 B02 记录原预约和交付关联，跨出租方仍须 B03。实际交车核对 B08 两次归还、指定车交付及本次真实凭据，完成后关闭预约、释放相关预留并接续原服务月及里程。单车 720 小时按实际交付重新计算。原合同和其他类型配车的冻结内容不变。

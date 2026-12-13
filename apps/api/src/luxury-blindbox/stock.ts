@@ -80,7 +80,7 @@ export async function readBlindBoxSegmentCapacity(tx:Prisma.TransactionClient,se
 export function readBlindBoxStock(tx:Prisma.TransactionClient,allocation:Allocation,lessorId:string,ownedHoldId:string|null,at:Date){
  const ownHold=ownedHoldId&&allocation.current?{id:ownedHoldId,vehicleId:allocation.current.vehicleId}:undefined;
  return readBlindBoxWindowStock(tx,allocation,at,{lessorId:allocation.ruleVersionId===blindBoxR4RuleVersion?undefined:lessorId,
-  ownHold,rotationFromVehicleId:allocation.rotation?.vehicleId});
+  ownHold,rotationFromVehicleId:allocation.rotation?.vehicleId??allocation.recovery?.vehicleId});
 }
 
 export async function requireOwnedBlindBoxHold(tx:Prisma.TransactionClient,allocation:Allocation){

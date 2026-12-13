@@ -52,7 +52,8 @@ export async function readAllocationSigningSource(tx:Tx,allocationId:string){
   signedParties.push({role:'ACTUAL_OWNER',partyId:owner.id,name:owner.name,subjectType:owner.subjectType,creditCode:owner.creditCode??undefined});
  }
  const rot=row.sourceKey.startsWith('rotation:')?rotationProof.parse(row.readinessSnapshot):null;
- const segmentId=rot?.segmentReservationId??plan.blindBoxReservation.id;
+ const restored=row.sourceKey.startsWith('recovery:')?await (await import('./designation-recovery')).readRecovery(tx,row,new Date()):null;
+ const segmentId=restored?.proof.segmentReservationId??rot?.segmentReservationId??plan.blindBoxReservation.id;
  const segment=await tx.luxuryBlindBoxReservation.findFirstOrThrow({where:{id:segmentId,orderId:row.orderId,customerId:row.customerId,status:'PROMOTED'}});
  const prior=rot?await tx.luxuryBlindBoxCustody.findFirstOrThrow({where:{id:rot.custodyId,contractId:row.contractId,orderId:row.orderId},}):null;
  const terms=parseBlindBoxR4Terms(plan.blindBoxQuote?.orderTerms,plan.months);
@@ -71,7 +72,10 @@ export async function readAllocationSigningSource(tx:Tx,allocationId:string){
   orderId:row.orderId,customerId:row.customerId,allocationId:row.id,allocationRevision:row.revision,mainContractId:row.contractId,mainNumber:base.archiveVersion.contractNumber,
   packageName:pkg.name,packageVersion:pkg.version,poolVersionId:row.poolVersionId,packageHash:pkg.snapshotHash,ruleVersionId:pkg.ruleVersionId,
   segmentId,segmentEndAt:segment.endsAt.toISOString(),startsAt:row.startsAt.toISOString(),endsAt:row.endsAt.toISOString(),confirmedAt:row.updatedAt.toISOString(),
-  location:rot?.handoverLocation??terms.handoverLocation,
+  location:restored?.proof.handoverLocation??rot?.handoverLocation??terms.handoverLocation,
+  ...(restored?{recovery:{allocationId:restored.proof.priorAllocationId,designationId:restored.proof.designationId,
+   oldVin:restored.source.s.v.f.manifest.vin,offerHash:restored.proof.offerHash,transferHash:restored.proof.transferHash,
+   mechanism:(row.draws[0].candidateSnapshot as {mechanism:string}).mechanism}}:{}),
   originalLessorId,actualLessorId:owner.id,actualLessorName:owner.name,actualLessorCode:owner.creditCode,actualLessorAddress:owner.address,
   actualLessorPhone:owner.ordinaryContactPhone||owner.contactPhone,agreementVersionId:vehicle.agreementVersionId,agreementHash:vehicle.agreementHash,
   vehicleId:actual.id,vehicleModelId:draw.vehicleModelId,vin:actual.vin,plateNumber:actual.plateNumber,model:actual.brand+' '+actual.model,year:vehicle.modelYear,

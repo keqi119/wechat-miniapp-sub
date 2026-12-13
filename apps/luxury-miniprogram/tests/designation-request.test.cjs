@@ -58,6 +58,28 @@ test('B08 receipts come from this reservation, customer confirmation is distinct
    {handovers:[old,{...pending,id:'../drive'}]},{handovers:[old,{...pending,status:'SUPERSEDED'}]}])
   assert.throws(()=>get({...booked,...change}));
 });
+test('a return allocation can only be opened from the matching confirmed exchange after delivery',async()=>{
+ const step=(leg,id)=>({leg,id,actualAt:start,status:'COMPLETED',revision:1});
+ const r={...held,revision:1,status:'CONFIRMED',settlement:'PAID',offer:{...offer,revision:1,status:'CONFIRMED'},
+  transferStage:'IN_USE',handovers:[step('ORIGINAL_RETURN','old'),step('DESIGNATED_DELIVERY','out')],recovery:{id:'back',status:'READY'}};
+ const list={...info,current:null,items:[r]};
+ const {page,service,nav,switchOwner}=fixture();
+ service.designationRequest=async()=>list;
+ await page.onShow();
+ assert.equal(page.data.pending.progress.returnAction,'查看返程安排');
+ const open=(id,request='req')=>page.recovery({currentTarget:{dataset:{id,request}}});
+ open('outside');open('back','other');open('back');switchOwner();open('back');
+ assert.deepEqual(nav,['/pages/blind-box-allocation/index?orderId=order&allocationId=back&returnOf=req']);
+ const get=v=>readList({...list,items:[v]},'order');
+ for(const bad of [{id:'../wrong',status:'READY'},{id:'b',status:'ARCHIVED'},{}])
+  assert.throws(()=>get({...r,recovery:bad}));
+ assert.throws(()=>get({...r,offer:{...r.offer,returnKind:'END_SEGMENT'}}));
+ const restored={...r,status:'CLOSED',revision:2,locked:false,transferStage:'RESTORED',
+  handovers:[...r.handovers,step('DESIGNATED_RETURN','ret')],recovery:{id:'back',status:'CONFIRMED'},
+  offer:{...offer,revision:2,status:'COMPLETED'}};
+ assert.equal(get(restored).items[0].progress.title,'返程车已交付');
+ assert.throws(()=>get({...restored,recovery:undefined}));
+});
 test('B08 return while waiting for recovery and returned at segment end have distinct destinations',()=>{
  const completed=(leg,id)=>({id,leg,revision:1,status:'COMPLETED',actualAt:leg==='DESIGNATED_RETURN'?end:start});
  const handovers=[completed('ORIGINAL_RETURN','old'),completed('DESIGNATED_DELIVERY','out'),completed('DESIGNATED_RETURN','back')];

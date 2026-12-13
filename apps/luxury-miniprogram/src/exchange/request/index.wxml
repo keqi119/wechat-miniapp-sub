@@ -25,6 +25,7 @@
           <text>{{item.label}}</text><text>{{item.date}}　↗</text>
         </button>
         <view class="luxury-note">{{pending.progress.note}}</view>
+        <button wx:if="{{pending.progress.returnId}}" class="luxury-primary" data-id="{{pending.progress.returnId}}" data-request="{{pending.id}}" bindtap="recovery">{{pending.progress.returnAction}}</button>
         <button wx:if="{{pending.progress.reviewId}}" class="luxury-primary" data-request="{{pending.id}}" data-id="{{pending.progress.reviewId}}" bindtap="handover">核对指定车交付凭据</button>
       </view>
       <view wx:elif="{{pending.booked}}" class="hold-window"><text>预约已确认</text><text>请按约定时间交接</text></view>
@@ -120,6 +121,7 @@
         <button wx:for="{{item.progress.steps}}" wx:for-item="step" wx:key="id" class="log-link" data-id="{{step.id}}" data-request="{{item.id}}" bindtap="handover">
           <text>{{step.label}}</text><text>{{step.date}}　↗</text>
         </button>
+        <button wx:if="{{item.progress.returnId}}" class="log-link" data-id="{{item.progress.returnId}}" data-request="{{item.id}}" bindtap="recovery">{{item.progress.returnAction}} ↗</button>
         <button wx:if="{{item.settlement}}" class="quiet" data-id="{{item.id}}" bindtap="settlement">查看结算与退款进度 ↗</button>
       </view>
     </block>

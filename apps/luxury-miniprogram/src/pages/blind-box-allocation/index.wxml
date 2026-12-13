@@ -2,7 +2,7 @@
   <view class="rotation-head" wx:if="{{current && !loading}}">
     <image class="rotation-photo" mode="aspectFill" src="/assets/drive/cabin.jpg" aria-hidden="true"/>
     <view class="rotation-caption"><text class="luxury-tag">{{current.status === 'READY' && current.kind === 'ROTATION' && !current.receivedText ? '待签收通知' : current.statusText}}</text>
-      <view class="luxury-title">{{current.kind === 'ROTATION' ? '本次正常轮换' : '本段首配'}}</view></view>
+      <view class="luxury-title">{{current.kind === 'ROTATION' ? '本次正常轮换' : current.kind === 'RETURN' ? '指定换车返程' : '本段首配'}}</view></view>
   </view>
   <view wx:if="{{loading}}" class="luxury-empty">正在读取本单配车安排…</view>
   <button wx:elif="{{!authenticated}}" class="luxury-primary" bindtap="openProfile">登录查看本单配车</button>
@@ -10,11 +10,11 @@
     <view wx:if="{{error}}" class="luxury-error">{{error}}</view>
     <view wx:if="{{message}}" class="luxury-card">{{message}}</view>
     <view wx:if="{{rows.length > 1}}" class="allocation-list">
-      <button wx:for="{{rows}}" wx:key="id" size="mini" data-id="{{item.id}}" bindtap="select" disabled="{{busy || current.id === item.id}}">{{item.kind === 'ROTATION' ? '轮换' : '首配'}} · {{item.startsAtText}}</button>
+      <button wx:for="{{rows}}" wx:key="id" size="mini" data-id="{{item.id}}" bindtap="select" disabled="{{busy || current.id === item.id}}">{{item.kind === 'ROTATION' ? '轮换' : item.kind === 'RETURN' ? '返程' : '首配'}} · {{item.startsAtText}}</button>
     </view>
     <block wx:if="{{current}}">
       <view class="luxury-card">
-        <view class="luxury-row"><text>计划用车</text><view class="rotation-dates"><text>{{current.startsAtText}}</text><text>至 {{current.endsAtText}}</text></view></view>
+        <view class="luxury-row"><text>{{current.kind === 'RETURN' ? '返程安排' : '计划用车'}}</text><view class="rotation-dates"><text>{{current.startsAtText}}</text><text>至 {{current.endsAtText}}</text></view></view>
         <view wx:if="{{current.deadlineText}}" class="luxury-row"><text>原车轮换截止</text><text>{{current.deadlineText}}</text></view>
         <view wx:if="{{current.location}}" class="luxury-row"><text>交接地点</text><text>{{current.location}}</text></view>
         <view wx:if="{{current.receivedText}}" class="luxury-note">通知签收于 {{current.receivedText}}{{current.timely === false ? ' · 通知或交接时间需核对' : ''}}</view>
@@ -22,10 +22,11 @@
           <view class="luxury-card-title">{{current.selected.modelLabel}} · {{current.selected.modelYear}} 款</view>
           <view class="luxury-note">出租方 {{current.selected.lessorName}}</view>
           <button wx:if="{{current.ruleVersionId === 'BLIND_BOX_R4'}}" class="luxury-secondary" disabled="{{busy}}" bindtap="openDisclosure">查看车况与保险</button>
-          <view wx:if="{{current.status === 'CONFIRMED'}}" class="luxury-note">请按约定时间和地点办理实际交接。车辆使用周期按实际交付记录计算。</view>
+          <view wx:if="{{current.status === 'CONFIRMED' && current.kind !== 'RETURN'}}" class="luxury-note">请按约定时间和地点办理实际交接。车辆使用周期按实际交付记录计算。</view>
           <button wx:for="{{current.handovers}}" wx:key="id" class="luxury-secondary" data-id="{{item.id}}" bindtap="openHandover">{{item.label}}</button>
           <button wx:for="{{current.documents}}" wx:key="id" class="luxury-secondary" data-id="{{item.id}}" bindtap="openDocument">{{item.label}}</button>
         </block>
+        <view wx:if="{{current.kind === 'RETURN'}}" class="luxury-note">{{current.delivered ? '返程车已交付。新车周期从实际交车起算，服务月和里程继续累计。' : '先归还指定车，再接收返程车。交车后起算新车周期，服务月和里程继续累计。'}}</view>
         <view wx:if="{{current.kind === 'ROTATION'}}" class="luxury-note">本次正常轮换首次免费抽取，约定运输由出租方承担。请按约完成实际交还。</view>
       </view>
       <view wx:if="{{pending}}" class="luxury-card">
@@ -33,7 +34,7 @@
         <button class="luxury-primary" disabled="{{busy}}" bindtap="retry">核对上次操作</button>
       </view>
       <view wx:elif="{{candidates}}" class="luxury-card">
-        <view class="luxury-card-title">{{candidates.round === 'FIRST' ? '本次候选' : '积分重抽候选'}}</view>
+        <view class="luxury-card-title">{{candidates.mechanism === 'ORIGINAL_MODEL' ? '原车型优先匹配' : candidates.mechanism === 'PACKAGE_REDRAW' ? '原车型暂无档期 · 原套餐免费抽取' : candidates.round === 'FIRST' ? '本次候选' : '积分重抽候选'}}</view>
         <view class="luxury-note">库存核对时间 {{candidates.checkedText}} · 北京时间</view>
         <view wx:for="{{candidates.items}}" wx:key="key" class="candidate"><view>{{item.label}}<view class="luxury-note">{{item.yearsText}}</view></view><text class="probability">{{item.probabilityText}}</text></view>
         <view wx:if="{{!candidates.items.length}}" class="luxury-note">暂无合格候选，请等待运营协调车源。</view>
@@ -41,18 +42,18 @@
           <view class="luxury-note">这一步仅确认收到通知，签收后可自行抽取车型。</view>
           <button class="luxury-primary" disabled="{{busy}}" bindtap="acknowledge">确认收到轮换通知</button>
         </block>
-        <button wx:else class="luxury-primary" disabled="{{busy}}" bindtap="draw">{{candidates.round === 'REDRAW' ? '使用 1 积分重抽' : '免费抽取车型'}}</button>
+        <button wx:else class="luxury-primary" disabled="{{busy}}" bindtap="draw">{{candidates.round === 'REDRAW' ? '使用 1 积分重抽' : candidates.mechanism === 'ORIGINAL_MODEL' ? '免费匹配返程车' : '免费抽取车型'}}</button>
       </view>
       <block wx:if="{{current.status === 'DRAWN' && !pending}}">
-        <button class="luxury-primary" bindtap="confirmCar" disabled="{{busy}}">确认所抽车辆</button>
+        <button class="luxury-primary" bindtap="confirmCar" disabled="{{busy}}">{{current.kind === 'RETURN' ? '确认返程车辆' : '确认所抽车辆'}}</button>
         <button wx:if="{{!current.redrawCount && !candidates}}" class="luxury-secondary" bindtap="redrawCandidates" disabled="{{busy}}">查看积分重抽候选</button>
       </block>
     </block>
     <view wx:elif="{{!listError && !message}}" class="luxury-empty">本单暂无配车安排。签约及首段款项核验完成后，可在此查看配车。</view>
     <button wx:if="{{outdated}}" class="luxury-primary" bindtap="backToUse">查看最新用车安排</button>
-    <button wx:if="{{!outdated && current.ruleVersionId === 'BLIND_BOX_R4' && current.status === 'CONFIRMED'}}" class="luxury-secondary" bindtap="openDesignation">指定车型换车</button>
+    <button wx:if="{{!outdated && current.ruleVersionId === 'BLIND_BOX_R4' && current.status === 'CONFIRMED' && (current.kind !== 'RETURN' || current.delivered)}}" class="luxury-secondary" bindtap="openDesignation">指定车型换车</button>
     <view wx:if="{{!outdated}}" class="rotation-tools">
-      <button wx:if="{{current.ruleVersionId === 'BLIND_BOX_R4'}}" class="luxury-secondary" bindtap="openRetention">留用与轮换结算</button>
+      <button wx:if="{{current.ruleVersionId === 'BLIND_BOX_R4' && (current.kind !== 'RETURN' || current.delivered)}}" class="luxury-secondary" bindtap="openRetention">留用与轮换结算</button>
       <button class="luxury-secondary" bindtap="reload" disabled="{{busy}}">刷新本单</button>
     </view>
   </block>
