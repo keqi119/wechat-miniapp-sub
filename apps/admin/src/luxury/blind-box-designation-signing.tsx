@@ -1,0 +1,121 @@
+import {useCallback,useRef,useState,type FormEvent} from 'react';
+import {api,can,money} from '../core';
+import {ErrorNotice} from '../ui';
+import {useRead} from './workspace';
+import {beijingField} from './blind-box-custody-model';
+import type {Designation} from './blind-box-designation-requests';
+import {AllocationDocuments} from './blind-box-allocation-documents';
+
+const titles={rent:'指定费',service:'服务费',transport:'运输费'};
+const roles={OWNER:'订阅出租方',ACTUAL_OWNER:'实际出租方',PLATFORM:'平台'};
+const fields={creditor:'债权人',issuer:'开票方',refundPayer:'退款方',collectionAgent:'代收',refundAgent:'代退'};
+type Fee=keyof typeof titles;
+type Field=keyof typeof fields;
+type Selection=Record<Field,string>;
+type Kind='BLIND_BOX_DESIGNATED'|'BLIND_BOX_CROSS_DESIGNATED'|'BLIND_BOX_DESIGNATED_LESSOR';
+type Party={role:keyof typeof roles;name:string};
+type Payload={
+ orderId:string;designationId:string;offerId:string;offerRevision:number;fingerprint:string;receiptAt:string;parties:Party[];
+ signing:null|{id:string;revision:number;ready:boolean;canPay:false;channel:string;authorizationEndsAt:string|null;
+  documents:{id:string|null;kind:Kind;code:string;revision:number;status:string}[];
+  lines:(Selection&{label:string;amountFen:number;key:Fee})[]};
+};
+type Props={url:string;write:boolean;request:Designation;fingerprint:string;receiptAt:string};
+const allFields=Object.keys(fields) as Field[];
+const blank=():Selection=>({creditor:'',issuer:'',refundPayer:'',collectionAgent:'DIRECT',refundAgent:'DIRECT'});
+function items(v:Designation){
+ const names:Fee[]=v.offer!.transportFen?['rent','service','transport']:['rent','service'];
+ const amounts={rent:v.designatedFeeFen,service:v.serviceFeeFen,transport:v.offer!.transportFen};
+ return names.map(key=>({key,title:titles[key],amount:amounts[key]}));
+}
+function checked(d:Payload,{request:v,fingerprint,receiptAt}:Props){
+ const o=v.offer!,s=d.signing;
+ const expected=o.requiresB03?['OWNER','ACTUAL_OWNER','PLATFORM']:['OWNER','PLATFORM'];
+ const kinds=o.requiresB03?['BLIND_BOX_CROSS_DESIGNATED','BLIND_BOX_DESIGNATED_LESSOR']:['BLIND_BOX_DESIGNATED'];
+ const charges=items(v);
+ if(d.orderId!==v.orderId||d.designationId!==v.id||d.offerId!==o.id||d.offerRevision!==o.revision||
+  d.fingerprint!==fingerprint||d.receiptAt!==receiptAt||d.parties.length!==expected.length||
+  !expected.every(role=>d.parties.some(p=>p.role===role&&p.name))||
+  (s!==null&&(!s.id||s.revision!==o.revision||s.canPay!==false||!s.channel||
+   s.documents.length!==kinds.length||!kinds.every(kind=>s.documents.some(x=>x.kind===kind&&
+    x.code===(kind==='BLIND_BOX_DESIGNATED_LESSOR'?'B03':'B04')&&Number.isSafeInteger(x.revision)&&x.revision>=0&&
+    (x.status==='PENDING'?x.id===null:!!x.id)))||s.ready!==s.documents.every(x=>x.status==='ARCHIVED')||
+   s.lines.length!==charges.length||!charges.every(f=>s.lines.some(l=>l.key===f.key&&l.amountFen===f.amount&&l.label&&allFields.every(k=>l[k]))))))
+  throw Error('签署资料与当前预留或查收版本不一致，请刷新本单。');
+ return d;
+}
+
+export function DesignationSigning(props:Props){
+ const {url,request,write,fingerprint,receiptAt}=props;
+ const load=useCallback(async(signal?:AbortSignal)=>checked(await api.request<Payload>(url,{permission:'luxury.read',signal}),
+  {url,request,write,fingerprint,receiptAt}),[url,request,write,fingerprint,receiptAt]);
+ const read=useRead(load),d=read.value,s=d?.signing;
+ const writable=write&&can(api.session?.user.permissions??[],'electronic-documents.write');
+ if(read.error)return <><ErrorNotice error={read.error}/><button type="button" className="text-button" onClick={read.retry}>重读签署条件</button></>;
+ if(!d)return <span role="status">正在核对签署方…</span>;
+ if(!s)return writable?<FeeForm {...props} parties={d.parties} refresh={read.retry}/>:<span>待有豪车及电子文书办理权限的人员核对费用主体</span>;
+ const stopped=s.documents.some(doc=>['WITHDRAWN','DECLINED','EXPIRED','RETIRED'].includes(doc.status));
+ return <div className="designation-signing">
+  <div className="blind-application-line"><strong>{stopped?'签署已停止，请释放预留后重新办理':s.ready?'已归档 · 待开放付款':'换用文件签署'}</strong>
+   <span>{s.channel}{s.authorizationEndsAt?' · 授权至 '+beijingField(s.authorizationEndsAt).replace('T',' '):''}</span>
+   <button type="button" className="text-button" onClick={read.retry}>刷新文件状态</button></div>
+  <div className="blind-application-route">{s.lines.map(l=><span key={l.key}>{l.label} {money(l.amountFen)} · 债权人 {l.creditor} · 开票 {l.issuer} · 退款 {l.refundPayer} · 代收 {l.collectionAgent} · 代退 {l.refundAgent}</span>)}</div>
+  <div className="blind-application-line"><AllocationDocuments row={{id:s.id,revision:s.revision,requiredDocuments:s.documents.map(x=>x.kind),
+    documents:s.documents.flatMap(x=>x.id?[{...x,id:x.id}]:[])}} write={writable&&!stopped} refresh={read.retry}/></div>
+ </div>;
+}
+
+function FeeForm({url,request:v,parties,refresh,fingerprint}:Props&{parties:Party[];refresh:()=>void}){
+ const [fees,change]=useState({rent:blank(),service:blank(),transport:blank()});
+ const [until,date]=useState(''),[confirmed,confirm]=useState(false),[busy,working]=useState(false),[error,fail]=useState<unknown>();
+ const retry=useRef({hash:'',key:''}),guard=useRef(false);
+ const charges=items(v),o=v.offer!;
+ const delegated=charges.some(({key})=>fees[key].collectionAgent==='PLATFORM'||fees[key].refundAgent==='PLATFORM');
+ const expiry=Date.parse(until+':00+08:00');
+ const ready=confirmed&&charges.every(({key})=>allFields.every(k=>fees[key][k]))&&(!delegated||expiry>Date.parse(v.endsAt));
+ function select(key:Fee,k:Field,value:string){
+  confirm(false);fail(undefined);
+  const row={...fees[key],[k]:value};
+  if(row.creditor==='PLATFORM')row.collectionAgent='DIRECT';
+  if(row.refundPayer==='PLATFORM')row.refundAgent='DIRECT';
+  change({...fees,[key]:row});
+ }
+ async function save(e:FormEvent){
+  e.preventDefault();
+  if(guard.current||!ready)return;
+  guard.current=true;working(true);fail(undefined);
+  try{
+   if(Date.now()>=Date.parse(o.expiresAt))throw Error('预留已到期，请刷新订单。');
+   const body={offerRevision:o.revision,fingerprint,confirmed:true,fees:{...fees,transport:o.transportFen?fees.transport:null},
+    authorizationEndsAt:delegated?new Date(expiry).toISOString():null};
+   const hash=JSON.stringify(body);
+   if(retry.current.hash!==hash)retry.current={hash,key:crypto.randomUUID()};
+   const res=await api.request<{offerId:string;signing:{id:string}}>(url,{method:'POST',permission:'luxury.write',
+    body:{...body,idempotencyKey:retry.current.key}});
+   if(res.offerId!==o.id||!res.signing?.id)throw Error('提交结果与本次预留不符，请刷新本单。');
+   refresh();
+  }catch(e){fail(e);}
+  finally{guard.current=false;working(false);}
+ }
+ return <form className="designation-signing" onSubmit={save}>
+  <div className="blind-application-line"><strong>核对签署条件</strong><span>按协议分项选择主体，确认后生成文件。</span></div>
+  <div className="designation-fees">{charges.map(({key,title,amount})=><div key={key}>
+   <strong>{title} {money(amount)}</strong>
+   {allFields.map(k=>{
+    const agent=k==='collectionAgent'||k==='refundAgent';
+    const direct=agent&&fees[key][k==='collectionAgent'?'creditor':'refundPayer']==='PLATFORM';
+    return <label key={k}>{fields[k]}<select aria-label={title+fields[k]} value={fees[key][k]} disabled={busy||direct} onChange={e=>select(key,k,e.target.value)}>
+     {agent?<><option value="DIRECT">自行办理</option><option value="PLATFORM">平台受托</option></>:<>
+      <option value="">请选择</option>{parties.map(p=><option key={p.role} value={p.role}>{p.name}（{roles[p.role]}）</option>)}</>}
+    </select></label>;
+   })}
+  </div>)}</div>
+  <div className="blind-application-line">
+   {delegated&&<label>授权截止（北京时间）<input type="datetime-local" value={until} disabled={busy} min={beijingField(v.endsAt).slice(0,16)}
+    onChange={e=>{date(e.target.value);confirm(false);}}/>{!(expiry>Date.parse(v.endsAt))&&<small>须晚于换用结束时间</small>}</label>}
+   <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>confirm(e.target.checked)}/>已核对收退及开票安排</label>
+   <button type="submit" disabled={busy||!ready}>{busy?'确认中…':'确认签署条件'}</button>
+  </div>
+  {!!error&&<ErrorNotice error={error}/>}
+ </form>;
+}

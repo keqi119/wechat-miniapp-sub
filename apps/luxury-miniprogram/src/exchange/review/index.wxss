@@ -23,3 +23,9 @@
 .footnote,.exchange .refresh{text-align:center;margin:20rpx auto 0}
 .received{margin-top:26rpx;border-top:1px solid #625441;padding-top:22rpx;line-height:1.6;font-size:max(14px,27rpx)}
 .exchange .luxury-primary[disabled]{background:#313436;color:#c6c6c4}
+.doc-row{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:0 14rpx;padding:16rpx 0;border-bottom:1px solid #35383b}
+.doc-code{color:#e4c598;font-size:max(12px,24rpx);margin-right:14rpx;letter-spacing:.08em}
+.doc-state{color:#c1c5c8;margin-left:18rpx;font-size:max(12px,24rpx)}
+.exchange .doc-row .quiet{min-height:44px;margin:0 0 0 auto;padding:10rpx 0;display:flex;align-items:center}
+.fee-owner{padding:12rpx 0 22rpx;color:#bfc3c7;border-bottom:1px solid #35383b;font-size:max(13px,26rpx);overflow-wrap:anywhere}
+.fee-owner .luxury-row{color:#f7f6f4;font-size:max(15px,30rpx);padding:8rpx 0 10rpx}

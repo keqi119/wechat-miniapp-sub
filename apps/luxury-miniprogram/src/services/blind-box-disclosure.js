@@ -42,6 +42,12 @@ function createDisclosureApi(config,request,platform){
   check(path(r)===path(v)&&sha256(r.fingerprint));
   return r;
  }
+ async function getDesignationSigning(v){
+  check(sha256(v.fingerprint));
+  const row=await t.call('GET',path(v).replace(/\/disclosure$/,'/signing'));
+  check(row&&path(row)===path(v)&&row.fingerprint===v.fingerprint);
+  return row;
+ }
  async function acknowledgeDesignation(v){
   check(sha256(v.fingerprint));
   const r=await t.call('POST',path(v)+'/receipt',{acknowledged:true,reviewedQuote:true,fingerprint:v.fingerprint});
@@ -69,6 +75,6 @@ function createDisclosureApi(config,request,platform){
   return file.mimeType.startsWith('image/')?native('previewImage',{urls:[result.tempFilePath],current:result.tempFilePath}):
    native('openDocument',{filePath:result.tempFilePath,fileType:types[file.mimeType],showMenu:false});
  }
- return {getAllocationDisclosure,acknowledgeAllocationDisclosure,openAllocationPolicy,getDesignationDisclosure,acknowledgeDesignation,openDesignationPolicy};
+ return {getAllocationDisclosure,acknowledgeAllocationDisclosure,openAllocationPolicy,getDesignationDisclosure,getDesignationSigning,acknowledgeDesignation,openDesignationPolicy};
 }
 module.exports={createDisclosureApi,disclosureView,policyRows};

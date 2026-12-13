@@ -1,5 +1,6 @@
 import {ensure} from '../common/errors';
 import {electronicDocumentKinds} from './types';
+import {crossDesignation} from '../luxury-blindbox/designation-document-kinds';
 import {isFourPartyAllocation} from '../luxury-blindbox/allocation-document-kinds';
 import {PLATFORM_SIGNING_GRANTEE,platformAutoDocumentKinds} from '../owner-signing/platform-scope';
 import type {ElectronicAction,ElectronicDocumentKind,ElectronicTaskFacts,SignerRole,SigningContext,SigningModes,SigningPartyInput} from './types';
@@ -11,7 +12,7 @@ const fresh=(value:unknown,now:Date,maxAgeMs=24*60*60*1000)=>{const time=electro
 
 export function requiredSignerRoles(kind:ElectronicDocumentKind):SignerRole[]{
   ensure(electronicDocumentKinds.includes(kind),409,'ELECTRONIC_KIND_INVALID','此类记录不属于电子合同签署范围');
-  if(isFourPartyAllocation(kind))return ['CUSTOMER','OWNER','ACTUAL_OWNER','PLATFORM'];
+  if(isFourPartyAllocation(kind)||crossDesignation(kind))return ['CUSTOMER','OWNER','ACTUAL_OWNER','PLATFORM'];
   return kind.startsWith('COOPERATION')?['OWNER','PLATFORM']:['CUSTOMER','OWNER','PLATFORM'];
 }
 export function assertElectronicParties(parties:Array<{role:SignerRole;subjectId:string}>,kind:ElectronicDocumentKind){

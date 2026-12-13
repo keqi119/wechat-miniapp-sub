@@ -1,8 +1,23 @@
 import type {LegalTask} from './legal-client';
 
-const titles:Record<string,string>={COOPERATION:'主合作协议',COOPERATION_GRANT:'独立用印授权',COOPERATION_AMENDMENT:'合作补充协议',COOPERATION_TERMINATION:'合作终止协议',SUBSCRIPTION:'主订阅合同',DELIVERY_DELAY:'延期交付协议',VEHICLE_SWAP:'换车协议',VEHICLE_CHANGE:'换车协议',RENEWAL:'续期协议',PRE_DELIVERY_CANCELLATION:'交付前取消协议',EARLY_TERMINATION:'提前终止协议',TERMINATION:'终止协议',RETURN_SETTLEMENT:'退车结算协议',RENEWAL_CANCELLATION:'续期取消协议'};
+const confirmations:Record<string,string>={
+ BLIND_BOX_ALLOCATION:'B02 配车确认单',BLIND_BOX_CROSS_ALLOCATION:'B02 跨出租方配车确认单',BLIND_BOX_CROSS_LESSOR:'B03 跨出租方确认单',
+ BLIND_BOX_DESIGNATED:'B04 指定换用确认单',BLIND_BOX_CROSS_DESIGNATED:'B04 指定换用确认单',BLIND_BOX_DESIGNATED_LESSOR:'B03 指定换用跨出租方确认单'
+};
+export function legalTaskRole(task:LegalTask,ownerId:string){
+ if(!ownerId||task.stopStatus&&task.stopStatus!=='NONE')return null;
+ const parties=task.frozenSources.parties;
+ if(!Object.hasOwn(confirmations,task.kind))return parties.PLATFORM?.id===ownerId?'PLATFORM':'OWNER';
+ const matching=['OWNER','PLATFORM','ACTUAL_OWNER'].filter(role=>parties[role]?.id===ownerId);
+ if(matching.length!==1)return null;
+ const role=matching[0];
+ if(role==='ACTUAL_OWNER'&&['BLIND_BOX_DESIGNATED','BLIND_BOX_ALLOCATION'].includes(task.kind))return null;
+ const bound=task.parties.filter(p=>p.role===role);
+ return bound.length===1&&bound[0].mode==='MANUAL'?role:null;
+}
+const titles:Record<string,string>={...confirmations,COOPERATION:'主合作协议',COOPERATION_GRANT:'独立用印授权',COOPERATION_AMENDMENT:'合作补充协议',COOPERATION_TERMINATION:'合作终止协议',SUBSCRIPTION:'主订阅合同',DELIVERY_DELAY:'延期交付协议',VEHICLE_SWAP:'换车协议',VEHICLE_CHANGE:'换车协议',RENEWAL:'续期协议',PRE_DELIVERY_CANCELLATION:'交付前取消协议',EARLY_TERMINATION:'提前终止协议',TERMINATION:'终止协议',RETURN_SETTLEMENT:'退车结算协议',RENEWAL_CANCELLATION:'续期取消协议'};
 export const legalDocumentTitle=(kind:string)=>titles[kind]||'合同文件';
-export const signingRoleLabel=(role:string)=>({OWNER:'出租方',PLATFORM:'宁达',CUSTOMER:'客户'}[role]||'签署方');
+export const signingRoleLabel=(role:string)=>({OWNER:'出租方',ACTUAL_OWNER:'实际出租方',PLATFORM:'宁达',CUSTOMER:'客户'}[role]||'签署方');
 export function legalDocumentView(task:LegalTask){
  const allSigned=task.parties.length>0&&task.parties.every(p=>p.status==='SIGNED');
  const archived=allSigned&&task.status==='ARCHIVED'&&!!task.archivedAt;

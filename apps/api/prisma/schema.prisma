@@ -2574,7 +2574,20 @@ model LuxuryBlindBoxCustody {
  @@index([orderId,deliveredAt])
 }
 
+model LuxuryBlindBoxDesignationSigning {
+ id String @id @default(cuid())
+ offerId String @unique(map:"LBDSign_offer_key")
+ receiptId String
+ receipt LuxuryBlindBoxDesignationReceipt @relation(fields:[receiptId,offerId],references:[id,offerId],onDelete:Restrict,onUpdate:Restrict,map:"LBDSign_receipt_fkey")
+ source Json
+ sourceHash String
+ createdAt DateTime @default(now())
+ createdBy String
+ @@unique([receiptId,offerId],map:"LBDSign_receipt_key")
+}
+
 model LuxuryBlindBoxDesignationReceipt {
+ signing LuxuryBlindBoxDesignationSigning?
  id String @id @default(cuid())
  offerId String
  orderId String

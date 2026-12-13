@@ -1,7 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {legalDocumentView,legalFilePath,legalPreviewKey} from './legal-documents.ts';
+import {legalDocumentTitle,legalTaskRole,legalDocumentView,legalFilePath,legalPreviewKey} from './legal-documents.ts';
 import type {LegalTask} from './legal-client.ts';
+test('cross lessor sees its own signing slot only on a matching four party confirmation',()=>{
+ const other={role:'ACTUAL_OWNER',mode:'MANUAL',status:'PENDING',signedAt:null};
+ const frozenSources={parties:{ACTUAL_OWNER:{id:'actual'}}};
+ for(const [kind,code] of [['BLIND_BOX_CROSS_DESIGNATED','B04'],['BLIND_BOX_DESIGNATED_LESSOR','B03'],
+  ['BLIND_BOX_CROSS_ALLOCATION','B02'],['BLIND_BOX_CROSS_LESSOR','B03']]){
+  const v=task({kind,frozenSources,parties:[...task().parties,other],nextAction:{kind:'SIGN',role:'ACTUAL_OWNER'}});
+  assert.ok(legalDocumentTitle(kind).startsWith(code));
+  assert.match(legalDocumentView(v).hint,/实际出租方/);
+  assert.equal(legalTaskRole(v,'actual'),'ACTUAL_OWNER');assert.equal(legalTaskRole(v,'owner'),null);
+  assert.equal(legalTaskRole({...v,parties:task().parties},'actual'),null);
+  assert.equal(legalTaskRole({...v,stopStatus:'WITHDRAWN'},'actual'),null);
+  for(const role of ['OWNER','PLATFORM']){
+   assert.equal(legalTaskRole({...v,frozenSources:{parties:{[role]:{id:'company'}}}},'company'),role);
+  }
+ }
+ for(const kind of ['BLIND_BOX_DESIGNATED','BLIND_BOX_ALLOCATION']){
+  const v=task({kind,frozenSources,parties:[...task().parties,other]});
+  assert.equal(legalTaskRole(v,'actual'),null);
+ }
+ assert.equal(legalTaskRole(task(),'platform'),'PLATFORM');assert.equal(legalTaskRole(task(),'owner'),'OWNER');
+});
 const task=(overrides:Partial<LegalTask>={}):LegalTask=>({id:'task',kind:'COOPERATION',orderId:null,status:'SIGNING',revision:7,sourceSha256:'a'.repeat(64),parties:[{role:'OWNER',mode:'MANUAL',status:'SIGNED',signedAt:'2026-11-09T00:00:00Z'},{role:'PLATFORM',mode:'MANUAL',status:'UNKNOWN',signedAt:null}],nextAction:{kind:'QUERY',role:'PLATFORM'},stopStatus:'NONE',evidenceReviewStatus:'NONE',legalCompletedAt:null,archivedAt:null,filingStatus:'NOT_STARTED',finalFileAvailable:false,grant:null,frozenSources:{parties:{OWNER:{id:'owner'},PLATFORM:{id:'platform'}}},...overrides});
 test('unknown and failed participants stay unchecked even when another party has signed',()=>{
  for(const status of ['UNKNOWN','DECLINED','EXPIRED','FAILED']){

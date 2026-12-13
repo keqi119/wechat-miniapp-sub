@@ -21,6 +21,9 @@ import {fillBlindBoxSubscription,type BlindBoxR4PrintFacts} from '../luxury-blin
 import {blindBoxR4Texts,matchesBlindBoxR4Document,matchesBlindBoxR4Ref} from '../luxury-blindbox/r4-documents';
 import {blindBoxSubscriptionDocumentBody,type BlindBoxSubscriptionTemplate} from '../luxury-blindbox/initial-signing-source';
 
+import {designationKind,designationLabels} from '../luxury-blindbox/designation-document-kinds';
+import {fillDesignationDocument} from '../luxury-blindbox/designation-sheets';
+import type {DesignationSource} from '../luxury-blindbox/designation-document-source';
 import {allocationDocumentKind,allocationDocumentLabels} from '../luxury-blindbox/allocation-document-kinds';
 import type {AllocationFacts} from '../luxury-blindbox/allocation-signing';
 import {fillAllocationDocument} from '../luxury-blindbox/allocation-sheets';
@@ -30,6 +33,7 @@ import {mainCarSigningBody} from '../luxury-maincar/r4-documents';
 export type ElectronicSection={title:string;rows:{label:string;value:string}[]};
 export interface ElectronicPrintInput{
  allocationFacts?:AllocationFacts;
+ designationFacts?:DesignationSource;
  mainCarR4Form?:MainCarForm;
  otherMainCarScene?:boolean;
  retention?:boolean;
@@ -48,6 +52,12 @@ export function electronicTemplateType(kind:ElectronicDocumentKind){
  return`ELECTRONIC_${kind}`;
 }
 export function approvedElectronicBody(template:any,kind:ElectronicDocumentKind,frozenMainCarTemplate?:MainCarTemplateReference,sceneTemplate?:SceneTemplateRef,blindBoxTemplate?:BlindBoxSubscriptionTemplate,retention=false){
+ if(designationKind(kind)){
+  const role=designationLabels[kind].role;
+  ensure(template?.type===blindBoxDocumentTypes[role]&&template.status==='PUBLISHED'&&template.confirmedBy&&template.confirmedAt&&matchesBlindBoxR4Document(role,template),
+   409,'BLIND_BOX_DESIGNATION_TEMPLATE','指定换用须使用对应的已启用 R4 正文');
+  return template.content as string;
+ }
  if(allocationDocumentKind(kind)){
   const role=allocationDocumentLabels[kind].role;
   ensure(template?.type===blindBoxDocumentTypes[role]&&template.status==='PUBLISHED'&&template.confirmedBy&&template.confirmedAt&&matchesBlindBoxR4Document(role,template),409,'BLIND_BOX_ALLOCATION_DOCUMENT_TEMPLATE','本次配车须使用已启用的R4正文');
@@ -81,7 +91,9 @@ export function buildElectronicPrintModel(input:ElectronicPrintInput){
  const isR4=input.template?.type===blindBoxDocumentTypes.subscription&&matchesBlindBoxR4Document('subscription',input.template);
  const allocation=allocationDocumentKind(input.kind);
  ensure(!allocation||input.allocationFacts,409,'BLIND_BOX_ALLOCATION_DOCUMENT_SOURCE','本次配车文书缺少冻结来源');
- const body=allocationDocumentKind(input.kind)?fillAllocationDocument(input.kind,templateBody,input.allocationFacts!,input.number,input.parties):isR4?fillBlindBoxSubscription(templateBody,input.blindBoxPrintFacts,input.number,input.parties):mainCarSigningBody(input.template,templateBody,input.number,Number(input.variables.contractDepositFen),input.parties,input.mainCarR4Form,input.otherMainCarScene);
+ const designation=designationKind(input.kind);
+ ensure(!designation||input.designationFacts,409,'BLIND_BOX_DESIGNATION_FIELDS','缺少本次指定换用资料');
+ const body=designationKind(input.kind)?fillDesignationDocument(input.kind,templateBody,input.designationFacts!,input.number,input.parties):allocationDocumentKind(input.kind)?fillAllocationDocument(input.kind,templateBody,input.allocationFacts!,input.number,input.parties):isR4?fillBlindBoxSubscription(templateBody,input.blindBoxPrintFacts,input.number,input.parties):mainCarSigningBody(input.template,templateBody,input.number,Number(input.variables.contractDepositFen),input.parties,input.mainCarR4Form,input.otherMainCarScene);
  ensure(!isR4||input.blindBoxBaseAttachments,409,'BLIND_BOX_R4_ATTACHMENTS','R4 主合同须附本版抽取及实际交还规则');
  if(input.blindBoxBaseAttachments){
   ensure(input.kind==='SUBSCRIPTION'&&input.blindBoxTemplate&&matchesBlindBoxR4Document('subscription',input.template)&&
@@ -89,10 +101,10 @@ export function buildElectronicPrintModel(input:ElectronicPrintInput){
    409,'BLIND_BOX_R4_ATTACHMENTS','随机抽卡基础合同附件与签约版本不一致');
  }
  const ownerName=input.parties.find(p=>p.role==='OWNER')?.name;
- const checkedText=allocation?input.parties.reduce((s,p)=>p.name?s.split(p.name).join(''):s,body+JSON.stringify(input.sections)):(virtualAcceptance||isR4||input.retention||input.mainCarR4Form)&&ownerName?(body+JSON.stringify(input.sections)).split(ownerName).join(''):body+JSON.stringify(input.sections);
+ const checkedText=designation||allocation?input.parties.reduce((s,p)=>p.name?s.split(p.name).join(''):s,body+JSON.stringify(input.sections)):(virtualAcceptance||isR4||input.retention||input.mainCarR4Form)&&ownerName?(body+JSON.stringify(input.sections)).split(ownerName).join(''):body+JSON.stringify(input.sections);
  ensure(!/\{\{|\}\}/.test(body)&&!/晓浪/.test(checkedText),409,'ELECTRONIC_TEMPLATE_INCOMPLETE','电子协议含未填内容或不符的业务主体');
  ensure(input.number&&input.number.length<=100&&Number.isInteger(input.version)&&input.version>0&&/^[a-f0-9]{64}$/.test(input.businessHash),409,'ELECTRONIC_DOCUMENT_INVALID','电子协议编号或冻结版本不完整');
- const labels:Record<string,string>={CUSTOMER:'承租人',OWNER:input.kind.startsWith('COOPERATION')?'合作方':input.blindBoxTemplate||allocation?'订阅出租方':'实际出租方',ACTUAL_OWNER:'本次实际出租方',PLATFORM:'平台服务方'};
+ const labels:Record<string,string>={CUSTOMER:'承租人',OWNER:input.kind.startsWith('COOPERATION')?'合作方':input.blindBoxTemplate||allocation||designation?'订阅出租方':'实际出租方',ACTUAL_OWNER:'本次实际出租方',PLATFORM:'平台服务方'};
  return{...input,virtualAcceptance,body:virtualAcceptance?VIRTUAL_NOTICE+'\n'+VIRTUAL_PRECEDENCE+'\n'+body:body,structuredNodes:v31?.sections,signatureNotes:v31?.signatureNotes,signers:roles.map(role=>{const party=input.parties.find(p=>p.role===role)!;return{...party,role,label:v31?.roleLabels[role]??labels[role],details:partyPrintValue(party)};})};
 }
 /** Private formal PDF. Identity numbers are render inputs, never an electronic task JSON field. */

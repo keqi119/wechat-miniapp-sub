@@ -1,3 +1,5 @@
+import {designationKind} from '../luxury-blindbox/designation-document-kinds';
+import {archiveDesignation} from '../luxury-blindbox/designation-documents';
 import {allocationDocumentKind} from '../luxury-blindbox/allocation-document-kinds';
 import {archiveAllocationDocument} from '../luxury-blindbox/allocation-signing';
 import {activateTermination06} from '../orders/termination';
@@ -16,7 +18,7 @@ import {activateElectronicCooperation} from './cooperation';
 import {activateElectronicSubscription} from './subscription';
 export function electronicIntegration(db:Db,config:FadadaSettings,writer:ContractPdfArtifactWriterService,identity:OwnerIdentityService,authorization:OwnerAuthorizationService){
  return new ElectronicDocumentService(db,new ElectronicProvider(config),writer,{
-  afterArchive:async(tx:any,task:any)=>{if(allocationDocumentKind(task.kind))await archiveAllocationDocument(tx,task);else if(task.kind==='EARLY_TERMINATION')await activateTermination06(tx,task);else if(task.kind==='PRE_DELIVERY_CANCELLATION')await activateCancellation04(tx,task);else if(task.kind==='COOPERATION_GRANT')await archiveSealGrant(tx,task);else if(['COOPERATION','COOPERATION_AMENDMENT','COOPERATION_TERMINATION'].includes(task.kind))await activateElectronicCooperation(tx,task);else if(task.kind==='SUBSCRIPTION')await activateElectronicSubscription(tx,task);else if(task.kind==='VEHICLE_SWAP'){if(!await (await import('../luxury-blindbox/retention-signing')).activateRetention(tx,task))await activateElectronicSwap(tx,task);}else if(task.kind==='RENEWAL')await activateElectronicRenewal(tx,task);},
+  afterArchive:async(tx:any,task:any)=>{if(designationKind(task.kind))await archiveDesignation(tx,task);else if(allocationDocumentKind(task.kind))await archiveAllocationDocument(tx,task);else if(task.kind==='EARLY_TERMINATION')await activateTermination06(tx,task);else if(task.kind==='PRE_DELIVERY_CANCELLATION')await activateCancellation04(tx,task);else if(task.kind==='COOPERATION_GRANT')await archiveSealGrant(tx,task);else if(['COOPERATION','COOPERATION_AMENDMENT','COOPERATION_TERMINATION'].includes(task.kind))await activateElectronicCooperation(tx,task);else if(task.kind==='SUBSCRIPTION')await activateElectronicSubscription(tx,task);else if(task.kind==='VEHICLE_SWAP'){if(!await (await import('../luxury-blindbox/retention-signing')).activateRetention(tx,task))await activateElectronicSwap(tx,task);}else if(task.kind==='RENEWAL')await activateElectronicRenewal(tx,task);},
   refreshAuthorities:async(task:any)=>{
    const context=task.snapshot?.context;
    if(context?.autoSigningPolicyVersion===3&&context.signaturePolicy!=='MANUAL_ONLY'&&context.kind!=='COOPERATION_GRANT'&&process.env.OWNER_AUTO_SIGNING_ENABLED==='true'){

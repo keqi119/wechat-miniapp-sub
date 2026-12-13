@@ -47,13 +47,13 @@ test('policy files and receipt require live server scope and the exact document 
  owner='B';await assert.rejects(()=>changed);assert.ok(!opened);
 });
 function fixture(){
- let page,owner='A',expiry,ack=0,source=raw;
- const service={blindBoxRequestOwner:()=>owner,getDesignationDisclosure:async()=>source,acknowledgeDesignation:async()=>{ack++;return received;}};
+ const routes=[];let page,owner='A',expiry,ack=0,source=raw;
+ const service={getDesignationSigning:async()=>({...signing(),signing:null}),blindBoxRequestOwner:()=>owner,getDesignationDisclosure:async()=>source,acknowledgeDesignation:async()=>{ack++;return received;}};
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/exchange/review/index.js'),'utf8'),{
-  Page:p=>page=p,require:key=>key.endsWith('services/index')?service:key==='./model'?model:{},
+  Page:p=>page=p,require:key=>key.endsWith('services/index')?service:key==='./model'?model:{go:route=>routes.push(route)},
   setTimeout(fn){expiry=fn;return 10;},clearTimeout(){expiry=null;}});
  page.setData=patch=>Object.assign(page.data,patch);page.onLoad(ids);
- return {page,service,count:()=>ack,change:()=>{owner='B';},expire:()=>expiry(),set:r=>{source=r;}};
+ return {page,service,routes,count:()=>ack,change:()=>{owner='B';},expire:()=>expiry(),set:r=>{source=r;}};
 }
 const select={detail:{value:['reviewed']}};
 test('the notice needs an explicit choice and one receipt, clears on hide, expiry or account change',async()=>{
@@ -70,4 +70,85 @@ test('a stale request never displays an earlier customer’s info or carries the
  f.set({...raw,fingerprint:'e'.repeat(64)});await p.load();assert.equal(p.data.reviewed,false);
  let reply;f.service.getDesignationDisclosure=()=>new Promise(resolve=>reply=resolve);
  const wait=p.load();f.change();reply(raw);await wait;assert.equal(p.data.view,null);
+});
+
+function signing(cross=true){
+ const parties=[{role:'OWNER',name:cross?'订阅出租方':raw.lessorName},{role:'PLATFORM',name:'示例平台'}];
+ if(cross)parties.push({role:'ACTUAL_OWNER',name:raw.lessorName});
+ const lines=[['rent','指定换用租金',299700],['service','换用服务费',80000],['transport','运输费',9450]].map(([key,label,amountFen])=>({
+  key,label,amountFen,creditor:raw.lessorName,issuer:raw.lessorName,refundPayer:raw.lessorName,collectionAgent:'示例平台',refundAgent:'无'}));
+ const documents=[{kind:cross?'BLIND_BOX_CROSS_DESIGNATED':'BLIND_BOX_DESIGNATED',id:'b04',code:'B04',status:'SIGNING',revision:1}];
+ if(cross)documents.push({kind:'BLIND_BOX_DESIGNATED_LESSOR',id:null,code:'B03',status:'PENDING',revision:0});
+ return {...ids,offerRevision:0,receiptAt:received,fingerprint,parties,
+  signing:{id:'doc',revision:0,canPay:false,ready:false,lines,channel:'原渠道',authorizationEndsAt:'2027-04-05T01:00:00Z',documents}};
+}
+test('checked fee, authority, task identity and counterparty must match the exact received designation',()=>{
+ for(const cross of [true,false]){
+  const view=model.readReview({...raw,requiresB03:cross,receiptAt:received},ids);
+  const r=signing(cross),s=r.signing,valid=model.readSigning(r,view);
+  assert.equal(valid.documents.length,cross?2:1);assert.equal(valid.lines.length,3);
+  assert.equal(valid.lines[2].amount,'94.50');assert.equal(valid.ready,false);
+  assert.equal(valid.groups.length,1);assert.match(valid.groups[0].label,/指定换用租金、换用服务费、运输费/);
+  const split=model.readSigning({...r,signing:{...s,lines:s.lines.map(l=>l.key==='service'?{...l,issuer:'示例平台'}:l)}},view);
+  assert.equal(split.groups.length,3);assert.equal(split.groups[1].issuer,'示例平台');
+  assert.equal(split.groups[0].issuer,raw.lessorName);
+  assert.equal(model.readSigning({...r,signing:null},view),null);
+  for(const patch of [{orderId:'other'},{designationId:'other'},{offerId:'other'},{offerRevision:3},{receiptAt:null},{fingerprint:'0'.repeat(64)},{parties:[]}]){
+   assert.throws(()=>model.readSigning({...r,...patch},view));
+  }
+  for(const patch of [{canPay:true},{ready:true},{revision:1},{lines:[]},{lines:s.lines.slice(0,2)},{lines:s.lines.map(l=>({...l,amountFen:l.amountFen+1}))},
+   {lines:s.lines.map(l=>({...l,issuer:'无关单位'}))},{authorizationEndsAt:null},{documents:[]},{documents:signing(!cross).signing.documents},
+   {documents:s.documents.map(x=>({...x,id:'../other'}))},{documents:s.documents.map(x=>({...x,id:'same',status:'UNKNOWN'}))}]){
+   assert.throws(()=>model.readSigning({...r,signing:{...s,...patch}},view));
+  }
+  assert.throws(()=>model.readSigning(r,model.readReview({...raw,requiresB03:cross},ids)));
+ }
+});
+test('offer signing route is read-only and rejects mismatched responses and malformed identifiers',async()=>{
+ let response=signing(),sent=[];
+ const api=createDisclosureApi({storageKey:'user',apiBase:'https://test.invalid'},r=>{
+  sent.push(r);r.success({statusCode:200,data:response});
+ },{getStorageSync:()=>({customer:{id:'A'},token:'sample',expiresAt:'2099-01-01'})});
+ const view=model.readReview({...raw,receiptAt:received},ids);
+ assert.equal((await api.getDesignationSigning(view)).signing.id,'doc');
+ assert.equal(sent[0].method,'GET');assert.ok(sent[0].url.endsWith('/orders/order/designations/req/offers/offer/signing'));
+ await assert.rejects(()=>api.getDesignationSigning({...view,offerId:'../order'}));assert.equal(sent.length,1);
+ for(const patch of [{orderId:'other'},{designationId:'other'},{offerId:'other'},{fingerprint:'b'.repeat(64)}]){
+  response={...signing(),...patch};await assert.rejects(()=>api.getDesignationSigning(view));
+ }
+});
+test('only the current received offer opens an issued document and no late response survives account or visibility changes',async()=>{
+ const f=fixture(),p=f.page,click=id=>p.openDocument({currentTarget:{dataset:{id}}});
+ f.service.getDesignationSigning=async()=>signing();
+ await p.onShow();click('b04');assert.equal(f.routes.length,0);
+ p.toggle(select);await p.submit();assert.ok(p.data.signing);
+ click('other');click(null);click('b04');assert.deepEqual(f.routes,['/pages/electronic-contracts/index?orderId=order&taskId=b04']);
+ p.onHide();assert.equal(p.data.signing,null);
+ f.set({...raw,receiptAt:received});let reply;
+ f.service.getDesignationSigning=()=>new Promise(resolve=>reply=resolve);
+ const wait=p.onShow();await new Promise(setImmediate);f.change();reply(signing());await wait;
+ assert.equal(p.data.signing,null);assert.equal(p.data.view,null);click('b04');assert.equal(f.routes.length,1);
+ f.service.getDesignationSigning=async()=>({...signing(),fingerprint:'e'.repeat(64)});
+ await p.onShow();assert.equal(p.data.signing,null);assert.ok(p.data.problem);
+});
+test('luxury-only electronic page recognizes allocation, designation and cross-owner confirmations without skipping the customer turn',()=>{
+ const {patchElectronicContracts}=require('../scripts/order-pages.cjs');
+ const shared=path.join(__dirname,'../../miniprogram/src/pages/electronic-contracts');
+ const source=fs.readFileSync(path.join(shared,'index.js'),'utf8');
+ const patched=patchElectronicContracts(source,fs.readFileSync(path.join(shared,'index.wxml'),'utf8'));
+ const context={Page(){},require:()=>({})};
+ vm.runInNewContext(patched.script+'\nthis.testSigner=signer;this.names=KINDS;',context);
+ const customer={role:'CUSTOMER',mode:'MANUAL',status:'PENDING'};
+ for(const kind of ['BLIND_BOX_ALLOCATION','BLIND_BOX_CROSS_ALLOCATION','BLIND_BOX_CROSS_LESSOR','BLIND_BOX_DESIGNATED','BLIND_BOX_CROSS_DESIGNATED','BLIND_BOX_DESIGNATED_LESSOR']){
+  const task={kind,status:'SIGNING',parties:[customer],nextAction:{kind:'SIGN',role:'CUSTOMER'}};
+  assert.ok(context.testSigner(task));assert.match(context.names[kind],/^B0[234] /);
+  for(const patch of [{kind:'COOPERATION'},{nextAction:{kind:'SIGN',role:'ACTUAL_OWNER'}},{stopStatus:'STOPPED'},
+   {status:'ARCHIVED'},{parties:[customer,customer]},{parties:[{...customer,status:'SIGNED'}]}]){
+   assert.equal(context.testSigner({...task,...patch}),false);
+  }
+ }
+ const review=fs.readFileSync(path.join(__dirname,'../src/exchange/review/index.wxml'),'utf8');
+ assert.ok(review.indexOf('bindtap="openDocument"')>0&&review.indexOf('bindtap="openDocument"')<review.indexOf('交接安排'));
+ assert.match(patched.template,/ACTUAL_OWNER.*实际出租方/);
+ assert.doesNotMatch(source,/BLIND_BOX_CROSS_DESIGNATED/);
 });

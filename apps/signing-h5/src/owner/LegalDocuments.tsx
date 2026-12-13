@@ -1,13 +1,13 @@
 import {useCallback,useRef,useState} from 'react';
 import {Modal} from './Common';
 import type {LegalClient,LegalTask} from './legal-client';
-import {legalDocumentTitle,legalDocumentView,legalFilePath,legalPreviewKey} from './legal-documents';
+import {legalTaskRole,legalDocumentTitle,legalDocumentView,legalFilePath,legalPreviewKey} from './legal-documents';
 import type {LegalFileVariant} from './legal-documents';
 import {LegalPdfReader} from './LegalPdfReader';
 import {dateTime} from './model';
 
 function SignerSlots({task}:{task:LegalTask}){
- return <div className="legal-signers" aria-label="各方签署状态">{legalDocumentView(task).parties.map(p=><div className={`legal-signer${p.signed?' is-signed':''}`} key={p.role}><span className="legal-signer-mark" aria-hidden="true">{p.signed?'✓':'○'}</span><span><strong>{p.label}</strong><span>{p.status}</span></span></div>)}</div>;
+ return <div className="legal-signers" style={task.parties.length===4?{gridTemplateColumns:'repeat(2,minmax(0,1fr))'}:undefined} aria-label="各方签署状态">{legalDocumentView(task).parties.map(p=><div className={`legal-signer${p.signed?' is-signed':''}`} key={p.role}><span className="legal-signer-mark" aria-hidden="true">{p.signed?'✓':'○'}</span><span><strong>{p.label}</strong><span>{p.status}</span></span></div>)}</div>;
 }
 export function LegalDocumentList({tasks,selected,busy,onSelect}:{tasks:LegalTask[];selected?:string;busy:boolean;onSelect:(id:string)=>void}){
  return <div className="legal-document-list">{tasks.map(task=>{
@@ -22,8 +22,8 @@ export function LegalTaskDetail({task,api,ownerId,sessionBinding,busy,onAction,o
  const [preview,setPreview]=useState<{variant:LegalFileVariant;attempt:number}|null>(null),[readyKey,setReadyKey]=useState(''),[accepted,setAccepted]=useState(false),[cancelOpen,setCancelOpen]=useState(false),[reason,setReason]=useState('');
  const attempt=useRef(0),confirming=useRef(false),currentPreview=useRef('');
  const view=legalDocumentView(task),title=legalDocumentTitle(task.kind),base=`/owners/${ownerId}/electronic-documents/${task.id}`;
- const role=task.frozenSources.parties.PLATFORM?.id===ownerId?'PLATFORM':'OWNER';
- const actionable=!view.allSigned&&!['SIGNED','ARCHIVED','CANCELLED','EXPIRED'].includes(task.status)&&task.nextAction.role===role;
+ const role=legalTaskRole(task,ownerId);
+ const actionable=!!role&&!view.allSigned&&!['SIGNED','ARCHIVED','CANCELLED','EXPIRED'].includes(task.status)&&task.nextAction.role===role;
  const canSign=actionable&&['SIGN','QUERY'].includes(task.nextAction.kind);
  const canAccept=actionable&&task.kind.startsWith('COOPERATION')&&role==='OWNER'&&task.parties.some(p=>p.role===role&&p.mode==='AUTO'&&p.status==='PENDING');
  const selection=preview?`${legalPreviewKey(sessionBinding,ownerId,task,preview.variant)}:${preview.attempt}`:'';
@@ -39,9 +39,10 @@ export function LegalTaskDetail({task,api,ownerId,sessionBinding,busy,onAction,o
  }
  return <section className="state-card legal-task-detail" aria-label={`${title}文件详情`}>
   <div className="legal-document-heading"><div><span className="record-kind">当前文件</span><h2 id="legal-current-document" tabIndex={-1}>{title}</h2></div><span className={`legal-document-state${view.archived?' is-archived':''}`}>{view.state}</span></div>
+  {task.kind.startsWith('BLIND_BOX_')&&<SignerSlots task={task}/>}
   <p className="legal-detail-hint">{view.hint}</p>
   {(task.legalCompletedAt||task.archivedAt)&&<div className="legal-document-dates">{task.legalCompletedAt&&<span>签署完成 {dateTime(task.legalCompletedAt)}</span>}{task.archivedAt&&<span>归档完成 {dateTime(task.archivedAt)}</span>}</div>}
-  {task.stopStatus!=='NONE'&&<p className="partner-note">本文件已停止继续派发，已有签署结果由平台核对；签后文件可能仅用于证据保全。</p>}
+  {task.stopStatus&&task.stopStatus!=='NONE'&&<p className="partner-note">本文件已停止继续派发，已有签署结果由平台核对；签后文件可能仅用于证据保全。</p>}
   <div className="legal-document-actions"><button type="button" className="secondary" disabled={busy} onClick={()=>read('source')}>阅读文件原件</button>{task.finalFileAvailable&&<button type="button" className="secondary" disabled={busy} onClick={()=>read('signed')}>查看签后文件</button>}<button type="button" className="secondary" disabled={busy} onClick={()=>void onAction(`${base}/sync`,{revision:task.revision,idempotencyKey:crypto.randomUUID()})}>状态刷新</button></div>
   {preview&&<LegalPdfReader key={selection} api={api} path={legalFilePath(ownerId,task.id,preview.variant)} title={title} variant={preview.variant} onClose={closePreview} onExpired={onExpired} onReady={ready=>{if(currentPreview.current!==selection)return;setReadyKey(ready?selection:'');if(!ready)setAccepted(false);}}/>}
   {(canSign||canAccept)&&<div className="legal-sign-confirm"><label className="check"><input type="checkbox" disabled={busy||!canConsent} checked={accepted&&canConsent} onChange={e=>setAccepted(e.target.checked)}/>本人已阅读本版完整 PDF 并同意签署</label>{!canConsent&&<p className="fineprint">请先打开文件原件，待 PDF 显示后阅读并勾选同意。</p>}<div className="legal-document-actions">{canSign&&<button type="button" className="primary" disabled={busy||!canConsent||!accepted} onClick={()=>void onAction(`${base}/sign`,{revision:task.revision,sourceSha256:task.sourceSha256,accepted:true,idempotencyKey:crypto.randomUUID()})}>本人逐份签署</button>}{canAccept&&<button type="button" className="primary" disabled={busy||!canConsent||!accepted} onClick={()=>void onAction(`${base}/accept`,{revision:task.revision,sourceSha256:task.sourceSha256,accepted:true,idempotencyKey:crypto.randomUUID()})}>本人逐份确认合作文本</button>}</div></div>}

@@ -63,6 +63,13 @@ function patchContractPlan(script,template,service){
   return {script,template,service};
 }
 function patchElectronicContracts(script,template){
+  const customerDocuments={
+    BLIND_BOX_ALLOCATION:'B02 配车确认单',BLIND_BOX_CROSS_ALLOCATION:'B02 跨出租方配车确认单',BLIND_BOX_CROSS_LESSOR:'B03 跨出租方确认单',
+    BLIND_BOX_DESIGNATED:'B04 指定换用确认单',BLIND_BOX_CROSS_DESIGNATED:'B04 指定换用确认单',BLIND_BOX_DESIGNATED_LESSOR:'B03 指定换用跨出租方确认单'
+  };
+  script=once(script,'const CUSTOMER_KINDS=[',"const CUSTOMER_KINDS=["+JSON.stringify(Object.keys(customerDocuments)).slice(1,-1)+",");
+  script=once(script,'const KINDS = {','const KINDS = {'+JSON.stringify(customerDocuments).slice(1,-1)+',');
+  template=once(template,"item.role === 'OWNER' ? '出租方' : '宁达'","item.role === 'OWNER' ? '出租方' : item.role === 'ACTUAL_OWNER' ? '实际出租方' : '宁达'");
   script=once(script,"const {go} = require('../../utils/page');",
     "const {go} = require('../../utils/page');\nconst {isBlindBoxSigningTask}=require('../../services/blind-box-requests');");
   script=once(script,"this.selectedId=options.taskId || '';",
@@ -78,6 +85,11 @@ function patchElectronicContracts(script,template){
       const orderId=this.orderId || task?.orderId;`);
   script=once(script,"title:KINDS[row.kind] || '电子协议'","title:row.archive?.sourceKind==='BLIND_BOX_RETENTION'?'B04 原车留用确认单':row.archive?.sourceKind==='BLIND_BOX_SUBSCRIPTION'?'盲盒订阅协议':KINDS[row.kind] || '电子协议'");
   script=once(script, "  openOrder() { const id=this.orderId || this.data.task?.orderId;",`  openOrder() {
+    const kind=this.data.task?.kind;
+    if(this.orderId&&Object.hasOwn(KINDS,kind)&&kind.startsWith('BLIND_BOX_')){
+      const page=kind.includes('DESIGNATED')?'/exchange/request/index':'/pages/blind-box-allocation/index';
+      go(page+'?orderId='+encodeURIComponent(this.orderId));return;
+    }
     if(this.blindBoxRequestId||this.data.task?.archive?.sourceKind==='BLIND_BOX_SUBSCRIPTION'){
       go('/pages/blind-box-progress/index'+(this.blindBoxRequestId?'?id='+encodeURIComponent(this.blindBoxRequestId):''));return;
     }

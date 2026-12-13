@@ -13,6 +13,8 @@ import {advancePaidBlindBoxOrder} from '../src/luxury-blindbox/initial-payments'
 import {signingParties} from './electronic-fixtures';
 import {alternateMainCar,sceneInsurance} from './luxury-scenario-fixture';
 import {JourneyHarness} from './seven-module-journey-fixtures';
+import {designationKind,crossDesignation,type DesignationKind} from '../src/luxury-blindbox/designation-document-kinds';
+import {archiveDesignation} from '../src/luxury-blindbox/designation-documents';
 import {designationJourney} from './luxury-blindbox-designation-fixture';
 import {syntheticArchive} from './v31-initial-fixture';
 
@@ -33,7 +35,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  const plan=order.finalPlanSnapshot;
  await h.db.adminSession.updateMany({where:{adminId:{in:[h.maker.id,h.finance.id,h.reviewer.id]}},data:{expiresAt:expiration}});
  await h.db.customerSession.updateMany({where:{customerId:{in:[customer.id,other.id]}},data:{expiresAt:expiration}});
- async function archive(kind:'SUBSCRIPTION'|AllocationDocumentKind,resourceId:string,revision:number){
+ async function archive(kind:'SUBSCRIPTION'|AllocationDocumentKind|DesignationKind,resourceId:string,revision:number){
   await h.db.eSignAccount.update({where:{customerId:customer.id},data:{checkedAt:new Date()}});
   const prepared=await h.db.serial(tx=>prepareElectronicDocument(tx,{kind,resourceId,revision,idempotencyKey:randomUUID()},h.maker.id,writer,{
    fontPath:process.env.CONTRACT_CJK_FONT_PATH,
@@ -50,7 +52,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    },
   }));
   ctx.mock.timers.tick(120000);
-  const beforeLastSignature=kind==='BLIND_BOX_CROSS_ALLOCATION'||kind==='BLIND_BOX_CROSS_LESSOR'
+  const beforeLastSignature=crossDesignation(kind)||kind==='BLIND_BOX_CROSS_ALLOCATION'||kind==='BLIND_BOX_CROSS_LESSOR'
    ?async(tx:any,taskId:string)=>{
     assert.equal(await tx.electronicSigningParty.count({where:{taskId,status:'SIGNED'}}),3);
     await tx.$executeRawUnsafe('SAVEPOINT missing_fourth_signature');
@@ -62,6 +64,11 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    await finalizeElectronicArchive(tx,prepared.taskId);
    const task=await tx.electronicSigningTask.findUniqueOrThrow({where:{id:prepared.taskId}});
    if(kind==='SUBSCRIPTION')await activateElectronicSubscription(tx,task);
+   else if(designationKind(kind)){
+    const bound={...task,kind,orderId:order.id,customerId:customer.id,contractId:task.contractId!};
+    await archiveDesignation(tx,bound);
+    await archiveDesignation(tx,bound);
+   }
    else await archiveAllocationDocument(tx,{...task,kind,orderId:order.id,customerId:customer.id});
   });
  }
@@ -135,7 +142,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  await h.db.legalDocument.update({where:{id:b02},data:{status:'RETIRED'}});
  const used=await deliver(allocation.id,600).finally(()=>h.db.legalDocument.update({where:{id:b02},data:{status:'PUBLISHED'}}));
  assert.equal(+used.rotationDueAt-+used.noticeDueAt!,72*3600000);
- const pendingDesignation=await designationJourney(h,used,customer,other);
+ const pendingDesignation=await designationJourney(h,used,customer,other,archive);
  const originalPeriods=await h.db.usagePeriod.findMany({where:{orderId:order.id},orderBy:{sequence:'asc'},select:{id:true,startDate:true,endDate:true}});
  const tasksPath='/admin/luxury/blind-box/rotation-tasks';
  const task=async()=> (await h.get(tasksPath+'?orderId='+order.id)).items.find((item:any)=>item.custodyId===used.id);
