@@ -1,0 +1,21 @@
+<import src="../../utils/tab-views.wxml"/>
+<view class="tab-stage" bindtouchmove="touchMove" bindtouchend="touchEnd" bindtouchcancel="touchCancel">
+ <view class="tab-panel {{currentTab===0?'here':'left'}}" aria-hidden="{{currentTab!==0}}">
+  <template wx:if="{{t0}}" is="t0" data="{{...t0}}"/>
+ </view>
+ <view class="tab-panel {{currentTab===1?'here':currentTab>1?'left':'right'}}" aria-hidden="{{currentTab!==1}}" bindtouchstart="touchStart">
+  <scroll-view class="tab-scroll" scroll-y enhanced bounces="{{false}}" show-scrollbar="{{false}}">
+   <template wx:if="{{t1}}" is="t1" data="{{...t1}}"/>
+  </scroll-view>
+ </view>
+ <view class="tab-panel {{currentTab===2?'here':currentTab>2?'left':'right'}}" aria-hidden="{{currentTab!==2}}" bindtouchstart="touchStart">
+  <scroll-view class="tab-scroll" scroll-y enhanced bounces="{{false}}" show-scrollbar="{{false}}">
+   <template wx:if="{{t2}}" is="t2" data="{{...t2}}"/>
+  </scroll-view>
+ </view>
+ <view class="tab-panel mine-section {{currentTab===3?'here':'right'}}" aria-hidden="{{currentTab!==3}}" bindtouchstart="touchStart">
+  <scroll-view class="tab-scroll" scroll-y enhanced bounces="{{false}}" show-scrollbar="{{false}}">
+   <template wx:if="{{t3}}" is="t3" data="{{...t3}}"/>
+  </scroll-view>
+ </view>
+</view>

@@ -1,13 +1,12 @@
 const {syncDriveInset}=require('../../utils/drive');
 const {api,loadScene,go,openScene,sync}=require('../../utils/scene-page');
-const {navigation}=require('../../utils/tab-navigation');
 Page({
   onLoad:syncDriveInset,onResize:syncDriveInset,
  data:{exchangeRows:[],exchangeFailed:false,items:[],orders:[],order:null,records:[],loading:true,error:''},
  clean(){return {items:[],orders:[],order:null,records:[],pending:null};},
- onShow(){navigation.onShow(this,1);return Promise.all([this.reload(),this.refreshExchange()]);},
- onHide(){this.slotSeq++;this.reader=null;this.setData({exchangeRows:[],exchangeFailed:false});navigation.onHide(this);},
- onUnload(){this._disposed=true;this.slotSeq++;navigation.onHide(this);},
+ onShow(){return Promise.all([this.reload(),this.refreshExchange()]);},
+ onHide(){this.slotSeq++;this.reader=null;this.setData({exchangeRows:[],exchangeFailed:false});},
+ onUnload(){this._disposed=true;this.slotSeq++;},
  async refreshExchange(){
   const seq=this.slotSeq=(this.slotSeq||0)+1,owner=api.blindBoxRequestOwner?.();
   this.reader=null;this.setData({exchangeRows:[],exchangeFailed:false});

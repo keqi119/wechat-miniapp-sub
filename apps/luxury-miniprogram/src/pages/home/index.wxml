@@ -1,8 +1,8 @@
 <view class="showroom">
- <view wx:if="{{loading && !items.length}}" class="center-status">正在读取在售车型…</view>
- <scroll-view wx:else class="reader" scroll-y="{{true}}" scroll-into-view="{{anchor}}" scroll-with-animation="{{true}}" enhanced="{{true}}" show-scrollbar="{{false}}">
+ <view wx:if="{{loading && !items.length}}" class="center-status" bindtouchstart="touchStart">正在读取在售车型…</view>
+ <scroll-view wx:else class="reader" scroll-y="{{true}}" scroll-into-view="{{anchor}}" scroll-with-animation="{{true}}" enhanced="{{true}}" bounces="{{false}}" show-scrollbar="{{false}}">
   <view id="exhibit" class="exhibit">
-   <swiper class="deck" current="{{current}}" duration="380" bindchange="change">
+   <swiper class="deck" bindtouchstart="coverStart" current="{{current}}" duration="380" bindchange="change">
     <swiper-item wx:for="{{slides}}" wx:key="key">
      <view class="slide">
       <block wx:if="{{item.kind === 'maincar'}}">
@@ -36,9 +36,9 @@
      </view>
     </swiper-item>
    </swiper>
-   <button wx:if="{{hasRotation}}" class="mast mast-action" style="top:{{top - 40}}px" bindtap="openRotation">宁达汽车<text>轮换待办 ↗</text></button>
-   <view wx:else class="mast" style="top:{{top - 40}}px">宁达汽车<text>{{active.kind === 'draw' ? '抽卡订阅' : '主驾订阅'}}</text></view>
-   <view class="folio">
+   <button wx:if="{{hasRotation}}" class="mast mast-action" bindtouchstart="touchStart" style="top:{{top - 40}}px" bindtap="openRotation">宁达汽车<text>轮换待办 ↗</text></button>
+   <view wx:else class="mast" bindtouchstart="touchStart" style="top:{{top - 40}}px">宁达汽车<text>{{active.kind === 'draw' ? '抽卡订阅' : '主驾订阅'}}</text></view>
+   <view class="folio" bindtouchstart="touchStart">
     <view wx:if="{{slides.length <= 8}}" class="pagination">
      <button wx:for="{{slides}}" wx:key="key" data-index="{{index}}" class="marker {{index === current ? 'selected' : ''}}" bindtap="jump" aria-label="第{{index+1}}页 {{item.name}}"><view></view></button>
     </view>
@@ -46,7 +46,7 @@
     <button class="more" bindtap="readStory" aria-label="上滑阅读{{active.name}}介绍"><view></view><view></view></button>
    </view>
   </view>
-  <view id="article" class="article">
+  <view id="article" class="article" bindtouchstart="touchStart">
    <view aria-hidden="true" class="reading-cap" style="height:{{top + 12}}px"></view>
    <block wx:if="{{active.kind === 'maincar'}}">
     <view class="eyebrow">{{active.brand}} {{active.name}}　 /　{{active.years}} 款</view>
