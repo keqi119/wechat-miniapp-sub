@@ -61,7 +61,7 @@ async function deliverySource(tx:Tx,orderId:string,allocationId:string,at:Date){
  return {order,row,vehicle,vehicleId,hold,reservation,contract,docs,current,initial};
 }
 
-async function originalFiles(tx:Tx,actorId:string,orderId:string,ids:string[]){
+export async function originalFiles(tx:Tx,actorId:string,orderId:string,ids:string[]){
  const files=await tx.storedFile.findMany({where:{id:{in:ids},adminId:actorId,customerId:null,purpose:{in:['handover','evidence']}},orderBy:{id:'asc'}});
  ensure(files.length===ids.length,403,'FILE_OWNERSHIP','请选择本人上传的本次现场交接凭证');
  ensure(!await tx.handover.count({where:{orderId:{not:orderId},fileIds:{hasSome:ids}}}),403,'FILE_OWNERSHIP','本次凭证已关联其他订单');

@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import type {TestContext} from 'node:test';
+import type {LuxuryBlindBoxCustody} from '@prisma/client';
+import type {JourneyHarness} from './seven-module-journey-fixtures';
+
+export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustody,customer:any,other:any,
+ path:string,paymentId:string,d:any,ctx:TestContext){
+ const {orderId}=used,route=path+'/transfers',ops=route.replace('/customer/','/admin/');
+ const head=()=>h.get(ops,h.maker),mine=()=>h.get(route,customer);
+ const order=()=>h.db.order.findUniqueOrThrow({where:{id:orderId}});
+ const periods=()=>h.db.usagePeriod.findMany({where:{orderId},orderBy:{sequence:'asc'},select:{id:true,startDate:true,endDate:true}});
+ const before=await periods();
+ const offerId=d.offerId;
+ const locks=()=>h.db.vehicleHold.findMany({where:{designationOfferId:offerId,status:'HELD'}});
+ const assigned=(await locks()).find(r=>r.capacityRole==='OUTBOUND')!.vehicleId;
+ const car=await h.db.vehicle.findUniqueOrThrow({where:{id:assigned}});
+ const start=Date.parse(d.startsAt);
+ ctx.mock.timers.setTime(start);
+ await h.db.eSignAccount.update({where:{customerId:customer.id},data:{checkedAt:new Date()}});
+ await h.reject(route,undefined,other,'NOT_FOUND');
+ await h.reject(ops,undefined,h.finance,'FORBIDDEN');
+ const custody=()=>h.get('/admin/luxury/blind-box/orders/'+orderId+'/custody',h.maker);
+ assert.equal((await custody()).items[0].exchangeBooked,true);
+ const first=await head();
+ assert.equal(first.nextLeg,'ORIGINAL_RETURN');assert.equal((await mine()).version,undefined);
+ const evidence=async()=> (await h.proof(h.maker,'evidence',true)).id;
+ const common={actualAt:new Date().toISOString(),agent:'出租方交接专员',energy:'油量 80%',location:'本地交接区',authorityChecked:true,
+  inspection:'外观与车内、功能已核对，原划痕见附件',accessories:'钥匙和证件完整',opinion:'无异议'};
+ const old={...common,leg:first.nextLeg,readingKm:610,fileIds:[await evidence()],version:first.version,idempotencyKey:randomUUID()};
+ await h.reject(ops,{...old,leg:'DESIGNATED_DELIVERY',qualificationChecked:true},h.maker,'BLIND_BOX_TRANSFER_CHANGED');
+ await h.reject(ops,{...old,readingKm:1},h.maker,'MILEAGE_REGRESSION');
+ await h.reject(ops,{...old,fileIds:[(await h.proof(h.reviewer,'evidence',true)).id]},h.maker,'FILE_OWNERSHIP');
+ const original=await h.post(ops,old);
+ assert.equal((await h.post(ops,old)).id,original.id);
+ await h.reject(ops,{...old,readingKm:611},h.maker,'IDEMPOTENCY_CONFLICT');
+ assert.equal((await order()).currentAssignmentId,null);
+ assert.equal((await h.get('/customer/handovers/'+original.id,customer)).signingReadiness.stage,'RECEIVED');
+ assert.equal((await h.db.luxuryBlindBoxCustody.findUniqueOrThrow({where:{id:used.id}})).returnKind,'EXCHANGE_RETURN');
+ assert.equal((await locks()).length,2);
+ assert.equal((await h.get(path+'/settlements',customer)).items[0].canRequest,false);
+ await h.reject(path+'/settlements/'+paymentId+'/request',{revision:0,idempotencyKey:randomUUID(),note:'已交还'},customer,'BLIND_BOX_CANCELLATION_STATE');
+ const second=await head();
+ const orig=await h.db.luxuryBlindBoxDesignationTransfer.findUniqueOrThrow({where:{handoverId:original.id}});
+ await h.db.luxuryBlindBoxDesignationTransfer.update({where:{id:orig.id},data:{sourceHash:'0'.repeat(64)}});
+ await h.reject(route,undefined,customer,'BLIND_BOX_TRANSFER_CHANGED');
+ await h.db.luxuryBlindBoxDesignationTransfer.update({where:{id:orig.id},data:{sourceHash:orig.sourceHash}});
+ assert.equal(second.nextLeg,'DESIGNATED_DELIVERY');
+ const drive={...common,leg:second.nextLeg,readingKm:car.mileageKm+1,fileIds:[await evidence()],qualificationChecked:true,
+  version:second.version,idempotencyKey:randomUUID()};
+ await h.reject(ops,{...drive,version:first.version},h.maker,'BLIND_BOX_TRANSFER_CHANGED');
+ await h.db.vehicle.update({where:{id:car.id},data:{conditionDisclosure:'刚更改的披露'}});
+ await h.reject(ops,drive,h.maker,'BLIND_BOX_TRANSFER_CAR');
+ await h.db.vehicle.update({where:{id:car.id},data:{conditionDisclosure:car.conditionDisclosure}});
+ const pending=await h.post(ops,drive);
+ assert.equal((await mine()).steps[1].status,'PUBLISHED');
+ assert.equal((await order()).currentAssignmentId,null);
+ const note=await h.get('/customer/handovers/'+pending.id,customer);
+ await h.reject('/customer/handovers/'+pending.id,undefined,other,'NOT_FOUND');
+ await h.reject('/customer/files/'+drive.fileIds[0],undefined,other,'NOT_FOUND');
+ await h.post('/customer/handovers/'+pending.id+'/object',{revision:note.revision,manifestHash:note.manifestHash,
+  readFileIds:drive.fileIds,fileIds:[],reason:'请更正油量',idempotencyKey:randomUUID()},customer);
+ const amended=await head();
+ assert.equal(amended.nextLeg,'DESIGNATED_DELIVERY');
+ const fix={...drive,version:amended.version,energy:'油量 70%',fileIds:[await evidence()],idempotencyKey:randomUUID()};
+ await h.reject(ops,fix,h.maker,'BLIND_BOX_TRANSFER_CHANGED');
+ const next=await h.post(ops,{...fix,previousRevision:1});
+ const customerView=await h.get('/customer/handovers/'+next.id,customer);
+ const {revision,manifestHash,onlineRecord:{documentId,termsVersion,termsHash}}=customerView;
+ assert.equal(revision,2);
+ assert.equal((await h.raw('/customer/files/'+fix.fileIds[0],undefined,customer)).status,200);
+ await h.post('/customer/handovers/'+next.id+'/confirm',{revision,manifestHash,readFileIds:fix.fileIds,fileIds:[],
+  documentId,termsVersion,termsHash,termsAccepted:true,idempotencyKey:randomUUID()},customer);
+ assert.equal((await order()).currentAssignmentId,null);
+ assert.equal((await locks()).length,2);
+ const finish='/admin/handovers/'+next.id+'/complete',done={revision,idempotencyKey:randomUUID()};
+ await h.post(finish,done);await h.post(finish,done);
+ const active=await order();
+ assert.equal(active.vehicleId,assigned);assert.ok(active.currentAssignmentId);
+ assert.deepEqual((await locks()).map(l=>l.capacityRole),['RETURN']);
+ assert.equal((await mine()).steps[1].status,'COMPLETED');
+ assert.ok((await custody()).items[0].returnedAt);
+ assert.equal(await h.db.luxuryBlindBoxCustody.count({where:{orderId}}),1);
+ assert.equal(await h.db.vehicleAssignment.count({where:{orderId}}),2);
+ assert.deepEqual(await periods(),before);
+ const third=await head();
+ assert.equal(third.nextLeg,'DESIGNATED_RETURN');
+ ctx.mock.timers.setTime(Date.parse(d.endsAt));
+ const back={...common,leg:third.nextLeg,readingKm:drive.readingKm+18,actualAt:new Date().toISOString(),
+  fileIds:[await evidence()],version:third.version,idempotencyKey:randomUUID()};
+ const last=await h.post(ops,back);
+ assert.equal((await order()).currentAssignmentId,null);
+ assert.equal((await mine()).steps[2].status,'COMPLETED');
+ assert.equal((await h.get('/customer/handovers/'+last.id,customer)).signingReadiness.stage,'RECEIVED');
+ assert.equal((await h.post(ops,back)).id,last.id);
+ assert.equal((await locks()).length,1);
+ assert.equal(await h.db.vehicleReceiptEvent.count({where:{orderId}}),2);
+ assert.equal((await h.db.vehicle.findUniqueOrThrow({where:{id:assigned}})).mileageKm,back.readingKm);
+ assert.deepEqual(await periods(),before);
+ const scoped=(await h.get(path.slice(0,path.lastIndexOf('/')),customer)).items[0];
+ assert.equal(scoped.transferStage,'RETURN_DUE');
+ assert.deepEqual(scoped.handovers.map((w:any)=>w.id).sort(),[original.id,next.id,last.id].sort());
+}

@@ -85,11 +85,11 @@ export function BlindBoxCustodyPanel({orderId,write,disabled,refreshKey,onChange
      <td>{row.noticeDueAt?rotationNoticeLabel(row.rotation):'—'}
       {row.rotation&&<><small>{statusNames[row.rotation.status]??row.rotation.status} · {row.rotation.handoverLocation}</small>
        <small>交接 {time(row.rotation.exchangeAt)}</small>{row.rotation.receivedAt&&<small>接收 {time(row.rotation.receivedAt)}</small>}</>}</td>
-     <td>{!disabled&&<><CustodyActions key={row.id} row={row} path={path} write={write} refresh={refreshed}/>
+     <td>{!disabled&&(row.exchangeBooked?<span>见下方指定换车</span>:<><CustodyActions key={row.id} row={row} path={path} write={write} refresh={refreshed}/>
       {lateCustody(row)&&<button type="button" className="button" aria-expanded={row.id===forReview?.id} onClick={()=>choose(row.id===forReview?.id?'':row.id)}>核算轮换超期</button>}
-      {active(row)&&<button type="button" className="button" aria-expanded={row.id===selected?.id} onClick={()=>choose(row.id===selected?.id?'':row.id)}>指定换用预核验</button>}</>}</td></tr>)}</tbody>
+      {active(row)&&<button type="button" className="button" aria-expanded={row.id===selected?.id} onClick={()=>choose(row.id===selected?.id?'':row.id)}>指定换用预核验</button>}</>)}</td></tr>)}</tbody>
    </table></div>}
-  {read.value&&!read.error&&!disabled&&<DesignationRequests orderId={orderId} rows={read.value.items} path={path} write={write} refreshKey={refreshKey+retentionRevision}/>}
+  {read.value&&!read.error&&!disabled&&<DesignationRequests orderId={orderId} rows={read.value.items} path={path} write={write} onTransfer={refreshed} refreshKey={refreshKey+retentionRevision}/>}
   {forReview&&!disabled&&<RotationSettlement key={forReview.id} row={forReview} path={path} write={write} close={()=>choose('')}/>}
   {selected&&!disabled&&<DesignatedPrecheck key={selected.id} row={selected} path={path} close={()=>choose('')}/>}
   {read.value&&!read.error&&<PhysicalHandovers path={path} write={write&&!disabled} custodies={read.value.items} confirmed={read.value.confirmed} refresh={refreshed}/>}

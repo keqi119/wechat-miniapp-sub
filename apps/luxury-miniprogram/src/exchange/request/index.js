@@ -63,6 +63,12 @@ Page({
   if(this.data.busy||!this.current()||!p?.held||p.booked||!p.offerId)return;
   go('/exchange/review/index?orderId='+this.orderId+'&designationId='+p.id+'&offerId='+p.offerId);
  },
+ handover(e){
+  if(this.data.busy||!this.current())return;
+  const {id,request}=e.currentTarget.dataset;
+  const row=[this.data.pending,...this.data.items].find(r=>r?.id===request);
+  if(row?.progress?.steps.some(s=>s.id===id))go('/pages/handover/index?id='+encodeURIComponent(id));
+ },
  settlement(e){
   if(this.data.busy||!this.current())return;
   const r=[this.data.pending,...this.data.items].find(x=>x?.id===e.currentTarget.dataset.id);

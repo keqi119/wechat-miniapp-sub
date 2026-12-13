@@ -88,23 +88,39 @@ export async function listDesignations(tx:Tx,orderId:string,now:Date){
   select:{offer:{select:{designationId:true}}}});
  const flagged=new Set(reviews.map(r=>r.offer.designationId));
  const received=await tx.luxuryBlindBoxDesignationCheckout.findMany({where:{orderId,customerId:signed.customerId,appId:signed.appId,
-  bill:{payments:{some:{status:'SUCCEEDED'}}}},select:{offer:{select:{designationId:true}},bill:{select:{
+  bill:{payments:{some:{status:'SUCCEEDED'}}}},select:{offer:{select:{designationId:true}},status:true,
+   transfers:{where:{handover:{status:{not:'SUPERSEDED'}}},select:{leg:true,handover:{select:{status:true,id:true,revision:true,actualAt:true}}}},bill:{select:{
    payments:{where:{status:'SUCCEEDED'},select:{reconciliationRequired:true}}}},settlements:{orderBy:{createdAt:'desc'},take:1,select:{kind:true}}}});
  const paid=new Map<string,string>();
+ const transfers=new Map<string,{transferStage:string;handovers:{id:string;leg:string;revision:number;status:string;actualAt:Date|null}[]}>();
  for(const r of received){
   const id=r.offer.designationId;
+  if(r.status==='CONFIRMED'&&r.transfers.length){
+   const delivery=r.transfers.find(t=>t.leg==='DESIGNATED_DELIVERY')?.handover;
+   const transferStage=r.transfers.some(t=>t.leg==='DESIGNATED_RETURN')?'RETURN_DUE':
+    delivery?.status==='COMPLETED'?'IN_USE':delivery?.status??'ORIGINAL_RETURNED';
+   const handovers=r.transfers.map(t=>({...t.handover,leg:t.leg}));
+   transfers.set(id,{transferStage,handovers});
+  }
   if(r.bill.payments.some(p=>p.reconciliationRequired))flagged.add(id);
   if(!paid.has(id)||r.settlements.length)paid.set(id,r.settlements[0]?.kind??'PAID');
  }
  const items=rows.map(r=>({...requestView(r,now),...(flagged.has(r.id)?{paymentReview:true}:{}),
-  ...(paid.has(r.id)?{settlement:paid.get(r.id)}:{})}));
+  ...(paid.has(r.id)?{settlement:paid.get(r.id)}:{}),...transfers.get(r.id),
+  ...(r.status==='CLOSED'&&transfers.has(r.id)?{transferStage:'RETURNED'}:{})}));
  const custody=await tx.luxuryBlindBoxCustody.findFirst({where:{orderId,customerId:signed.customerId,contractId:signed.contractId,
   returnedAt:null,assignment:{status:'ACTIVE',endAt:null},allocation:{status:'CONFIRMED',appId:signed.appId}},
   select:{id:true,segmentEndAt:true,rotationDueAt:true,reservation:{select:{packageSnapshot:true}},
    assignment:{select:{order:{select:{status:true,currentAssignmentId:true}},id:true}}}});
  const base={orderId,checkedAt:now.toISOString(),items};
  const blocked=(message:string)=>({...base,current:null,message});
- if(items.some(r=>r.status==='CONFIRMED'))return blocked('已预付指定换车，请按约定时间和地点交接。');
+ const currentExchange=items.find(r=>r.status==='CONFIRMED');
+ if(currentExchange){
+  const stage=currentExchange.transferStage;
+  return blocked(stage==='RETURN_DUE'?'指定车已收回，请按约定办理返程。':
+   stage==='IN_USE'?'指定车使用中，请按约定时间和地点归还。':
+   stage==='PUBLISHED'?'请核对指定车的交付凭据。':stage?'本次换车正在交接，请查看交接记录。':'已预付指定换车，请按约定时间和地点交接。');
+ }
  if(items.some(r=>r.status==='REQUESTED'))return blocked(items.some(i=>i.locked)?'两程安排及费用已更新，预留期间可免费撤回。':'已有申请待处理，撤回后可重新选择。');
  if(!custody||custody.assignment.order.status!=='ACTIVE'||custody.assignment.order.currentAssignmentId!==custody.assignment.id)
   return blocked('实际交付并开始用车后可申请指定换车。');

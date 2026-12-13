@@ -50,3 +50,10 @@
 .hold-window text:last-child{font-size:33rpx;letter-spacing:1rpx;font-variant-numeric:tabular-nums}
 .exchange .luxury-row text:last-child{text-align:right;overflow-wrap:anywhere;min-width:0}
 .exchange .luxury-row text:first-child{flex-shrink:0}
+.handover-log{margin-bottom:30rpx}
+.handover-log .section{padding-top:0}
+.exchange .log-link{display:flex;width:100%;min-height:44px;background:none;border-radius:0;border-bottom:1px solid #313336;align-items:center;justify-content:space-between;gap:12rpx;padding:14rpx 0;margin:0;color:#efedea;font-size:max(13px,26rpx);font-weight:400;line-height:1.5}
+.log-link::after{border:0}
+.log-link text:last-child{color:#c0c3c7;font-size:max(12px,24rpx);font-variant-numeric:tabular-nums}
+.exchange .log-current,.exchange .log-current text:last-child{color:#e7cca3}
+.handover-log .luxury-note{margin-top:16rpx}

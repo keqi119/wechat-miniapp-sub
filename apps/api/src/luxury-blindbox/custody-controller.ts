@@ -46,6 +46,8 @@ export class LuxuryBlindBoxCustodyController{
    const allocations=await tx.luxuryBlindBoxAllocation.findMany({where:{orderId:id,sourceKey:{in:items.map(c=>'rotation:'+c.id)}},
     select:{id:true,status:true,revision:true,startsAt:true,sourceKey:true,readinessSnapshot:true}});
    const bySource=new Map(allocations.map(row=>[row.sourceKey,row]));
+   const booked=await tx.luxuryBlindBoxDesignation.findFirst({where:{orderId:id,customerId:scope.customerId,contractId:scope.contractId,
+    status:'CONFIRMED'},select:{custodyId:true}});
    const effective=await tx.luxuryBlindBoxRetention.groupBy({by:['custodyId'],
     where:{orderId:id,customerId:scope.customerId,custodyId:{in:items.map(c=>c.id)},...archivedRetention},_max:{endsAt:true}});
    const deadlines=new Map(effective.map(r=>[r.custodyId,r._max.endsAt]));
@@ -61,7 +63,8 @@ export class LuxuryBlindBoxCustodyController{
     return car?[{id:row.id,revision:row.revision,vehicle:car,delivery:row.handovers[0]??null,
      requiredDocuments:drawn?allocationDocumentKinds(base.ownerId,drawn.lessorId):[],
      documents:documents.filter(d=>d.archiveVersion.archive.subjectId===row.id).map(({archiveVersion,...d})=>d)}]:[];
-   }),items:items.map(c=>{
+   }),items:items.map(source=>{
+    const c=booked?.custodyId===source.id?{...source,exchangeBooked:true}:source;
     const row=bySource.get('rotation:'+c.id);
     const deadline=deadlines.get(c.id)??c.rotationDueAt;
     if(!row)return {...c,...custodyRotationView(c,deadline,null)};
