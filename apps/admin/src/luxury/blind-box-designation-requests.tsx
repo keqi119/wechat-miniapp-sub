@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
+import {DesignationTransfers} from './blind-box-designation-transfers';
 import {api,money} from '../core';
 import {ErrorNotice} from '../ui';
 import {useRead} from './workspace';
@@ -13,7 +14,7 @@ export type Designation={
  id:string;orderId:string;custodyId:string;modelId:string;label:string;year:number;
  settlement?:string;paymentReview?:boolean;fromOriginalPool:boolean;revision:number;status:keyof typeof statuses;reason:string|null;
  startsAt:string;endsAt:string;days:number;outboundLocation:string;returnLocation:string;
- offer?:{id:string;revision:number;sourceHash:string;status:'HELD'|'RELEASED'|'EXPIRED'|'CONFIRMED'|'CANCELLED';expiresAt:string;createdAt:string;
+ offer?:{id:string;revision:number;sourceHash:string;status:'HELD'|'RELEASED'|'EXPIRED'|'CONFIRMED'|'CANCELLED'|'COMPLETED';expiresAt:string;createdAt:string;
   requiresB03:boolean;lessorName:string;transportFen:number;totalFen:number;region:string;distanceMeters:number;canPay:false;
   returnDocument?:'B05';returnKind:'END_SEGMENT'|'ORIGINAL_MODEL'|'PACKAGE_REDRAW';reason?:string};
  locked:boolean;canPay:false;dailyFen:number;designatedFeeFen:number;serviceFeeFen:number;subtotalFen:number;
@@ -27,7 +28,8 @@ export function verifyDesignation(v:Designation,orderId:string){
   throw Error('换车申请内容与本单或计费规则不一致，请刷新核对。');
  const o=v.offer;
  if(o&&(!o.id||!/^[0-9a-f]{64}$/.test(o.sourceHash)||!Number.isSafeInteger(o.revision)||o.revision<0||
-   !['HELD','EXPIRED','RELEASED','CONFIRMED','CANCELLED'].includes(o.status)||(o.status==='CANCELLED'&&(v.status!=='CANCELLED'||v.revision!==2||o.revision!==2))||o.canPay!==false||!o.lessorName||typeof o.requiresB03!=='boolean'||
+   !['HELD','EXPIRED','RELEASED','CONFIRMED','CANCELLED','COMPLETED'].includes(o.status)||
+   (o.status==='COMPLETED'&&(v.status!=='CLOSED'||v.revision!==2||o.revision!==2))||(o.status==='CANCELLED'&&(v.status!=='CANCELLED'||v.revision!==2||o.revision!==2))||o.canPay!==false||!o.lessorName||typeof o.requiresB03!=='boolean'||
    !(Date.parse(o.expiresAt)>Date.parse(o.createdAt)&&Date.parse(o.expiresAt)<=Date.parse(v.startsAt))||
    (v.locked&&v.status!=='REQUESTED'&&(v.status!=='CONFIRMED'||v.revision!==1||o.revision!==1))||!['END_SEGMENT','ORIGINAL_MODEL','PACKAGE_REDRAW'].includes(o.returnKind)||
    (o.returnDocument!==undefined&&(o.returnDocument!=='B05'||o.returnKind==='END_SEGMENT'))||
@@ -135,7 +137,7 @@ function Pending({path,request:v,row,write,reload}:{path:string;request:Designat
  </>;
 }
 
-export function DesignationRequests({orderId,path,rows,write,refreshKey}:{orderId:string;path:string;rows:Custody[];write:boolean;refreshKey:number}){
+export function DesignationRequests({orderId,path,rows,write,refreshKey,onTransfer}:{orderId:string;path:string;rows:Custody[];write:boolean;refreshKey:number;onTransfer:()=>void}){
  const load=useCallback(async(signal?:AbortSignal)=>{
   const result=await api.request<{orderId:string;items:Designation[]}>(path+'/designations',{signal,permission:'luxury.read'});
   if(result.orderId!==orderId||!Array.isArray(result.items))throw Error('未取得本单指定换车申请，请刷新。');
@@ -157,7 +159,8 @@ export function DesignationRequests({orderId,path,rows,write,refreshKey}:{orderI
    <div className="blind-application-route"><span>换出　{when(booked.startsAt)} · {booked.outboundLocation}</span>
     <span>交还　{when(booked.endsAt)} · {booked.returnLocation}</span>
     <span>{booked.offer.returnKind==='END_SEGMENT'?'段末直接归还':booked.offer.returnKind==='ORIGINAL_MODEL'?'返程优先原车型，不保证同一辆车':'返程已留套餐车源，待免费抽取'}</span>
-    <span>待实际交接 · 原车仍在用</span></div>
+   </div>
+   <DesignationTransfers key={booked.id} path={path} id={booked.id} orderId={orderId} write={write} refresh={onTransfer} revision={refreshKey}/>
   </div>}
   {pending&&<Pending key={[pending.id,pending.revision,pending.offer?.id,pending.offer?.status].join('-')} path={path} request={pending} row={rows.find(c=>c.id===pending.custodyId&&c.orderId===orderId)} write={write} reload={read.retry}/>}
   {read.value.filter(r=>r.settlement&&(!prior.includes(r)||r.paymentReview||r.settlement!=='APPROVE')).map(r=>
@@ -166,6 +169,8 @@ export function DesignationRequests({orderId,path,rows,write,refreshKey}:{orderI
   {!!prior.length&&<details><summary>历史指定换车申请 · {prior.length} 笔　最近{prior[0].offer?.status==='CANCELLED'?'已取消':statuses[prior[0].status]}</summary>
    {prior.map(v=><div key={v.id} className="blind-application-route"><span>{v.label} · {v.year} 款</span><span>{when(v.startsAt)} · {v.days} 天</span>
     <span>{v.offer?.status==='CANCELLED'?'已取消':statuses[v.status]}　{v.reason}</span>
+    {v.offer?.status==='COMPLETED'&&<DesignationTransfers key={v.id} path={path} id={v.id} orderId={orderId} write={false}
+     refresh={read.retry} revision={refreshKey} history/>}
     {v.settlement==='APPROVE'&&!v.paymentReview&&<DesignationStatements path={path} id={v.id} orderId={orderId} write={write}
      reload={read.retry} label="已核定" attention={false}/>}</div>)}</details>}
  </section>;

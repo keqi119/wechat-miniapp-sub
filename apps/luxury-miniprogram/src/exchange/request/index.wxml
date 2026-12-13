@@ -19,12 +19,20 @@
     </view>
     <view wx:if="{{ok}}" class="feedback">{{ok}}</view>
     <block wx:if="{{pending}}">
-      <view wx:if="{{pending.booked}}" class="hold-window"><text>预约已确认</text><text>请按约定时间交接</text></view>
+      <view wx:if="{{pending.progress}}" class="handover-log">
+        <view class="section"><text>实车交接</text><text>时间以现场凭据为准</text></view>
+        <button wx:for="{{pending.progress.steps}}" wx:key="id" class="log-link {{item.done ? '' : 'log-current'}}" data-request="{{pending.id}}" data-id="{{item.id}}" bindtap="handover">
+          <text>{{item.label}}</text><text>{{item.date}}　↗</text>
+        </button>
+        <view class="luxury-note">{{pending.progress.note}}</view>
+        <button wx:if="{{pending.progress.reviewId}}" class="luxury-primary" data-request="{{pending.id}}" data-id="{{pending.progress.reviewId}}" bindtap="handover">核对指定车交付凭据</button>
+      </view>
+      <view wx:elif="{{pending.booked}}" class="hold-window"><text>预约已确认</text><text>请按约定时间交接</text></view>
       <view wx:elif="{{pending.held}}" class="hold-window"><text>车源预留至</text><text>{{pending.expires}}</text></view>
       <view wx:elif="{{pending.note}}" class="luxury-note">{{paymentReview ? '本次预留已结束，原报价不再有效。' : pending.note}}</view>
       <view class="times">
-        <view><text>换出</text>{{pending.start}}</view>
-        <view><text>归还</text>{{pending.end}}</view>
+        <view><text>{{pending.progress ? '约定换出' : '换出'}}</text>{{pending.start}}</view>
+        <view><text>{{pending.progress ? '约定归还' : '归还'}}</text>{{pending.end}}</view>
       </view>
       <view class="luxury-row"><text>换出地点</text><text>{{pending.outboundLocation}}</text></view>
       <view class="luxury-row"><text>归还地点</text><text>{{pending.returnLocation}}</text></view>
@@ -97,7 +105,7 @@
     <view wx:if="{{error}}" class="luxury-error" role="alert">{{error}}</view>
     <button wx:if="{{chosen}}" class="luxury-primary" loading="{{busy}}" disabled="{{busy}}" bindtap="send">{{unknown ? '重试同一笔申请' : '提交换车申请'}}</button>
     <button wx:if="{{pending.held && !pending.booked}}" class="luxury-primary" disabled="{{busy}}" bindtap="review">核对实车与报价</button>
-    <button wx:if="{{pending.settlement}}" class="luxury-secondary" disabled="{{busy}}" data-id="{{pending.id}}" bindtap="settlement">{{pending.booked ? (pending.settlement == 'PAID' ? '查看收款与申请取消' : '查看取消进度') : '查看收款核对进度'}}</button>
+    <button wx:if="{{pending.settlement}}" class="luxury-secondary" disabled="{{busy}}" data-id="{{pending.id}}" bindtap="settlement">{{pending.progress ? '查看收款与结算' : pending.booked ? (pending.settlement == 'PAID' ? '查看收款与申请取消' : '查看取消进度') : '查看收款核对进度'}}</button>
     <button wx:if="{{pending && !pending.booked}}" class="luxury-secondary" loading="{{busy}}" disabled="{{busy}}" bindtap="cancel">撤回申请</button>
     <button wx:if="{{signIn}}" class="luxury-primary" bindtap="signIn">前往登录</button>
     <view class="tools">
@@ -109,6 +117,9 @@
         <view class="detail"><text>{{item.label}} · {{item.year}} 款</text><text>{{item.statusText}}</text></view>
         <view class="luxury-note">{{item.start}} 至 {{item.end}} · {{item.days}} 天</view>
         <view wx:if="{{item.reason}}" class="luxury-note">{{item.reason}}</view>
+        <button wx:for="{{item.progress.steps}}" wx:for-item="step" wx:key="id" class="log-link" data-id="{{step.id}}" data-request="{{item.id}}" bindtap="handover">
+          <text>{{step.label}}</text><text>{{step.date}}　↗</text>
+        </button>
         <button wx:if="{{item.settlement}}" class="quiet" data-id="{{item.id}}" bindtap="settlement">查看结算与退款进度 ↗</button>
       </view>
     </block>

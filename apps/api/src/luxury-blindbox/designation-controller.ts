@@ -1,3 +1,4 @@
+import {requireCurrentStaff} from '../auth/staff-session';
 import {requireCancellationRefundStaff} from '../billing/renewal-cancellation-refunds';
 import {cancellationInput,customerRequest,reviewInput} from './designation-cancellation-policy';
 import {settlementFile} from './designation-settlement-source';
@@ -39,6 +40,33 @@ function offerScope({orderId,id,offerId}:FileScope){
 @Controller()
 export class BlindBoxDesignationController{
  constructor(@Inject(Db) private db:Db){}
+ private async transferAccess(tx:Prisma.TransactionClient,req:unknown,raw:SettlementPath,write:boolean){
+  const actor=await staffActor(tx,req,write);
+  await requireCurrentStaff(tx,actor,'handovers',write);
+  return {orderId:initialId.parse(raw.orderId),id:initialId.parse(raw.id),actorId:actor.id};
+ }
+ @Get('customer/luxury/blind-box/orders/:orderId/designations/:id/transfers')
+ customerTransfers(@Param() raw:SettlementPath,@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   const orderId=initialId.parse(raw.orderId);
+   await designationOwner(tx,req,orderId);
+   return (await import('./designation-transfer-service')).transferView(tx,orderId,initialId.parse(raw.id),false);
+  });
+ }
+ @Get('admin/luxury/blind-box/orders/:orderId/designations/:id/transfers')
+ staffTransfers(@Param() raw:SettlementPath,@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   const {orderId,id}=await this.transferAccess(tx,req,raw,false);
+   return (await import('./designation-transfer-service')).transferView(tx,orderId,id,true);
+  });
+ }
+ @Post('admin/luxury/blind-box/orders/:orderId/designations/:id/transfers')
+ registerTransfer(@Param() raw:SettlementPath,@Req() req:unknown,@Body() body:unknown){
+  return this.db.serial(async tx=>{
+   const {orderId,id,actorId}=await this.transferAccess(tx,req,raw,true);
+   return (await import('./designation-transfer-service')).registerTransfer(tx,orderId,id,actorId,body);
+  });
+ }
  private async accessSettlement(tx:Prisma.TransactionClient,req:unknown,raw:SettlementPath,staff:boolean,write=false){
   const orderId=initialId.parse(raw.orderId),designationId=initialId.parse(raw.id);
   const actor=staff?(await staffActor(tx,req,write)).id:(await designationOwner(tx,req,orderId)).customerId;

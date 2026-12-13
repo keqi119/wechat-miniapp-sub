@@ -26,7 +26,7 @@ export async function settlementSource(tx:Tx,scope:Scope){
  const p=await tx.payment.findFirst({where:{id:paymentId,status:'SUCCEEDED',bill:{orderId,type:designationBillType,
   designationCheckout:{offer:{designationId}}}},include:{refunds:true,bill:{include:{
    order:{select:{id:true,customerId:true,originAppId:true,businessKind:true}},
-   designationCheckout:{include:{offer:{include:{designation:true}},signing:true,
+   designationCheckout:{include:{offer:{include:{designation:true}},signing:true,transfers:{take:1,select:{id:true}},
     settlements:{where:{paymentId},orderBy:{revision:'asc'}}}},
   }}}});
  ensure(p?.bill.designationCheckout,404,'NOT_FOUND','未找到这笔换车收款');
@@ -66,7 +66,7 @@ export async function settlementSource(tx:Tx,scope:Scope){
  const decision=decisions.at(-1),approved=approvals.at(-1);
  const stage=latest?(decision?.fact.proposalHash===latest.event.sourceHash?(decision.event.kind==='APPROVE'?'APPROVED':'REVISION'):'REVIEW'):
   history.some(v=>v.event.kind==='REQUEST')?'REQUESTED':unapplied?'UNAPPLIED':'BOOKED';
- const bookable=!unapplied&&d.status==='CONFIRMED'&&offer.status==='CONFIRMED'&&!latest;
+ const bookable=!unapplied&&!checkout.transfers.length&&d.status==='CONFIRMED'&&offer.status==='CONFIRMED'&&!latest;
  const cash=refundCashState(p.refunds);
  intact(p.refunds.every(r=>r.customerId===p.customerId&&(r.status!=='SUCCEEDED'||r.succeededAt&&hasRefundReceipt(r))));
  return {p,d,checkout,bill,offer,s,f,request,binding,history,latest,approvals,approved,stage,bookable,cash,unapplied,revision:history.length};

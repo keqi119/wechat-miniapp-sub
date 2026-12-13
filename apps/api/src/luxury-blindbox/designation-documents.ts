@@ -85,7 +85,7 @@ export async function archivedDesignation(tx:Tx,id:string,at:Date){
  return {f,proof:await checkedArchives(tx,id,at,f)};
 }
 
-async function checkedArchives(tx:Tx,id:string,at:Date,f:DesignationSource){
+export async function checkedArchives(tx:Tx,id:string,at:Date,f:DesignationSource){
  const result=[];
  for(const kind of documentsFor(f)){
   const archive=await tx.documentArchive.findUnique({where:{subjectType_subjectId_kind:key(id,kind)}});

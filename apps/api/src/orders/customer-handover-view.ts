@@ -75,6 +75,16 @@ export async function customerHandoverSigningReadiness(db:Db,customerId:string,i
     return {...record,stage:'RECEIVED',receivedAt:receipt.receivedAt.toISOString(),message:'平台已登记实物收车，交还时间、里程和现场凭据可在本页查阅。'};
    }
   }
+  if(item.customerId===customerId&&item.status==='COMPLETED'&&item.type==='RETURN'&&!item.blindBoxAllocationId&&item.actualAt){
+   const link=await db.luxuryBlindBoxDesignationTransfer.findFirst({where:{handoverId:item.id,orderId:item.orderId,customerId,
+    leg:{in:['ORIGINAL_RETURN','DESIGNATED_RETURN']}}});
+   const receipt=link&&await db.vehicleReceiptEvent.findFirst({where:{orderId:item.orderId,vehicleId:item.vehicleId,
+    handoverId:item.id,assignmentId:item.assignmentId,isCurrent:true,receivedAt:item.actualAt,readingKm:item.readingKm}});
+   if(receipt&&(receipt.sourceSnapshot as {sourceHash?:string})?.sourceHash===link?.sourceHash){
+    await verifyReceiptFact(db,receipt);
+    return {...record,stage:'RECEIVED',receivedAt:receipt.receivedAt.toISOString(),message:'已登记实物收车，可查看时间、里程和现场凭据。费用结算单独列示。'};
+   }
+  }
   return {...record,stage:'BLOCKED',message:'本车收回凭据有待核对。'};
  }
  if(item.executionMode==='OFFLINE'){

@@ -1014,3 +1014,10 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - 新 B05 文书类型 `BLIND_BOX_DESIGNATED_RETURN`，沿用指定换用签署资料 ID 和电子文书办理入口。B04 与之关联，同报价分别签署归档。签署方为原订阅出租方、承租方和平台。跨出租方换出原有 B03 和 B04 仍由四方签。返程如更换实际出租方，需在实际配车后另按实车履行披露与跨方签署。
 - B05 引用原签套餐与合同、原配车单、原交接、付款前资料展示和查收时间。无法恢复、临时代步、租金核减、放假、实物接收与退款等后续事实另记。预付前核对模板、报价、查收、三方签署及归档原件，缺任何必需档案不生成应付账单。无额外服务费。
 - `END_SEGMENT` 直接交还，不新增 B05。旧报价依据已冻结的原始资料核对，不补造新文书，不修改既往签署或付款。此版处理付款前承诺，不能作为交付或返程完成的证据。
+
+## 2026-12-13 · 豪车 1.3.9 指定车实际交接
+
+- 对已确认的随机抽卡指定换车订单，`GET /{admin|customer}/luxury/blind-box/orders/:orderId/designations/:id/transfers` 返回本次交接步骤、在办环节、报价时段及返程方式。客户限同一小程序和本人订单。运营端须同时具备豪车及交接读取权限，额外取得待办车辆、版本指纹及客户更正意见。原指定申请列表增加可选 `transferStage` 和 `handovers`。原配车占用记录以 `exchangeBooked` 标明已预约换车。
+- 同路径仅后台允许 POST，需豪车和交接写权限。按 `ORIGINAL_RETURN`、`DESIGNATED_DELIVERY`、`DESIGNATED_RETURN` 顺序登记。字段为 `leg, version, actualAt, readingKm, agent, location, energy, inspection, accessories, opinion, fileIds, authorityChecked, idempotencyKey`。时间须包含时区，里程按公里整数，凭证须为办理人员上传的交接或证据原件。交付另需 `qualificationChecked`，更正另需 `previousRevision` 和对应客户异议。车辆、车牌、出租方、订单、合同、原预付款与文件档案由服务器核对，客户端不可改写。
+- 两次收车分别写入不可混用的实物接收凭据，与原车、指定车各自里程和实际占用截止关联。交付时按指定时段逐项核对归档、车源、车况和保单，客户通过原交接凭据查看、确认或提出异议。后台沿用 `POST /admin/handovers/:id/complete` 办结，核实终态后才消耗换出车预留。原服务月与里程周期保持，未按指定车辆虚构一次抽卡。
+- 指定车到期或提前收回据实记时。收回不表示已同意结清费用。段末直接归还的预约关闭，其他安排保留返程车源。已登记实车交接后不能再按交车前取消释放库存或发起退款。历史已签版本按原档案核验，返程配车、服务后的费用核算另行处理。

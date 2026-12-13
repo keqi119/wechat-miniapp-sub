@@ -28,7 +28,7 @@ export async function prepareRotationCars(h:JourneyHarness,first:Vehicle){
  }});
 }
 
-export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|null=null){
+export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|null=null){
  ctx.mock.timers.enable({apis:['Date'],now:Date.now()});
  const writer=new ContractPdfArtifactWriterService(h.db);
  const expiration=new Date(+startsAt+90*86400000);
@@ -142,7 +142,11 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  await h.db.legalDocument.update({where:{id:b02},data:{status:'RETIRED'}});
  const used=await deliver(allocation.id,600).finally(()=>h.db.legalDocument.update({where:{id:b02},data:{status:'PUBLISHED'}}));
  assert.equal(+used.rotationDueAt-+used.noticeDueAt!,72*3600000);
- const pendingDesignation=await designationJourney(h,used,customer,other,archive,exchange);
+ const pendingDesignation=await designationJourney(h,used,customer,other,archive,exchange,ctx);
+ if(exchange==='DELIVER'){
+  assert.equal(h.payment.refunds.size+h.esignCalls+h.externalCalls,0);
+  return;
+ }
  if(exchange){
   assert.equal(h.payment.refunds.size,1);
   assert.equal(h.payment.providerCalls,2); // isolated refund + its internal synthetic payment query

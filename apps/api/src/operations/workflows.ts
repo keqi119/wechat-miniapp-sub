@@ -99,6 +99,9 @@ export class WorkflowsController {
       await assertNotAssetFiles(tx,handoverFileIds(item));
       if(item.status==='COMPLETED')return item;
       if(item.blindBoxLeg==='DELIVERY')return (await import('../luxury-blindbox/physical-handover')).completeBlindBoxDelivery(tx,id,request.admin.id);
+      if(item.type==='SWAP_DELIVERY'&&hasR4CustodyTerms(item.order)&&
+       await tx.luxuryBlindBoxDesignationTransfer.findUnique({where:{handoverId:id}}))
+       return (await import('../luxury-blindbox/designation-transfer-service')).completeDesignationDelivery(tx,item,request.admin.id);
       ensure(!hasR4CustodyTerms(item.order),409,'BLIND_BOX_HANDOVER_REQUIRED','请在随机抽卡订单的实际配车单下办理交接');
       if(item.changeId)return completeSwapHandover(tx,item,request.admin.id);
       if(item.executionMode==='ELECTRONIC'){ensure(isOnlineHandover(item)&&item.status==='CUSTOMER_CONFIRMED',409,'HANDOVER_NOT_READY','须完成本版线上交接确认');await requireOnlineConfirmation(tx,item);await requireElectronicCustomerIdentity(tx,item.customerId);}

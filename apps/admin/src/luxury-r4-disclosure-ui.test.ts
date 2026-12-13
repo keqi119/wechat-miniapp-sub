@@ -25,7 +25,7 @@ before(async()=>{
 });
 after(async()=>{await browser?.close();});
 const disclosure={insuranceDetails:'保险详情',insuranceReference:'披露编号',explanationReference:'接收编号'};
-async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid'|'rotation'|'designation'|'viewDesignation'){
+async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid'|'rotation'|'designation'|'viewDesignation'|'transfer'){
  const page=await browser.newPage(),writes:any[]=[],errors:string[]=[];
  page.setDefaultTimeout(6000);page.on('pageerror',e=>errors.push(e.message));
  const origin='https://disclosure.test',hash='a'.repeat(64);
@@ -54,6 +54,14 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
   const scope={orderId:'box',custodyId:'active',startsAt:'2031-02-01T00:00:00.000Z',endsAt:'2031-02-04T00:00:00.000Z',checkedAt:'2031-01-30T00:00:00Z',locked:false,canPay:false};
   const returning=prepaid==='designation',back={code:'B05',startsAt:scope.endsAt,endsAt:'2031-02-08T00:00:00.000Z'};
   const choice={modelId:'chosen',year:2018,label:'跨包车型',availabilityHash:'a'.repeat(64)};
+  if(prepaid==='transfer'&&path.endsWith('/d1/transfers')){
+   if(request.method()==='POST'){writes.push(request.postDataJSON());return route.fulfill({json:{id:'rechecked',status:'PUBLISHED'}});}
+   const sent=writes.length>0;
+   return route.fulfill({json:{...scope,designationId:'d1',version:'e'.repeat(64),nextLeg:sent?null:'DESIGNATED_DELIVERY',
+    nextVehicle:sent?null:{model:'跨包车型',year:2018,plate:'沪测试A',vin:'SYNTHETIC-B',lessorName:'另一出租方'},
+    steps:[{leg:'ORIGINAL_RETURN',handoverId:'old-car',revision:1,status:'COMPLETED',actualAt:scope.startsAt,plate:'沪测试原'},
+     {leg:'DESIGNATED_DELIVERY',handoverId:'new-car',revision:sent?2:1,status:sent?'PUBLISHED':'OBJECTION_SUBMITTED',
+      actualAt:scope.startsAt,plate:'沪测试A',objection:sent?null:'请更正能源记录'}],location:'合成换出点'}});}
   if(path.endsWith('/designations/d1/offers/o1/signing')){
    const signing=writes.find(w=>w.fees);
    if(request.method()==='POST')writes.push(request.postDataJSON());
@@ -86,6 +94,10 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
     createdAt:'2031-01-29T12:00:00Z',outboundLocation:'合成换出点',returnLocation:'合成返程点',
     fromOriginalPool:false,returnKind:returning?'PACKAGE_REDRAW':'END_SEGMENT',serviceFeeFen:80000,dailyFen:99900,designatedFeeFen:299700,subtotalFen:379700,
     reason:writes.at(-1)?.reason};
+   if(prepaid==='transfer')return route.fulfill({json:{orderId:'box',items:[{...row,locked:true,status:'CONFIRMED',revision:1,
+    offer:{id:'o1',sourceHash:'c'.repeat(64),revision:1,status:'CONFIRMED',createdAt:scope.checkedAt,expiresAt:'2031-01-31T04:00:00Z',
+     returnKind:'END_SEGMENT',lessorName:'另一出租方',requiresB03:true,region:'INSIDE_OUTER_RING',distanceMeters:0,
+     transportFen:0,totalFen:379700,canPay:false}}]}});
    return route.fulfill({json:request.method()==='POST'?row:{orderId:'box',items:listed?[row]:[]}});
   }
   if(prepaid==='rotation'&&path.endsWith('/custody'))return route.fulfill({json:{confirmed:[],items:[
@@ -125,7 +137,7 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
   return route.fulfill({json:{items:[],total:0}});
  });
  if(box)await page.clock.setFixedTime(new Date('2031-01-30T00:00:00Z'));
- await page.goto(origin+'/'+(prepaid==='requests'?'?requests#luxury-maincar-requests':prepaid==='rotation'?'?rotation':prepaid==='designation'?'?designation':box?'?box':plan?'?plan':''));
+ await page.goto(origin+'/'+(prepaid==='requests'?'?requests#luxury-maincar-requests':prepaid==='rotation'?'?rotation':prepaid==='designation'||prepaid==='transfer'?'?designation':box?'?box':plan?'?plan':''));
  return {page,writes,errors};
 }
 test('main-car prepayment separates selected time, first rent, pause and minimum on request details',async()=>{
@@ -304,6 +316,40 @@ test('a reviewed request holds only after explicit staff action and can be relea
   await panel.getByRole('button',{name:'确认释放'}).click();
   await expect(panel).toContainText('预留已释放');await expect(panel.getByRole('button',{name:'办理申请'})).toBeVisible();
   assert.deepEqual(writes[2],{revision:0,sourceHash:'c'.repeat(64),reason:'车辆整备，稍后重新核对'});
+  assert.deepEqual(errors,[]);
+ }finally{await page.close();}
+});
+test('staff see actual handoffs in place, resolve an objection against its own revision, and do not mark it delivered',async()=>{
+ const {page,writes,errors}=await fixture(false,true,'transfer');try{
+  const panel=page.getByRole('region',{name:'客户指定换车申请'});
+  await expect(panel).toContainText('请更正能源记录');
+  await expect(panel).not.toContainText('原车仍在用');
+  await expect(panel).toContainText('沪测试A');
+  await expect(panel.getByRole('link',{name:/原车收回/})).toHaveAttribute('href','#handovers?record=old-car');
+  await panel.getByRole('button',{name:'更正指定车交付'}).click();
+  await expect(page.getByLabel('现场交接地点')).toHaveValue('合成换出点');
+  await page.getByLabel('实际交接时间（北京时间）').fill('2031-02-01T08:05');
+  await page.getByLabel('实际仪表里程（公里）').fill('651');
+  await page.getByLabel('交接人及所属单位').fill('现场交接人 · 另一出租方');
+  await page.getByLabel('能源读数').fill('70%');
+  await page.getByLabel('内外观、功能与损伤').fill('旧伤见照片');
+  await page.getByLabel('钥匙、证件与附件').fill('已逐项核验');
+  await page.getByLabel('交接意见及待查事项').fill('当面更正');
+  await page.getByLabel('现场照片或交接凭证').setInputFiles({name:'record.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 synthetic')});
+  await expect(page.getByText('record.pdf')).toBeVisible();
+  await expect(page.getByLabel('能源读数')).toHaveValue('70%');
+  await page.getByLabel('已核实本次交接权限').check();
+  await page.getByLabel('已核实驾驶资格及保险披露').check();
+  await page.getByRole('button',{name:'提交更正凭据'}).click();
+  await expect.poll(()=>writes.length).toBe(1);
+  assert.equal(writes[0].actualAt,'2031-02-01T00:05:00.000Z');
+  assert.equal(writes[0].previousRevision,1);
+  assert.equal(writes[0].version,'e'.repeat(64));
+  assert.equal(writes[0].leg,'DESIGNATED_DELIVERY');
+  assert.equal(writes[0].energy,'70%');
+  assert.ok(writes[0].idempotencyKey&&!('vehicleId' in writes[0]));
+  await expect(panel).toContainText('待客户核对');
+  await expect(panel.getByRole('button',{name:'完成指定车交付'})).toHaveCount(0);
   assert.deepEqual(errors,[]);
  }finally{await page.close();}
 });

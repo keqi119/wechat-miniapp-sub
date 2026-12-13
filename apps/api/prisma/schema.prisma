@@ -1170,6 +1170,7 @@ model DepositEntry {
  @@unique([refundId,type])
 }
 model Handover {
+ designationTransfer LuxuryBlindBoxDesignationTransfer?
  blindBoxAllocationId String?
  blindBoxAllocation LuxuryBlindBoxAllocation? @relation(fields:[blindBoxAllocationId,orderId],references:[id,orderId],onDelete:Restrict,onUpdate:Restrict)
  blindBoxLeg String?
@@ -2599,7 +2600,30 @@ model LuxuryBlindBoxDesignationSettlement {
  @@index([orderId,billId],map:"LBDSet_order_idx")
 }
 
+model LuxuryBlindBoxDesignationTransfer {
+ id String @id @default(cuid())
+ orderId String
+ customerId String
+ checkoutId String
+ checkout LuxuryBlindBoxDesignationCheckout @relation(fields:[checkoutId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LBDT_checkout_fkey")
+ handoverId String @unique(map:"LBDT_handover_key")
+ handover Handover @relation(fields:[handoverId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LBDT_handover_fkey")
+ leg String
+ revision Int
+ source Json
+ sourceHash String
+ createdBy String
+ createdAt DateTime
+ commandHash String
+ idempotencyKey String
+ @@unique([handoverId,orderId,customerId],map:"LBDT_handover_scope_key")
+ @@unique([checkoutId,leg,revision],map:"LBDT_revision_key")
+ @@unique([orderId,idempotencyKey],map:"LBDT_command_key")
+}
+
 model LuxuryBlindBoxDesignationCheckout {
+ @@unique([id,orderId,customerId],map:"LBDPay_order_scope_key")
+ transfers LuxuryBlindBoxDesignationTransfer[]
  settlements LuxuryBlindBoxDesignationSettlement[]
  id String @id @default(cuid())
  orderId String

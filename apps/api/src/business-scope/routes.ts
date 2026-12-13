@@ -23,7 +23,7 @@ export async function requireFileScope(tx:any,scope:CustomerBusinessScope,id:str
  if(file.originAppId!=null&&file.originAppId!==scope.appId)return missing();
  const sources=await Promise.all([
   tx.contract.findMany({where:{OR:[{signedFileId:id},{sourceFileId:id}]},select:{orderId:true}}),
-  tx.handover.findMany({where:{OR:[{fileIds:{has:id}},{responseFileIds:{has:id}},{signedFileId:id}]},select:{orderId:true,customerId:true,blindBoxAllocationId:true,status:true}}),
+  tx.handover.findMany({where:{OR:[{fileIds:{has:id}},{responseFileIds:{has:id}},{signedFileId:id}]},select:{orderId:true,customerId:true,blindBoxAllocationId:true,designationTransfer:{select:{id:true}},status:true}}),
   tx.bill.findMany({where:{evidenceFileIds:{has:id}},select:{orderId:true}}),
   tx.mileage.findMany({where:{fileIds:{has:id}},select:{orderId:true}}),
   tx.serviceRequest.findMany({where:{fileIds:{has:id}},select:{orderId:true}})
@@ -33,7 +33,7 @@ export async function requireFileScope(tx:any,scope:CustomerBusinessScope,id:str
   for(const orderId of ids){
    const handovers=sources[1].filter((h:any)=>h.orderId===orderId);
    const onlyHandoverEvidence=sources.every((rows:any[],i:number)=>i===1||!rows.some(row=>row.orderId===orderId));
-   const includeBlindBox=onlyHandoverEvidence&&handovers.length>0&&handovers.every((h:any)=>h.blindBoxAllocationId&&h.customerId===scope.customerId&&h.status!=='DRAFT');
+   const includeBlindBox=onlyHandoverEvidence&&handovers.length>0&&handovers.every((h:any)=>(h.blindBoxAllocationId||h.designationTransfer?.id)&&h.customerId===scope.customerId&&h.status!=='DRAFT');
    await requireOrderScope(tx,scope,orderId,{includeBlindBox});
   }
   return;
@@ -81,7 +81,7 @@ async function visibleNotification(tx:any,scope:CustomerBusinessScope,row:any){
  catch(error:any){if(error.getStatus?.()===404)return false;throw error;}
 }
 async function blindBoxHandoverVisible(tx:any,scope:CustomerBusinessScope,id:string){
- return scope.appId===luxuryAppId&&!!await tx.handover.findFirst({where:{id,customerId:scope.customerId,blindBoxAllocationId:{not:null},status:{not:'DRAFT'}},select:{id:true}});
+ return scope.appId===luxuryAppId&&!!await tx.handover.findFirst({where:{id,customerId:scope.customerId,OR:[{blindBoxAllocationId:{not:null}},{designationTransfer:{isNot:null}}],status:{not:'DRAFT'}},select:{id:true}});
 }
 export async function scopedRecordWhere(tx:any,scope:CustomerBusinessScope,type:string){
  if(type==='applications')return {id:{in:await scopedApplicationIds(tx,scope)}};

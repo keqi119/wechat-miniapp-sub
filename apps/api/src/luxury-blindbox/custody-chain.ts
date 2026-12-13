@@ -21,7 +21,7 @@ export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,pa
  const rows=await tx.luxuryBlindBoxCustody.findMany({where:{orderId:order.id},orderBy:[{deliveredAt:'asc'},{id:'asc'}],
   include:{delivery:true,returned:true,allocation:{include:{draws:{orderBy:{revision:'asc'}}}},reservation:true,assignment:true}});
  const assignments=await tx.vehicleAssignment.count({where:{orderId:order.id}});
- ensure(order.originAppId===luxuryAppId&&assignments===rows.length,409,mismatch,message);
+ ensure(order.originAppId===luxuryAppId&&assignments>=rows.length,409,mismatch,message);
  if(!rows.length){
   ensure(!order.currentAssignmentId&&!['ACTIVE','SETTLING','COMPLETED'].includes(order.status),409,mismatch,message);
   return null;
@@ -31,6 +31,8 @@ export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,pa
  ensure(original&&original.partyId===plan.lessorSnapshot.ownerId&&parties.some(p=>p.role==='CUSTOMER'&&p.partyId===order.customerId)&&
   parties.some(p=>p.role==='PLATFORM')&&pkg.ruleVersionId===blindBoxR4RuleVersion,409,mismatch,message);
  let prior:typeof rows[number]|null=null;
+ let counted=rows.length;
+ let extra:Awaited<ReturnType<typeof import('./designation-transfer-facts').exchangeHead>>|null=null;
  for(const c of rows){
   const {allocation:a,assignment,delivery:h,returned, reservation:s}=c;
   const draw=a.draws.at(-1);
@@ -42,6 +44,8 @@ export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,pa
    +c.rotationDueAt===+custodyClock(c.deliveredAt,c.segmentEndAt).rotationDueAt&&draw&&draw.revision+1===a.revision&&
    draw.vehicleId===c.vehicleId&&draw.holdId===a.currentHoldId&&draw.modelKey===a.currentModelKey&&draw.createdAt<=c.deliveredAt,
    409,mismatch,message);
+  // Until the next contractual allocation is proven, an exchange cannot be used to start a package cycle.
+  ensure(!extra,409,mismatch,message);
   assertPriorCustody(prior,c.vehicleId,c.segmentReservationId,a.sourceKey,c.deliveredAt);
   assertActualDelivery(h,assignment,{startsAt:s.startsAt,endsAt:c.segmentEndAt},now);
   await requireOnlineConfirmation(tx,h);
@@ -65,16 +69,20 @@ export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,pa
   if(c.returnedAt){
    ensure(returned&&returned.status==='COMPLETED'&&returned.orderId===order.id&&returned.customerId===order.customerId&&
     returned.vehicleId===c.vehicleId&&returned.assignmentId===assignment.id&&returned.id===assignment.returnHandoverId&&
-    returned.blindBoxAllocationId===a.id&&returned.type==='RETURN'&&assignment.status==='CLOSED'&&assignment.endAt&&
+    (c.returnKind==='EXCHANGE_RETURN'?!returned.blindBoxAllocationId:returned.blindBoxAllocationId===a.id)&&returned.type==='RETURN'&&assignment.status==='CLOSED'&&assignment.endAt&&
     +assignment.endAt===+c.returnedAt&&c.returnedAt<=now&&c.returnedAt>=c.deliveredAt&&c.receiptEventId,409,mismatch,message);
    const receipt=await tx.vehicleReceiptEvent.findFirst({where:{id:c.receiptEventId,handoverId:returned.id,assignmentId:assignment.id,
     orderId:order.id,vehicleId:c.vehicleId,isCurrent:true,receivedAt:c.returnedAt}});
    ensure(receipt&&receipt.readingKm===assignment.endReadingKm&&receipt.evidenceFileIds.length,409,mismatch,message);
    await verifyReceiptFact(tx,receipt);
+   if(c.returnKind==='EXCHANGE_RETURN'){
+    extra=await (await import('./designation-transfer-facts')).exchangeHead(tx,c,now);
+    counted+=extra.count;
+   }
   }else ensure(assignment.status==='ACTIVE'&&!assignment.endAt&&!returned&&!c.receiptEventId,409,mismatch,message);
   prior=c;
  }
  const last=rows[rows.length-1];
- ensure(order.currentAssignmentId===(last.returnedAt?null:last.assignmentId),409,mismatch,message);
- return {vehicleId:last.vehicleId,assignmentId:order.currentAssignmentId};
+ ensure(counted===assignments&&order.currentAssignmentId===(extra?extra.assignmentId:last.returnedAt?null:last.assignmentId),409,mismatch,message);
+ return {vehicleId:extra?.vehicleId??last.vehicleId,assignmentId:order.currentAssignmentId};
 }

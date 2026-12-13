@@ -34,6 +34,41 @@ test('paid cancellation links B07 after both vehicles are released and never pre
  assert.equal(row.statusText,'已取消');assert.equal(row.settlement,'ASSESS');assert.equal(row.held,false);
  assert.throws(()=>readList({...info,items:[{...item,status:'REQUESTED'}]},'order'));
 });
+test('B08 receipts come from this reservation, customer confirmation is distinct from handoff and role switching closes navigation',async()=>{
+ const r={...held,revision:1,status:'CONFIRMED',settlement:'PAID',offer:{...offer,revision:1,status:'CONFIRMED'}};
+ const old={leg:'ORIGINAL_RETURN',actualAt:start,id:'returned',status:'COMPLETED',revision:1};
+ const pending={leg:'DESIGNATED_DELIVERY',actualAt:start,id:'drive',status:'PUBLISHED',revision:2};
+ const booked={...r,transferStage:'PUBLISHED',handovers:[pending,old]};
+ const list={...info,current:null,items:[booked]};
+ const {page,service,nav,switchOwner}=fixture();
+ service.designationRequest=async()=>list;
+ await page.onShow();
+ assert.equal(page.data.pending.progress.title,'待核对交付');
+ assert.deepEqual(page.data.pending.progress.steps.map(x=>x.id),['returned','drive']);
+ assert.equal(page.data.pending.progress.reviewId,'drive');
+ const click=id=>page.handover({currentTarget:{dataset:{id,request:r.id}}});
+ click('unknown');click('drive');switchOwner();click('returned');
+ assert.deepEqual(nav,['/pages/handover/index?id=drive']);
+ assert.equal(page.data.pending,null);
+ const get=item=>readList({...list,items:[item]},'order').pending;
+ const confirmed=get({...r,transferStage:'CUSTOMER_CONFIRMED',handovers:[old,{...pending,status:'CUSTOMER_CONFIRMED'}]});
+ assert.equal(confirmed.progress.title,'等待交付完成');
+ assert.equal(confirmed.progress.reviewId,'');
+ for(const change of [{transferStage:'IN_USE'},{handovers:[pending]},{handovers:[old,old]},
+   {handovers:[old,{...pending,id:'../drive'}]},{handovers:[old,{...pending,status:'SUPERSEDED'}]}])
+  assert.throws(()=>get({...booked,...change}));
+});
+test('B08 return while waiting for recovery and returned at segment end have distinct destinations',()=>{
+ const completed=(leg,id)=>({id,leg,revision:1,status:'COMPLETED',actualAt:leg==='DESIGNATED_RETURN'?end:start});
+ const handovers=[completed('ORIGINAL_RETURN','old'),completed('DESIGNATED_DELIVERY','out'),completed('DESIGNATED_RETURN','back')];
+ const r={...held,revision:1,status:'CONFIRMED',settlement:'PAID',offer:{...offer,revision:1,status:'CONFIRMED'},handovers,transferStage:'RETURN_DUE'};
+ const list=item=>readList({...info,current:null,items:[item]},'order');
+ assert.equal(list(r).pending.progress.title,'指定车已归还');
+ const result=list({...r,status:'CLOSED',revision:2,locked:false,transferStage:'RETURNED',offer:{...offer,revision:2,status:'COMPLETED',returnKind:'END_SEGMENT'}});
+ assert.equal(result.pending,null);
+ assert.equal(result.items[0].progress.steps.length,3);
+ assert.equal(result.items[0].statusText,'交接已完成');
+});
 function fixture(context={}){
  let page,owner='self';
  const calls=[],nav=[];

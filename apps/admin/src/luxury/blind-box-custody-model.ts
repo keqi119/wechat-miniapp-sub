@@ -1,5 +1,5 @@
 export type Rotation={id:string;status:string;revision:number;exchangeAt:string;handoverLocation:string;receivedAt:string|null;timely:boolean|null};
-export type Custody={id:string;orderId:string;allocationId:string;vin:string;deliveredAt:string;returnedAt:string|null;segmentEndAt:string;rotationDueAt:string;
+export type Custody={exchangeBooked?:boolean;id:string;orderId:string;allocationId:string;vin:string;deliveredAt:string;returnedAt:string|null;segmentEndAt:string;rotationDueAt:string;
  noticeDueAt:string|null;rotation:Rotation|null};
 
 export function beijingField(instant:string){

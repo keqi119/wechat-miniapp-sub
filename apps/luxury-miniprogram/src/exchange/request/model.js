@@ -58,6 +58,10 @@ function readOptions(raw,orderId,query){
 function heldFees(v){
  const o=v.offer;
  const booked=v.status==='CONFIRMED';
+ if(o?.status==='COMPLETED'){
+  check(v.status==='CLOSED'&&v.revision===2&&o.revision===2&&v.locked===false&&o.canPay===false&&id(o.id)&&v.transferStage==='RETURNED');
+  return {held:false};
+ }
  if(o?.status==='CANCELLED'){
   check(v.status==='CANCELLED'&&v.revision===2&&o.revision===2&&v.locked===false&&o.canPay===false&&id(o.id));
   return {held:false,paidCancellation:true};
@@ -81,11 +85,37 @@ function costs(o,subtotalFen){
   transport:amount(o.transportFen),total:amount(o.totalFen),back:returns[o.returnKind],
   distance:inside?'上海外环内':'外环外 · 单程 '+(meters/1000)+' 公里'};
 }
+const milestones={
+ ORIGINAL_RETURNED:['原车已交还','等待指定车交付，现场核对实车后再确认。'],
+ PUBLISHED:['待核对交付','请查验实车、里程和现场凭据。如有出入，可在交付记录提出异议。'],
+ OBJECTION_SUBMITTED:['交付记录待更正','已收到你的意见，请等待交付人员更新记录。'],
+ CUSTOMER_CONFIRMED:['等待交付完成','你已确认交付凭据，等待现场人员办结。'],
+ IN_USE:['指定车使用中','请按约定时间和地点归还指定车。'],
+ RETURN_DUE:['指定车已归还','请按约定办理返程，收车凭据已留存。'],
+ RETURNED:['交接已完成','指定车已归还，费用另行结算。'],
+};
+function readProgress(v,quote){
+ const stage=v.transferStage,records=v.handovers;
+ if(stage===undefined){check(!records);return null;}
+ check((quote.booked||v.status==='CLOSED')&&Object.hasOwn(milestones,stage)&&Array.isArray(records));
+ const legs=['ORIGINAL_RETURN','DESIGNATED_DELIVERY','DESIGNATED_RETURN'],names=['交还原车','接收指定车','交还指定车'];
+ const length=stage==='ORIGINAL_RETURNED'?1:['RETURN_DUE','RETURNED'].includes(stage)?3:2;
+ check(length===records.length&&new Set(records.map(x=>x.id)).size===length&&(stage==='RETURNED')===(v.status==='CLOSED'));
+ let at=0;
+ const steps=legs.slice(0,length).map((leg,i)=>{
+  const h=records.find(r=>r.leg===leg);
+  const status=i===1&&length===2&&stage!=='IN_USE'?stage:'COMPLETED';
+  check(id(h?.id)&&h.status===status&&Number.isSafeInteger(h.revision)&&h.revision>0&&time(h.actualAt)>=at);
+  at=time(h.actualAt);
+  return {id:h.id,label:names[i],date:shortTime(h.actualAt),done:status==='COMPLETED'};
+ });
+ return {steps,title:milestones[stage][0],note:milestones[stage][1],reviewId:stage==='PUBLISHED'?steps[1].id:''};
+}
 function readRecord(v,orderId){
  check(v?.orderId===orderId&&id(v.id)&&id(v.custodyId)&&Object.hasOwn(states,v.status)&&
   Number.isSafeInteger(v.revision)&&v.revision>=0&&line(v.outboundLocation,160)&&line(v.returnLocation,160));
- const quote=heldFees(v);
- return {...vehicle(v),...fees(v,quote.held),...quote,id:v.id,revision:v.revision,status:v.status,settlement:id(v.settlement)?v.settlement:'',statusText:quote.paidCancellation?'已取消':quote.held&&!quote.booked?'车源已预留':states[v.status],
+ const quote=heldFees(v),progress=readProgress(v,quote);
+ return {...vehicle(v),...fees(v,quote.held),...quote,id:v.id,revision:v.revision,status:v.status,settlement:id(v.settlement)?v.settlement:'',progress,statusText:progress?progress.title:quote.paidCancellation?'已取消':quote.held&&!quote.booked?'车源已预留':states[v.status],
   created:local(v.createdAt),outboundLocation:v.outboundLocation,returnLocation:v.returnLocation,reason:v.reason||''};
 }
 function readList(raw,orderId){
