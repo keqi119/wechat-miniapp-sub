@@ -24,7 +24,7 @@ function supplyFor({drive,proof}:Verified):ServiceSupply{
 
 // The deposit collection is not a rental receipt. Count only an executed
 // application against this bill after replaying the source payment capacity.
-async function verifyReceiptSources(tx:Tx,orderId:string,bill:Parameters<typeof paidBaseRent>[0],funds:BaseRentFunds){
+export async function verifyReceiptSources(tx:Tx,orderId:string,bill:Parameters<typeof paidBaseRent>[0],funds:BaseRentFunds){
  if(!funds.verified)return funds;
  const hold:BaseRentFunds={...funds,verified:false,cashFen:0,depositFen:0,payments:[]};
  const ids=funds.payments.map(p=>p.paymentId);
@@ -86,7 +86,7 @@ export async function orderRentSource(tx:Tx,reader:Reader,orderId:string,now:Dat
  return {monthsFor,clock};
 }
 
-export async function previewServiceRent(tx:Tx,ownerId:string,raw:unknown){
+export async function scopedRentDrive(tx:Tx,ownerId:string,raw:unknown){
  const {vehicleId,agreementVersionId,assignmentId}=previewRequest.parse(raw);
  const now=new Date(),reader=rentEvidence(tx,now);
  const missing='未找到本约定的已核交接记录';
@@ -101,12 +101,19 @@ export async function previewServiceRent(tx:Tx,ownerId:string,raw:unknown){
  const focus=await reader.read(a);
  ensure(focus.drive.ownerId===ownerId&&focus.drive.agreementVersionId===agreementVersionId&&
   focus.drive.vehicleId===vehicleId&&focus.drive.mode==='REVENUE_SHARE',404,'NOT_FOUND',missing);
- const source=await orderRentSource(tx,reader,a.orderId,now);
+ const identity={ownerId,vehicleId,assignmentId,agreementVersionId,orderId:a.orderId,vin:w.term.vin,partnerRateBps:w.term.partnerRateBps};
+ return {reader,focus,identity,now};
+}
+
+export async function previewServiceRent(tx:Tx,ownerId:string,raw:unknown){
+ const {reader,focus,identity,now}=await scopedRentDrive(tx,ownerId,raw);
+ const {vehicleId,agreementVersionId,orderId}=identity;
+ const source=await orderRentSource(tx,reader,orderId,now);
  const result=await source.monthsFor(focus);
  const months=result.map(({data})=>{
   const lines=data.lines.filter(l=>l.agreementVersionId===agreementVersionId&&l.ownerId===ownerId&&l.vehicleId===vehicleId);
   const total=(field:'basisFen'|'partnerFen'|'durationMs')=>lines.reduce((n,line)=>n+line[field],0);
   return {...data,lines,basisFen:total('basisFen'),partnerFen:total('partnerFen'),vehicleMs:total('durationMs')};
  });
- return {ownerId,vehicleId,assignmentId,agreementVersionId,orderId:a.orderId,vin:w.term.vin,partnerRateBps:w.term.partnerRateBps,months};
+ return {...identity,months};
 }

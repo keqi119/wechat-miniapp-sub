@@ -21,7 +21,7 @@ export function partnerRouteAllowed(staff:any,path:string,method:string):boolean
     ||(parts.length===3&&parts[2]==='company-admin'&&read)
     ||(parts.length===4&&parts[2]==='company-admin'&&['invitation','disable'].includes(parts[3])&&method==='POST')
     ||(parts.length===4&&parts[2]==='fixed-rent'&&parts[3]==='preview'&&method==='POST')
-    ||(parts.length===3&&['revenue','rent-performance','service-rent'].includes(parts[2])&&read);
+    ||(parts.length===3&&['revenue','rent-performance','service-rent','additional-rent'].includes(parts[2])&&read);
   if(simple)return direct;
   if(parts.includes('identities'))return false;
   // The former candidate/reviewer workflow is history; it must never reopen

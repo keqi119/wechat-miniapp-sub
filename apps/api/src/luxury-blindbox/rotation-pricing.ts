@@ -61,7 +61,7 @@ interface RetentionPreviewCustody {
   returnedAt: number | null;
 }
 
-function useCharge(elapsedMs: number) {
+export function rotationUseChargeFen(elapsedMs: number) {
   return roundedFen(BigInt(elapsedMs) * BigInt(DAILY_FEN), BigInt(DAY_MS));
 }
 
@@ -72,7 +72,7 @@ export function previewRetentionRent(custody: RetentionPreviewCustody, startAt: 
     throw new RangeError('retention window');
   }
   return {status:'ESTIMATE' as const, vehicleId:custody.vehicleId, handoverId:custody.handoverId, startAt, endAt,
-    dailyRetentionFen: DAILY_FEN, estimatedMinutes: (endAt-startAt)/MINUTE, estimatedRetentionFen: useCharge(endAt-startAt), serviceFeeFen: 0,
+    dailyRetentionFen: DAILY_FEN, estimatedMinutes: (endAt-startAt)/MINUTE, estimatedRetentionFen: rotationUseChargeFen(endAt-startAt), serviceFeeFen: 0,
     message: '本次为原车留用试算。须核验该车档期，并由双方确认留用起止时间后生效。基础套餐月费照常结算，留用费按实际使用时间核算。'};
 }
 
@@ -97,7 +97,7 @@ function overdueEvent(windows: readonly RotationLiabilityWindow[], dueAt: number
     dueAt, endAt, attributableMinutes: attributableMs / MINUTE,
     excludedMinutes: (endAt - dueAt - attributableMs) / MINUTE,
     graceMinutes: Math.min(attributableMs, HOUR) / MINUTE, billableMinutes: billableMs / MINUTE,
-    amountFen: useCharge(billableMs),
+    amountFen: rotationUseChargeFen(billableMs),
   };
 }
 
@@ -138,7 +138,7 @@ export function settleRotationUse(use: RotationUse) {
   }
   assessUntil(use.actualReturnAt);
   const retention = {feeKind: 'BLIND_BOX_RETENTION_RENT' as const, actualMinutes: retentionMs / MINUTE,
-    amountFen: useCharge(retentionMs)};
+    amountFen: rotationUseChargeFen(retentionMs)};
   const overdue = {feeKind: 'BLIND_BOX_ROTATION_OVERDUE' as const, events,
     amountFen: money(events.reduce((sum, event) => sum + event.amountFen, 0), 'overdueFen')};
   return {vehicleId: use.vehicleId, handoverId: use.handoverId, returnId: use.returnId, ...schedule,

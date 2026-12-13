@@ -169,7 +169,9 @@ export async function confirmInitialBlindBoxQuote(tx:InitialTx,owner:BlindBoxRes
    409,'BLIND_BOX_QUOTE_CHANGED','盲盒报价已变化，请重新核对');
   const {app,reservation,store,signing,quote,commercialHash,final,riskSnapshot}=await approvedInitialSources(tx,row,now);
   ensure(input.quoteHash===commercialHash,409,'BLIND_BOX_QUOTE_CHANGED','盲盒报价已变化，请重新核对');
-  const lessor=signing.lessorSnapshot;
+  // approvedInitialSources compares the full snapshot canonically. Bind consent
+  // to that persisted version so nested cooperation terms retain their JSONB order.
+  const lessor=final.lessorSnapshot as typeof signing.lessorSnapshot;
   ensure(input.ownerSharing.noticeHash===lessor.sharingNotice.contentHash,409,'OWNER_SHARING_CONSENT','须确认当前实际出租方资料告知');
   const original=app.profile as {customerProfileSnapshot?:unknown}|null;
   const customerProfileSnapshot=await confirmCustomerProfileSnapshot(tx,app.customerId,original?.customerProfileSnapshot);
@@ -177,7 +179,7 @@ export async function confirmInitialBlindBoxQuote(tx:InitialTx,owner:BlindBoxRes
    businessKind:blindBoxKind,originAppId:owner.appId,customerId:owner.customerId,applicationId:app.id,vehicleId:reservation.vehicleId,
    status:'AWAITING_SIGNATURE',contractMode:'ELECTRONIC',confirmedMileageKm:0,
    finalPlanSnapshot:JSON.parse(JSON.stringify({
-    ...final,...signing,customerProfileSnapshot,riskSnapshot,
+    ...final,...signing,lessorSnapshot:lessor,customerProfileSnapshot,riskSnapshot,
     blindBoxPackageSnapshot:reservation.packageSnapshot,blindBoxReservation:blindBoxReservationOrderSource(reservation),blindBoxQuote:quote,
     ownerDataConsent:{ownerId:lessor.ownerId,customerId:owner.customerId,acceptedAt:now.toISOString(),lessorHash:lessorIdentityHash(lessor),notice:lessor.sharingNotice},
    })),

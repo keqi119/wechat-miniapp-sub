@@ -6,10 +6,10 @@ import {ContractPdfArtifactWriterService} from '../src/contract/contract-pdf-art
 import {prepareElectronicDocument} from '../src/electronic-documents/prepare';
 import {SimpleAgreementService,readLuxuryAgreementSnapshot} from '../src/partners/simple-agreements';
 
-export async function signJourneyRevenue(h:JourneyHarness,vehicleId:string,ownerId:string,ownerActorId:string,platformId:string,platformActorId:string){
+export async function signJourneyRevenue(h:JourneyHarness,vehicleId:string,ownerId:string,ownerActorId:string,platformId:string,platformActorId:string,plateNumber='合成测试C03'){
  const {db}=h,adminId=h.maker.id;
  const owner=await db.vehicleOwner.findUniqueOrThrow({where:{id:ownerId}});
- await db.vehicle.update({where:{id:vehicleId},data:{plateNumber:'合成测试C03',assetProfile:{create:{registeredOwnerName:owner.name,createdBy:adminId,updatedBy:adminId}}}});
+ await db.vehicle.update({where:{id:vehicleId},data:{plateNumber,assetProfile:{create:{registeredOwnerName:owner.name,createdBy:adminId,updatedBy:adminId}}}});
  const actor=await db.adminUser.findUniqueOrThrow({where:{id:adminId},select:{id:true,role:true,authVersion:true}});
  const writer=new ContractPdfArtifactWriterService(db),doc=await PDFDocument.create();
  doc.addPage().drawText('Test only / C01 and C03', {x:50,y:620});

@@ -18,14 +18,15 @@ import {archiveDesignation} from '../src/luxury-blindbox/designation-documents';
 import {designationJourney} from './luxury-blindbox-designation-fixture';
 import {syntheticArchive} from './v31-initial-fixture';
 
-export async function prepareRotationCars(h:JourneyHarness,first:Vehicle){
+export async function prepareRotationCars(h:JourneyHarness,first:Vehicle,deferAgreement=false){
  const owner=await h.db.vehicleOwner.create({data:{name:'合成第二出租方',address:'合成地址',contactPhone:'13800000002',
   creditCode:'91'+randomUUID().replaceAll('-','').slice(0,16).toUpperCase(),createdBy:h.maker.id,cooperationMode:'SIMPLE',status:'VERIFIED'}});
- const second=await alternateMainCar(h,first,owner.id);
+ const second=await alternateMainCar(h,first,owner.id,deferAgreement);
  await sceneInsurance(h,first.id);
  for(const [i,v] of [first,second].entries())await h.db.vehicle.update({where:{id:v.id},data:{
   plateNumber:'合成'+h.prefix.slice(-4)+i,conditionDisclosure:'合成车况查验记录',coverFileId:first.coverFileId,mediaFileIds:first.mediaFileIds,
  }});
+ return {owner,second};
 }
 
 export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|'RETAIN'|null=null){
@@ -207,6 +208,25 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
     assert.equal(listed.billId,result.billId);
     assert.equal((settlement.source as any).vehicleId,current.vehicleId);
     assert.equal((await h.db.bill.findUniqueOrThrow({where:{id:result.billId}})).amount,fen);
+    const query=new URLSearchParams({vehicleId:current.vehicleId,assignmentId:current.assignmentId,agreementVersionId:owner.agreementVersionId});
+    const route='/admin/partners/'+owner.ownerId+'/additional-rent?'+query;
+    const waiting=await h.get(route);
+    assert.equal(waiting.result.state,'FUNDS');
+    assert.equal(waiting.result.line,undefined);
+    const receipt=await h.db.payment.create({data:{billId:result.billId,customerId:customer.id,amount:fen,status:'SUCCEEDED',idempotencyKey:randomUUID(),
+     appId:order.originAppId,payerOpenId:identity.openId,merchantId:'synthetic-merchant',providerTransactionId:'synthetic-'+randomUUID(),succeededAt:new Date()}});
+    await h.db.bill.update({where:{id:result.billId},data:{paidAmount:fen,status:'PAID'}});
+    const response=await h.get(route);
+    assert.equal(response.result.state,'READY');
+    assert.equal(response.result.kind,'RETENTION');
+    assert.equal(response.result.line.minutes,minutes);
+    assert.equal(response.result.line.basisFen,fen);
+    assert.equal(response.result.line.partnerFen,minutes===120?6327:1582);
+    assert.equal(response.result.line.serviceFen+response.result.line.transportFen,0);
+    assert.equal(response.result.line.sourceHash,(await h.get(route)).result.line.sourceHash);
+    await h.db.payment.update({where:{id:receipt.id},data:{reconciliationRequired:true}});
+    assert.equal((await h.get(route)).result.state,'FUNDS');
+    await h.db.payment.update({where:{id:receipt.id},data:{reconciliationRequired:false}});
    }
    return {end,cross,settle};
   }
