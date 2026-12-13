@@ -28,9 +28,53 @@ function replaceOnce(s,needle,repl){
  return s.replace(needle,()=>repl);
 }
 const head=(asset,inside='')=>`<view class="edition-lead"><image aria-hidden="true" class="edition-image" src="${asset}" mode="aspectFill"/><view class="edition-shade"></view>${inside}</view>`;
+// Keep the original authentication, consent-version, save and identity reads.
+// A reader/attachment preserves the page generation. On that path, avoid
+// replacing the populated form with an incomplete context or a loading row.
+function profileController(source){
+ let s=source.replace(/\r\n/g,'\n');
+ s=replaceOnce(s,'onShow() { this._hidden=false;return this.refresh(); }',
+  'onShow() { const returning=this._hidden;this._hidden=false;return this.refresh(returning); }');
+ s=replaceOnce(s,'async refresh() {','async refresh(returning=false) {');
+ s=replaceOnce(s,'    this._readinessSession = stamp;',`    const steady=returning===true && !!this._legalDocumentsSession &&
+      this.isCurrentSession(this._legalDocumentsSession) && context.authenticated===this.data.authenticated &&
+      (this.data.previewRefreshing===true ||
+       (this.data.legalDocumentsReady && !this.data.profileLoading && !this.data.identityLoading));
+    this._readinessSession = stamp;`);
+ s=replaceOnce(s,'authenticated: context.authenticated, profile: classifiedProfile(context.profile), error:',
+  'previewRefreshing: steady, ...(steady?{}:{authenticated: context.authenticated, profile: classifiedProfile(context.profile)}), error:');
+ s=replaceOnce(s,'authenticated: updated.authenticated, profile: classifiedProfile(updated.profile), consentCurrent:',
+  '...(steady && updated.authenticated===this.data.authenticated?{}:{authenticated: updated.authenticated, profile: classifiedProfile(updated.profile)}), consentCurrent:');
+ s=replaceOnce(s,'    const error=patch.error||patch.profileError;',
+  `    if ((patch.previewRefreshing ?? this.data.previewRefreshing) && patch.identityLoading && !patch.identityError) delete patch.identityStatusText;
+    const error=patch.error||patch.profileError;`);
+ s=replaceOnce(s,'      // A 401 may clear storage',
+  `      if (!this._disposed && this._refreshRevision === revision && this.data.previewRefreshing) this.setData({previewRefreshing:false});
+      // A 401 may clear storage`);
+ s=replaceOnce(s,'async verifyIdentity(){','async verifyIdentity(){\n    if(this.data.identityLoading||!this.data.legalDocumentsReady)return;');
+ return s;
+}
+function profileTemplate(s){
+ const edits=[
+  ['wx:if="{{profileLoading}}" class="muted small"','wx:if="{{profileLoading && !previewRefreshing}}" class="muted small"'],
+  ['wx:if="{{!legalDocumentsReady}}" class="login-hint','wx:if="{{!legalDocumentsReady && !previewRefreshing}}" class="login-hint'],
+  ['!identityVerified && !identityLoading}}','!identityVerified && (!identityLoading || previewRefreshing)}}'],
+  ["{{identityLoading ? '正在读取…'","{{identityLoading && !previewRefreshing ? '正在读取…'"],
+  ['wx:if="{{!identityLoading && identityPolicy','wx:if="{{(!identityLoading || previewRefreshing) && identityPolicy'],
+  ['wx:elif="{{identityLoading}}" class="muted small"','wx:elif="{{identityLoading && !previewRefreshing}}" class="muted small"'],
+  ["{{identityLoading ? '加载中'","{{identityLoading && !previewRefreshing ? '加载中'"],
+  ["<block wx:if=\"{{identityPolicy !== 'MANUAL_REVIEW' && !identityLoading}}", "<block wx:if=\"{{identityPolicy !== 'MANUAL_REVIEW' && (!identityLoading || previewRefreshing)}}"],
+  ['data-field="idCardNo" bindinput="input" disabled="{{busy || profileLoading}}"','data-field="idCardNo" bindinput="input" disabled="{{busy || identityLoading || profileLoading}}"'],
+  ['checked="{{identityAccepted}}" disabled="{{busy}}"','checked="{{identityAccepted}}" disabled="{{busy || identityLoading}}"'],
+  ['bindtap="verifyIdentity" disabled="{{busy || dirty','bindtap="verifyIdentity" disabled="{{busy || identityLoading || dirty'],
+ ];
+ for(const [before,after] of edits)s=replaceOnce(s,before,after);
+ return s.replaceAll('bindtap="queryIdentity" disabled="{{busy}}"','bindtap="queryIdentity" disabled="{{busy || identityLoading}}"');
+}
 function nightTemplate(s,name){
  s=s.replace(/\r\n/g,'\n');
  if(name==='profile'){
+  s=profileTemplate(s);
   const title='<view class="title">{{authenticated ? \'个人资料\' : \'登录账户\'}}</view>';
   s=replaceOnce(s,title,head('/assets/drive/coast.jpg','<view class="edition-caption">{{authenticated ? \'身份与证件\' : \'登录账户\'}}</view>'));
  }
@@ -86,8 +130,9 @@ function applyNight(root,pages){
  apply('app.wxss',s=>nightStyles(s,'app')+fs.readFileSync(path.join(__dirname,'night-shared.wxss'),'utf8'));
  for(const name of pages){
   const file='pages/'+name+'/index.';
+  if(name==='profile')apply(file+'js',profileController);
   apply(file+'wxss',s=>nightStyles(s,name));
   apply(file+'wxml',s=>nightTemplate(s,name));
  }
 }
-module.exports={applyNight,nightStyles,nightTemplate,configureGallery,omitSourcePlate};
+module.exports={applyNight,nightStyles,nightTemplate,configureGallery,omitSourcePlate,profileController};

@@ -10,6 +10,8 @@
 .page.profile-page .profile-card .document-actions .text-button{color:#c4c8cc;font-size:max(13px,26rpx)}
 .page.profile-page .profile-card .document-upload.secondary{border:1rpx solid #4b5156;background:#16191c;border-radius:50rpx;padding:10rpx 24rpx;color:#f7f7f5;min-height:44px}
 .page.profile-page .document-ready{color:#b1cfc3}
+.page.profile-page button.text-button[disabled]{background-color:transparent;color:#bfc5cc}
+.page.profile-page button.document-label[disabled]{opacity:1;color:#e5e7e9}
 .profile-page .profile-feedback{background:#202327;color:#fff}
 .profile-page .login-method.is-selected{border-bottom-color:#e6d2b1}
 @media(max-width:350px){.page.profile-page{padding-left:32rpx;padding-right:32rpx}.profile-page .edition-lead{margin-left:-32rpx;margin-right:-32rpx}.profile-page .edition-caption{left:32rpx}.page.profile-page .document-actions{gap:6rpx}}

@@ -50,7 +50,7 @@ function makeStage(entry,factories,nav,session){
   onShow(){
    this.shown=true;
    this.syncAccount();
-   const next=nav.resume(entry,this.data.currentTab);
+   const next=nav.resume(entry,this.data.currentTab,this);
    nav.mount(this,next);
    if(next!==this.data.currentTab)this.setData({currentTab:next});
    const ctrl=this.panels[next]||this.initPanel(next);
@@ -62,7 +62,7 @@ function makeStage(entry,factories,nav,session){
    nav.detach(this);
    this.panels[this.data.currentTab]?.onHide?.();
   },
-  onUnload(){this.onHide();this.clearPanels();this.owner=null;},
+  onUnload(){this.onHide();nav.retire(this);this.clearPanels();this.owner=null;},
   onResize(e){for(const c of this.panels)c?.onResize?.(e);},
   openTab(i){
    const from=this.data.currentTab;
