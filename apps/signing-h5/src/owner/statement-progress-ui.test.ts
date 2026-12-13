@@ -21,6 +21,12 @@ test('owner revenue opens only reviewed statements, updates payment balances and
    let withdrawn=false,opened=0;
    const partial={id:'reviewed',periodStart:'2026-11-01',periodEnd:'2026-12-01',status:'APPROVED',explanation:'模拟月结单',payableAmount:2500000,
     paymentProgress:{phase:'PARTIAL',currentState:'CONFIRMED_PAID',paidFen:1000000,unpaidFen:1500000,inFlightFen:0}};
+   const negative={...partial,id:'recovery',paymentProgress:undefined,status:'RECOVERED',explanation:'固定保底更正 · 第 2 次 · 调减',
+    periodStart:'2026-10-01',periodEnd:'2026-11-01',payableAmount:-200000,
+    recoveryProgress:{phase:'RECOVERED',returnedFen:140000,offsetFen:60000,reviewFen:0,outstandingFen:0}};
+   const cleared={...partial,id:'cleared',status:'SETTLED',explanation:'固定保底更正 · 调增',
+    periodStart:'2026-09-01',periodEnd:'2026-10-01',payableAmount:100000,
+    paymentProgress:{phase:'SETTLED',paidFen:40000,unpaidFen:0,offsetFen:60000,inFlightFen:0,currentState:'CONFIRMED_PAID'}};
    const inFlight={...partial,status:'PAYMENT_RECORDED',paymentProgress:{...partial.paymentProgress,phase:'IN_FLIGHT',currentState:'NOT_CREDITED',inFlightFen:900000}};
    await page.route('**/*',async route=>{
     const url=new URL(route.request().url());
@@ -36,7 +42,9 @@ test('owner revenue opens only reviewed statements, updates payment balances and
     else if(path==='/owners/owner/agreements')body={items:[]};
     else if(path==='/owners/owner/cooperation-vehicles')body={items:[],total:0,models:[]};
     else if(path==='/owners/owner/revenue')body={totals:{receivedAmount:0,refundedAmount:0,netAmount:0,partnerAmount:0,platformAmount:0},groups:[],items:[],total:0,page:1,pageSize:20,incompleteCount:0,filters:{agreements:[],models:[],vehicles:[]}};
-    else if(path==='/owners/owner/settlements')body=[partial,{...partial,id:'secret',status:'DRAFT',explanation:'禁止展示'}];
+    else if(path==='/owners/owner/settlements')body=[partial,negative,cleared,{...partial,id:'secret',status:'DRAFT',explanation:'禁止展示'}];
+    else if(path==='/owners/owner/settlements/recovery')body=negative;
+    else if(path==='/owners/owner/settlements/cleared')body=cleared;
     else if(path==='/owners/owner/settlements/reviewed'){
      opened++;
      if(withdrawn)return route.fulfill({status:403,json:{error:{code:'PARTNER_ACCESS_DENIED',message:'访问权限已变化'}}});
@@ -57,6 +65,14 @@ test('owner revenue opens only reviewed statements, updates payment balances and
    assert.doesNotMatch(await list.innerText(),/0000000000001234|禁止展示|部分已付/);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
    await list.screenshot({path:out+'payments-'+width+'.png'});
+   const reduction=list.getByRole('button',{name:/调减已结清/});await reduction.click();
+   for(const text of ['调减明细','已核实返还','1,400.00','已抵销','600.00','待处理余额'])await expect(detail).toContainText(text);
+   await expect(detail).not.toContainText('已核实付款');
+   await list.screenshot({path:out+'recovery-'+width+'.png'});
+   await list.getByRole('button',{name:/含抵销，已结清/}).click();
+   for(const text of ['已核实付款','400.00','已抵销','600.00','待付余额'])await expect(detail).toContainText(text);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
+   await list.screenshot({path:out+'offset-'+width+'.png'});
    await toggle.click();await expect(list).toHaveCount(0);await toggle.click();await expect(item).toBeVisible();
    withdrawn=true;await item.click();
    await expect(detail).toHaveCount(0);await expect(item).toHaveCount(0);await expect(list).toHaveCount(0);

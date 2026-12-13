@@ -139,6 +139,6 @@ export async function reconcileTransfer(tx:any,actor:RevenueActor,id:string,tran
    reference:data.receipt,accountVersionId:row.accountVersionId,accountHash:row.accountHash,
    evidenceFileIds:data.evidenceFileIds,recordedBy:last.recordedBy,reconciledBy:actor.id,
    status:'RECONCILED',reconciliationReason:input.reason,reconciledAt:new Date()}});
-  return advance(tx,actor,row,ledger.balance.unpaidFen===t.amount?'PAID':'APPROVED',t.id,event.kind,event.id);
+  return advance(tx,actor,row,ledger.balance.unpaidFen===t.amount?(ledger.balance.offsetFen?'SETTLED':'PAID'):'APPROVED',t.id,event.kind,event.id);
  });
 }

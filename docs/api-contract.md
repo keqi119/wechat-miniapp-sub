@@ -1,5 +1,27 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 固定保底调减返还与抵销 1.4.7
+
+适用于已确认并复核、尚有余额的固定保底调减单。运营核实线下依据与实际执行事实后登记，再由其他人员独立复核。接口不会发起转账，不会生成负付款，不会调整客户应收。
+
+路径均以 `/admin/partner-settlements/:id` 为前缀，`id` 为调减单标识。接口校验后台身份、合作商范围、结算读及付款读权限。写请求使用原 CSRF 防护、版本号和幂等键。
+
+| 接口 | 权限及用途 |
+| --- | --- |
+| `GET /recoveries/options` | 另需 `partner.payments.record`。返回 `revision, statementHash, availableFen, returns[], targets[]`。返还限同一更正链上已复核、能追到具体车辆的实际付款。抵销限同一双方已复核、无未结异议且仍有余额的保底应付行，排除正在付款或抵销的单据。 |
+| `POST /recoveries` | 另需 `partner.payments.record`。登记返还或抵销。存在待复核记录时不得再次登记。待复核抵销同时保留应付余额并暂停该目标单的新付款申请。 |
+| `POST /recoveries/:recoveryId/review` | 另需 `partner.payments.review`。提交 `idempotencyKey, revision, entryHash, decision, reason`。结论为 `APPROVE` 或 `REJECT`。登记人和两类原件上传者不得复核自己的记录，同人其他账号也不可复核。 |
+
+登记提交 `idempotencyKey, revision, statementHash, kind, amountFen, basis, basisRef, basisAt, dueOn, basisFileIds, reference, executedAt, evidenceFileIds, note`。金额为正整数分。日期使用 YYYY-MM-DD，时点使用含秒的北京时间与 +08:00 偏移。处理依据与执行凭证分别上传到同一合作商的付款原件。经复核的执行编号与凭证摘要不能重复入账。
+
+- `RETURN` 另传 `paymentId, paymentLineId`，金额不可超过该笔原实付中归属于该明细的可返还余额。
+- `OFFSET` 另传 `targetId, targetLineId, targetRevision, targetHash, targetDueOn, targetDueBasis`，不可超过该行待付余额。双方确认 `BILATERAL` 或生效文书 `EFFECTIVE_DOCUMENT` 适用于两种处理。抵销另可据已生效的抵销通知 `OFFSET_NOTICE` 登记，执行时两笔均须到期。
+- 返回 `recoveryId, entryHash, status, revision`，抵销另返回 `targetRevision`。退回保留记录并解除本次占用。通过时重验双方凭证、异议、归属与余额。原账单和原付款保持不变。
+
+调减进度 `recoveryProgress` 按 `returnedFen, offsetFen, reviewFen, outstandingFen` 分列已核实返还、已抵销、待复核及待处理。待复核包含在待处理内。调减余额归零转 `RECOVERED`。应付进度 `paymentProgress` 内的 `paidFen` 只含实付，抵销另列 `offsetFen`，`pendingOffsetFen` 仍包含在 `unpaidFen` 内。含抵销的应付余额归零转 `SETTLED`。
+
+运营详情使用 `c04.recoveryProgress` 与 `c04.balance`。仅有付款读取权限的运营人员可见 `c04.recoveries[]` 或 `c04.offsets[]` 的登记、复核、处理依据及执行凭证。合作商只读页仅提供本方进度汇总，不返回执行编号、操作员、原件、其他单据链接或账户信息。
+
 ## 固定保底月结更正 1.4.6
 
 后台在上一张已复核固定保底单的车辆明细下制单。不得直接改写原已确认金额或付款。原有合约、付款和签署流程均保留。更正不影响客户账单。

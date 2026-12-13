@@ -7,7 +7,7 @@ import type {fixedRentPreview} from './fixed-rent-preview';
 type Preview=Awaited<ReturnType<typeof fixedRentPreview>>;
 type Evidence=Awaited<ReturnType<typeof checkedEvidence>>;
 type Facts={reason:string;occurredOn:string;documentNumber:string;revision:number};
-const reviewed=new Set(['APPROVED','PAYMENT_RECORDED','PAID','OFFSET_REQUIRED']);
+const reviewed=new Set(['APPROVED','PAYMENT_RECORDED','PAID','OFFSET_REQUIRED','RECOVERED','SETTLED']);
 
 export async function originalForAdjustment(tx:any,row:any,lines:any[],lineId:string){
  const line=lines.find(l=>l.id===lineId);

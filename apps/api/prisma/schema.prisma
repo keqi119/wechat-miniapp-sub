@@ -3604,6 +3604,35 @@ model PartnerStatementTransferEvent {
  createdAt DateTime @default(now())
  @@unique([transferId,seq])
 }
+model PartnerStatementRecovery {
+ id String @id @default(cuid())
+ ownerId String
+ settlementId String
+ version Int
+ kind String
+ amount Int
+ paymentId String?
+ paymentLineId String?
+ targetId String?
+ targetLineId String?
+ entry Json
+ entryHash String
+ recordedBy String
+ createdAt DateTime @default(now())
+ @@unique([settlementId,version])
+ @@index([targetId])
+ @@index([paymentId,paymentLineId])
+}
+model PartnerStatementRecoveryReview {
+ recoveryId String @id
+ decision String
+ reason String
+ postingKey String? @unique
+ proofSha256 String[]
+ reviewHash String
+ reviewedBy String
+ createdAt DateTime @default(now())
+}
 model PartnerSettlementPayment {
  id String @id @default(cuid())
  statementTransferId String? @unique

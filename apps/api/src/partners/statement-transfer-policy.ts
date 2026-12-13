@@ -74,7 +74,8 @@ export function transferSummary(lines:{id:string;payableAmount:number}[],records
  return {phase,totalFen,paidFen,unpaidFen:totalFen-paidFen,inFlightFen,lines:[...amounts.values()]};
 }
 export type TransferBalance=ReturnType<typeof transferSummary>;
-export function requestLines(balance:TransferBalance,allocations:Allocation[]){
+export function requestLines(balance:Omit<TransferBalance,'phase'>&{pendingOffsetFen?:number},allocations:Allocation[]){
+ ensure(!balance.pendingOffsetFen,409,'C04_OFFSET_PENDING','本单有抵销待复核，请先核清余额');
  ensure(!balance.inFlightFen,409,'C04_IN_FLIGHT','上一笔付款结果尚未核实，请继续跟踪原申请');
  const seen=new Set<string>();let sum=0;
  for(const a of allocations){

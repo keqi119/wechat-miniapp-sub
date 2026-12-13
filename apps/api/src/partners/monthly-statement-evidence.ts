@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {recoveryDetail} from './statement-recovery-ledger';
 import {transferDetail} from './statement-transfer-ledger';
 import {canonicalHash} from '../customers/types';
 import {audit} from '../common/data';
@@ -47,8 +48,8 @@ async function adjustmentLinks(tx:any,row:any,lines:any[]){
 export async function monthlyDetail(tx:any,row:any,lines:any[],readPayments=false){
  if(!isMonthly(lines))return {};
  const proof=await tx.partnerStatementConfirmation.findUnique({where:{settlementId:row.id}});
- const verified=['APPROVED','OFFSET_REQUIRED','PAYMENT_RECORDED','PAID'].includes(row.status);
- return {c04:{adjustments:await adjustmentLinks(tx,row,lines),...await transferDetail(tx,row,lines,readPayments),statementHash:statementHash(row,lines),
+ const verified=['APPROVED','OFFSET_REQUIRED','PAYMENT_RECORDED','PAID','SETTLED','RECOVERED'].includes(row.status);
+ return {c04:{...await recoveryDetail(tx,row,readPayments),adjustments:await adjustmentLinks(tx,row,lines),...await transferDetail(tx,row,lines,readPayments),statementHash:statementHash(row,lines),
   status:verified?'VERIFIED':row.status==='SUBMITTED'&&proof?'RECORDED':row.status,
   confirmation:proof?{...proof.basis,documentNumber:proof.documentNumber,evidenceFileIds:proof.evidenceFileIds,
    recordedBy:proof.recordedBy,recordedAt:proof.createdAt,proofHash:proof.proofHash}:null}};

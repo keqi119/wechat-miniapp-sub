@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import type {Db} from '../src/common/db';
 import type {PartnerSettlementController} from '../src/partners/settlement-controller';
+import {verifyOffsetLast,verifyRecovery} from './partner-statement-recovery-fixture';
 import {fixedRentPreview} from '../src/partners/fixed-rent-preview';
 
 const error=(code:string)=>(e:any)=>e?.getResponse?.().error?.code===code;
@@ -84,5 +85,18 @@ export async function verifyAdjustments(db:Db,controller:PartnerSettlementContro
  assert.equal((await state(down.id)).status,'OFFSET_REQUIRED');
  assert.deepEqual(await db.partnerSettlementLine.findUniqueOrThrow({where:{id:line.id}}),snapshot);
  assert.equal((await state(rootId)).c04.balance.paidFen,2500000);
- return [discarded.id,draft.id,down.id];
+ const change=await make(reduced,{...updated,events:[reverting.events[0],updated.events[1]]},'DEC-03');
+ const final=await sign(await controller.adjustRent(a,down.id,change),'CONFIRM-03');
+ await verifyRecovery(db,controller,reduced,await state(draft.id),final,await state(rootId),a,b,c,alias,unauthorized,file);
+ const ids=[discarded.id,draft.id,down.id,final.id];
+ let from=await state(final.id);
+ for(const cash of [0,40000]){
+  const next=await make(from,reverting,'FACT-D-'+cash);
+  const credit=await sign(await controller.adjustRent(a,from.id,next),'CONFIRM-D-'+cash);
+  const up=await make(credit,{...updated,events:[reverting.events[0],updated.events[1]]},'FACT-U-'+cash);
+  const target=await sign(await controller.adjustRent(a,credit.id,up),'CONFIRM-U-'+cash);
+  await verifyOffsetLast(db,controller,credit,target,a,b,c,file,cash);
+  ids.push(credit.id,target.id);from=await state(target.id);
+ }
+ return ids;
 }
