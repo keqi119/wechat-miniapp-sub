@@ -14,18 +14,38 @@ const item={amountFen:299700,paidAt:at,offerId:'q',paymentId:'p',billId:'b',revi
 const data={...scope,items:[item]};
 test('a proposed refund is never shown as authorized, submitted or received cash',()=>{
  const [v]=read(data,scope);
- assert.equal(v.stageText,'费用复核中');assert.equal(v.authorized,'0.00');assert.equal(v.refunded,'0.00');
+ assert.equal(v.hasConfirmedRefund,false);assert.equal(v.stageText,'费用复核中');assert.equal(v.authorized,'0.00');assert.equal(v.refunded,'0.00');
  assert.equal(v.detail.refund,'2,977.00');assert.equal(v.detail.disputed,'15.00');assert.equal(v.detail.rows[0].net,'20.00');
  assert.deepEqual(v.files,['basis','proof']);assert.equal(v.canRequest,false);
  const done={...item,stage:'APPROVED',revision:2,events:item.events.concat({kind:'APPROVE',revision:2,note:'已核定',at,proposalHash:measurement.sourceHash}),
   authorizedFen:297700,pendingFen:400,refundedFen:700,obligations:[{amountFen:297700,refundedFen:700,confirmedAt:at,dueAt:null}]};
  const row=read({...scope,items:[done]},scope)[0];
- assert.equal(row.refunded,'7.00');assert.equal(row.pending,'4.00');assert.equal(row.authorized,'2,977.00');
+ assert.equal(row.hasConfirmedRefund,true);assert.equal(row.refunded,'7.00');assert.equal(row.pending,'4.00');assert.equal(row.authorized,'2,977.00');
  assert.match(row.dates[0].due,/工作日/);
  for(const invalid of [{refundedFen:800},{pendingFen:297700},{amountFen:499},{revision:3},{canRequest:true},{paymentId:'../../o'},
   {assessment:{...measurement,disputedFen:2001}},{lines:[{...line,amountFen:'299700'}]}])
   assert.throws(()=>read({...scope,items:[{...done,...invalid}]},scope));
  assert.throws(()=>read({...data,items:[item,item]},scope));assert.throws(()=>read({...data,orderId:'else'},scope));
+});
+test('B08 blocks cancellation during transfer and binds completed use to both handovers and separate evidence',()=>{
+ const active={...item,transferStarted:true,stage:'BOOKED',canComment:false,revision:0,assessment:null,events:[]};
+ const single=x=>read({...scope,items:[x]},scope)[0];
+ const later=single(active);assert.equal(later.stageText,'换车交接中');assert.equal(later.canRequest,false);
+ const performance={handoverHash:'b'.repeat(64),deliveredAt:'2027-02-18T00:00:00Z',returnedAt:'2027-02-20T00:00:00Z',deliveryId:'drive',returnId:'back',
+  reservedDays:3,days:3,rentFen:299700,serviceFen:80000,transportCapFen:9450,early:true};
+ const lines=[line,{...line,key:'service',label:'服务费',amountFen:80000},{...line,key:'transport',label:'运输',amountFen:9450}];
+ const a={basisId:'back',cause:'CUSTOMER_EARLY',sourceHash:'c'.repeat(64),paidFen:389150,costFen:383900,disputedFen:0,refundFen:5250,
+  usage:{...performance,transportEvidenceId:'proof',adjustmentEvidenceId:null,transportFen:4200},costs:[],
+  lines:lines.map(l=>({key:l.key,paidFen:l.amountFen,costFen:l.key==='transport'?4200:l.amountFen,refundFen:l.key==='transport'?5250:0,disputedFen:0}))};
+ const input={...item,lines,transferStarted:true,performance,amountFen:a.paidFen,assessment:a,events:[{...item.events[0],assessment:a}]};
+ const done=single(input);
+ assert.deepEqual(done.files,['proof']);assert.equal(done.performance.returnId,'back');
+ assert.equal(done.detail.lines[2].cost,'42.00');assert.equal(done.detail.refund,'52.50');
+ assert.match(done.detail.cause,/提前/);
+ for(const bad of [{returnId:'x'},{days:4},{transportCapFen:9451},{deliveredAt:performance.returnedAt}])
+  assert.throws(()=>single({...input,performance:{...performance,...bad}}));
+ assert.throws(()=>single({...input,canRequest:true}));
+ assert.throws(()=>single({...input,performance:undefined}));
 });
 test('only note and revision go into the authenticated command, a different owner cannot open evidence',async()=>{
  let call,owner='first',preview=0;

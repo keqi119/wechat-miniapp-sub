@@ -1,5 +1,6 @@
 import {requireCurrentStaff} from '../auth/staff-session';
 import {requireCancellationRefundStaff} from '../billing/renewal-cancellation-refunds';
+import {performanceInput} from './designation-performance';
 import {cancellationInput,customerRequest,reviewInput} from './designation-cancellation-policy';
 import {settlementFile} from './designation-settlement-source';
 import {recordSettlement,readSettlements} from './designation-settlement';
@@ -134,7 +135,7 @@ export class BlindBoxDesignationController{
   return this.db.serial(async tx=>{
    const {orderId,designationId,actor}=await this.accessSettlement(tx,req,raw,true,true);
    return recordSettlement(tx,{orderId,designationId,paymentId:initialId.parse(raw.paymentId)},actor,
-    {kind:'ASSESS',body:cancellationInput.parse(input)},new Date());
+    {kind:'ASSESS',body:cancellationInput.or(performanceInput).parse(input)},new Date());
   });
  }
  @Post('admin/luxury/blind-box/orders/:orderId/designations/:id/settlements/:paymentId/review')

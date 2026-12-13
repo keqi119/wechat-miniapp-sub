@@ -69,6 +69,11 @@ Page({
    this.setData({problem:e.message||'提交结果待核对，请刷新。',retry});
   }finally{if(this.fresh(n))this.setData({busy:false});}
  },
+ handover(e){
+  if(this.data.busy||!this.fresh(this.seq))return;
+  const id=e.currentTarget.dataset.id,p=this.data.row?.performance;
+  if(id&&p&&(id===p.deliveryId||id===p.returnId))go('/pages/handover/index?id='+encodeURIComponent(id));
+ },
  async open(e){
   const n=this.seq;
   if(!this.fresh(n)||this.data.busy)return;

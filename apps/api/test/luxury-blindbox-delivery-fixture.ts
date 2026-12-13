@@ -143,10 +143,6 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  const used=await deliver(allocation.id,600).finally(()=>h.db.legalDocument.update({where:{id:b02},data:{status:'PUBLISHED'}}));
  assert.equal(+used.rotationDueAt-+used.noticeDueAt!,72*3600000);
  const pendingDesignation=await designationJourney(h,used,customer,other,archive,exchange,ctx,{sign:drawAndSign,deliver});
- if(exchange==='DELIVER'){
-  assert.equal(h.payment.refunds.size+h.esignCalls+h.externalCalls,0);
-  return;
- }
  if(exchange){
   assert.equal(h.payment.refunds.size,1);
   assert.equal(h.payment.providerCalls,2); // isolated refund + its internal synthetic payment query
