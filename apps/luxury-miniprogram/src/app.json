@@ -52,6 +52,9 @@
     "navigationBarTextStyle": "white",
     "navigationBarTitleText": "豪车订阅",
     "backgroundColor": "#070809",
+    "backgroundColorTop": "#070809",
+    "backgroundColorBottom": "#070809",
+    "enablePullDownRefresh": false,
     "backgroundTextStyle": "light"
   },
   "tabBar": {

@@ -1,6 +1,5 @@
 const service=require('../../services/index');
 const {go}=require('../../utils/page');
-const {navigation}=require('../../utils/tab-navigation');
 const {showroomSlides}=require('../../services/showroom');
 const drawCopy={open:'选择车池，抽取座驾',browse:'可浏览 · 暂未开放申请',loading:'正在读取车池…',
  failed:'车池暂时无法读取',empty:'暂无在售套餐',unopened:'随机抽卡暂未开放'};
@@ -17,7 +16,6 @@ Page({
   this.setData({top:Math.max(bottom+8,status+44)});
  },
  onShow(){
-  navigation.onShow(this,0);
   this.visible=true;
   const generation=this.generation=(this.generation||0)+1;
   this.peekRotation(generation);
@@ -36,7 +34,7 @@ Page({
   }catch(_){/* The Use tab offers a dedicated retry. Keep the showroom available. */}
  },
  openRotation(){if(this.rotationOwner&&this.rotationOwner===service.blindBoxRequestOwner())go('/pages/use/index');},
- onHide(){this.visible=false;this.rotationOwner=null;this.generation++;this.setData({choices:[],hasRotation:false});navigation.onHide(this);},
+ onHide(){this.visible=false;this.rotationOwner=null;this.generation++;this.setData({choices:[],hasRotation:false});},
  onUnload(){this.onHide();},
  refresh(){return this.onShow();},
  showSlide(index){

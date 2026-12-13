@@ -1,5 +1,5 @@
 <view class="drive-page" style="padding-top:{{driveTop || 64}}px">
-  <view class="drive-scenery {{exchangeRows.length || !loading && !error && (items.length || orders.length || records.length || pending) ? 'detailed' : ''}}" aria-hidden="true">
+  <view class="drive-scenery {{exchangeRows.length || !error && (!authenticated && items.length || !loading && (items.length || orders.length || records.length || pending)) ? 'detailed' : ''}}" aria-hidden="true">
     <image mode="aspectFill" src="/assets/drive/pass.jpg"/>
   </view>
   <view class="drive-cap" style="height:{{driveTop || 64}}px" aria-hidden="true"></view>
@@ -11,7 +11,7 @@
     </view>
     <button wx:elif="{{exchangeFailed}}" class="drive-link" bindtap="refreshExchange">重新读取抽卡订阅换车入口</button>
     <view wx:if="{{!exchangeRows.length}}" class="drive-lead">按主驾订单查看可换车型与档期。</view>
-    <view wx:if="{{loading}}" class="drive-end drive-note">正在读取车型与预约…</view>
+    <view wx:if="{{loading && (authenticated || !items.length)}}" class="drive-end drive-note">正在读取车型与预约…</view>
     <view wx:elif="{{error}}" class="drive-end drive-fault">
       {{error}}
       <button wx:if="{{authRequired}}" class="drive-button" bindtap="profile">登录</button>

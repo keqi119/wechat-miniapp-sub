@@ -1,0 +1,12 @@
+page,.tab-stage,.tab-panel,.tab-scroll {width:100%;height:100%;background:#070809;overscroll-behavior:none}
+.tab-stage {position:fixed;inset:0;overflow:hidden}
+.tab-panel {position:absolute;inset:0;overflow:hidden;visibility:hidden;opacity:0;pointer-events:none;
+ transition:opacity .19s ease-out,transform .22s cubic-bezier(.22,.72,.21,1),visibility 0s linear .22s}
+.tab-panel.left {transform:translate3d(-14px,0,0)}
+.tab-panel.right {transform:translate3d(14px,0,0)}
+.tab-panel.here {z-index:1;visibility:visible;opacity:1;pointer-events:auto;transform:none;transition-delay:0s}
+.tab-panel .showroom {position:absolute}
+.tab-panel .mast {pointer-events:auto}
+.tab-scroll,.article,.folio {touch-action:pan-y}
+.reader,.tab-scroll {overscroll-behavior:none}
+@media(prefers-reduced-motion:reduce){.tab-panel{transition:none;transform:none}}

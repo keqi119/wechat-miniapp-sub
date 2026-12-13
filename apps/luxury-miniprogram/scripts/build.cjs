@@ -12,7 +12,7 @@ function build(options={}){
  const sharedPages=['application-detail','contract-plan','electronic-contracts','handover','legal','order-detail','profile','record','records','service','settings','sign'];
  // Shared service modules form the dependency closure of authentication, signing, records and handover.
  const sharedServices=['addons','advertising-copy','api','contract-plan','mileage-pack-payment','native-face-bridge','native-signing','native-signing-policy','order-changes','order-renewals','paid-swap','swap','swap-fact-settlement','usage','vehicle-assignments'];
- const sharedUtils=['customer-contract','customer-handover','format','handover-location','offline-order','page','subscription-copy','tab-navigation'];
+ const sharedUtils=['customer-contract','customer-handover','format','handover-location','offline-order','page','subscription-copy'];
  const tabBar=JSON.parse(fs.readFileSync(path.join(ROOT,'src/app.json'),'utf8')).tabBar;
  const sharedImages=['assets/car-placeholder.png',...tabBar.list.flatMap(tab=>[tab.iconPath,tab.selectedIconPath])];
  const shared=['app.js','app.wxss','sitemap.json',...sharedImages,'pagesFace','custom-tab-bar',...sharedPages.map(p=>'pages/'+p),...sharedServices.map(n=>'services/'+n+'.js'),...sharedUtils.map(n=>'utils/'+n+'.js')];
@@ -66,11 +66,7 @@ function build(options={}){
  fs.writeFileSync(planScript,plan.script);fs.writeFileSync(planTemplate,plan.template);fs.writeFileSync(planService,plan.service);
  fs.writeFileSync(path.join(destination,'config.js'),'module.exports = Object.freeze('+JSON.stringify(config,null,2)+');\n');
  const app=JSON.parse(fs.readFileSync(path.join(destination,'app.json'),'utf8'));
- const tabsPath=path.join(destination,'utils/tab-navigation.js');
- const labels=app.tabBar.list.map(tab=>tab.text);
- const tabs=fs.readFileSync(tabsPath,'utf8').replace(/text: '(首页|选车|用车|我的)'/g,()=>`text: '${labels.shift()}'`);
- if(labels.length)throw Error('Shared tab navigation changed');
- fs.writeFileSync(tabsPath,tabs);
+ require('./tab-stage.cjs').assemble(destination,app);
  applyNight(destination,sharedPages);
  const project=JSON.parse(fs.readFileSync(path.join(BASE,'project.config.json'),'utf8'));Object.assign(project,{appid:config.appId,projectname:'豪车订阅独立小程序',description:'独立豪车订阅入口'});
  configureGallery(project,destination);

@@ -1,0 +1,12 @@
+<view class="main-tabs" role="navigation" aria-label="小程序主导航，可左右滑动切换"
+  bindtouchstart="start" catchtouchmove="move" bindtouchend="stop" bindtouchcancel="cancel">
+ <view class="main-tabs-items">
+  <view class="tab-cursor" aria-hidden="true" style="transform:translateX({{selected*100}}%)"><view></view></view>
+  <button wx:for="{{items}}" wx:key="path" data-index="{{index}}" bindtap="onTap"
+    class="main-tab {{selected === index?'is-selected':''}}" hover-class="tab-pressed" hover-stay-time="60"
+    aria-label="{{item.text}}{{selected === index?'，当前页面':''}}">
+   <image class="main-tab-icon" src="/assets/{{item.icon}}.png" mode="aspectFit" aria-hidden="true"/>
+   <text class="main-tab-label">{{item.text}}</text>
+  </button>
+ </view>
+</view>
