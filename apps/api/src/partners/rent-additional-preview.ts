@@ -22,24 +22,30 @@ type Kind=SpecialReceipt['kind'];
 function wait(kind:Kind,state:'REVIEW'|'FUNDS'|'AGREEMENT'|'NONE'){
  return {kind,state};
 }
-async function designated(tx:Tx,d:RentDrive,now:Date){
+async function designated(tx:Tx,d:RentDrive,now:Date,approvalId?:string){
  const kind='DESIGNATION';
  const t=await tx.luxuryBlindBoxDesignationTransfer.findUnique({where:{handoverId:d.deliveryId},
   include:{checkout:{select:{paymentId:true,offer:{select:{designationId:true}}}}}});
  additionalSource(t&&t.orderId===d.orderId&&t.customerId===d.customerId&&t.leg==='DESIGNATED_DELIVERY'&&t.checkout.paymentId);
  const v=await settlementSource(tx,{orderId:d.orderId,paymentId:t.checkout.paymentId,designationId:t.checkout.offer.designationId});
- const {approved,p}=v,performance=await performanceFor(tx,v,now),facts=performance?.facts;
+ const {approved:latest,p}=v,performance=await performanceFor(tx,v,now),facts=performance?.facts;
  additionalSource(!v.unapplied&&facts&&facts.checkoutId===t.checkoutId&&facts.deliveryId===d.deliveryId&&facts.returnId===d.returnId&&
   facts.assignmentId===d.id&&Date.parse(facts.deliveredAt)===d.startAt&&Date.parse(facts.returnedAt)===d.endAt&&
   v.f.stock.id===d.vehicleId&&v.f.manifest.vin===d.vin&&p.customerId===d.customerId&&p.succeededAt&&+p.succeededAt<=d.startAt);
- if(!approved||v.stage!=='APPROVED')return wait(kind,'REVIEW');
+ if(!latest||v.stage!=='APPROVED')return wait(kind,'REVIEW');
+ // A confirmed C04 keeps its own approval and obligations. Always reconcile
+ // the actual payment and refund ledger against the full current history.
+ const index=approvalId===undefined?v.approvals.length-1:v.approvals.findIndex(a=>a.approval.id===approvalId);
+ const approved=v.approvals[index];
+ additionalSource(approved);
+ const included=new Set(v.approvals.slice(0,index+1).map(a=>a.approval.id));
  additionalSource('usage' in approved.measure&&approved.approval.createdAt<=now&&approved.proposal.createdAt<=approved.approval.createdAt);
  const debts=await checkedObligations(tx,v);
  const bill=await tx.bill.findUniqueOrThrow({where:{id:p.billId},include:billBalanceInclude});
  const cash=receivableCash(bill);
  // The designated prepayment keeps its original gross paidAmount. B07
  // obligations and successful linked refunds account for the difference.
- const limit=approved.measure.refundFen;
+ const limit=latest.measure.refundFen;
  const linked=new Set(debts.flatMap(o=>o.refunds.map(r=>r.id)));
  if(!cash.valid||v.cash.hasConflict||v.cash.reserved>limit||v.cash.normalRefunded!==v.cash.actualRefunded||
   debts.some(o=>refundCashState(o.refunds).reserved>o.amount)||p.refunds.some(r=>!linked.has(r.id)||r.succeededAt&&r.succeededAt>now)||
@@ -58,7 +64,7 @@ async function designated(tx:Tx,d:RentDrive,now:Date){
  const decision={id:approved.approval.id,sourceHash:approved.approval.sourceHash,decidedAt:approved.approval.createdAt.toISOString(),
   proposalId:approved.proposal.id,sourceId:v.d.id,checkoutId:v.checkout.id,offerId:v.offer.id,
   lines:approved.measure.lines.map(l=>({key:l.key,paidFen:l.paidFen,refundFen:l.refundFen,costFen:l.costFen})),
-  obligations:debts.map(o=>({id:o.id,sourceHash:o.sourceHash,amountFen:o.amount,confirmedAt:o.amountConfirmedAt.toISOString()}))
+  obligations:debts.filter(o=>included.has(o.sourceId)).map(o=>({id:o.id,sourceHash:o.sourceHash,amountFen:o.amount,confirmedAt:o.amountConfirmedAt.toISOString()}))
    .sort((a,b)=>a.id.localeCompare(b.id))};
  return {kind,state:'READY' as const,line,payments,decision} as const;
 }
@@ -86,7 +92,7 @@ async function retained(tx:Tx,order:Order,d:RentDrive,now:Date){
  return {kind,state:'READY' as const,line,payments:funds.payments,decision} as const;
 }
 
-export async function reviewedAdditionalRent(tx:Tx,ownerId:string,raw:unknown){
+export async function reviewedAdditionalRent(tx:Tx,ownerId:string,raw:unknown,approvalId?:string){
  const {reader,focus,now,identity}=await scopedRentDrive(tx,ownerId,raw);
  const {drive:d,proof}=focus;
  const {order}=await reader.checkedOrder(d.orderId);
@@ -96,7 +102,7 @@ export async function reviewedAdditionalRent(tx:Tx,ownerId:string,raw:unknown){
   409,'C03_OCCUPATION_CONFLICT','实际交接存在重叠，请先核对');
  const result=proof.term.mode!=='REVENUE_SHARE'||proof.term.rounding!=='LARGEST_REMAINDER'
   ?wait(d.source==='DESIGNATED'?'DESIGNATION':'RETENTION','AGREEMENT')
-  :d.source==='DESIGNATED'?await designated(tx,d,now):await retained(tx,order,d,now);
+  :d.source==='DESIGNATED'?await designated(tx,d,now,approvalId):await retained(tx,order,d,now);
  return {now,focus,identity,result};
 }
 

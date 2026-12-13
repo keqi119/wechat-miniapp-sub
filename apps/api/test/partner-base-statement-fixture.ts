@@ -8,7 +8,7 @@ import {PartnerSettlementController} from '../src/partners/settlement-controller
 const key=(revision=0)=>({revision,idempotencyKey:randomUUID()});
 const bj=(ms:number)=>new Date(ms+28800000).toISOString().replace('Z','+08:00');
 const check=(code:string)=>(err:any)=>err?.getResponse?.().error?.code===code;
-async function team(db:Db,ownerId:string){
+export async function team(db:Db,ownerId:string){
  const controller=new PartnerSettlementController(db);
  const staff=async(granted=true)=>{
   const {id,role,authVersion}=await db.adminUser.create({data:{username:'rent-'+randomUUID(),name:'合成分成对账',
@@ -29,7 +29,7 @@ async function team(db:Db,ownerId:string){
   status:'APPROVED',createdBy:a.admin.id,reviewedBy:b.admin.id,reviewedAt:new Date(),evidenceFileIds:[await file('ACCOUNT')]}});
  return {controller,a,b,c,d,none,limited,file,account};
 }
-async function paySynthetic(t:Awaited<ReturnType<typeof team>>,detail:any,entry:any,amountFen:number){
+async function paySynthetic(t:Awaited<ReturnType<typeof team>>,detail:any,entry:any,amountFen:number,partial=false){
  const {controller,b,c,d,file}=t,{id}=detail;
  const review=(revision:number)=>({...key(revision),decision:'APPROVE',reason:'合成无争议部分'});
  const proof={...key(1),statementHash:detail.c04.statementHash,documentNumber:'S-'+randomUUID(),
@@ -47,8 +47,8 @@ async function paySynthetic(t:Awaited<ReturnType<typeof team>>,detail:any,entry:
  await controller.reconcileTransfer(d,id,move.transferId,action);
  await controller.reconcileTransfer(d,id,move.transferId,action);
  const finished=await controller.detail(b,id);
- assert.equal(finished.status,'PAID');assert.equal(finished.c04.balance.paidFen,amountFen);
- assert.equal(finished.payments.length,1);assert.equal(finished.c04.balance.unpaidFen,0);
+ assert.equal(finished.status,partial?'APPROVED':'PAID');assert.equal(finished.c04.balance.paidFen,amountFen);
+ assert.equal(finished.payments.length,1);assert.equal(finished.c04.balance.unpaidFen,detail.payableAmount-amountFen);
 }
 
 export async function exerciseBaseStatement(db:Db,ready:any,confirm=true){
@@ -116,7 +116,7 @@ export async function exerciseBaseStatement(db:Db,ready:any,confirm=true){
  await assert.rejects(create(draft()),check('C04_DUPLICATE'));
 }
 
-export async function exerciseAdditionalStatement(db:Db,latest:()=>Promise<any>,kind:'RETENTION'|'DESIGNATION'){
+export async function exerciseAdditionalStatement(db:Db,latest:()=>Promise<any>,kind:'RETENTION'|'DESIGNATION',prior=false){
  const view=await latest(),{ownerId,vehicleId,assignmentId,agreementVersionId,result}=view;
  assert.equal(result.kind,kind);assert.equal(result.state,'READY');
  assert.equal(result.payments,undefined);assert.equal(result.decision,undefined);
@@ -147,7 +147,9 @@ export async function exerciseAdditionalStatement(db:Db,latest:()=>Promise<any>,
  assert.deepEqual(p.additional,result.line);assert.ok(p.decision.id&&p.decision.sourceHash);
  assert.equal(p.payments.length,1);assert.ok(!JSON.stringify(p).includes('providerTransactionId')&&!JSON.stringify(p).includes('customerId'));
  const masked=await controller.detail(limited,id);assert.deepEqual(masked.lines[0].sourceSnapshot.preview.payments,[]);
- if(kind==='DESIGNATION'){
+ if(prior){
+  assert.equal(p.decision.obligations.length,1);assert.equal(result.line.partnerFen,227772);
+ }else if(kind==='DESIGNATION'){
   assert.equal(p.decision.lines.find((l:any)=>l.key==='rent').costFen,199800);
   assert.equal(p.decision.obligations.length,2);assert.equal(p.additional.serviceFen,80000);
   assert.equal(p.additional.transportFen,9450);assert.equal(p.additional.reductionFen,99900);
@@ -160,6 +162,14 @@ export async function exerciseAdditionalStatement(db:Db,latest:()=>Promise<any>,
  await db.payment.update({where:receipt,data:{reconciliationRequired:false}});
  await controller.submit(a,id,key());
  await assert.rejects(controller.review(b,id,{...key(1),decision:'APPROVE',reason:'合成复核'}),check('C04_BILATERAL_REQUIRED'));
+ if(prior){
+  await paySynthetic(t,detail,entry,180000,true);
+  const {exerciseRentAdjustment}=await import('./partner-rent-adjustment-fixture');
+  const source=await controller.detail(b,id);
+  const unchanged=await controller.previewAdjustment(a,id,{lineId:entry.id});
+  assert.equal(unchanged.state,'UNCHANGED');
+  return ()=>exerciseRentAdjustment(db,t,source);
+ }
  await paySynthetic(t,detail,entry,result.line.partnerFen);
  assert.equal((await latest()).result.posting.state,'CLAIMED');
  await assert.rejects(create(command()),check('C04_DUPLICATE'));

@@ -65,7 +65,8 @@ export async function validateRentStatement(tx:Tx,row:PartnerSettlement,lines:Pa
   fresh(stored.settlementId===row.id&&stored.sourceType===type&&!stored.originalSettlementLineId&&
    !stored.ruleVersionId&&!stored.ruleSnapshot);
   const {period,line,partyKey}=type===baseClaimType?await replayBaseLine(tx,row.ownerId,stored):
-   await replayAdditionalLine(tx,row.ownerId,stored);
+   await replayAdditionalLine(tx,row.ownerId,stored,!!row.reviewedAt&&!!row.reviewedBy&&
+    ['APPROVED','PAYMENT_RECORDED','PAID','SETTLED'].includes(row.status));
   party??=partyKey;
   const {periodStart,periodEnd}=monthPeriod(period);
   const {id,settlementId,createdAt,ruleVersionId,ruleSnapshot,originalSettlementLineId,...actual}=stored;

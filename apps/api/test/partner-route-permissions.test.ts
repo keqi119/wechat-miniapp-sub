@@ -14,6 +14,13 @@ test('指定及留用分成须有结算编制权限',async()=>{
  await assert.rejects(guard('FINANCE',['partner.settlements.read','partner.payments.record'],route,'POST'),forbidden);
  assert.equal(await guard('FINANCE',['partner.settlements.write'],route,'POST'),true);
 });
+test('指定租金调整查询和编制分别校验结算读、写权限',async()=>{
+ const route='/admin/partner-settlements/current/additional-adjustment';
+ await assert.rejects(guard('FINANCE',['partner.payments.read'],route,'GET'),forbidden);
+ assert.equal(await guard('FINANCE',['partner.settlements.read'],route,'GET'),true);
+ await assert.rejects(guard('FINANCE',['partner.settlements.read'],route,'POST'),forbidden);
+ assert.equal(await guard('FINANCE',['partner.settlements.write'],route,'POST'),true);
+});
 test('编制月租分成须有结算写权限，读取或付款权限不可代替',async()=>{
  const path='/admin/partner-settlements/owners/owner/base-rent';
  await assert.rejects(guard('FINANCE',['partner.settlements.read','partner.payments.record'],path,'POST'),forbidden);

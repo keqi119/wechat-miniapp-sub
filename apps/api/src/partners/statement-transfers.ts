@@ -4,6 +4,7 @@ import {canonicalHash} from '../customers/types';
 import {assertIndependentStaffReview,requirePartnerCapability} from './capabilities';
 import {changedRevision,financeCommand,type RevenueActor} from './revenue-types';
 import {checkedEvidence,isMonthly,statementHash} from './monthly-statement-evidence';
+import {checkNewRentTransfer} from './rent-adjustment-source';
 import {SettlementService} from './settlements';
 import {assertQuerySequence,attemptInput,observationInput,reconcileInput,requestLines,transferKey,type Observation} from './statement-transfer-policy';
 import {rejectLegacyReceipt,rejectVerifiedReceipt} from './statement-transfer-receipts';
@@ -57,6 +58,7 @@ export async function startTransfer(tx:any,actor:RevenueActor,id:string,raw:unkn
    409,'SETTLEMENT_PAYMENT_STATE','只有已复核且有待付余额的月结单可以登记付款申请');
   const amount=requestLines(ledger.balance,input.allocations);
   await new SettlementService().validate(tx,row);
+  await checkNewRentTransfer(tx,row,lines,input.allocations);
   const proof=await tx.partnerStatementConfirmation.findUnique({where:{settlementId:id}});
   const at=Date.parse(input.requestedAt);
   ensure(at>=+row.reviewedAt&&at>=Date.parse(proof.basis.confirmedAt)&&at<=Date.now()&&

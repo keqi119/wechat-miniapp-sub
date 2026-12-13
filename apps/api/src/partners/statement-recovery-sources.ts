@@ -39,7 +39,12 @@ export async function returnSources(tx:any,scope:Scope,selection?:PaymentInput,e
  while(previous){
   intact(!found.has(previous));found.add(previous);
   const prior=await tx.partnerSettlementLine.findUnique({where:{id:previous}});
-  intact(prior&&prior.ownerId===ownerId&&prior.sourceType==='C02_FIXED'&&prior.rentClaimKey===prior.sourceId&&
+  intact(prior&&prior.ownerId===ownerId&&(line.sourceType==='C03_ADJUSTMENT'?
+    (prior.sourceType==='C03_ADDITIONAL'||prior.sourceType==='C03_ADJUSTMENT')&&prior.orderId===line.orderId&&
+     prior.sourceSnapshot.preview.kind==='DESIGNATION'&&prior.sourceSnapshot.preview.additional.billId===line.sourceSnapshot.preview.additional.billId&&
+     prior.sourceSnapshot.preview.handover.assignmentId===line.sourceSnapshot.preview.handover.assignmentId&&
+     canonicalHash(prior.sourceSnapshot.preview.agreement)===canonicalHash(line.sourceSnapshot.preview.agreement):
+    prior.sourceType==='C02_FIXED')&&prior.rentClaimKey===prior.sourceId&&
    sameParties(line.sourceSnapshot.parties,prior.sourceSnapshot.parties));
   if(prior.payableAmount>0&&(!selection||selection.paymentLineId===previous)){
    const settlementId=prior.settlementId;
@@ -82,7 +87,7 @@ export async function offsetTargets(tx:any,scope:Scope,selection?:Selection){
   proofHash:string;confirmedAt:string;reviewedAt:Date}[]=[];
  if(!approved.length)return candidates;
  const ids=approved.map((r:any)=>r.id);
- const lines=await tx.partnerSettlementLine.findMany({where:{settlementId:{in:ids},ownerId,sourceType:'C02_FIXED'}});
+ const lines=await tx.partnerSettlementLine.findMany({where:{settlementId:{in:ids},ownerId,sourceType:{in:['C02_FIXED','C03_BASE','C03_ADDITIONAL']}}});
  const open=await tx.partnerSettlementFeedback.findMany({where:{settlementId:{in:ids},status:'OPEN'},select:{settlementId:true}});
  const disputed=new Set(open.map((f:any)=>f.settlementId));
  for(const target of approved){
@@ -102,7 +107,7 @@ export async function offsetTargets(tx:any,scope:Scope,selection?:Selection){
    const part=balance.lines.find(b=>b.lineId===l.id);
    if(!part?.unpaidFen||(selection&&selection.input.targetLineId!==l.id))continue;
    candidates.push({targetId:target.id,targetLineId:l.id,targetHash:proof.statementHash,targetRevision:target.revision,
-    targetDueOn:part.dueOn,targetDueBasis:part.dueBasis,targetMonth:l.sourceSnapshot.preview.calculation.month,
+    targetDueOn:part.dueOn,targetDueBasis:part.dueBasis,targetMonth:l.sourceSnapshot.preview.postedMonth??l.sourceSnapshot.preview.calculation.month,
     plateNumber:l.sourceSnapshot.preview.agreement.plateNumber,documentNumber:proof.documentNumber,availableFen:part.unpaidFen,
     proofHash:proof.proofHash,confirmedAt:proof.basis.confirmedAt,reviewedAt:target.reviewedAt});
   }

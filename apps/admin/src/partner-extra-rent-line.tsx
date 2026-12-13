@@ -3,8 +3,8 @@ import {beijingTime,yuan} from './partner-fixed-rent-model';
 import {RentalEvidence} from './partner-rental-evidence';
 
 const names:Record<string,string>={rent:'指定租金',service:'换用服务费',transport:'运输费'};
-type Props={line:Row;payment?:Row;paper:boolean};
-export function AdditionalRentLine({line,paper,payment}:Props){
+type Props={line:Row;payment?:Row;paper:boolean;children?:React.ReactNode};
+export function AdditionalRentLine({line,paper,payment,children}:Props){
  const {agreement:a,orderId,additional:l,kind,decision:d}=line.sourceSnapshot.preview;
  const retained=kind==='RETENTION';
  const evidence=<RentalEvidence line={line}>
@@ -40,5 +40,6 @@ export function AdditionalRentLine({line,paper,payment}:Props){
   {!paper&&payment&&<p className="c04-paid">该项已付 {yuan(payment.paidFen)}{payment.offsetFen?'　·　已抵销 '+yuan(payment.offsetFen):''}　·　待付 {yuan(payment.unpaidFen)}
    {payment.dueOn&&'　·　约定付款日 '+payment.dueOn}</p>}
   {paper?evidence:<details><summary>核对原签、交接与收款</summary>{evidence}</details>}
+  {children}
  </section>;
 }

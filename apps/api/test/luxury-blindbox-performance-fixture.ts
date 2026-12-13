@@ -36,7 +36,7 @@ export async function performanceJourney(h:JourneyHarness,customer:any,other:any
  const review={revision:view.revision,idempotencyKey:randomUUID(),decision:'APPROVE',note:'复核提前归还差额',sourceHash:view.assessment.sourceHash};
  const finance='/admin/payments/'+paymentId+'/reconciliations';
  await h.reject(staff+'/'+paymentId+'/review',review,h.maker);
- return async(rentUrl?:string)=>{
+ return async(rentUrl?:string,beforeReduction?:()=>Promise<undefined|(()=>Promise<void>)>)=>{
   const record=await h.db.luxuryBlindBoxDesignationTransfer.findUniqueOrThrow({where:{handoverId:backId}});
   const tamper=async(hash:string)=>h.db.luxuryBlindBoxDesignationTransfer.update({where:{id:record.id},data:{sourceHash:hash}});
   await tamper('0'.repeat(64));
@@ -84,6 +84,7 @@ export async function performanceJourney(h:JourneyHarness,customer:any,other:any
    assert.equal(result.state,'READY');assert.equal(result.line.basisFen,299700);
    assert.equal(result.line.reductionFen,0);
   }
+  const afterReduction=await beforeReduction?.();
   const adjustment={...proposal,revision:2,cause:'SUPPLIER_ADJUSTMENT',reason:'依据核实的减免约定调整租金及服务费',
    adjustedRentFen:199800,adjustedServiceFen:0,adjustmentEvidenceId:(await h.proof(h.maker)).id,idempotencyKey:randomUUID()};
   await h.post(submit,adjustment);
@@ -101,9 +102,10 @@ export async function performanceJourney(h:JourneyHarness,customer:any,other:any
    assert.equal(pendingRent.line.partnerFen,151848);
   }
   process.env.LUXURY_POINTS_ACCRUAL_ENABLED='false';
-  await h.post('/admin/refunds/'+money.id+'/approve',{},reviewer);
+  await h.post('/admin/refunds/'+money.id+'/approve',{},beforeReduction?await h.staff('FINANCE','后续减免复核'):reviewer);
   assert.equal((await read()).refundedFen,185150);
   if(rentUrl)assert.deepEqual((await h.get(rentUrl)).result,pendingRent,'原路退款到账不得再次减少实车分成');
+  await afterReduction?.();
   assert.equal(await net(),before-179900);
   const {recordLuxuryPointsRefund}=await import('../src/luxury-points/financial-sources');
   for(const id of [r.id,money.id])await h.db.serial(tx=>recordLuxuryPointsRefund(tx,id,new Date()));

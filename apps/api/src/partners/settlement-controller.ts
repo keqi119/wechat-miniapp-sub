@@ -8,6 +8,7 @@ import {archiveCommand} from '../offline-documents/command';
 import {saveFile,streamFile,validMime} from '../files/storage';
 import {RevenueRuleService,PartnerAccountService} from './revenue-rules';
 import {recoveryOptions,recordRecovery,resolveRecovery} from './statement-recoveries';
+import {previewRentAdjustment,createRentAdjustment} from './rent-adjustments';
 import {adjustRent} from './fixed-rent-adjustments';
 import {createBaseDraft,createAdditionalDraft} from './rent-statement';
 import {createFixedDraft,confirmRent,discardRent,serialMonthly} from './monthly-statements';
@@ -52,6 +53,12 @@ export class PartnerSettlementController{
  }
  @Post('owners/:ownerId/fixed-rent')fixedDraft(@Req()r:any,@Param('ownerId')ownerId:string,@Body()body:unknown){
   return serialMonthly(this.db,tx=>createFixedDraft(tx,r.admin,ownerId,body));
+ }
+ @Get(':id/additional-adjustment')previewAdjustment(@Req()r:any,@Param('id')id:string,@Query()raw:unknown){
+  return this.db.serial(tx=>previewRentAdjustment(tx,r.admin,id,raw));
+ }
+ @Post(':id/additional-adjustment')additionalAdjustment(@Req()r:any,@Param('id')id:string,@Body()body:unknown){
+  return serialMonthly(this.db,tx=>createRentAdjustment(tx,r.admin,id,body));
  }
  @Post(':id/fixed-adjustment')adjustRent(@Req()r:any,@Param('id')id:string,@Body()body:unknown){
   return serialMonthly(this.db,tx=>adjustRent(tx,r.admin,id,body));
