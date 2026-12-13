@@ -15,6 +15,10 @@ import './luxury-product-workbench.css';
 
 type Section='pricing'|'offers'|'scene'|'rules';
 const count=(value:number|null|undefined)=>value==null?'—':String(value);
+const noticeRules=[
+ {type:'luxury-application',title:'豪车订阅申请须知'},
+ {type:'luxury-credit-verification',title:'人工信用核验说明'},
+];
 const ruleLabels:Record<string,string>={READY:'已启用',MISSING:'尚未建立',UNCONFIRMED:'待核对启用',CONFLICT:'启用版本冲突',UNKNOWN:'待核实'};
 const hashParams=()=>new URLSearchParams(window.location.hash.split('?')[1]);
 function restoredOffer():OfferOperation{
@@ -25,7 +29,8 @@ function restoredOffer():OfferOperation{
  return {productId:productId!,sourceVersionId:sourceVersionId!,selectedId:selectedId!};
 }
 
-export function LuxuryWorkbenchOverview({section,recordId,savedProductId,refreshVersion,locked,canDraft,canOffer,pricing,offers,onPricingRecord,executePricing}:{
+export function LuxuryWorkbenchOverview({guardAlbum,albumDisabled,section,recordId,savedProductId,refreshVersion,locked,canDraft,canOffer,pricing,offers,onPricingRecord,executePricing}:{
+ guardAlbum:(value:boolean)=>void;albumDisabled:boolean;
  section:Section;recordId?:string;savedProductId?:string;refreshVersion:number;locked:boolean;canDraft:boolean;canOffer:boolean;
  pricing:ReactNode;offers:(options:OfferOperation,opened:(id:string)=>void)=>ReactNode;onPricingRecord:(id?:string)=>void;executePricing:Execute;
 }){
@@ -35,6 +40,7 @@ export function LuxuryWorkbenchOverview({section,recordId,savedProductId,refresh
  const [versionId,setVersionId]=useState(()=>hashParams().get('versionId')||'');
  const [showStock,setShowStock]=useState(()=>hashParams().get('view')==='stock');
  const [saved,setSaved]=useState<CalendarDocument[]>([]);
+ const [noticeReceipts,setNoticeReceipts]=useState<WorkbenchDocument[]>([]);
  const [registered,setRegistered]=useState<WorkbenchDocument[]>([]);
  const operationRef=useRef<HTMLElement>(null);
 
@@ -43,7 +49,7 @@ export function LuxuryWorkbenchOverview({section,recordId,savedProductId,refresh
  const loadScenes=useCallback(()=>directory<WorkbenchSceneOffer>('/admin/luxury/scene-offers','luxury.read'),[refreshVersion]);
  const loadDocuments=useCallback(async()=>{
   const documents=await directory<WorkbenchDocument>('/admin/legal-documents?productType=LUXURY_SUBSCRIPTION','legal-documents.read');
-  const needed=new Set<string>([...workbenchRules,...mainCarR4Documents].map(rule=>rule.type));
+  const needed=new Set<string>([...workbenchRules,...mainCarR4Documents,...noticeRules].map(rule=>rule.type));
   return Promise.all(documents.filter(doc=>needed.has(doc.type)).map(async doc=>{
    if(doc.content!==undefined)return doc;
    try{return {...doc,...await api.request<WorkbenchDocument>('/admin/legal-documents/'+encodeURIComponent(doc.id),{permission:'legal-documents.read'})};}
@@ -136,13 +142,32 @@ export function LuxuryWorkbenchOverview({section,recordId,savedProductId,refresh
    {products.length?<ProductPublishingList products={products} selected={selected?.id} locked={locked} choose={id=>{chooseProduct(id);scroll('luxury-product-steps');}}/>:sources.value?<p className="luxury-workbench-empty">点击“登记定价”建立首个分段主驾产品。</p>:null}
    {productId&&sources.value&&!selected?<p className="luxury-workbench-warning">未找到所选豪车产品，请在上方重新选择。</p>:null}
   </section>
-  <div id="luxury-product-steps">{selected&&selectedSource?<ProductPublishingSteps key={selectedSource.id} product={selected} source={selectedSource} mainTemplateReady={selectedTemplatesReady} upgradeAvailable={offer=>canUpgrade&&(!dailyRentPolicyIds.has(offer.policyDraft.scenePolicyDocumentId??'')||offer.policyDraft.monthlyPolicyDocumentId!==dayRules[2].active?.id)} refreshVersion={refreshVersion} locked={locked} canDraft={canDraft} canOffer={canOffer} offersKnown={!!offerRead.value} showStock={showStock} toggleStock={()=>{setShowStock(!showStock);rememberProduct(selected.id,selectedSource.id,showStock?'details':'stock');}} chooseSource={id=>chooseProduct(selected.id,id)} openPricing={()=>openPricing(selected.id)} openOffers={openOffers} openCalendar={openCalendar} executePricing={executePricing}/>:null}</div>
+  <div id="luxury-product-steps">{selected&&selectedSource?<ProductPublishingSteps guardAlbum={guardAlbum} albumDisabled={albumDisabled} key={selectedSource.id} product={selected} source={selectedSource} mainTemplateReady={selectedTemplatesReady} upgradeAvailable={offer=>canUpgrade&&(!dailyRentPolicyIds.has(offer.policyDraft.scenePolicyDocumentId??'')||offer.policyDraft.monthlyPolicyDocumentId!==dayRules[2].active?.id)} refreshVersion={refreshVersion} locked={locked} canDraft={canDraft} canOffer={canOffer} offersKnown={!!offerRead.value} showStock={showStock} toggleStock={()=>{setShowStock(!showStock);rememberProduct(selected.id,selectedSource.id,showStock?'details':'stock');}} chooseSource={id=>chooseProduct(selected.id,id)} openPricing={()=>openPricing(selected.id)} openOffers={openOffers} openCalendar={openCalendar} executePricing={executePricing}/>:null}</div>
   {operation?<section className="luxury-workbench-operation" ref={operationRef} aria-label={operation==='pricing'?'主驾定价操作区':'主驾商品操作区'}>
    <header><h2>{operation==='pricing'?'主驾定价配置':'主驾商品配置'}</h2><button className="button" disabled={locked} onClick={closeOperation}>收起办理区</button></header>{operation==='pricing'?pricing:offers(offerOperation,rememberSavedOffer)}
   </section>:null}
   <section className="luxury-workbench-rules" id="luxury-workbench-rules" aria-labelledby="luxury-rules-title">
    <header><div><h2 id="luxury-rules-title">规则配置与当前版本</h2><p>新商品选用配套的里程与场景政策。已签订单按签约版本履行。</p></div><button className="button" disabled={locked} onClick={documentRead.retry}>刷新规则状态</button></header>
    {readState(documentRead)}
+   <section className="luxury-workbench-r4" aria-label="豪车申请文书">
+    <header><strong>申请须知与独立授权</strong>
+     <span>主驾订阅与随机抽卡共用</span>
+     {can(api.session?.user.permissions??[],'legal-documents.write')?<Command
+       label="登记申请文书" submitLabel="登记两份草稿" permission="legal-documents.write"
+       path="/admin/luxury/application-notices/drafts" after={documentRead.retry} disabled={locked}
+       onResult={result=>{const items=(result as {items?:WorkbenchDocument[]})?.items;if(Array.isArray(items))setNoticeReceipts(items);}}
+       note="仅登记豪车申请须知和人工信用核验说明。相同正文沿用已有版本，核对后请分别启用。"
+       successReceipt="已核对登记结果。草稿须单独启用，不影响电车申请和已签合同。"/>:null}
+    </header>
+    <p>申请须知用于提交申请。人工核验须客户另行授权，仅用于资格审核。履约保证金按合同载明的固定金额收取。</p>
+    <div className="luxury-workbench-row-actions">{noticeRules.map(rule=>{
+      const row=workbenchRuleState(rule.type,documents);
+      const receipt=noticeReceipts.find(item=>item.type===rule.type);
+      const target=receipt?(documents?.find(item=>item.id===receipt.id)??receipt):row.latest;
+      const status=row.state==='CONFLICT'?ruleLabels.CONFLICT:target?.status==='DRAFT'?'草稿待核对':ruleLabels[row.state];
+      return <GuidanceLink key={rule.type} href={workbenchRuleHref(rule.type,target?.id)}>{rule.title} · {target?'第 '+target.version+' 版 · ':''}{status}</GuidanceLink>;
+    })}</div>
+   </section>
    <section className="luxury-workbench-r4" aria-label="主驾 R4 文书">
     <header><strong>主驾 R4 · 临租日价补差</strong>
      <span>{canUpgrade?'可从已发布商品追加新版，发布时核验正文':'逐份核对并启用 M01 至 M06，随后追加商品新版'}</span>

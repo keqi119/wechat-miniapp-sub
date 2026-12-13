@@ -132,7 +132,7 @@ test('a package detail opens the application page only for the freshly verified 
   assert.deepEqual(routes, ['/pages/blind-box-apply/index?id=performance-v2']);
 });
 
-const legal = {id:'application-v3', type:'application', status:'PUBLISHED', version:3, title:'申请说明', content:'说明正文'};
+const legal = {id:'application-v3', type:'luxury-application', confirmedAt:'2026-12-13T00:00:00Z', status:'PUBLISHED', version:3, title:'申请说明', content:'说明正文'};
 const loginDocs = [{id:'terms-v5', type:'terms', status:'PUBLISHED', title:'用户协议', version:5, content:'用户协议'}, {id:'privacy-v6', type:'privacy', status:'PUBLISHED', title:'隐私政策', version:6, content:'隐私政策'}];
 const loginContext = {authenticated:true, consents:[{documentId:'terms-v5', version:5},{documentId:'privacy-v6', version:6}]};
 
@@ -144,7 +144,7 @@ test('applying requires a current account, exact package, eligibility and fresh 
     getLoginDocuments: async () => loginDocs, refreshContext: async () => context,
     getBlindBoxRequests: async () => ({items:[]}),
     getBlindBoxPackage: async id => ({id, packageHash:hash, canApply:true, minimumSegmentMonths:1, validityMonths:12}),
-    getLegal: async () => applicationDoc,
+    getLegal: async type => { assert.equal(type,'luxury-application'); return applicationDoc; },
     submitBlindBoxRequest: async body => { calls.push(body); return submitted; },
   };
   const {page, routes} = pageFixture('blind-box-apply', services);

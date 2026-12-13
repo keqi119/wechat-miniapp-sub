@@ -6,6 +6,8 @@ import {ensure} from '../common/errors';
 import {audit} from '../common/data';
 import type {StaffActor} from '../auth/staff.types';
 import {requireCurrentStaff} from '../auth/staff-session';
+import {publicAlbums} from './album-service';
+import {retainFrozenSpelling} from './catalog-name';
 import {archiveCommand} from '../offline-documents/command';
 import {productVersionInclude} from '../products/types';
 import {isCurrentPublishedLuxuryPricingVersion,requireCurrentLuxuryPricingVersion} from '../products/model-pricing';
@@ -56,7 +58,9 @@ async function snapshotFromSources(tx:any,row:any,purpose:'frozen'|'publish'|'ne
  const models=await readMainCarOfferModels(tx,purpose==='publish'
   ?[...new Set<string>([...row.modelDefinitionIds,...(row.policyDraft?.sceneModelDefinitionIds??[])])]
   :row.modelDefinitionIds);
- const snapshot=buildMainCarSnapshot(row,product,docs,models,purpose==='publish'?models:row.snapshot?.sceneModels??[]);
+ // Verify the original hash byte-for-byte. Only retain the original spelling for an exact model/brand/year correction.
+ const sourceModels=purpose==='publish'?models:retainFrozenSpelling(models,row.snapshot?.models);
+ const snapshot=buildMainCarSnapshot(row,product,docs,sourceModels,purpose==='publish'?models:row.snapshot?.sceneModels??[]);
  if(purpose!=='frozen'&&mainCarScenePricingRule(snapshot)){
   if(purpose==='publish')ensure(snapshot.documentRelease==='R4',409,'MAINCAR_R4_REQUIRED','新版场景换用须搭配 R4 主驾月度里程政策');
   if(snapshot.documentRelease==='R4'){
@@ -200,10 +204,11 @@ export async function listCatalogRows(tx:any,raw:unknown,staff:boolean,includeSn
 }
 export async function listMainCarOffers(tx:any,raw:unknown,staff:boolean){
  const {rows,...page}=await listCatalogRows(tx,raw,staff);
- const covers=staff?undefined:await readOfferCoverImages(tx,rows.map(catalogSnapshot).filter(snapshot=>snapshot!==null));
+ const snapshots=staff?[]:rows.map(catalogSnapshot).filter(snapshot=>snapshot!==null);
+ const [covers,albums]=await Promise.all([staff?undefined:readOfferCoverImages(tx,snapshots),publicAlbums(tx,snapshots)]);
  const items=await Promise.all(rows.map(async(row:any)=>{
   const offer=offerDto(row,await offerAvailable(tx,row),staff);
-  return covers?{...offer,coverImageUrl:covers.get(row.id)??null}:offer;
+  return covers?{...offer,...(albums.has(row.id)?{album:albums.get(row.id)}:{}),coverImageUrl:covers.get(row.id)??null}:offer;
  }));
  return {...page,items};
 }

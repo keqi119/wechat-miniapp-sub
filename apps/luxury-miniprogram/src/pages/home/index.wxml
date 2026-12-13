@@ -7,7 +7,7 @@
      <view class="slide">
       <block wx:if="{{item.kind === 'maincar'}}">
        <view class="spread" data-key="{{item.key}}" bindtap="open">
-        <image wx:if="{{item.feature && !broken[item.feature.cover]}}" class="cover-art" mode="aspectFill" webp="{{true}}" src="{{item.feature.cover}}" data-src="{{item.feature.cover}}" binderror="artError" aria-label="{{item.name}} 车型示意"/>
+        <image wx:if="{{item.art}}" class="cover-art" mode="aspectFill" src="{{item.art}}" data-src="{{item.art}}" binderror="artError" aria-label="{{item.name}} 车型示意"/>
         <view wx:else class="archive"><vehicle-stage models="{{item.models}}" fallback="{{item.fallback}}" exhibition="{{true}}"/></view>
         <view class="shade"></view>
        </view>
@@ -16,14 +16,14 @@
         <view class="name {{item.name.length > 12 ? 'long-name' : ''}}">{{item.name}}</view>
         <view wx:if="{{item.feature}}" class="headline">{{item.feature.headline}}</view>
        </view>
-       <view wx:if="{{item.feature && !broken[item.feature.cover]}}" class="credit">AI 生成 · 车型示意</view>
+       <view wx:if="{{item.art}}" class="credit">{{(item.art === item.feature.cover ? item.feature.credits.cover : item.feature.credits.detail) || 'AI 生成'}} · 车型示意</view>
        <view class="spec">
         <view class="price">{{item.price}}<text> / 月{{item.hasPriceRange ? '起' : ''}}</text></view>
         <button class="enter" data-key="{{item.key}}" bindtap="open">查看订阅方案</button>
        </view>
       </block>
       <block wx:else>
-       <image class="cover-art" mode="aspectFill" webp="{{true}}" src="{{item.poster}}" aria-label="待揭晓的车型示意"/>
+       <image class="cover-art" mode="aspectFill" src="{{item.poster}}" aria-label="待揭晓的车型示意"/>
        <view class="shade"></view>
        <view class="title-block" style="top:calc({{top}}px + 4%)"><view class="marque">宁达汽车</view><view class="name">随机抽卡</view><view class="headline">下一程，换一种期待</view></view>
        <view class="credit">AI 生成 · 场景示意</view>
@@ -57,7 +57,7 @@
       <image wx:if="{{plates.detail}}" class="feature-image" mode="aspectFill" src="{{plates.detail}}" data-key="{{active.key}}" data-slot="detail" data-src="{{plates.detail}}" binderror="articleError" aria-label="{{plates.detail === active.feature.cover ? active.name + ' 车型示意' : active.name + ' 设计细节示意'}}"/>
       <button wx:else class="plate-retry" data-slot="detail" bindtap="retryPlate">重新加载图片</button>
      </view>
-     <view class="caption"><text>{{plates.detail === active.feature.detail ? active.feature.city : active.name}}</text><text wx:if="{{plates.detail}}">AI 生成 · 车型示意</text></view>
+     <view class="caption"><text>{{plates.detail === active.feature.detail ? active.feature.city : active.name}}</text><text wx:if="{{plates.detail}}">{{(plates.detail === active.feature.cover ? active.feature.credits.cover : active.feature.credits.detail) || 'AI 生成'}} · 车型示意</text></view>
      <view class="chapter">{{active.feature.sections[1].heading}}</view>
      <view class="prose">{{active.feature.sections[1].body}}</view>
      <view class="facts"><text wx:for="{{active.feature.features}}" wx:key="*this">{{item}}</text></view>
@@ -72,7 +72,7 @@
       <button wx:else class="plate-retry" data-slot="away" bindtap="retryPlate">重新加载图片</button>
      </view>
       <view class="stroll">
-       <view class="caption"><text>下一站　/　{{active.feature.away.city}}</text><text wx:if="{{plates.away}}">{{plates.away === active.feature.cover ? 'AI 生成 · 封面' : 'AI 生成'}}</text></view>
+       <view class="caption"><text>下一站　/　{{active.feature.away.city}}</text><text wx:if="{{plates.away}}">{{plates.away === active.feature.cover ? (active.feature.credits.cover || 'AI 生成') + ' · 封面' : (active.feature.credits.away || 'AI 生成')}}</text></view>
        <view class="walk-route">{{active.feature.away.walk}}</view>
        <view class="walk-note">{{active.feature.away.caption}}</view>
       </view>

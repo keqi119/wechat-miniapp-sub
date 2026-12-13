@@ -1,7 +1,7 @@
 // Model and year are resolved by vehicle-presentation. Never derive commercial terms from editorial data.
 module.exports = {
   "model-07": {
-    "cover": "/assets/drive/urus.webp",
+    "cover": "/assets/drive/urus.jpg",
     "city": "成都 · 大慈寺街区",
     "walk": "大慈寺 · 太古里 · 镋钯街",
     "walkNote": "从大慈寺的灰墙边走过，拐进镋钯街。挑个临窗的位置喝咖啡，看雨水顺着店外的篷布往下滴。",
@@ -30,7 +30,7 @@ module.exports = {
     ]
   },
   "spider": {
-    "cover": "/assets/drive/spider.webp",
+    "cover": "/assets/drive/spider.jpg",
     "city": "成都 · 九眼桥附近",
     "walk": "合江亭 · 安顺廊桥 · 九眼桥",
     "walkNote": "从合江亭沿水走，先别急着过桥。等廊桥的灯亮起来，看一艘船把倒影分成两半。",
@@ -59,7 +59,7 @@ module.exports = {
     ]
   },
   "model-01": {
-    "cover": "/assets/drive/portofino.webp",
+    "cover": "/assets/drive/portofino.jpg",
     "city": "上海 · 淮海中路",
     "walk": "田子坊 · 陕西南路 · 淮海中路",
     "walkNote": "从田子坊的弄堂走出来，沿陕西南路向北。到淮海中路时，街角酒吧刚把几张小桌搬到了梧桐树下。",
@@ -88,7 +88,7 @@ module.exports = {
     ]
   },
   "model-19": {
-    "cover": "/assets/drive/gt.webp",
+    "cover": "/assets/drive/gt.jpg",
     "city": "南京 · 秦淮河畔",
     "walk": "桃叶渡 · 秦淮河畔 · 夫子庙",
     "walkNote": "清早从桃叶渡出发。石栏还带着凉意，沿秦淮河走向夫子庙，巷口的早点铺已经热闹起来。",

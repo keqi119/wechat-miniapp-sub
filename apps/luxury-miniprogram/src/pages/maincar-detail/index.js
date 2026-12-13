@@ -16,13 +16,21 @@ Page({
         const presentationModels = model ? [{...model,reference:card.coverImageUrl}] : [];
         return {...card, label:presentationFor(presentationModels)?.label || card.label, presentationModels};
       });
-      return {entry: {...offer, feature:featureFor(offer.models), fallback:offer.coverImageUrl, modelText:presentationFor(offer.models)?.label || offer.modelText, sceneModelCards}};
+      return {entry: {...offer, feature:offer.album||featureFor(offer.models), fallback:offer.coverImageUrl, modelText:presentationFor(offer.models)?.label || offer.modelText, sceneModelCards}};
     }, {clearOnError: ['entry']});
   },
   artError(e) {
-    if (this.data.entry?.feature?.cover===e.currentTarget.dataset.src) this.setData({'entry.feature':null});
+    const {entry}=this.data;
+    if (entry?.feature?.cover===e.currentTarget.dataset.src) {
+      const local=featureFor(entry.models);
+      const source=entry.feature.cover;
+      const next=local&&source!==local.cover&&source!==local.detail?local:
+       source!==entry.feature.detail?{...entry.feature,cover:entry.feature.detail,credits:{cover:entry.feature.credits?.detail||'AI 生成'}}:null;
+      this.setData({'entry.feature':next});
+    }
   },
   openProfile() { go('/pages/profile/index'); },
+  openNotice() { go('/pages/legal/index?type=luxury-application'); },
   apply() {
     const {entry, loading, error} = this.data;
     if (entry?.id === this.id && entry?.canApply && !loading && !error) {

@@ -4,15 +4,16 @@ import { Db } from '../common/db';
 import { audit, hash, key, text } from '../common/data';
 import { ensure } from '../common/errors';
 import { requireCurrentConsents } from '../auth/consents';
+import { creditDocumentType } from '../luxury-maincar/application-notices';
 import { acceptancePricingOffer } from './acceptance-pricing';
 export const CREDIT_RULE = 'ZHIMA_MANUAL_V1';
 const editable = ['SUBMITTED','IN_REVIEW','NEEDS_INFO','AWAITING_CONFIRMATION'];
 const multipliers: Record<string,number> = { GE750:0, B700_749:1, B650_699:2 };
-async function currentDocument(tx:any) {
-  return tx.legalDocument.findFirst({where:{type:'credit-verification',status:'PUBLISHED',confirmedAt:{not:null}},orderBy:{version:'desc'}});
+async function currentDocument(tx:any,app:any) {
+  return tx.legalDocument.findFirst({where:{type:creditDocumentType(app),status:'PUBLISHED',confirmedAt:{not:null}},orderBy:{version:'desc'}});
 }
 async function state(tx:any, app:any) {
-  const [document,consent,verification] = await Promise.all([currentDocument(tx),tx.creditConsent.findFirst({where:{applicationId:app.id},orderBy:{revision:'desc'}}),tx.creditVerification.findFirst({where:{applicationId:app.id},orderBy:{revision:'desc'}})]);
+  const [document,consent,verification] = await Promise.all([currentDocument(tx,app),tx.creditConsent.findFirst({where:{applicationId:app.id},orderBy:{revision:'desc'}}),tx.creditVerification.findFirst({where:{applicationId:app.id},orderBy:{revision:'desc'}})]);
   const consentValid = !!document && consent?.status === 'ACCEPTED' && consent.documentId === document.id && consent.version === document.version;
   const verified = !!(consentValid && verification?.consentId === consent.id && verification.revision === app.creditRevision && verification.ruleVersion === CREDIT_RULE);
   return {document,consent,verification,consentValid,verified};
@@ -40,7 +41,7 @@ async function view(tx:any,app:any,admin=false,actorRole?:string) {
     canConsent:open&&!!s.document&&consentRequirementsMet,canDecline:open&&!!s.document,consentRequirementsMet,
     canWithdraw:s.consent?.status==='ACCEPTED',canVerify:admin&&open&&s.consentValid&&consentRequirementsMet,verificationCurrent:s.verified,
     canConfirmFinalPlan:app.status==='AWAITING_CONFIRMATION'&&s.verified&&multiplier!==null&&consentRequirementsMet,
-    canFinalize:admin&&['IN_REVIEW','AWAITING_CONFIRMATION'].includes(app.status)&&s.verified&&multiplier!==null&&consentRequirementsMet,...(admin?{depositMultiplier:multiplier}:{})};
+    canFinalize:admin&&['IN_REVIEW','AWAITING_CONFIRMATION'].includes(app.status)&&s.verified&&multiplier!==null&&consentRequirementsMet,...(admin?(creditDocumentType(app)==='credit-verification'?{depositMultiplier:multiplier}:{depositPolicy:'CONTRACT_FIXED',depositMultiplier:null}):{})};
 }
 @Controller()
 export class CreditReviewController {
@@ -55,7 +56,7 @@ export class CreditReviewController {
       const prior=await tx.creditConsent.findUnique({where:{applicationId_idempotencyKey:{applicationId:id,idempotencyKey:input.idempotencyKey}}});
       if(prior){ensure(prior.requestHash===requestHash,409,'IDEMPOTENCY_CONFLICT','授权请求编号与内容冲突');return view(tx,app);}
       ensure(editable.includes(app.status),409,'STATE_CONFLICT','该申请已结束，不可新增核验授权');
-      const doc=await currentDocument(tx);ensure(doc&&doc.id===input.documentId&&doc.version===input.version,409,'CONSENT_VERSION','请阅读当前版本人工核验说明');
+      const doc=await currentDocument(tx,app);ensure(doc&&doc.id===input.documentId&&doc.version===input.version,409,'CONSENT_VERSION','请阅读当前版本人工核验说明');
       if(input.decision==='ACCEPT')await requireCurrentConsents(tx,app.customerId,['terms','privacy']);
       const updated=await touch(tx,app);
       const consent=await tx.creditConsent.create({data:{applicationId:id,customerId:r.customer.id,documentId:doc.id,version:doc.version,status:input.decision==='ACCEPT'?'ACCEPTED':'DECLINED',acceptedAt:input.decision==='ACCEPT'?new Date():null,revision:updated.creditRevision,idempotencyKey:input.idempotencyKey,requestHash}});

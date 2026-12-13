@@ -73,8 +73,10 @@ for(const [r4,exchange] of [[false,null],[true,null],[true,'PAY'],[true,'EXPIRED
    const segmentMonths=r4?3:2;
    const submission={
     poolVersionId:published.id,packageHash:pack.snapshotHash,requestedStartDate:shanghaiDay(startsAt),segmentMonths,
-    consents:[{documentId:h.docs.application.id,version:h.docs.application.version}],idempotencyKey:randomUUID(),
+    consents:[{documentId:h.docs['luxury-application'].id,version:h.docs['luxury-application'].version}],idempotencyKey:randomUUID(),
    };
+   const ev=h.docs.application;
+   await h.reject(customerPath,{...submission,idempotencyKey:randomUUID(),consents:[{documentId:ev.id,version:ev.version}]},customer,'CONSENT_VERSION');
    const created=await h.post(customerPath,submission,customer);
    assert.equal(created.status,'SUBMITTED');
    assert.deepEqual(await h.post(customerPath,submission,customer),created);
@@ -110,8 +112,10 @@ for(const [r4,exchange] of [[false,null],[true,null],[true,'PAY'],[true,'EXPIRED
    await h.post('/admin/customers/'+customer.id+'/qualifications/reviews',{
     ...command(qualified.revision),qualificationId:qualified.id,decision:'APPROVED',
    },h.reviewer);
+   const generic=h.docs['credit-verification'];
+   await h.reject('/customer/applications/'+appId+'/credit-consent',{documentId:generic.id,version:generic.version,decision:'ACCEPT',idempotencyKey:randomUUID()},customer,'CONSENT_VERSION');
    const consent=await h.post('/customer/applications/'+appId+'/credit-consent',{
-    documentId:h.docs['credit-verification'].id,version:h.docs['credit-verification'].version,decision:'ACCEPT',idempotencyKey:randomUUID(),
+    documentId:h.docs['luxury-credit-verification'].id,version:h.docs['luxury-credit-verification'].version,decision:'ACCEPT',idempotencyKey:randomUUID(),
    },customer);
    const credit=await h.post('/admin/applications/'+appId+'/credit-verifications',{
     consentId:consent.consent.id,creditRevision:consent.creditRevision,band:'B700_749',customerPresented:true,idempotencyKey:randomUUID(),

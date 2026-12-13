@@ -1,3 +1,4 @@
+import {luxuryNoticeTypes} from '../luxury-maincar/application-notices';
 import {ordinaryVehicles} from '../business-scope/product';
 import { locationCapabilities } from '../applications/handover-location';
 import { Controller, Get, Inject, Param, Query } from '@nestjs/common';
@@ -71,7 +72,7 @@ export class CatalogController {
     return {vehicle:view,plans,report:catalogVehicleReport(v,view)};
   }
   @Get('model-definitions') async models() { const items = await this.db.modelDefinition.findMany({ orderBy: { brand: 'asc' } }); return { items, total: items.length, page: 1, pageSize: items.length }; }
-  @Get('legal/:type') async legal(@Param('type') type: string) { const doc = await this.db.legalDocument.findFirst({ where: { type, status: 'PUBLISHED' }, orderBy: { version: 'desc' } }); ensure(doc, 404, 'NOT_FOUND', '正式协议尚未发布'); return doc; }
+  @Get('legal/:type') async legal(@Param('type') type: string) { const doc = await this.db.legalDocument.findFirst({ where: { type, status: 'PUBLISHED', ...(luxuryNoticeTypes.includes(type)?{confirmedAt:{not:null}}:{}) }, orderBy: { version: 'desc' } }); ensure(doc, 404, 'NOT_FOUND', '正式协议尚未发布'); return doc; }
 }
 
 export function catalogVehicleReport(v:any,view:any){

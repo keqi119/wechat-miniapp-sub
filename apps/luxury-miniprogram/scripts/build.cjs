@@ -46,6 +46,8 @@ function build(options={}){
   'module.exports = '+JSON.stringify(indexed)+';\n');
  const detail=path.join(destination,'pages/application-detail'),patched=require('./application-detail.cjs').patchApplicationDetail(fs.readFileSync(path.join(detail,'index.js'),'utf8'),fs.readFileSync(path.join(detail,'index.wxml'),'utf8'));
  fs.writeFileSync(path.join(detail,'index.js'),patched.script);fs.writeFileSync(path.join(detail,'index.wxml'),patched.template);
+ const apiFile=path.join(destination,'services/api.js');
+ fs.writeFileSync(apiFile,require('./application-detail.cjs').patchLuxuryCreditApi(fs.readFileSync(apiFile,'utf8')));
  const {patchRecord,patchRecords,patchPrivacy,patchContractPlan,patchElectronicContracts}=require('./order-pages.cjs');
  const billLabels=path.join(destination,'utils/offline-order.js');
  const billSource=fs.readFileSync(billLabels,'utf8'),billAnchor="EXTRA_FEE:'附加费用'";

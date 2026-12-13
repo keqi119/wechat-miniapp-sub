@@ -1,0 +1,8 @@
+.notice-reader{color:#f6f6f4;background:#08090a;min-height:100vh;box-sizing:border-box;padding:64rpx 42rpx calc(100rpx + env(safe-area-inset-bottom))}
+.reader-title{font-size:44rpx;line-height:1.4;letter-spacing:.02em;font-weight:500;margin:16rpx 0 40rpx;word-break:break-all}
+.reader-intro{color:#babdc1;font-size:25rpx;line-height:1.6;letter-spacing:.045em}
+.reader-section{border-top:1rpx solid #36383a;padding:38rpx 0 46rpx}
+.reader-heading{font-size:34rpx;line-height:1.5;font-weight:550;letter-spacing:.035em;margin-bottom:16rpx}
+.reader-text{display:block;color:#d0d2d4;font-size:30rpx;line-height:1.88;letter-spacing:.012em;word-break:break-all;white-space:pre-wrap}
+.reader-text+.reader-text{margin-top:32rpx}
+@media (max-width:350px){.notice-reader{padding-left:18px;padding-right:18px}.reader-text{font-size:14px}}

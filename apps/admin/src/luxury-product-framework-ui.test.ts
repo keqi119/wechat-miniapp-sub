@@ -14,7 +14,7 @@ before(async()=>{
  browser=await chromium.launch({headless:true}).catch((error:Error)=>{if(!error.message.includes("Executable doesn't exist"))throw error;return chromium.launch({channel:'chrome',headless:true});});
 });
 after(async()=>{await browser?.close();});
-async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record<string,unknown>[];published?:boolean;failAfterPost?:boolean},options:{documents?:any[];failOnce?:string;offers?:typeof offer[];failDocuments?:boolean;failOffers?:boolean;versions?:typeof version[];pricingProducts?:{id:string;versions:typeof version[]}[];pricePosts?:unknown[];pricingDraftPosts?:Record<string,unknown>[];failPriceReadback?:boolean;offerPosts?:unknown[];scenes?:unknown[];packageWrites?:any[];packageHistory?:any[];r4Writes?:unknown[];readiness?:unknown}={}){
+async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record<string,unknown>[];published?:boolean;failAfterPost?:boolean},options:{album?:any;documents?:any[];failOnce?:string;offers?:typeof offer[];failDocuments?:boolean;failOffers?:boolean;versions?:typeof version[];pricingProducts?:{id:string;versions:typeof version[]}[];pricePosts?:unknown[];pricingDraftPosts?:Record<string,unknown>[];failPriceReadback?:boolean;offerPosts?:unknown[];scenes?:unknown[];packageWrites?:any[];packageHistory?:any[];r4Writes?:unknown[];readiness?:unknown}={}){
  const page=await browser.newPage();page.setDefaultTimeout(5000);
  const saved:unknown[]=[],failures=new Set(options.failOnce?[options.failOnce]:[]);
  const packageBase='/api/admin/luxury/blind-box/packages';
@@ -22,6 +22,18 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
  let packageVersion:any=options.packageHistory?.[0]??null;
  let newOffer:typeof offer|undefined;
  await page.route('**/*',route=>{const req=route.request(),url=new URL(req.url());assert.equal(url.origin,'https://luxury-framework.test');
+  if(options.album&&url.pathname.startsWith('/api/admin/luxury/product-versions/v1/album')){
+   const state=options.album;
+   if(req.method()==='POST'){
+    const body=req.postDataJSON(),action=url.pathname.split('/').pop();
+    assert.equal(body.scopeKey,state.scopeKey);assert.equal(body.expectedRevision,state.revision);assert.ok(body.idempotencyKey);
+    state.revision++;
+    if(action==='draft')state.draft=body.content;
+    else if(action==='publish'){state.published=state.draft;state.publishedRevision=state.revision;state.publishedAt='2026-12-13T07:00:00Z';}
+    else{assert.equal(action,'withdraw');state.published=null;state.publishedRevision=null;state.publishedAt=null;}
+   }
+   return route.fulfill({json:state});
+  }
   if(options.packageWrites&&req.method()==='POST'&&url.pathname.startsWith(packageBase+'/PERFORMANCE/versions')){
    const input=req.postDataJSON();options.packageWrites.push(input);
    if(!packageVersion||packageVersion.status==='RETIRED')packageVersion={id:'box1',packageKey:'PERFORMANCE',version:(packageVersion?.version??0)+1,revision:0,status:'DRAFT',name:'性能超跑',monthlyFen:3523400,depositFen:7046800,minimumRentFen:10570200,kilometersPerMonth:1500,configuration:{name:'性能超跑',monthlyFen:3523400,kilometersPerMonth:1500,poolMappings:[],designatedModelIds:[],documents:{}}};
@@ -50,7 +62,7 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
   assert.equal(req.method(),'GET');
   if(failures.delete(url.pathname))return route.fulfill({status:503,json:{error:{message:'合成配置读取失败，请重试'}}});
   if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:output.filter(row=>row.fileName.endsWith('.css')).map(row=>'<link rel="stylesheet" href="/'+row.fileName+'">').join('')+'<div id="root"></div><script type="module" src="/'+output.find(row=>row.isEntry)!.fileName+'"></script>'});
-  const asset=output.find(row=>'/'+row.fileName===url.pathname);if(asset)return route.fulfill({contentType:asset.code?'text/javascript':'text/css',body:asset.code||asset.source||''});
+  const asset=output.find(row=>'/'+row.fileName===url.pathname);if(asset)return route.fulfill({contentType:asset.code?'text/javascript':asset.fileName.endsWith('.jpg')?'image/jpeg':'text/css',body:asset.code||Buffer.from(asset.source||'')});
   const list=(items:unknown[])=>route.fulfill({json:{items,total:items.length,page:1,pageSize:Number(url.searchParams.get('pageSize')||20)}});
   if(url.pathname==='/api/admin/luxury/maincar-readiness')return route.fulfill({json:options.readiness??{
    scope:'GLOBAL_CONFIGURATION',orderVerificationRequired:true,existingFulfillmentAffected:false,
@@ -90,6 +102,51 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
   throw Error('Unexpected test request '+url.pathname);
  });await page.goto('https://luxury-framework.test/'+hash);return page;
 }
+
+test('商品图册按定价版本读取本地封面、特写和下一站，保存后可预览、发布及撤回',async()=>{
+ const ai={fileId:'PRESET',credit:'AI'};
+ const preset={sources:{cover:'/assets/drive/portofino.jpg',detail:'/assets/drive/openair.jpg',away:'/assets/drive/loft.jpg'},
+  content:{headline:'梧桐树下的十四秒',features:['V8 动力','折叠硬顶','2+2 座椅'],city:'上海 · 淮海中路',walk:'田子坊 · 陕西南路 · 淮海中路',walkNote:'沿陕西南路向北，路灯次第亮起。',
+   sections:[{heading:'从海港到淮海路',body:'打开折叠硬顶，抬头看梧桐枝叶间的晚霞。'},{heading:'带上周末的行李',body:'即使收起车顶，后备厢也能放下两只小型登机箱。'}],
+   away:{city:'深圳 · 华侨城',walk:'华侨城创意文化园 · 旧厂房画廊',caption:'在旧厂房旁的榕树下坐一会儿。'},photos:{cover:ai,detail:ai,away:ai}}};
+ const album={scopeKey:'test-scope',models:[{id:'m1',brand:'法拉利',name:'Portofino',modelYear:2018}],revision:0,preset,draft:null,published:null};
+ const page=await fixture('#luxury-product-workbench',undefined,{album,versions:[{...version,name:'法拉利 Portofino 主驾订阅包'}]});
+ page.setDefaultTimeout(12000);
+ try{
+  page.on('dialog',async d=>{await d.accept();});
+  await page.setViewportSize({width:1440,height:1080});
+  const click=(name:string)=>page.getByRole('button',{name,exact:true}).click();
+  await click('商品图册');
+  const images=page.locator('.pa-art img');
+  await expect(images).toHaveCount(3);
+  await page.waitForFunction(()=>[...document.querySelectorAll<HTMLImageElement>('.pa-art img')].every(i=>i.complete&&i.naturalWidth>0));
+  await expect(page.getByLabel('封面短句')).toHaveValue(preset.content.headline);
+  const folder='node_modules/.cache/luxury-workbench-screens';
+  await mkdir(folder,{recursive:true});
+  for(const width of [1440,390]){
+   await page.setViewportSize({width,height:width===390?844:1080});
+   await page.locator('.pa-grid').evaluate(el=>window.scrollTo(0,el.getBoundingClientRect().top+scrollY-175));
+   await page.waitForTimeout(230);
+   await page.screenshot({path:folder+'/album-'+width+'.png'});
+   const fits=await page.locator('.pa-grid').evaluate(el=>el.getBoundingClientRect().right<=innerWidth+1&&el.scrollWidth<=el.clientWidth+1);
+   assert.ok(fits,'album width '+width);
+  }
+  await page.setViewportSize({width:1440,height:1080});
+  await page.getByLabel('封面短句').fill('梧桐树下的十四秒，上海');
+  await expect(page.getByRole('button',{name:'发布图册'})).toBeDisabled();
+  await click('保存草稿');
+  await expect(page.getByText('草稿已保存，尚未改变小程序展示。',{exact:true})).toBeVisible();
+  await click('手机预览');
+  await expect(page.locator('dialog.pa-proof img')).toHaveCount(3);
+  await expect(page.locator('dialog.pa-proof')).toContainText('梧桐树下的十四秒，上海');
+  await page.screenshot({path:folder+'/album-preview.png'});
+  await click('关闭');await click('发布图册');
+  await expect(page.getByRole('button',{name:'查看线上版'})).toBeVisible();
+  await click('撤回发布');
+  await expect(page.getByText('已撤回发布，草稿已保留。',{exact:true})).toBeVisible();
+  assert.equal(album.revision,3);assert.equal(album.published,null);assert.ok(album.draft);
+ }finally{await page.close();}
+});
 
 test('maincar readiness separates application stock from the checkout switch and dated scene inventory',async()=>{
  const published={...offer,status:'PUBLISHED',canApply:true};

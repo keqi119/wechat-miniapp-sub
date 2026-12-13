@@ -52,7 +52,10 @@ test('真实主驾商品、同键重放、车型约束与并发首车预留',{sk
   await h.db.vehicle.update({where:{id:sceneVehicle.id},data:{catalogPublished:false}});
   assert.deepEqual((await h.get('/public/luxury/maincar-offers/'+draft.id,a)).sceneModelCoverImages,{[sceneModel.id]:null});
   assert.ok(!JSON.stringify(pub).includes(vehicle.vin!));assert.ok(!JSON.stringify(pub).includes(vehicle.id));
-  const input={...command(),offerVersionId:live.id,requestedStartDate:new Date(Date.now()+86400000*10).toISOString().slice(0,10),consents:[{documentId:h.docs.application.id,version:h.docs.application.version}]};
+  const input={...command(),offerVersionId:live.id,requestedStartDate:new Date(Date.now()+86400000*10).toISOString().slice(0,10),consents:[{documentId:h.docs['luxury-application'].id,version:h.docs['luxury-application'].version}]};
+  const ev=h.docs.application;
+  await h.reject(requests,{...input,...command(),consents:[{documentId:ev.id,version:ev.version}]},a,'CONSENT_VERSION');
+  await h.reject(requests,{...input,...command(),consents:[{documentId:input.consents[0].documentId,version:input.consents[0].version+1}]},a,'CONSENT_VERSION');
   await h.reject(requests,{...input,monthlyFeeAmount:1},a,'VALIDATION');
   await h.reject(requests,{...input,consents:[...input.consents,{documentId:'unknown-document',version:1}]},a,'VALIDATION');
   assert.equal(await h.db.mainCarRequest.count({where:{customerId:a.id}}),0);

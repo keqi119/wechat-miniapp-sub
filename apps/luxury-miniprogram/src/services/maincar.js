@@ -1,4 +1,5 @@
 const { catalogCoverUrl } = require('./luxury-media');
+const {publishedAlbum}=require('./product-album');
 const offers = '/public/luxury/maincar-offers';
 const requests = '/customer/luxury/maincar-requests';
 const monthlyPolicy='MAINCAR_30D_PREPAID_V1';
@@ -58,10 +59,13 @@ function snapshot(s) {
   check(new Set(s.modelDefinitionIds).size===s.models.length && s.models.every((m,i)=>hasText(m?.id) && m.id===s.modelDefinitionIds[i] && hasText(m.brand) && hasText(m.name) && m.brand===s.models[0].brand && m.name===s.models[0].name && Number.isInteger(m.modelYear) && m.modelYear>=s.yearMin && m.modelYear<=s.yearMax));
   const r4=s.documentRelease==='R4';
   check(!r4||currentCommercial&&s.scenePolicy.pricingRule==='SCENE_DAILY_RENT_V1');
-  return {...s,segmented,termPrices,lowestMonthlyFeeText:termPrices[2]?.monthlyFeeText||money(s.monthlyFeeAmount),currentCommercial,sceneScopeText:sceneScope(s),restorationText:currentCommercial?'主驾恢复时限7个自然日，国家公布放假期间暂停计时，普通周末计入；无车租费及低价代步差价按实际核退。':'主驾恢复保障按本单签约规则执行。',incidentText:currentCommercial?'有责事故按车辆定损金额的30%核定加速折旧费；全损按同一比例核定重置损失，两项不重复。线下核定后展示账单供支付。':'',breachText:r4?'严重违约按合同约定的事实与程序核验，成立后一次性全额扣收合同载明的履约保证金，不重复计收。':currentCommercial?'严重违约金为两个签约月费，保证金冲抵不足补足；具体情形与费用按合同核定。':'',termText:monthly?'每月30天 · 按月先付 · 首次交车起12个月内使用 · 最低付费3个月':segmented?'12个月内分段使用 · 最低付费3个月':s.months+'个月订阅',depositLabel:r4?'履约保证金':segmented?'保证金（两个锁定月费）':'固定押金',mileageText:segmented?'每服务月 '+s.mileagePolicy.monthlyAllowanceKm+' 公里，不结转':'每3个月 4500公里',modelText:s.models[0].brand+' '+s.models[0].name,categoryText:s.category==='BUSINESS'?'商务':'性能',monthlyFeeText:money(s.monthlyFeeAmount),depositText:money(s.depositAmount),excessText:money(s.excessMileagePriceAmount),yearsText:s.models.map(m=>m.modelYear+' 款').join('、')};
+  return {...s,segmented,termPrices,lowestMonthlyFeeText:termPrices[2]?.monthlyFeeText||money(s.monthlyFeeAmount),currentCommercial,sceneScopeText:sceneScope(s),restorationText:currentCommercial?'主驾恢复时限7个自然日，国家公布放假期间暂停计时，普通周末计入；无车租费及低价代步差价按实际核退。':'主驾恢复保障按本单签约规则执行。',incidentText:currentCommercial?'有责事故按车辆定损金额的30%核定加速折旧费；全损按同一比例核定重置损失，两项不重复。线下核定后展示账单供支付。':'',breachText:currentCommercial?'严重违约责任以本单签署的合同为准。':'',termText:monthly?'每月30天 · 按月先付 · 首次交车起12个月内使用 · 最低付费3个月':segmented?'12个月内分段使用 · 最低付费3个月':s.months+'个月订阅',depositLabel:'履约保证金',mileageText:segmented?'每服务月 '+s.mileagePolicy.monthlyAllowanceKm+' 公里，不结转':'每3个月 4500公里',modelText:s.models[0].brand+' '+s.models[0].name,categoryText:s.category==='BUSINESS'?'商务':'性能',monthlyFeeText:money(s.monthlyFeeAmount),depositText:money(s.depositAmount),excessText:money(s.excessMileagePriceAmount),yearsText:s.models.map(m=>m.modelYear+' 款').join('、')};
+}
+function displayName(model){
+  return (model.brand==='法拉利'||model.brand==='Ferrari')&&model.name==='Portorfino'?'Portofino':model.name;
 }
 function offerView(row, apiBase) {
-  const terms=snapshot(row);
+  const {album:source,...terms}=snapshot(row);
   ready(row.applicationReadiness);ready(row.orderReadiness);
   check(row.status==='PUBLISHED' && row.id===row.offerVersionId && revision(row.revision) && row.canApply===row.applicationReadiness.ready);
   const covers=row.sceneModelCoverImages;
@@ -69,13 +73,21 @@ function offerView(row, apiBase) {
     const hasCover=covers && !Array.isArray(covers) && Object.prototype.hasOwnProperty.call(covers,model.id);
     return {
       id:model.id,
-      label:model.brand+' '+model.name,
+      label:model.brand+' '+displayName(model),
       yearText:model.modelYear ? model.modelYear+' 款' : '',
       coverImageUrl:catalogCoverUrl(hasCover ? covers[model.id] : null,apiBase),
     };
   });
   check(row.sceneDailyRentFen==null||positive(row.sceneDailyRentFen));
-  return {...row,...terms,monthlyApplication:terms.segmented&&terms.termPrices.length===3&&row.applicationBillingPolicy===monthlyPolicy,applicationReadiness:customerReadiness(row.applicationReadiness),orderReadiness:customerReadiness(row.orderReadiness),
+  const album=publishedAlbum(source,terms.models,apiBase);
+  // Do not rewrite the source models, application hash or any signed record.
+  const first=terms.models[0];
+  const label=displayName(first);
+  const title=label!==first.name?terms.title.replace(/Portorfino/g,label):terms.title;
+  const sceneScopeText=terms.sceneModels?.length?terms.sceneModels.map(m=>[m.brand,displayName(m),m.modelYear?m.modelYear+'款':''].filter(Boolean).join(' ')).join('、'):terms.sceneScopeText;
+  // Offer descriptions apply to a new subscription, even when stock still uses a V2 source snapshot.
+  const breachText='经核实违约事实并履行合同约定的程序，认定构成严重违约的，按合同载明的金额一次性扣收全部履约保证金，不予返还。同一损失或同一未履行部分不重复收取。';
+  return {...terms,title,breachText,modelText:first.brand+' '+label,sceneScopeText,...(album?{album}:{}),monthlyApplication:terms.segmented&&terms.termPrices.length===3&&row.applicationBillingPolicy===monthlyPolicy,applicationReadiness:customerReadiness(row.applicationReadiness),orderReadiness:customerReadiness(row.orderReadiness),
     coverImageUrl:catalogCoverUrl(row.coverImageUrl,apiBase),sceneDailyRentText:row.sceneDailyRentFen==null?'':money(row.sceneDailyRentFen),sceneModelCards};
 }
 function requestView(row) {

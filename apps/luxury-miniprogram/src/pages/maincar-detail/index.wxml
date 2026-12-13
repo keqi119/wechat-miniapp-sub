@@ -7,10 +7,10 @@
   </view>
   <block wx:elif="{{entry}}">
     <view wx:if="{{entry.feature}}" class="continuation">
-      <image class="model-portrait" mode="aspectFill" webp="{{true}}" src="{{entry.feature.cover}}" data-src="{{entry.feature.cover}}" binderror="artError" aria-label="{{entry.modelText}} 车型示意"/>
+      <image class="model-portrait" mode="aspectFill" src="{{entry.feature.cover}}" data-src="{{entry.feature.cover}}" binderror="artError" aria-label="{{entry.modelText}} 车型示意"/>
       <view class="portrait-shade"></view>
       <view class="detail-title">{{entry.modelText}}</view>
-      <view class="portrait-label"><text>{{entry.yearsText}} · 第 {{entry.version}} 版</text><text>AI 生成 · 车型示意</text></view>
+      <view class="portrait-label"><text>{{entry.yearsText}} · 第 {{entry.version}} 版</text><text>{{entry.feature.credits.cover || 'AI 生成'}} · 车型示意</text></view>
     </view>
     <view wx:else class="detail-hero">
       <view class="detail-capline"><text>{{entry.categoryText}}主驾订阅</text><text>车型示意 · 第 {{entry.version}} 版</text></view>
@@ -46,8 +46,10 @@
         <view class="detail-heading">费用与用车范围</view>
         <view class="detail-row"><text class="detail-key">约定年款</text><text class="detail-value">{{entry.yearMin === entry.yearMax ? entry.yearMin : entry.yearMin + '–' + entry.yearMax}} 年款</text></view>
         <block wx:if="{{entry.termPrices.length}}">
-          <view wx:for="{{entry.termPrices}}" wx:key="months" class="detail-row"><text class="detail-key">订阅 {{item.months}} 个月</text><text class="detail-value">{{item.monthlyFeeText}} / 月</text></view>
-          <view class="detail-help">履约保证金按所选周期的两个月费计算，申请时单列。</view>
+          <view wx:for="{{entry.termPrices}}" wx:key="months" class="detail-row">
+            <text class="detail-key">订阅 {{item.months}} 个月</text>
+            <view class="detail-value">{{item.monthlyFeeText}} / 月<view class="detail-small">履约保证金 {{item.depositText}}</view></view>
+          </view>
         </block>
         <view wx:else class="detail-row"><text class="detail-key">{{entry.depositLabel}}</text><text class="detail-value">{{entry.depositText}}</text></view>
         <view class="detail-row"><text class="detail-key">超里程单价</text><text class="detail-value">{{entry.excessText}} / 公里</text></view>
@@ -75,13 +77,18 @@
         <block wx:if="{{entry.segmented}}">
           <view class="detail-subhead">订阅周期与暂停</view>
           <view class="detail-copy">可选 3、6 或 12 个月，每月 30 天。首付一个月订阅费，之后按月预付。首次交车起 12 个月内可分次使用，到期剩余时长作废，累计付费不足 3 个月须补足。</view>
-          <view class="detail-copy">平台同意并实际收车后暂停计时，保证金保留。恢复时先用完已付时长。同一订阅月的主驾和换用里程合计，未用里程不跨月。</view>
+          <view class="detail-copy">平台同意并实际收车后暂停计时，履约保证金保留。恢复时先用完已付时长。同一订阅月的主驾和换用里程合计，未用里程不跨月。</view>
           <view class="detail-copy">{{entry.segmentedPolicy.scarceVehicle ? '本车型至少提前7个自然日预约' : '普通车型至少提前3个工作日预约'}}，确认有车后预约成立。</view>
         </block>
         <block wx:if="{{entry.currentCommercial}}">
-          <view class="detail-subhead">恢复、事故及严重违约</view>
-          <view class="detail-copy">{{entry.restorationText}}</view><view class="detail-copy">{{entry.incidentText}}</view><view class="detail-copy">{{entry.breachText}}</view>
+          <view class="detail-subhead">主驾恢复</view>
+          <view class="detail-copy">{{entry.restorationText}}</view>
+          <view class="detail-subhead">事故处理</view>
+          <view class="detail-copy">{{entry.incidentText}}</view>
         </block>
+        <view class="detail-subhead">严重违约责任</view>
+        <view class="detail-copy">{{entry.breachText}}</view>
+        <button class="read-notice" bindtap="openNotice"><text>阅读豪车订阅申请须知</text><text aria-hidden="true">›</text></button>
       </view>
     </view>
     <view class="detail-action-bar">

@@ -49,15 +49,33 @@ Page({
  scrollToSection(id){
   this.setData({anchor:''},()=>this.setData({anchor:id}));
  },
+ restoreAlbum(slot,src){
+  if(!src||!/^https?:/.test(src))return false;
+  // Withdrawn media must not be shown beside a different edition's city or credits.
+  let changed=false;
+  const items=this.data.items.map(row=>{
+   const image=slot==='away'?row.album?.away?.photo:row.album?.[slot];
+   if(image!==src)return row;
+   changed=true;
+   return {...row,album:null};
+  });
+  if(changed){this.setData({items});this.rebuild();}
+  return changed;
+ },
  artError(e){
   const {src}=e.currentTarget.dataset;
-  if(src)this.setData({broken:{...this.data.broken,[src]:true}});
+  if(this.restoreAlbum('cover',src))return;
+  if(!src||!this.data.slides.some(s=>s.art===src))return;
+  const broken={...this.data.broken,[src]:true};
+  const slides=this.data.slides.map(s=>s.art===src?{...s,art:broken[s.feature.detail]?'':s.feature.detail}:s);
+  this.setData({slides,broken,active:slides[this.data.current]});
  },
  articleError(e){
   const {key,slot,src}=e.currentTarget.dataset;
   const {active,plates}=this.data;
   if(active?.key!==key||!['detail','away'].includes(slot)||!src||plates[slot]!==src)return;
   // A delayed error from the previous car must never clear the new spread.
+  if(this.restoreAlbum(slot,src))return;
   const cover=active.feature?.cover;
   this.setData({plates:{...plates,[slot]:cover&&cover!==src&&!this.data.broken[cover]?cover:''}});
  },
@@ -85,7 +103,7 @@ Page({
     if(generation!==this.generation)return;
     items.push(...next.items);
    }
-   this.setData({items});this.rebuild();this.hasReadCars=true;this.setData({loading:false});
+   this.setData({items,broken:{}});this.rebuild();this.hasReadCars=true;this.setData({loading:false});
   }catch(e){
    if(generation===this.generation){this.setData({loading:false,items:[],error:e.message});this.rebuild();}
   }

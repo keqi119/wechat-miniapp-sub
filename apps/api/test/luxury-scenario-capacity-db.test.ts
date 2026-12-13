@@ -70,7 +70,7 @@ async function sceneJourney(h:JourneyHarness,order:any,customer:Login,main:any,p
  assert.equal(expired.status,'fulfilled');assert.equal(late.status,'rejected');
  assert.equal(await db.vehicleHold.count({where:{scenarioId:booking.id,status:'HELD'}}),0);
  assert.equal(await db.vehicleHold.count({where:{scenarioId:booking.id,status:'RELEASED'}}),2);
- const competing=await h.post('/customer/luxury/maincar-requests',{...command(),offerVersionId:draft.id,requestedStartDate:request.startAt.slice(0,10),consents:[{documentId:h.docs.application.id,version:h.docs.application.version}]},third);
+ const competing=await h.post('/customer/luxury/maincar-requests',{...command(),offerVersionId:draft.id,requestedStartDate:request.startAt.slice(0,10),consents:[{documentId:h.docs['luxury-application'].id,version:h.docs['luxury-application'].version}]},third);
  const reviewed=await h.post('/admin/luxury/maincar-requests/'+competing.id+'/review',{...command(),decision:'IN_REVIEW',note:'本地合成竞争预留'});
  const revision=(await current()).revision,vehicleRevision=(await db.vehicle.findUniqueOrThrow({where:{id:vehicle.id}})).revision;
  const [scenarioWinner,firstWinner]=await Promise.all([

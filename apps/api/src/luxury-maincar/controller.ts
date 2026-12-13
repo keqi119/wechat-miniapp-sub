@@ -1,4 +1,8 @@
-import {Body,Controller,Get,Inject,Param,Post,Query,Req} from '@nestjs/common';
+import {Body,Controller,Get,Inject,Param,Post,Query,Req,Res,UploadedFile,UseInterceptors} from '@nestjs/common';
+import {FileInterceptor} from '@nestjs/platform-express';
+import {streamFile} from '../files/storage';
+import {albumScope,readAlbum,changeAlbum,uploadAlbumImage,readAlbumImage,publicAlbums} from './album-service';
+import {registerApplicationNotices} from './application-notices';
 import {registerMainCarR4Drafts} from './r4-registration';
 import {readLuxuryPlatformReadiness} from './platform-readiness';
 import {Db} from '../common/db';
@@ -32,6 +36,44 @@ function publicScope(req:any){
 @Controller()
 export class MainCarController{
  constructor(@Inject(Db) private db:Db){}
+ @Get('admin/luxury/product-versions/:versionId/album')
+ album(@Param('versionId') id:string,@Req() req:any){
+  return this.db.serial(async tx=>readAlbum(tx,await albumScope(tx,await staffActor(tx,req,false),id)));
+ }
+ @Get('admin/luxury/product-versions/:versionId/album/images/:imageId')
+ async preview(@Param('versionId') id:string,@Param('imageId') imageId:string,@Req() req:any,@Res() res:any){
+  const image=await this.db.serial(async tx=>readAlbumImage(tx,imageId,await albumScope(tx,await staffActor(tx,req,false),id)));
+  return streamFile(image,res,{relativeToStorageRoot:true});
+ }
+ @Get('public/luxury/album-images/:imageId')
+ async liveImage(@Param('imageId') imageId:string,@Res() res:any){
+  const image=await this.db.serial(tx=>readAlbumImage(tx,imageId));
+  return streamFile(image,res,{relativeToStorageRoot:true});
+ }
+ @Post('admin/luxury/product-versions/:versionId/album/images')
+ @UseInterceptors(FileInterceptor('file',{limits:{fileSize:5*1024*1024,files:1,fields:1}}))
+ upload(@Param('versionId') id:string,@UploadedFile() file:Express.Multer.File,@Body() body:unknown,@Req() req:any){
+  return this.db.serial(async tx=>{
+   const actor=await staffActor(tx,req,true);
+   return uploadAlbumImage(tx,actor,await albumScope(tx,actor,id),body,file);
+  });
+ }
+ private editAlbum(id:string,action:'draft'|'publish'|'withdraw',body:unknown,req:any){
+  return this.db.serial(async tx=>{
+   const actor=await staffActor(tx,req,true);
+   return changeAlbum(tx,actor,await albumScope(tx,actor,id),action,body);
+  });
+ }
+ @Post('admin/luxury/product-versions/:versionId/album/draft')
+ saveAlbum(@Param('versionId') id:string,@Body() body:unknown,@Req() req:any){return this.editAlbum(id,'draft',body,req);}
+ @Post('admin/luxury/product-versions/:versionId/album/publish')
+ releaseAlbum(@Param('versionId') id:string,@Body() body:unknown,@Req() req:any){return this.editAlbum(id,'publish',body,req);}
+ @Post('admin/luxury/product-versions/:versionId/album/withdraw')
+ withdrawAlbum(@Param('versionId') id:string,@Body() body:unknown,@Req() req:any){return this.editAlbum(id,'withdraw',body,req);}
+ @Post('admin/luxury/application-notices/drafts')
+ registerNotices(@Body() input:unknown,@Req() req:any){
+  return this.db.serial(async tx=>registerApplicationNotices(tx,await staffActor(tx,req,false),input));
+ }
  @Post('admin/luxury/maincar/r4/document-drafts')
  registerR4(@Body() input:unknown,@Req() req:any){
   return this.db.serial(async tx=>registerMainCarR4Drafts(tx,await staffActor(tx,req,false),input));
@@ -58,11 +100,12 @@ export class MainCarController{
    const offer=offerDto(row,await offerAvailable(tx,row),!!req);
    if(req)return offer;
    const snapshot=catalogSnapshot(row);
-   const [covers,sceneModelCoverImages]=await Promise.all([
+   const [covers,sceneModelCoverImages,albums]=await Promise.all([
     readOfferCoverImages(tx,snapshot?[snapshot]:[]),
     readSceneModelCoverImages(tx,snapshot?.sceneModels),
+    publicAlbums(tx,snapshot?[snapshot]:[]),
    ]);
-   return {...offer,coverImageUrl:covers.get(id)??null,...(sceneModelCoverImages===undefined?{}:{sceneModelCoverImages})};
+   return {...offer,...(albums.has(id)?{album:albums.get(id)}:{}),coverImageUrl:covers.get(id)??null,...(sceneModelCoverImages===undefined?{}:{sceneModelCoverImages})};
   });
  }
  @Post('admin/luxury/maincar-offers')

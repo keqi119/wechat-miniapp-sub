@@ -18,3 +18,7 @@
 .portrait-shade{position:absolute;inset:0;background:linear-gradient(180deg,#070809 0%,rgba(7,8,9,.34) 14%,transparent 36%,transparent 73%,#070809 99%)}
 .continuation .detail-title{position:absolute;top:2%;left:4.5%;right:4.5%;text-shadow:0 2px 12px #111;font-size:clamp(21px,6vw,36px);line-height:1.25}
 .portrait-label{position:absolute;bottom:1%;left:4.5%;right:4.5%;display:flex;justify-content:space-between;font-size:12px;line-height:1.5;color:#dedfe1}
+.read-notice{display:flex;align-items:center;justify-content:space-between;margin:40rpx 0 0;padding:0 2rpx;min-height:54px;
+  border-radius:0;border-top:1rpx solid #414447;background:transparent;font-size:29rpx;font-weight:500;line-height:1.5;color:#f7f7f6;letter-spacing:.04em}
+.read-notice::after{border:0}
+.read-notice text:last-child{font:normal 44rpx/1 Georgia,serif}

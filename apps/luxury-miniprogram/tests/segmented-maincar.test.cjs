@@ -38,7 +38,13 @@ test('current main-car policy accepts matching scene family and rejects mixed re
  const r4=offerView({...current,documentRelease:'R4',scenePolicy:{...current.scenePolicy,pricingRule:'SCENE_DAILY_RENT_V1'}});
  assert.equal(r4.depositLabel,'履约保证金');
  assert.doesNotMatch(r4.breachText,/月费/);
- assert.match(offerView(current).depositLabel,/两个锁定月费/);
+ // Existing published V2 offers are still entry points for new applications.
+ for(const item of [offerView(current),r4]){
+  assert.equal(item.depositLabel,'履约保证金');
+  assert.match(item.breachText,/事实.*程序.*合同载明.*一次性.*全部履约保证金.*不予返还/);
+  assert.match(item.breachText,/同一损失.*不重复/);
+  assert.doesNotMatch(item.breachText,/月费|冲抵|补足/);
+ }
  for(const patch of [{temporaryCompensationDailyAmount:50000},{restorationCalendarDays:3},{severeBreachMonths:1},{incidentRateBasisPoints:0}])assert.throws(()=>offerView({...current,segmentedPolicy:{...policy,...patch}}));
  assert.equal(offerView(offer).currentCommercial,false);
 });
