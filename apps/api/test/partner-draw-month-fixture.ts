@@ -47,4 +47,7 @@ export async function checkDrawMonths(h:JourneyHarness,used:LuxuryBlindBoxCustod
  assert.equal((await h.raw(fromDrive(used,original))).status,409);
  await h.db.luxuryBlindBoxAllocation.update({where:{id:origAlloc.id},data:{readinessSnapshot:proof}});
  assert.equal((await h.get(fromDrive(used,original))).months[0].sourceHash,firstMonth.sourceHash);
+ const {exerciseBaseStatement}=await import('./partner-base-statement-fixture');
+ await exerciseBaseStatement(h.db,left,false);
+ assert.equal((await h.get(fromDrive(used,original))).months[0].posting.state,'ELIGIBLE');
 }

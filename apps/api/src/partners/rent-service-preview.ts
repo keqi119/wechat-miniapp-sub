@@ -9,6 +9,7 @@ import {rentEvidence} from './rent-drive-evidence';
 import {monthSource} from './rent-service-funds';
 import {reviewedSupplies,verifyReceiptSources,type Verified,type Reader} from './rent-service-source';
 import {drawRentSource} from './rent-draw-preview';
+import {postingMonth,baseClaimKey} from './rent-base-claim';
 import {projectServiceMonth,paidBaseRent,segmentClock,serviceMonthsTouched,serviceSlots} from './rent-service-month';
 
 type Tx=Prisma.TransactionClient;
@@ -69,16 +70,30 @@ export async function scopedRentDrive(tx:Tx,ownerId:string,raw:unknown){
  return {reader,focus,identity,now};
 }
 
-export async function previewServiceRent(tx:Tx,ownerId:string,raw:unknown){
+export async function reviewedServiceRent(tx:Tx,ownerId:string,raw:unknown){
  const {reader,focus,identity,now}=await scopedRentDrive(tx,ownerId,raw);
  const {vehicleId,agreementVersionId,orderId}=identity;
  const {order}=await reader.checkedOrder(orderId);
  const result=order.businessKind==='LUXURY_BLIND_BOX'?await drawRentSource(tx,reader,focus,now)
   :await (await orderRentSource(tx,reader,orderId,now)).monthsFor(focus);
- const months=result.map(({data})=>{
+ const groups=result.map(({data,payments})=>{
   const lines=data.lines.filter(l=>l.agreementVersionId===agreementVersionId&&l.ownerId===ownerId&&l.vehicleId===vehicleId);
   const total=(field:'basisFen'|'partnerFen'|'durationMs')=>lines.reduce((n,line)=>n+line[field],0);
-  return {...data,lines,basisFen:total('basisFen'),partnerFen:total('partnerFen'),vehicleMs:total('durationMs')};
+  const month={...data,lines,basisFen:total('basisFen'),partnerFen:total('partnerFen'),vehicleMs:total('durationMs')};
+  const claim=baseClaimKey({billId:data.billId,vehicleId,agreementVersionId});
+  return {payments,month,claim};
+ });
+ return {now,identity,focus,groups,reader};
+}
+
+export async function previewServiceRent(tx:Tx,ownerId:string,raw:unknown){
+ const {now,identity,groups}=await reviewedServiceRent(tx,ownerId,raw);
+ const existing=await tx.partnerSettlementLine.findMany({where:{ownerId,rentClaimKey:{in:groups.map(g=>g.claim)}},
+  select:{rentClaimKey:true}});
+ const months=groups.map(({month,claim,payments})=>{
+  if(month.state!=='READY')return month;
+  const posting=existing.some(l=>l.rentClaimKey===claim)?{state:'CLAIMED'}:postingMonth(month,payments,+now);
+  return {...month,posting};
  });
  return {...identity,months};
 }

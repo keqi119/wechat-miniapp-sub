@@ -205,6 +205,9 @@ test('六个月档月付主驾按签约费率虚拟签署和首付，实交启�
   assert.deepEqual(again.months,ready.months,'同一服务月两个入口应返回同一份归集结果');
   assert.equal(JSON.stringify(ready).includes(customer.id),false);
   assert.equal(await h.db.partnerRevenueEvent.count({where:{orderId:order.id}}),0);
+  const {exerciseBaseStatement}=await import('./partner-base-statement-fixture');
+  await exerciseBaseStatement(h.db,ready);
+  assert.equal((await preview()).months[0].posting.state,'CLAIMED');
 
   assert.equal(h.externalCalls+h.realSmsSends,0);
  },undefined,{dailyRent:true,prepaidMonths:6,signedRevenue:true});

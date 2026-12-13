@@ -1,3 +1,4 @@
+import {BaseRentLine} from './partner-base-rent-line';
 import {createPortal} from 'react-dom';
 import {api} from './core';
 import {DetailActions,Command,reason,decision,textField,own,type Row} from './domain-ui';
@@ -61,6 +62,7 @@ function CorrectionSummary({row,change:x,paper,reviewed,paid}:{row:Row;change:Ro
  </>;
 }
 function LineDetail({row,line,paper,payment}:{row:Row;line:Row;paper:boolean;payment?:Row}){
+ if(line.sourceType==='C03_BASE')return <BaseRentLine line={line} payment={payment} paper={paper}/>;
  const {preview,parties,evidence}=line.sourceSnapshot;
  const {agreement:a,facts,calculation:c}=preview;
  const pending=c.slices.filter((s:Row)=>s.state==='REVIEW');
@@ -101,20 +103,23 @@ function LineDetail({row,line,paper,payment}:{row:Row;line:Row;paper:boolean;pay
 function Statement({row,paper=false}:{row:Row;paper?:boolean}){
  const {statementHash,confirmation:proof}=row.c04;
  const {parties,adjustment}=row.lines[0].sourceSnapshot;
- const pending=row.lines.reduce((n:number,l:Row)=>n+l.sourceSnapshot.preview.calculation.reviewCeilingFen,0);
+ const rent=row.lines[0].sourceType==='C03_BASE';
+ const kind=rent?'基础月租分成':'固定保底';
+ const basis=rent?row.lines.reduce((n:number,l:Row)=>n+l.sourceShareAmount,0):0;
+ const pending=rent?0:row.lines.reduce((n:number,l:Row)=>n+l.sourceSnapshot.preview.calculation.reviewCeilingFen,0);
  const account=row.accountSnapshot;
  const reviewed=row.c04.status==='VERIFIED';
  const paid=row.c04.balance?.paidFen??(row.status==='PAID'?row.payableAmount:0);
- return <article className={paper?'c04-paper':'c04-statement'} aria-label={adjustment?'固定保底更正单':'固定保底月度对账单'}>
+ return <article className={paper?(rent?'c04-paper c04-revenue':'c04-paper'):'c04-statement'} aria-label={adjustment?'固定保底更正单':kind+'月度对账单'}>
   <header className="c04-cover">
-   <div className="c04-pair"><span>C04　/　{row.periodStart.slice(0,7)}　·　固定保底</span><b>{stage(row)}</b></div>
+   <div className="c04-pair"><span>C04　/　{row.periodStart.slice(0,7)}　·　{kind}</span><b>{stage(row)}</b></div>
    <h3>{adjustment?'固定保底更正单':'月度对账单'}</h3>
    <p>{parties.ownerName}　与　{parties.platformName}</p>
-   <small>单据编号　{row.id}　·　编制于 {beijingTime(row.createdAt)}</small>
+   <small>单据编号　{row.id}　·　流程版本 {row.revision}　·　编制于 {beijingTime(row.createdAt)}</small>
   </header>
   {adjustment?<CorrectionSummary row={row} paper={paper} change={adjustment} reviewed={reviewed} paid={paid}/>:<div className="c04-totals">
    <div>{reviewed?'已复核应付':'拟对账金额'}<strong>{yuan(row.payableAmount)}</strong></div>
-   <div>待核参考额<strong>{yuan(pending)}</strong></div>
+   <div>{rent?'归集基数':'待核参考额'}<strong>{yuan(rent?basis:pending)}</strong></div>
    <div>已核实付款<strong>{yuan(paid)}</strong></div>
    <div>待付余额<strong>{reviewed?yuan(row.c04.balance?.unpaidFen??row.payableAmount-paid):'待复核'}</strong></div>
   </div>}
@@ -131,10 +136,11 @@ function Statement({row,paper=false}:{row:Row;paper?:boolean}){
     {!paper&&<FinanceFiles ownerId={row.ownerId} ids={proof.evidenceFileIds}/>}</>:<p>尚未登记双方确认凭证。仅核对本单明确列示的无争议部分，生成表单不代表已签署、复核或付款。</p>}
    {row.status==='REJECTED'&&<p>原因　{row.reviewReason}</p>}
    <p>收款账户　{account.accountName}　·　{account.bankName}　·　尾号 {account.accountNumber.slice(-4)}</p>
-   <p>本单仅列固定保底。时间均为北京时间，起点计入，终点不计入。</p>
+   {paper&&rent&&<p>{reviewed?'已复核金额':'本次核对金额'}　{yuan(row.payableAmount)}　·　{row.lines.length} 项　·　流程版本 {row.revision}</p>}
+   <p>本单仅列{kind}。时间均为北京时间，起点计入，终点不计入。</p>
    <p>对账单摘要　<code>{statementHash}</code></p>
    {paper?<div className="c04-signatures">
-    {row.status==='SUBMITTED'&&!proof?<><p>合作商有权代表签署 __________________　日期 ____________</p>
+    {row.status==='SUBMITTED'&&!proof?<>{rent&&<p>签署地点 __________________</p>}<p>合作商有权代表签署 __________________　日期 ____________</p>
      <p>平台方有权代表签署 __________________　日期 ____________</p></>:
      <p>{proof?'核对联，双方确认内容和授权以归档原件为准。':'核对联，未提交或已撤回的单据不能用于确认。'}</p>}
     </div>:

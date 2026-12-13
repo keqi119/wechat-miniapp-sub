@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {api} from './core';
 import {ErrorNotice} from './ui';
 import {beijingTime,exactTime,yuan,type Identity} from './partner-fixed-rent-model';
+import {RentDraft,validPosting,type Posting} from './rent-draft';
 import './service-rent.css';
 
 const reasons={
@@ -14,7 +15,7 @@ const reasons={
 };
 type Line={source:string;assignmentId:string;ownerId:string;agreementVersionId:string;vehicleId:string;mode:string;partnerRateBps:number;
  from:string;to:string;durationMs:number;basisFen:number;partnerFen:number;platformFen:number;digest:string};
-type Month={rule?:'R4_DRAW_CALENDAR';from?:string;to?:string;billingMs?:number;
+type Month={posting?:Posting;rule?:'R4_DRAW_CALENDAR';from?:string;to?:string;billingMs?:number;
  month:number;state:keyof typeof reasons;billId:string;billSequence:number;grossFen:number;cashFen:number;depositFen:number;
  usedMs:number;coveredMs:number;vehicleMs:number;basisFen:number;partnerFen:number;lines:Line[];sourceHash:string};
 export type IdentityWithRate=Identity&{partnerRateBps:number};
@@ -35,7 +36,7 @@ function validated(r:Result,i:IdentityWithRate,f:Focus){
  let previous=0,priorEnd=0;
  const bills=new Set<string>();
  for(const m of r.months){
-  if(!m)throw changed;
+  if(!m||(m.posting!==undefined&&(m.state!=='READY'||!validPosting(m.posting))))throw changed;
   const duration=durationOf(m),left=Date.parse(m.from??''),right=Date.parse(m.to??'');
   if(calendar){
    if(m.rule!=='R4_DRAW_CALENDAR'||m.month!==m.billSequence||!uint(m.billingMs!)||duration!==right-left||
@@ -74,7 +75,8 @@ function validated(r:Result,i:IdentityWithRate,f:Focus){
  }
  return r.months;
 }
-function Preview({m,rate}:{m:Month;rate:number}){
+function Preview({m,identity,focus}:{m:Month}&Props){
+ const {partnerRateBps:rate,ownerId,vehicleId,agreementVersionId}=identity;
  const ready=m.state==='READY',duration=durationOf(m),calendar=m.rule==='R4_DRAW_CALENDAR';
  const reason=calendar&&m.state==='INCOMPLETE'?'原签服务月尚未结束，请在本月结束并完成交接后核对。':reasons[m.state];
  return <article className="service-month">
@@ -101,13 +103,15 @@ function Preview({m,rate}:{m:Month;rate:number}){
    <div><span>计入租金　{yuan(r.basisFen)}</span><span>分成　{yuan(r.partnerFen)}</span></div>
   </div>)}
   <footer>{calendar?'仅计基础月租。轮换和指定换车不重启服务月。':'每个服务月累计用车 30 天，暂停期间不计时。'}{ready?'按本车各段分别计算到分后合计。试算不产生付款。':'待核实后再计算本车分成。'}</footer>
+  {ready&&m.posting&&<RentDraft posting={m.posting} ownerId={ownerId} amount={m.partnerFen}
+   item={{vehicleId,agreementVersionId,assignmentId:focus.assignmentId,month:m.month,sourceHash:m.sourceHash}}/>}
  </article>;
 }
 type Props={identity:IdentityWithRate;focus:Focus};
 export function ServiceRent({identity,focus}:Props){
- return <RentRead<Result,Month[]> identity={identity} focus={focus} path="service-rent" label="月租归集试算"
+ return <RentRead<Result,Month[]> key={JSON.stringify([identity,focus])} identity={identity} focus={focus} path="service-rent" label="月租归集试算"
   action={draw(focus.source)?'试算抽卡基础月租':'试算服务月租金'} validate={response=>validated(response,identity,focus)}
-  render={months=>months.map(m=><Preview key={m.billId} m={m} rate={identity.partnerRateBps}/>)}/>;
+  render={months=>months.map(m=><Preview key={m.billId} m={m} identity={identity} focus={focus}/>)}/>;
 }
 
 type ReadProps<T,V>=Props&{path:'service-rent'|'additional-rent';label:string;action:string;

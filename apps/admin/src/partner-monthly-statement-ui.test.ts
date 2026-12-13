@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {exerciseBaseRent} from './partner-base-statement-fixture.ts';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {mkdir} from 'node:fs/promises';
@@ -13,6 +14,7 @@ test('保底试算生成独立 C04 草稿，分步确认、退回、复核并核
  import {createRoot} from 'react-dom/client';
  import {api} from '/src/core';
  import {PartnerFinance} from '/src/partner-finance';
+ import {ServiceRent} from '/src/service-rent';
  import {FixedRentPreview} from '/src/partner-fixed-rent';
  import '/src/style.css';import '/src/ninda-brand.css';import '/src/domain-ui.css';import '/src/partner-luxury-terms.css';
  const identity={ownerId:'owner',vehicleId:'car',vin:'TEST0000000000001',agreementVersionId:'v1'};
@@ -22,6 +24,7 @@ test('保底试算生成独立 C04 草稿，分步确认、退回、复核并核
  function App(){
   const [hash,set]=React.useState(location.hash);
   React.useEffect(()=>{const on=()=>set(location.hash);window.addEventListener('hashchange',on);return()=>window.removeEventListener('hashchange',on);},[]);
+  if(!hash&&new URLSearchParams(location.search).get('rent')==='base')return React.createElement('div',{className:'lux-terms-read fixed-block'},React.createElement(ServiceRent,{identity:{...identity,partnerRateBps:7800},focus:{orderId:'ND-TEST-1101',assignmentId:'DRIVE-A',digest:'a'.repeat(64),source:'MAIN',deliveredAt:'2026-11-01T02:00:00Z',returnedAt:'2026-11-11T02:00:00Z'}}));
   return hash.startsWith('#partner-settlements')?React.createElement(PartnerFinance,{rules:false}):React.createElement('div',{className:'lux-terms-read'},React.createElement(FixedRentPreview,{identity,monthlyAmountFen:3000000}));
  }
  createRoot(document.getElementById('root')).render(React.createElement(App));`;
@@ -40,7 +43,7 @@ test('保底试算生成独立 C04 草稿，分步确认、退回、复核并核
    const page=await browser.newPage({viewport:{width,height:1920}}),writes:any[]=[],previews:any[]=[],unexpected:string[]=[],errors:string[]=[];
    page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(4500);
    const base='/api/admin/partner-settlements';
-   const account={id:'verified',status:'APPROVED',accountNumber:'0000000000001234',accountName:'合成合作商',bankName:'示例银行'};
+   const account={id:'verified',ownerId:'owner',status:'APPROVED',accountNumber:'0000000000001234',accountName:'合成合作商',bankName:'示例银行'};
    const header={id:'c04-demo',ownerId:'owner',periodStart:'2026-11-01',periodEnd:'2026-12-01',status:'DRAFT',createdBy:'maker',
     createdAt:'2026-12-02T01:00:00Z',accountSnapshot:account,revision:0,payableAmount:2500000,explanation:'2026-11 固定保底 · 1 项逐车约定'};
    const bank=bankHistory(header);
@@ -166,6 +169,7 @@ test('保底试算生成独立 C04 草稿，分步确认、退回、复核并核
    }
    await page.emulateMedia({media:'screen'});
    await exerciseTransfer(page,bank,out,width,writes,fit,upload);
+   await exerciseBaseRent(page,out,width,fit,account);
    assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
    await page.close();
   }

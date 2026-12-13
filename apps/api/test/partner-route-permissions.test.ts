@@ -9,6 +9,11 @@ async function guard(role:string,capabilities:string[],path:string,method='GET')
  const db:any={adminSession:{findUnique:async()=>({admin,authVersion:1,expiresAt:new Date(Date.now()+10000),csrfToken:'csrf'})}};
  return new Access(db).canActivate({switchToHttp:()=>({getRequest:()=>request,getResponse:()=>({setHeader(){}})})} as any);
 }
+test('编制月租分成须有结算写权限，读取或付款权限不可代替',async()=>{
+ const path='/admin/partner-settlements/owners/owner/base-rent';
+ await assert.rejects(guard('FINANCE',['partner.settlements.read','partner.payments.record'],path,'POST'),forbidden);
+ assert.equal(await guard('FINANCE',['partner.settlements.write'],path,'POST'),true);
+});
 test('recovery options, recording and independent review require the corresponding payment grants',async()=>{
  const path='/admin/partner-settlements/negative/recoveries',read=['partner.settlements.read','partner.payments.read'];
  for(const [route,method,permission] of [[path+'/options','GET','partner.payments.record'],[path,'POST','partner.payments.record'],
