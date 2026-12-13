@@ -6,7 +6,7 @@ import {ContractPdfArtifactWriterService} from '../src/contract/contract-pdf-art
 import {prepareElectronicDocument} from '../src/electronic-documents/prepare';
 import {SimpleAgreementService,readLuxuryAgreementSnapshot} from '../src/partners/simple-agreements';
 
-export async function signJourneyRevenue(h:JourneyHarness,vehicleId:string,ownerId:string,ownerActorId:string,platformId:string,platformActorId:string,plateNumber='合成测试C03'){
+export async function signJourneyRevenue(h:JourneyHarness,vehicleId:string,ownerId:string,ownerActorId:string,platformId:string,platformActorId:string,plateNumber='合成测试C03',sceneDifference:'EXCLUDE'|'ACTUAL_VIN'|'AS_SIGNED'='EXCLUDE'){
  const {db}=h,adminId=h.maker.id;
  const owner=await db.vehicleOwner.findUniqueOrThrow({where:{id:ownerId}});
  await db.vehicle.update({where:{id:vehicleId},data:{plateNumber,assetProfile:{create:{registeredOwnerName:owner.name,createdBy:adminId,updatedBy:adminId}}}});
@@ -17,7 +17,7 @@ export async function signJourneyRevenue(h:JourneyHarness,vehicleId:string,owner
  await db.storedFile.update({where:{id:file.id},data:{adminId}});
  const deal={mode:'REVENUE_SHARE',version:'1',number:'C03-TEST',vehicleId,partnerRateBps:7600,
   startsAt:'2025-01-01T00:00:00+08:00',endsAt:'2032-01-01T00:00:00+08:00',fileId:file.id,
-  rounding:'LARGEST_REMAINDER',partialReceipt:'SOURCE_LINE',sceneDifference:'EXCLUDE',excessMileage:'ACTUAL_VIN',
+  rounding:'LARGEST_REMAINDER',partialReceipt:'SOURCE_LINE',sceneDifference,excessMileage:'ACTUAL_VIN',
   taxBasis:'示例含税口径',invoiceTerms:'示例发票',paymentTerms:'依示例附件约定',statementDay:10};
  const saved=await db.serial(tx=>new SimpleAgreementService().save(tx,actor,ownerId,{...command(),cooperationMode:'SIMPLE',
   status:'DRAFT',fileIds:[file.id],vehicleIds:[vehicleId],partnerRateBps:null,referenceNumber:'C01-TEST',

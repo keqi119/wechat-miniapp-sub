@@ -114,7 +114,7 @@ export function ServiceRent({identity,focus}:Props){
   render={months=>months.map(m=><Preview key={m.billId} m={m} identity={identity} focus={focus}/>)}/>;
 }
 
-type ReadProps<T,V>=Props&{path:'service-rent'|'additional-rent';label:string;action:string;
+type ReadProps<T,V>=Props&{path:'service-rent'|'additional-rent'|'scene-rent';label:string;action:string;
  validate:(response:T)=>V;render:(value:V)=>React.ReactNode};
 export function RentRead<T,V>({identity,focus,path,label,action,validate,render}:ReadProps<T,V>){
  const [rows,setRows]=useState<V>(),[error,fail]=useState<unknown>(),[busy,setBusy]=useState(false);

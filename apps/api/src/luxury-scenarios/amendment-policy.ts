@@ -1,7 +1,16 @@
 import {canonicalHash} from '../customers/types';
 import {ensure} from '../common/errors';
+import {shanghaiDay} from '../usage/rules';
 import {DAY_MS} from './pricing-types';
 export const sceneAmendmentKind='LUXURY_SCENE_AMENDMENT';
+
+// The booking ends at an exclusive instant. Keep the signed cooperation
+// window unchanged and do not invent an authority period on legacy quotes.
+export function amendedSceneLessor<T extends {leaseRange:{endDate:string};authorityPeriod?:{endsAt:string}}>(source:T,through:number){
+ return {...source,...(source.authorityPeriod?{authorityPeriod:{...source.authorityPeriod,endsAt:new Date(through).toISOString()}}:{}),
+  leaseRange:{...source.leaseRange,endDate:shanghaiDay(new Date(through-1))}};
+}
+
 export function extensionCharge(booking:{reason:string;startAt:Date;serviceEndAt:Date},fromAt:number,toAt:number,dailyUpgradeFen:number,chargeStartAt=fromAt){
  const days=(toAt-chargeStartAt)/DAY_MS,total=(toAt-+booking.startAt)/DAY_MS;
  ensure(Number.isSafeInteger(fromAt)&&Number.isSafeInteger(toAt)&&toAt>fromAt&&Number.isSafeInteger(chargeStartAt)&&chargeStartAt>=fromAt&&chargeStartAt<toAt&&toAt<=+booking.serviceEndAt&&Number.isSafeInteger(dailyUpgradeFen)&&dailyUpgradeFen>=0,409,'SCENE_EXTENSION_WINDOW');

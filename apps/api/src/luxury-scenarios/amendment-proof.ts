@@ -1,12 +1,11 @@
 import {sceneEndDisposition} from './service-source';
-import {shanghaiDay} from '../usage/rules';
 import {hash} from '../common/data';
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {assertMainCarSnapshot} from '../luxury-maincar/policy';
 import {requireScenarioAgreement} from './contracts';
 import {requireScenarioLegSource} from './source';
-import {extensionCharge,mainCarPromiseChanged,sceneAmendmentKind} from './amendment-policy';
+import {amendedSceneLessor,extensionCharge,mainCarPromiseChanged,sceneAmendmentKind} from './amendment-policy';
 import {isCurrentLuxuryCommercialPolicy} from '../luxury-maincar/segmented-policy';
 import {frozenRestorationCalendar,requireRestorationCalendar} from './scheduling-policy';
 
@@ -37,7 +36,7 @@ export async function requireSceneAmendmentSource(tx:any,changeId:string){
   ensure(pin.kind==='PERMANENT_MAINCAR_CHANGE'&&assertMainCarSnapshot(s.replacementPromise).snapshotHash===pin.newMainCarSnapshotHash&&pin.newMainCarSnapshotHash!==booking.mainCarSnapshotHash&&s.replacementPromise.monthlyFeeAmount===prior.snapshot.monthlyFeeAmount&&s.replacementPromise.vehicleIds.includes(assignment.vehicleId),409,'SCENE_AMENDMENT_SOURCE');
  }
  const candidate=s.candidates.find((c:any)=>c.role==='OUTBOUND'),through=pin.kind==='RETURN_EXTENSION'?pin.returnAt:+booking.serviceEndAt;
- const lessor={...out.candidate.lessorSnapshot,leaseRange:{...out.candidate.lessorSnapshot.leaseRange,endDate:shanghaiDay(new Date(through-1))}};
+ const lessor=amendedSceneLessor(out.candidate.lessorSnapshot,through);
  ensure(candidate?.vehicleId===assignment.vehicleId&&canonicalHash(candidate)===canonicalHash({...out.candidate,lessorSnapshot:lessor})&&canonicalHash(s.targetLessorSnapshot)===canonicalHash(lessor),409,'SCENE_AMENDMENT_SOURCE');
  return {...out,change,q,s,assignment,outbound:out.q,candidate};
 }
