@@ -8,6 +8,7 @@ import {releaseLuxuryFirstVehicle} from '../luxury/holds';
 import {assertLuxuryOrderReady,assertPackageSnapshot,assertLuxuryProduct,safePackageSnapshot,LUXURY_BILLING_BLOCKER} from '../luxury/policy';
 import {electronicDeliveryPlan} from '../electronic-documents/delivery-plan';
 import {canonicalHash} from '../customers/types';
+import {plannedMonthlyPeriod,dateSpan,snapshotLuxuryRevenueRule} from '../partners/luxury-authority';
 import {assertAgreedFeeComponents,agreedFeeComponentsInput,electronicCommercialTermsInput,buildElectronicLessorSnapshot,requireCurrentElectronicLessor,electronicPlatformParty} from '../electronic-documents/initial-terms';
 import {validTermMonths,termMonthsInput} from '../service-calendar/rules';
 import {applicationProfile,captureCustomerProfileSnapshot,confirmCustomerProfileSnapshot} from '../customers/profile';
@@ -173,8 +174,9 @@ export class ApplicationsController {
         if(contractMode==='ELECTRONIC'){ensure(input.firstDueDate===undefined,400,'INDEPENDENT_DUE_DATE_DISABLED','新电子方案首期为交付前预付款，不单独指定首期付款日');ensure(electronicCommercialTermsInput.safeParse(input.commercialTerms).success,400,'COMMERCIAL_TERMS_REQUIRED','只填写本单车辆、联系地址与计划交付事实');}
         if(contractMode==='ELECTRONIC')electronicDeliveryPlan(input.startDate,input.commercialTerms.handoverArrangement);
         const agreedFeeComponents=contractMode==='ELECTRONIC'?assertAgreedFeeComponents(productSnapshot,input,app.mainCarSnapshot):undefined;
-        const lessorSnapshot=contractMode==='ELECTRONIC'?await buildElectronicLessorSnapshot(tx,app.vehicleId,range,mainCarSigningKind(app)):contractMode==='OFFLINE'?await buildOfflineLessorSnapshot(tx,app.vehicleId,range):await buildLessorSnapshot(tx,app.vehicleId);
-        const revenueRuleSnapshot=['OFFLINE','ELECTRONIC'].includes(contractMode)?await snapshotRevenueRule(tx,lessorSnapshot!.ownerId,app.vehicleId,range.startDate,range.endDate):undefined;
+        const lessorSnapshot=contractMode==='ELECTRONIC'?await buildElectronicLessorSnapshot(tx,app.vehicleId,range,mainCarSigningKind(app),main&&(app.mainCarSnapshot as any)?.billingPolicy?dateSpan(plannedMonthlyPeriod(range.startDate,input.months)):undefined):contractMode==='OFFLINE'?await buildOfflineLessorSnapshot(tx,app.vehicleId,range):await buildLessorSnapshot(tx,app.vehicleId);
+        const revenueRuleSnapshot=main?await snapshotLuxuryRevenueRule(tx,lessorSnapshot!.ownerId,app.vehicleId,lessorSnapshot!.leaseRange,lessorSnapshot):
+          ['OFFLINE','ELECTRONIC'].includes(contractMode)?await snapshotRevenueRule(tx,lessorSnapshot!.ownerId,app.vehicleId,range.startDate,range.endDate):undefined;
         if(app.luxuryPackageSnapshot)assertPackageSnapshot(app.luxuryPackageSnapshot);
         const mainSource=main?await buildMainCarContractSource(tx,app,{...proposal,...pricing,usagePolicy,productSnapshot,lessorSnapshot,contractMode}):undefined;
         const fixed={...proposal,...pricing,...(main?{mainCarSnapshot:app.mainCarSnapshot as any}:{}),...(app.luxuryPackageSnapshot?{luxuryPackageSnapshot:app.luxuryPackageSnapshot}:{}),contractMode,...(contractMode==='ELECTRONIC'?{firstDueDate:input.startDate}:{}),...(agreedFeeComponents?{agreedFeeComponents}:{}),...(lessorSnapshot?{lessorSnapshot:mainSource?{...lessorSnapshot,mainCarContractSource:mainSource}:lessorSnapshot}:{}),...(productSnapshot?{productSnapshot}:{}),...(revenueRuleSnapshot?{revenueRuleSnapshot}:{}),usagePolicyVersion:usagePolicy.policyVersion,usagePolicy,creditBand:credit.verification.band,creditRuleVersion:CREDIT_RULE,creditRevision:app.creditRevision};

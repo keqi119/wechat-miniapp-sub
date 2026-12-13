@@ -1,9 +1,11 @@
 import {ensure} from '../common/errors';
 import {holdLuxuryFirstVehicle} from '../luxury/holds';
+import {validTermMonths} from '../service-calendar/rules';
 import {applicationCooperationEligible} from '../vehicles/application-eligibility';
 import {requireVehicleUnrestricted} from '../vehicles/operational-restrictions';
 import {snapshotProduct} from '../products/snapshot';
-import {readSimpleAgreementSnapshot} from '../partners/simple-agreements';
+import {plannedMonthlyPeriod,dateSpan} from '../partners/luxury-authority';
+import {readLuxuryAgreementSnapshot} from '../partners/simple-agreements';
 import {leaseRange} from '../orders/business-gates';
 import {newOrderContractMode} from '../offline-documents/mode';
 import {canonicalHash} from '../customers/types';
@@ -25,11 +27,16 @@ export async function checkMainCarStockPlan(tx:any,planId:string,productHash:str
  return {listingId,listingRevision,sourceHash};
 }
 
-export async function requireMainCarStockAgreement(tx:any,vehicleId:string,startDay:string,months:number,segmented:boolean){
+export async function requireMainCarStockAgreement(tx:any,vehicleId:string,startDay:string,months:number,segmented:boolean,monthly=false){
  const start=new Date(startDay+'T00:00:00+08:00');
  // Legacy ESIGN eligibility intentionally skips cooperation preflight. Main-car always needs a real source.
- const eligible=segmented||newOrderContractMode()==='ESIGN'
-  ? !!await readSimpleAgreementSnapshot(tx,vehicleId,leaseRange(startDay,months))
+ const mode=newOrderContractMode();
+ if(!segmented&&mode==='ELECTRONIC'){
+  await requireVehicleUnrestricted(tx,vehicleId,'ALLOCATION');
+  ensure(validTermMonths(months),409,'PRODUCT_UNAVAILABLE','产品租期无效');
+ }
+ const eligible=segmented||mode!=='OFFLINE'
+  ? !!await readLuxuryAgreementSnapshot(tx,vehicleId,leaseRange(startDay,months),monthly?dateSpan(plannedMonthlyPeriod(startDay,months)):undefined)
   : await applicationCooperationEligible(tx,vehicleId,months,start);
  ensure(eligible,409,'VEHICLE_UNAVAILABLE','缺少覆盖实际租期的合作授权');
 }
@@ -44,7 +51,7 @@ export async function eligibleMainCarStock(tx:any,snapshot:MainCarSnapshot,vehic
  const listing=await checkMainCarStockPlan(tx,plan.id,snapshot.productHash);
  const segmented=isSegmentedMainCar(snapshot),months=segmented?requestedMonths??1:snapshot.months;
  ensure(Number.isInteger(months)&&months>=1&&months<=snapshot.months,409,'MAINCAR_SEGMENT_MONTHS_REQUIRED','本次启用月数超出已核定时长');
- await requireMainCarStockAgreement(tx,vehicle.id,startDay,months,segmented);
+ await requireMainCarStockAgreement(tx,vehicle.id,startDay,months,segmented,!!snapshot.billingPolicy);
  return {vehicle,plan,...listing};
 }
 export const claimMainCarHold=holdLuxuryFirstVehicle;

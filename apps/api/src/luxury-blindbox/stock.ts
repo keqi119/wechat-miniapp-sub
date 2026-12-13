@@ -1,8 +1,7 @@
 import {Prisma} from '@prisma/client';
 import {ensure} from '../common/errors';
 import {readSceneOccupancy} from '../luxury-scenarios/inventory';
-import {readSimpleAgreementSnapshot} from '../partners/simple-agreements';
-import {shanghaiDay} from '../usage/rules';
+import {readLuxuryAgreementSnapshot} from '../partners/simple-agreements';
 import {publicationReadiness} from '../vehicles/publish-readiness';
 import {customerInsuredWindow} from '../insurance/delivery-coverage';
 import type {StockVehicle} from './candidates';
@@ -25,7 +24,6 @@ export async function readBlindBoxWindowStock(
  tx:Prisma.TransactionClient,window:StockWindow,at:Date,options:StockOptions={},
 ):Promise<StockVehicle[]>{
  const {vehicleId,lessorId,ownHold}=options;
- const startDate=shanghaiDay(window.startsAt),endDate=shanghaiDay(new Date(+window.endsAt-1));
  const rows=await tx.vehicle.findMany({
   where:{
    ...(vehicleId?{id:vehicleId}:{}),modelDefinitionId:{in:stockModelIds(window)},virtualAcceptanceScopeId:null,status:'PUBLISHED',catalogPublished:true,
@@ -44,7 +42,7 @@ export async function readBlindBoxWindowStock(
  for(const row of rows){
   if(row.id===options.rotationFromVehicleId)continue;
   if(!row.modelDefinitionId||row.modelDefinition?.modelYear!==yearsByModel.get(row.modelDefinitionId)||blocked.has(row.id))continue;
-  const agreement=await readSimpleAgreementSnapshot(tx,row.id,{startDate,endDate});
+  const agreement=await readLuxuryAgreementSnapshot(tx,row.id,{startsAt:window.startsAt,endsAt:window.endsAt});
   if(!agreement||lessorId&&agreement.ownerId!==lessorId||!/^[a-f0-9]{64}$/.test(agreement.contentHash))continue;
   if(!owners.has(agreement.ownerId)){
    const owner=await tx.vehicleOwner.findUnique({where:{id:agreement.ownerId},select:{name:true}});

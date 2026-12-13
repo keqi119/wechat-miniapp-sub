@@ -7,9 +7,8 @@ import {canonicalHash} from '../customers/types';
 import {requireCurrentQualification} from '../customers/qualifications';
 import {insuredWindowVersions} from '../insurance/delivery-coverage';
 import {readSceneOccupancy} from '../luxury-scenarios/inventory';
-import {readSimpleAgreementSnapshot} from '../partners/simple-agreements';
+import {readLuxuryAgreementSnapshot} from '../partners/simple-agreements';
 import {depositApplicationInclude,depositPaymentCapacity} from '../billing/deposit-applications';
-import {shanghaiDay} from '../usage/rules';
 import {lockOrder} from '../offline-documents/readiness';
 import {archiveCommand} from '../offline-documents/command';
 import {requireSignedBlindBoxR4} from './r4-contract';
@@ -43,7 +42,7 @@ export async function retentionSource(tx:any,orderId:string,input:Pick<z.infer<t
  ensure(!rotation||['READY','CANCELLED'].includes(rotation.status),409,'BLIND_BOX_RETENTION_EXCHANGE','已有抽取或确认的轮换车辆，请先协调轮换安排');
  const blocks=await readSceneOccupancy(tx,[vehicleId],startsAt,endsAt);
  ensure(!blocks.some(b=>b.start<endsAt&&b.end>startsAt),409,'BLIND_BOX_RETENTION_STOCK','留用期间存在其他排单、预约或维修');
- const agreement=await readSimpleAgreementSnapshot(tx,vehicleId,{startDate:shanghaiDay(startsAt),endDate:shanghaiDay(new Date(+endsAt-1))});
+ const agreement=await readLuxuryAgreementSnapshot(tx,vehicleId,{startsAt,endsAt});
  const plan=order.finalPlanSnapshot,pkg=parseBlindBoxPackageSnapshot(plan.blindBoxPackageSnapshot);
  ensure(agreement&&agreement.ownerId===plan.lessorSnapshot.ownerId,409,'BLIND_BOX_RETENTION_LESSOR','本车出租方与签约出租方须一致。跨主体须先办理真实签署的承接文件');
  const owner=await tx.vehicleOwner.findFirst({where:{id:agreement.ownerId,status:{not:'SUSPENDED'}}});
@@ -65,6 +64,7 @@ export async function retentionSource(tx:any,orderId:string,input:Pick<z.infer<t
  const source={kind:'R4_RETENTION',orderId,customerId:signed.customerId,contractId:signed.contractId,packageHash:pkg.snapshotHash,packageName:pkg.name,
   custodyId:custody.id,segmentId:custody.segmentReservationId,deliveryId:custody.deliveryHandoverId,vehicleId,vin:custody.vin,plate:car.plateNumber,
   model:car.modelDefinition.name,year:car.modelDefinition.modelYear,ownerId:owner.id,ownerName:owner.name,agreementId:agreement.agreementVersionId,agreementHash:agreement.contentHash,
+  ...(agreement.luxuryTerm?{cooperationTermHash:agreement.luxuryTerm.termHash,cooperationArchiveId:agreement.luxuryTerm.archiveVersionId}:{}),
   period:{startsAt:startsAt.toISOString(),endsAt:endsAt.toISOString(),deadlineAt:deadline.toISOString(),segmentEndAt:custody.segmentEndAt.toISOString()},
   template:{...pkg.documents.designated,bodyHash:hash(template.content)},insurance:attachments,policies,qualificationId:qualification.id,
   depositFen:pkg.depositFen,availableDepositFen:depositAvailable,estimatedFen:preview.estimatedRetentionFen,monthlyFen:pkg.monthlyFen,handoverLocation:input.handoverLocation,

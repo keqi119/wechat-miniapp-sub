@@ -5,8 +5,7 @@ import {canonicalHash} from '../customers/types';
 import {loadElectronicArchiveProof} from '../electronic-documents/archive';
 import type {ElectronicPreparationContext} from '../electronic-documents/prepare';
 import type {ArchiveParty} from '../offline-documents/parties';
-import {readSimpleAgreementSnapshot} from '../partners/simple-agreements';
-import {shanghaiDay} from '../usage/rules';
+import {readLuxuryAgreementSnapshot} from '../partners/simple-agreements';
 import {allocationDocumentKinds,allocationDocumentLabels,type AllocationDocumentKind} from './allocation-document-kinds';
 import {approvedBlindBoxDocument,parseBlindBoxPackageSnapshot,type BlindBoxPackageSnapshot} from './package-policy';
 import {matchesBlindBoxR4Ref,matchesBlindBoxR4Document,blindBoxR4Texts} from './r4-documents';
@@ -38,7 +37,7 @@ export async function readAllocationSigningSource(tx:Tx,allocationId:string){
  ensure(pkg.snapshotHash===signed.packageHash&&vehicle&&vehicle.vehicleModelId===draw.vehicleModelId&&vehicle.modelYear===draw.modelYear&&
   vehicle.agreementVersionId===draw.agreementVersionId&&actual.modelDefinitionId===vehicle.vehicleModelId&&actual.modelDefinition?.modelYear===vehicle.modelYear,
   409,'BLIND_BOX_ALLOCATION_DOCUMENT_SOURCE','抽取结果与实车年款或合作协议不一致');
- const agreement=await readSimpleAgreementSnapshot(tx,actual.id,{startDate:shanghaiDay(row.startsAt),endDate:shanghaiDay(new Date(+row.endsAt-1))});
+ const agreement=await readLuxuryAgreementSnapshot(tx,actual.id,{startsAt:row.startsAt,endsAt:row.endsAt});
  ensure(agreement&&agreement.ownerId===vehicle.lessorId&&agreement.agreementVersionId===vehicle.agreementVersionId&&agreement.contentHash===vehicle.agreementHash,
   409,'BLIND_BOX_ALLOCATION_DOCUMENT_AUTHORITY','本次实车的出租主体、合作授权或覆盖期间已变化');
  const base=await tx.electronicSigningTask.findUniqueOrThrow({where:{contractId:row.contractId},include:{archiveVersion:true}});

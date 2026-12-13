@@ -19,6 +19,7 @@ import {archiveCommand} from '../offline-documents/command';
 import {ContractPdfArtifactWriterService} from '../contract/contract-pdf-artifact-writer.service';
 import {decryptIdentity} from '../esign/fadada/fadada-safety';
 import {NINDA_PLATFORM_LEGAL_ENTITY} from '../common/platform-legal-entity';
+import {requireFrozenLuxuryAgreement} from '../partners/luxury-authority';
 import {requireFrozenSimpleAgreement} from '../partners/simple-agreements';
 import {assertElectronicCooperationCurrent,electronicCooperationMissingFields} from './cooperation';
 import {electronicDocumentKinds,ElectronicDocumentKind,SigningContext,SigningPartyInput} from './types';
@@ -127,7 +128,7 @@ export async function resolveElectronicPreparation(tx:any,kind:ElectronicDocumen
   };
  }
  ensure(contract?.executionMode==='ELECTRONIC'&&contract.documentHash===b.commercialHash&&lessor?.executionMode==='ELECTRONIC'&&lessor.vehicleId===order.vehicleId&&b.partiesSnapshot?.find((p:any)=>p.role==='CUSTOMER')?.partyId===order.customerId,409,'ELECTRONIC_BUSINESS_CHANGED','订单冻结主体、车辆或报价不一致');
- const virtual=await assertVirtualOrder(tx,order);if(!virtual)await requireFrozenSimpleAgreement(tx,order.vehicleId,lessor,b.revenueRuleSnapshot,lessor.leaseRange);
+ const virtual=await assertVirtualOrder(tx,order);if(!virtual)await (mainCarOrder(order)?requireFrozenLuxuryAgreement:requireFrozenSimpleAgreement)(tx,order.vehicleId,lessor,b.revenueRuleSnapshot,lessor.leaseRange);
  const expected=b.partiesSnapshot;ensure(Array.isArray(expected)&&expected.length===3&&[{role:'CUSTOMER',id:order.customerId,type:'INDIVIDUAL'},{role:'OWNER',id:lessor.ownerId,type:lessor.subjectType},{role:'PLATFORM',id:platform.partyId,type:'ENTERPRISE'}].every(x=>expected.filter((p:any)=>p.role===x.role&&p.partyId===x.id&&p.subjectType===x.type).length===1),409,'ELECTRONIC_PARTIES_MISMATCH','须使用客户确认的本单三方主体');
  const owner=await tx.vehicleOwner.findUnique({where:{id:lessor.ownerId}});ensure(owner&&owner.name===lessor.name&&owner.subjectType===lessor.subjectType&&owner.creditCode===lessor.creditCode&&owner.status!=='SUSPENDED',409,'ELECTRONIC_BUSINESS_CHANGED','实际出租方资料已变化');
  const termValid=isSegmentedMainCar(order)?Number.isInteger(b.months)&&b.months>=1&&b.months<=b.mainCarSnapshot.months&&b.productSnapshot?.configurationVersion===3&&b.productSnapshot?.minimumTermMonths===3:b.months===b.productSnapshot?.months&&b.productSnapshot?.minimumTermMonths!=null&&validTermMonths(b.months,b.productSnapshot?.minimumTermMonths);

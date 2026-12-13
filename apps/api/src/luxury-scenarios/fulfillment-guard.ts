@@ -55,7 +55,7 @@ export async function guardScenarioHandover(tx:any,h:any){
  ensure(scenarioDeliveryInWindow(window,change.leg,at),409,'SCENE_DELIVERY_WINDOW_CHANGED','实际交付须位于对应的已确认服务期内');
  if(change.leg==='OUTBOUND')await requireSceneVehicleWindow(tx,vehicle.id,at,window.endAt,[hold.id]);
  ensure(day<=candidate.lessorSnapshot.leaseRange.endDate,409,'SCENE_AUTHORIZATION_EXPIRED');
- await verifyScenarioVehicleAuthority(tx,candidate,day);
+ await verifyScenarioVehicleAuthority(tx,candidate,day,{startsAt:at,endsAt:change.leg==='OUTBOUND'?window.endAt:window.serviceEndAt});
  await requireVehicleUnrestricted(tx,vehicle.id,'DELIVERY');
  const coverage=await deliveryCoverageAt(tx,vehicle.id,offer.productVersionId,at);
  ensure(coverage.ready,409,coverage.blockers[0]?.code??'INSURANCE_COVERAGE_REQUIRED');

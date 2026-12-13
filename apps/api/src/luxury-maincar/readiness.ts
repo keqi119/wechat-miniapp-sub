@@ -7,7 +7,7 @@ import {snapshotProduct} from '../products/snapshot';
 import {requireCurrentConsents} from '../auth/consents';
 import {electronicPlatformParty,requireCurrentElectronicLessor} from '../electronic-documents/initial-terms';
 import {preparationSigningParties} from '../electronic-documents/identities';
-import {requireFrozenSimpleAgreement} from '../partners/simple-agreements';
+import {requireFrozenLuxuryAgreement} from '../partners/luxury-authority';
 import {HttpException} from '@nestjs/common';
 import {ensure} from '../common/errors';
 import {buildMainCarContractSource,mainCarTemplateFor,mainCarBody,readMainCarRule} from './contracts';
@@ -37,7 +37,7 @@ export async function readMainCarReadiness(tx:any,source:{application?:any;plan?
   const lessor=plan.lessorSnapshot;
   await requireCurrentElectronicLessor(tx,application.vehicleId,lessor,mainCarSigningKind(snapshot));
   const platform=await electronicPlatformParty(tx);
-  await requireFrozenSimpleAgreement(tx,source.application.vehicleId,lessor,source.plan.revenueRuleSnapshot,lessor.leaseRange);
+  await requireFrozenLuxuryAgreement(tx,source.application.vehicleId,lessor,source.plan.revenueRuleSnapshot,lessor.leaseRange);
   await preparationSigningParties(tx,{kind:'SUBSCRIPTION',parties:[platform,{role:'CUSTOMER',partyId:source.application.customerId},{role:'OWNER',partyId:lessor.ownerId}],context:{kind:'SUBSCRIPTION',signaturePolicy:'MANUAL_ONLY',cooperationVersionId:lessor.agreementVersionId,platformSubjectId:platform.partyId,vehicleIds:[source.application.vehicleId]}});
   return {ready:true,blockers:[]};
  }catch(error){

@@ -5,7 +5,8 @@ import {loadElectronicArchiveProof} from '../electronic-documents/archive';
 import {electronicPlatformParty} from '../electronic-documents/initial-terms';
 import type {ElectronicPreparationContext} from '../electronic-documents/prepare';
 import {requireScenarioLegSource,type ScenarioLegSource} from './source';
-import {readSimpleAgreementSnapshot} from '../partners/simple-agreements';
+import {agreedPeriod,luxuryTermMatches} from '../partners/luxury-authority';
+import {readLuxuryAgreementSnapshot} from '../partners/simple-agreements';
 import {sceneSigningScopeSupported,sceneTemplateFor,sceneTemplateType} from './scene-template';
 import {sceneBody} from './fulfillment-template';
 import {sceneForm} from '../luxury-maincar/r4-form';
@@ -32,11 +33,16 @@ function scenarioAgreementScope(source:ScenarioLegSource){
  return {...(s.serviceScope==='SEGMENT'?{serviceScope:s.serviceScope,termsSourceId:s.termsSourceId,termsSourceHash:s.termsSourceHash}:{}),...amendment,...(s.r4Disclosure?{r4Disclosure:s.r4Disclosure}:{}),scenarioId:booking.id,orderId:order.id,customerId:order.customerId,mainOwnerId:s.mainOwnerId,sceneOwnerId:scene.ownerId,sceneSnapshotHash:s.sceneSnapshotHash,mainCarSnapshotHash:s.mainCarSnapshotHash,startAt:s.startAt,endAt:s.endAt,address:s.address,price:s.price,rule:s.rule,...(pricingSources?{pricingSources}:{}),template:{...(s.template.schema!==sceneTemplateType?{schema:s.template.schema}:{}),documentId:s.template.documentId,version:s.template.version,contentHash:s.template.contentHash,mainOwnerId:s.mainOwnerId,sceneOwnerId:scene.ownerId}};
 }
 
-export async function verifyScenarioVehicleAuthority(tx:any,candidate:any,startDate:string){
+export async function verifyScenarioVehicleAuthority(tx:any,candidate:any,startDate:string,actual?:{startsAt:Date;endsAt:Date}){
  const frozen=candidate.lessorSnapshot,vehicle=await tx.vehicle.findUnique({where:{id:candidate.vehicleId},include:{modelDefinition:true}});
  ensure(vehicle&&vehicle.vin===candidate.vin&&vehicle.modelDefinitionId===candidate.modelDefinitionId&&vehicle.modelDefinition?.modelYear===candidate.modelYear,409,'SCENE_TARGET_CHANGED');
- const agreement=await readSimpleAgreementSnapshot(tx,candidate.vehicleId,{startDate,endDate:frozen.leaseRange.endDate}),owner=await tx.vehicleOwner.findUnique({where:{id:frozen.ownerId}});
- ensure(agreement&&agreement.ownerId===frozen.ownerId&&agreement.agreementId===frozen.agreementId&&agreement.agreementVersionId===frozen.agreementVersionId&&agreement.contentHash===frozen.agreementHash&&agreement.partnerRateBps===frozen.partnerRateBps&&owner?.name===frozen.name&&owner.subjectType===frozen.subjectType&&owner.creditCode===frozen.creditCode&&owner.status!=='SUSPENDED',409,'SCENE_AUTHORIZATION_CHANGED');
+ const range={startDate,endDate:frozen.leaseRange.endDate};
+ const agreement=await readLuxuryAgreementSnapshot(tx,candidate.vehicleId,range,actual??agreedPeriod(frozen)),owner=await tx.vehicleOwner.findUnique({where:{id:frozen.ownerId}});
+ ensure(agreement&&luxuryTermMatches(agreement,frozen)&&agreement.ownerId===frozen.ownerId&&agreement.agreementId===frozen.agreementId&&agreement.agreementVersionId===frozen.agreementVersionId&&agreement.contentHash===frozen.agreementHash&&agreement.partnerRateBps===frozen.partnerRateBps&&owner?.name===frozen.name&&owner.subjectType===frozen.subjectType&&owner.creditCode===frozen.creditCode&&owner.status!=='SUSPENDED',409,'SCENE_AUTHORIZATION_CHANGED');
+ if(agreement.luxuryTerm){
+  const binding=await tx.partnerAgreementVehicle.findUnique({where:{vehicleId:candidate.vehicleId}});
+  ensure(binding?.revision===frozen.bindingRevision&&frozen.authorityPeriod&&frozen.vehicleId===candidate.vehicleId,409,'SCENE_AUTHORIZATION_CHANGED');
+ }
 }
 export async function scenarioPreparation(tx:any,id:string):Promise<ElectronicPreparationContext>{
  const c=await tx.orderChange.findUnique({where:{id},select:{kind:true}}),amendment=c?.kind==='LUXURY_SCENE_AMENDMENT';

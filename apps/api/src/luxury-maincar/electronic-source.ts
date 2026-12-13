@@ -5,7 +5,7 @@ import {mainCarTemplateFor,buildMainCarContractSource,assertMainCarPrice,assertM
 import {isSegmentedMainCar,mainCarScenePricingRule} from './segmented-policy';
 import {sceneDailyRentPricingDescription} from '../luxury-scenarios/pricing';
 import {usagePolicyAppendix} from '../usage/policy';
-import {requireFrozenSimpleAgreement} from '../partners/simple-agreements';
+import {requireFrozenLuxuryAgreement} from '../partners/luxury-authority';
 
 export function mainCarOrder(order:any){
  const main=order?.businessKind==='LUXURY_MAINCAR',plan=order?.finalPlanSnapshot;
@@ -28,7 +28,7 @@ export async function currentMainCarSource(tx:any,order:any){
  ensure(application?.customerId===order.customerId&&application.vehicleId===originalVehicleId,409,'MAINCAR_SOURCE_CHANGED','申请与订单原始车辆或主体不符');
  const source=await buildMainCarContractSource(tx,application,plan,frozen.template,frozen.documents);
  ensure(canonicalHash(source)===canonicalHash(frozen),409,'MAINCAR_SOURCE_CHANGED','实际主驾来源已变化');
- await requireFrozenSimpleAgreement(tx,originalVehicleId,plan.lessorSnapshot,plan.revenueRuleSnapshot,plan.lessorSnapshot.leaseRange);
+ await requireFrozenLuxuryAgreement(tx,originalVehicleId,plan.lessorSnapshot,plan.revenueRuleSnapshot,plan.lessorSnapshot.leaseRange);
  return source;
 }
 export function assertMainCarArchive(order:any,version:any,contract:any){

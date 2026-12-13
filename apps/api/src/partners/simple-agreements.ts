@@ -334,31 +334,40 @@ export async function readSimpleAgreementSnapshot(tx:any,vehicleId:string,range?
  if(!source||source.luxuryTerm||source.partnerRateBps===null)return null;
  return {...source,partnerRateBps:source.partnerRateBps};
 }
-export async function readLuxuryAgreementSnapshot(tx:any,vehicleId:string,range?:TermRange):Promise<LuxuryAgreementSnapshot|null>{
- return currentAgreement(tx,vehicleId,true,range);
+export async function readLuxuryAgreementSnapshot(tx:any,vehicleId:string,range?:TermRange,perVehicleRange?:TermRange):Promise<LuxuryAgreementSnapshot|null>{
+ return currentAgreement(tx,vehicleId,true,range,undefined,false,perVehicleRange);
+}
+// Forecast returns the intersection for display. It must never authorize a booking.
+export async function readLuxuryInventoryWindow(tx:any,vehicleId:string,from:Date,until:Date){
+ if(!(from<until))return null;
+ return currentAgreement(tx,vehicleId,true,{startsAt:from,endsAt:until},undefined,true);
 }
 const chinaDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'});
-async function currentAgreement(tx:any,vehicleId:string,allowLuxury:boolean,range?:TermRange,list?:Listing):Promise<LuxuryAgreementSnapshot|null>{
+async function currentAgreement(tx:any,vehicleId:string,allowLuxury:boolean,range?:TermRange,list?:Listing,forecast=false,perVehicleRange?:TermRange):Promise<LuxuryAgreementSnapshot|null>{
  const binding=list?list.binding:await tx.partnerAgreementVehicle?.findUnique({where:{vehicleId}});if(!binding||binding.releasedAt)return null;
  const [agreement,version,owner,vehicle]=list?[list.agreement,list.version,list.owner,list.vehicle]:await Promise.all([
   tx.partnerAgreement.findUnique({where:{id:binding.agreementId}}),tx.partnerAgreementVersion.findUnique({where:{id:binding.agreementVersionId}}),
   tx.vehicleOwner.findUnique({where:{id:binding.ownerId}}),tx.vehicle.findUnique({where:{id:vehicleId},include:{modelDefinition:true}})
  ]);
  if(!owner||owner.status==='SUSPENDED'||!vehicle||agreement?.status!=='ACTIVE'||agreement.ownerId!==owner.id||agreement.currentVersionId!==version?.id||version?.status!=='ACTIVE'||version.agreementId!==agreement.id||version.ownerId!==owner.id||!version.vehicleIds.includes(vehicleId))return null;
- const now=new Date(),period=range??{startsAt:now,endsAt:new Date(now.getTime()+1)};
+ const perVehicle=!!version.electronicTerms&&Object.hasOwn(version.electronicTerms,'luxury');
+ const now=new Date(),period=(perVehicle?perVehicleRange:undefined)??range??{startsAt:now,endsAt:new Date(now.getTime()+1)};
  if('startsAt' in period&&!(period.startsAt<period.endsAt))return null;
  const start='startsAt' in period?chinaDate.format(period.startsAt):period.startDate;
  const end='endsAt' in period?chinaDate.format(new Date(period.endsAt.getTime()-1)):period.endDate;
- if(start>end||version.validFrom&&version.validFrom>start||version.validUntil&&version.validUntil<end)return null;
+ if(start>end||version.validFrom&&version.validFrom>(forecast?end:start)||version.validUntil&&version.validUntil<(forecast?start:end))return null;
  const base={mode:'SIMPLE_AGREEMENT' as const,ownerId:owner.id,agreementId:agreement.id,agreementVersionId:version.id,versionId:version.id,contentHash:version.contentHash,title:version.title,vehicleId,modelId:vehicle.modelDefinitionId||null,modelName:vehicle.modelDefinition?.name||vehicle.model||vehicle.title,plateNumber:vehicle.plateNumber||'',validFrom:version.validFrom||null,validUntil:version.validUntil||null};
- if(version.electronicTerms&&Object.hasOwn(version.electronicTerms,'luxury')){
+ if(perVehicle){
   if(!allowLuxury)return null;
   try{
-   const row=vehicleTermFor(version,vehicle,period);if(!row)return null;
    const proof=await (list?list.proof(version):requireElectronicCooperationProof(tx,version));
    const window=readSignedWindow(version,vehicleId,proof,[]);
-   if(!window||'startsAt' in period&&period.startsAt<window.startsAt||
-    'startDate' in period&&period.startDate<chinaDate.format(window.startsAt))return null;
+   if(!window)return null;
+   const requested=forecast&&'startsAt' in period?{
+    startsAt:new Date(Math.max(+window.startsAt,+period.startsAt)),
+    endsAt:new Date(Math.min(+window.endsAt,+period.endsAt))}:period;
+   const row=vehicleTermFor(version,vehicle,requested);if(!row)return null;
+   if('startsAt' in requested?requested.startsAt<window.startsAt:requested.startDate<chinaDate.format(window.startsAt))return null;
    return{...base,partnerRateBps:row.mode==='REVENUE_SHARE'?row.partnerRateBps:null,
     luxuryTerm:{schema:'LUXURY_COOPERATION_R4',mode:row.mode,number:row.number,version:row.version,vin:row.vin,
      startsAt:window.startsAt.toISOString(),endsAt:window.endsAt.toISOString(),termHash:canonicalHash(row),

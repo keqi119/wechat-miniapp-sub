@@ -3,7 +3,7 @@ import type {Prisma} from '@prisma/client';
 import {ensure} from '../common/errors';
 import {mainCarVehicleFacts,type MainCarSnapshot} from '../luxury-maincar/policy';
 import {checkMainCarStockPlan,requireMainCarStockPlan} from '../luxury-maincar/holds';
-import {readSimpleAgreementSnapshot} from '../partners/simple-agreements';
+import {readLuxuryInventoryWindow} from '../partners/simple-agreements';
 import {calendarDay} from '../service-calendar/rules';
 import {shanghaiDay} from '../usage/rules';
 import {monthlyInventorySelect,scheduledSegmentEnd} from '../luxury-subscription/monthly-source';
@@ -12,7 +12,7 @@ import {DAY_MS} from './pricing-types';
 type InventoryRange={fromDate:string;throughDate:string;start:Date;end:Date};
 type BookingWindow={earliest:Date;latestEnd:Date};
 type Interval={vehicleId:string;start:Date;end:Date;planned?:{start:Date;end:Date};holdId?:string};
-type CarAvailability={vehicleId:string;validFrom:string|null;validUntil:string|null;orderId?:string|null;holdId?:string|null;assignmentChangeId?:string|null;phase?:'PUBLISHED'|'IN_USE'|'RESERVED'};
+type CarAvailability={vehicleId:string;validFrom:string|null;validUntil:string|null;authorizedFrom?:Date;authorizedUntil?:Date;orderId?:string|null;holdId?:string|null;assignmentChangeId?:string|null;phase?:'PUBLISHED'|'IN_USE'|'RESERVED'};
 const startOfDay=(day:string)=>new Date(day+'T00:00:00+08:00');
 function inventoryDate(date:string){
  try{calendarDay(date);}
@@ -82,18 +82,13 @@ export async function readCandidates(tx:Prisma.TransactionClient,snapshot:MainCa
   try{
    const plan=await requireMainCarStockPlan(tx,vehicle.id,snapshot.productVersionId);
    await checkMainCarStockPlan(tx,plan.id,snapshot.productHash);
-   const binding=await tx.partnerAgreementVehicle.findUnique({where:{vehicleId:vehicle.id}});
-   if(!binding)continue;
-   const version=await tx.partnerAgreementVersion.findUnique({where:{id:binding.agreementVersionId},select:{validFrom:true,validUntil:true}});
-   if(!version)continue;
-   const anchor=version.validFrom&&version.validFrom>range.fromDate?version.validFrom:range.fromDate;
-   if(anchor>range.throughDate||version.validUntil&&version.validUntil<anchor)continue;
-   const agreement=await readSimpleAgreementSnapshot(tx,vehicle.id,{startDate:anchor,endDate:anchor});
+   const agreement=await readLuxuryInventoryWindow(tx,vehicle.id,startOfDay(range.fromDate),new Date(+startOfDay(range.throughDate)+DAY_MS));
    if(agreement){
     const inconsistent=vehicle.assignments.length>1||vehicle.assignments.some(a=>a.orderId!==vehicle.reservedOrderId);
     // Active cars may appear in the forecast only when their allocation pointers agree.
     if(inconsistent||!['PUBLISHED','IN_USE','RESERVED'].includes(vehicle.status))continue;
-    result.push({vehicleId:vehicle.id,validFrom:agreement.validFrom,validUntil:agreement.validUntil,phase:vehicle.status as CarAvailability['phase'],holdId:vehicle.holdId,orderId:vehicle.reservedOrderId,assignmentChangeId:vehicle.assignments[0]?.changeId});
+    const authority=agreement.luxuryTerm?{authorizedFrom:new Date(agreement.luxuryTerm.startsAt),authorizedUntil:new Date(agreement.luxuryTerm.endsAt)}:{};
+    result.push({...authority,vehicleId:vehicle.id,validFrom:agreement.validFrom,validUntil:agreement.validUntil,phase:vehicle.status as CarAvailability['phase'],holdId:vehicle.holdId,orderId:vehicle.reservedOrderId,assignmentChangeId:vehicle.assignments[0]?.changeId});
    }
   }catch(error){if(!(error instanceof HttpException&&[400,403,404,409].includes(error.getStatus())))throw error;}
  }
@@ -134,7 +129,7 @@ async function readPlannedReleaseIntervals(tx:Prisma.TransactionClient,candidate
 
 function fits(c:CarAvailability,start:Date,end:Date,blocked:Map<string,Interval[]>){
  const from=shanghaiDay(start),through=shanghaiDay(new Date(+end-1));
- return (!c.validFrom||c.validFrom<=from)&&(!c.validUntil||c.validUntil>=through)&&!(blocked.get(c.vehicleId)||[]).some(row=>overlaps(start,end,row));
+ return start<end&&(!c.authorizedFrom||c.authorizedFrom<=start)&&(!c.authorizedUntil||c.authorizedUntil>=end)&&(!c.validFrom||c.validFrom<=from)&&(!c.validUntil||c.validUntil>=through)&&!(blocked.get(c.vehicleId)||[]).some(row=>overlaps(start,end,row));
 }
 
 export function projectSceneInventory(range:InventoryRange,candidates:CarAvailability[],occupied:Interval[],booking?:BookingWindow){
@@ -154,11 +149,25 @@ export function projectSceneInventory(range:InventoryRange,candidates:CarAvailab
  }
  let earliestBookableDate:string|null=null;
  if(booking){
-  const limit=Math.min(+booking.latestEnd,+range.end);
-  for(let ts=Math.max(+booking.earliest,+range.start);ts+3*DAY_MS<=limit;ts=+startOfDay(shanghaiDay(new Date(ts)))+DAY_MS){
-   if(!candidates.some(c=>fits(c,new Date(ts),new Date(ts+3*DAY_MS),blocked)))continue;
-   earliestBookableDate=shanghaiDay(new Date(ts));break;
+  // Each VIN must cover the full minimum rental. A morning return or an
+  // afternoon authority start can make a slot possible before the next midnight.
+  const minimum=3*DAY_MS;
+  let first=Infinity;
+  for(const candidate of candidates){
+   let cursor=Math.max(+booking.earliest,+range.start,candidate.validFrom?+startOfDay(candidate.validFrom):-Infinity,
+    candidate.authorizedFrom?.getTime()??-Infinity);
+   const limit=Math.min(+booking.latestEnd,+range.end,candidate.validUntil?+startOfDay(candidate.validUntil)+DAY_MS:Infinity,
+    candidate.authorizedUntil?.getTime()??Infinity);
+   if(cursor>=first||cursor+minimum>limit)continue;
+   for(const row of [...(blocked.get(candidate.vehicleId)??[])].sort((a,b)=>+a.start-+b.start)){
+    if(+row.end<=cursor||row.end<=row.start)continue;
+    if(+row.start>=cursor+minimum)break;
+    cursor=+row.end;
+    if(cursor+minimum>limit||cursor>=first)break;
+   }
+   if(cursor+minimum<=limit)first=Math.min(first,cursor);
   }
+  if(Number.isFinite(first))earliestBookableDate=shanghaiDay(new Date(first));
  }
  return {fromDate:range.fromDate,throughDate:range.throughDate,days,earliestAvailableDate:days.find(d=>d.availableVehicleCount>0)?.date??null,earliestBookableDate};
 }
@@ -173,7 +182,7 @@ export async function readSceneInventory(tx:Prisma.TransactionClient,snapshot:Ma
 
 export async function requireSceneInventory(tx:Prisma.TransactionClient,snapshot:MainCarSnapshot,start:Date,end:Date){
  const fromDate=shanghaiDay(start),throughDate=shanghaiDay(new Date(+end-1));
- const candidates=(await readCandidates(tx,snapshot,{fromDate,throughDate})).filter(c=>(!c.validFrom||c.validFrom<=fromDate)&&(!c.validUntil||c.validUntil>=throughDate));
+ const candidates=(await readCandidates(tx,snapshot,{fromDate,throughDate})).filter(c=>fits(c,start,end,new Map()));
  const occupied=await readSceneOccupancy(tx,candidates.map(c=>c.vehicleId),start,end);
  const blocked=new Set(occupied.map(row=>row.vehicleId));
  ensure(candidates.some(c=>!blocked.has(c.vehicleId)),409,'SCENE_STOCK_UNAVAILABLE','该时间段无可完整履约的场景车辆，请调整日期或车型');
