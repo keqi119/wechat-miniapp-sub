@@ -96,6 +96,23 @@ test('六个月档月付主驾按签约费率虚拟签署和首付，实交启�
   assert.equal(report.entries[0].orderId,order.id);
   assert.ok(report.entries[0].receiptId);
   assert.ok(!JSON.stringify(report).includes(customer.id));
+  const review=(fields:Record<string,string>={})=>{
+   const qs=new URLSearchParams({vehicleId:vehicle.id,agreementVersionId:binding.agreementVersionId,
+    assignmentId:report.entries[0].assignmentId,...fields});
+   return '/admin/partners/'+binding.ownerId+'/service-rent?'+qs;
+  };
+  const preview=async()=>h.get(review());
+  assert.equal((await preview()).months[0].state,'INCOMPLETE');
+  assert.deepEqual((await preview()).months[0].lines,[]);
+  assert.equal((await h.raw(review({grossFen:'1'}))).status,400);
+  assert.equal((await h.raw(review({vehicleId:'not-mine'}))).status,404);
+  assert.equal((await h.raw(review({agreementVersionId:'other'}))).status,404);
+  // The customer clock advanced ten days. Exercise both an expired session
+  // and a currently authenticated staff member without partner access.
+  assert.equal((await h.raw(review(),undefined,h.support)).status,401);
+  await h.db.adminSession.updateMany({where:{adminId:h.support.id},data:{expiresAt:new Date(Date.now()+3600000)}});
+  assert.equal((await h.raw(review(),undefined,h.support)).status,403);
+
   assert.equal(paused.monthlyUse.remainingMs,170*day);
   assert.equal(paused.monthlyPayment.prepaidRemainingMs,20*day);
   assert.equal(paused.depositAvailableAmount,2*fee);
@@ -166,6 +183,29 @@ test('六个月档月付主驾按签约费率虚拟签署和首付，实交启�
   assert.equal(paid.paidMonths,2);
   assert.equal(paid.monthlyPayment.prepaidRemainingMs,33*day);
   assert.equal(paid.monthlyPayment.nextDueAt,new Date(resumedAt+50*day).toISOString());
+  const nextReturn={...command(paid.currentSegment.revision),requestedReturnDate:new Date(resumedAt+20*day).toISOString().slice(0,10),reason:'再次按需暂停'};
+  const currentPath='/segments/'+paid.currentSegment.id;
+  await h.post(path+currentPath+'/request-return',nextReturn,customer);
+  await h.post(admin+currentPath+'/approve-pause',command((await read()).currentSegment.revision));
+  t.mock.timers.setTime(resumedAt+20*day);
+  await refreshProof(h,order.id,customer);
+  assert.equal((await preview()).months[0].state,'HANDOVER','仍未交还时不能入账');
+  await handover(h,order.id,customer,'RETURN',1150);
+  const ready=await preview(),[rent]=ready.months;
+  assert.equal(rent.state,'READY');
+  assert.equal(ready.months.length,1);
+  assert.equal(rent.grossFen,fee);assert.equal(rent.cashFen,fee);assert.equal(rent.depositFen,0);
+  assert.deepEqual(rent.lines.map((r:any)=>r.durationMs),[10*day,20*day]);
+  assert.deepEqual(rent.lines.map((r:any)=>r.basisFen),[1399967,2799933]);
+  assert.equal(rent.partnerFen,3191924);
+  assert.equal(rent.lines[0].from,new Date(started).toISOString());
+  assert.equal(rent.lines[1].from,new Date(resumedAt).toISOString());
+  assert.equal(rent.lines[1].to,new Date(resumedAt+20*day).toISOString());
+  const again=await h.get(review({assignmentId:rent.lines[1].assignmentId}));
+  assert.deepEqual(again.months,ready.months,'同一服务月两个入口应返回同一份归集结果');
+  assert.equal(JSON.stringify(ready).includes(customer.id),false);
+  assert.equal(await h.db.partnerRevenueEvent.count({where:{orderId:order.id}}),0);
+
   assert.equal(h.externalCalls+h.realSmsSends,0);
  },undefined,{dailyRent:true,prepaidMonths:6,signedRevenue:true});
 });

@@ -1,11 +1,12 @@
 import {useEffect,useRef,useState} from 'react';
 import {api} from './core';
+import {ServiceRent} from './service-rent';
 import {ErrorNotice} from './ui';
 import {beijingTime,exactTime,localMonth,type Identity} from './partner-fixed-rent-model';
 import './rent-performance.css';
 
 const sourceText={MAIN:'主驾',SCENE:'场景换出',RESTORE:'换回主驾',DRAW:'抽卡配车',DESIGNATED:'付费指定'};
-type Drive={
+type Drive={canReviewBase?:boolean;
  source:keyof typeof sourceText;orderId:string;assignmentId:string;receiptId:string;deliveryId:string;returnId:string;
  durationMs:number;from:string;to:string;deliveredAt:string;returnedAt:string;digest:string;
 };
@@ -33,7 +34,7 @@ function checked(r:Report,i:Identity,month:string){
  if(ms!==r.confirmedMs)throw issue;
  return r;
 }
-function Result({r}:{r:Report}){
+function Result({r,rate}:{r:Report;rate:number}){
  const waiting=r.pendingCount-r.open-r.conflicts;
  return <div className="rent-result" aria-live="polite">
   <div className="rent-head">
@@ -50,11 +51,13 @@ function Result({r}:{r:Report}){
    <dl>{[['实际交付',beijingTime(d.deliveredAt)],['实际收车',beijingTime(d.returnedAt)],['交付单',d.deliveryId],
     ['交还单',d.returnId],['收车凭证',d.receiptId],['实车分配记录',d.assignmentId],['核验摘要',d.digest]].map(([label,value])=>
      <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+   {d.canReviewBase===true&&<ServiceRent identity={{ownerId:r.ownerId,vehicleId:r.vehicleId,vin:r.vin,
+    agreementVersionId:r.agreementVersionId,partnerRateBps:rate}} focus={d}/>}
   </details>)}
   <p className="rent-notes">核对至 {beijingTime(r.asOf)}。上方时段只列本月内的部分，展开可核对完整交接记录。收入分成另按服务月和实际收款核算。</p>
  </div>;
 }
-export function RentPerformance({identity}:{identity:Identity}){
+export function RentPerformance({identity,rate}:{identity:Identity;rate:number}){
  const [open,setOpen]=useState(false),[month,setMonth]=useState(()=>localMonth(Date.now()));
  const [busy,setBusy]=useState(false),[error,fail]=useState<unknown>(),[data,show]=useState<Report>();
  const active=useRef<AbortController|null>(null);
@@ -84,7 +87,7 @@ export function RentPerformance({identity}:{identity:Identity}){
     <div><label>履约月份<input type="month" value={month} onChange={e=>{reset();setMonth(e.target.value);}}/></label>
      <button type="button" disabled={busy} onClick={query}>{busy?'正在核对…':'查询交接'}</button></div></header>
    {!!error&&<ErrorNotice error={error}/>}
-   {data&&<Result r={data}/>}
+   {data&&<Result r={data} rate={rate}/>}
   </section>}
  </div>;
 }

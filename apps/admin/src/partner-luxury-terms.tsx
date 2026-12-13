@@ -29,7 +29,7 @@ export function LuxuryTermsSummary({source}:{source:Row}){
       <span>主驾场景补差　{lookup(choices.participation,t.sceneDifference)}</span><span>超里程费　{lookup(choices.participation,t.excessMileage)}</span></>}
    </div>
    {t.mode==='REVENUE_SHARE'&&source.id&&source.ownerId&&source.status==='ACTIVE'&&write('partners')&&
-    <RentPerformance key={[source.ownerId,source.id,t.vehicleId,t.vin].join('/')}
+    <RentPerformance rate={t.partnerRateBps} key={[source.ownerId,source.id,t.vehicleId,t.vin].join('/')}
      identity={{ownerId:source.ownerId,agreementVersionId:source.id,vehicleId:t.vehicleId,vin:t.vin}}/>}
    {t.mode==='FIXED_RENT'&&source.id&&source.ownerId&&source.status==='ACTIVE'&&write('partners')&&
     <FixedRentPreview key={[source.ownerId,source.id,t.vehicleId,t.vin].join('/')} monthlyAmountFen={t.monthlyAmountFen}

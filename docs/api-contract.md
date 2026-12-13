@@ -1,5 +1,16 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 主驾服务月租金试算 1.4.9
+
+`GET /admin/partners/:ownerId/service-rent?agreementVersionId=…&vehicleId=…&assignmentId=…`。要求合作商管理权限和当前有效后台身份。三个查询字段分别是签署版本、车辆、已核交接对应的分配记录。只允许核对归属该合作商的实车及分成版本。原履约明细的 `canReviewBase` 表示支持按月付签约规则试算。
+
+返回订单、约定、车辆、原分配标识、签约比例和该段涉及的 `months[]`。同一服务月从不同交接记录进入，按同一来源生成摘要。服务月从实际交付开始累计满 30 天，审批并实际收回到再交付之间不占用时长。有效租金账单按原序号排序后跳过已作废的预约，保留原始账单及序号。
+
+- 每期含 `billId, billSequence, month, state, sourceHash, usedMs, coveredMs, grossFen, cashFen, depositFen`。金额单位为分，比例为基点。服务时长单位为毫秒。
+- `READY` 表示具备试算条件。仅返回本车、本约定的 `lines[]` 及 `vehicleMs, basisFen, partnerFen`。有效回款和用于清偿该租金行的真实保证金核销按同一账单归集一次。原支付已用于旧分成事件的转入待核。保底车辆保留时间权重，分成为零。
+- `INCOMPLETE` 未满完整服务月，`HANDOVER` 实际交接尚未核齐，`FUNDS` 收退款、核销或扣减需核实，`PARTIAL` 部分收款的归属待核，`AGREEMENT` 须核对另行签署的尾差规则。上述状态明细为空，合计字段零值不代表结算结果。
+- 时段冲突、使用其他签约规则、缺少必要资料、归属或签署证据变化时拒绝试算。试算不生成付款、结算或客户账单，不提供手填时段、金额或分成比例的入口。
+
 ## 逐车分成履约核对 1.4.8
 
 `GET /admin/partners/:ownerId/rent-performance?agreementVersionId=…&vehicleId=…&month=YYYY-MM`。管理端从已签署的逐车分成约定进入，要求合作商管理权限和有效后台身份。仅接收这三项查询条件。按北京时间自然月和已发生的合作期间核对，含起不含止。

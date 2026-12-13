@@ -4,6 +4,7 @@ import {ZodError} from 'zod';
 import {luxuryAppId} from '../business-scope/policy';
 import {ensure} from '../common/errors';
 import {fixedRentMonthBounds} from './fixed-rent-window';
+import {isMonthlyMainCar} from '../luxury-subscription/monthly-policy';
 import {rentEvidence} from './rent-drive-evidence';
 import {reviewRequest,summarizePerformance,type Pending,type RentDrive} from './rent-performance-policy';
 
@@ -17,6 +18,7 @@ export async function reviewRentPerformance(tx:Prisma.TransactionClient,ownerId:
  const rows=await tx.vehicleAssignment.findMany({where:{vehicleId,
   order:{originAppId:luxuryAppId,contractMode:'ELECTRONIC',businessKind:{in:['LUXURY_MAINCAR','LUXURY_BLIND_BOX']}},
   startAt:{gte:w.startsAt,lt:new Date(cutoff)},OR:[{endAt:null},{endAt:{gt:new Date(start)}}]},orderBy:[{startAt:'asc'},{id:'asc'}]});
+ const monthly=new Set<string>();
  const confirmed:RentDrive[]=[],pending:Pending[]=[];
  for(const a of rows){
   // No customer identifiers or documents from unverified orders leave here.
@@ -31,10 +33,12 @@ export async function reviewRentPerformance(tx:Prisma.TransactionClient,ownerId:
    const {drive}=await reader.read(a);
    if(drive.ownerId!==ownerId||drive.agreementVersionId!==agreementVersionId){pending.push({status:'CHECK'});continue;}
    confirmed.push(drive);
+   if(isMonthlyMainCar((await reader.checkedOrder(drive.orderId)).order))monthly.add(drive.orderId);
   }catch(error){
    if(!(error instanceof ZodError||error instanceof HttpException&&[400,404,409,422].includes(error.getStatus())))throw error;
    pending.push({status:'CHECK'});
   }
  }
- return summarizePerformance(w,month,confirmed,pending,+now);
+ const report=summarizePerformance(w,month,confirmed,pending,+now);
+ return {...report,entries:report.entries.map(e=>({...e,canReviewBase:monthly.has(e.orderId)}))};
 }
