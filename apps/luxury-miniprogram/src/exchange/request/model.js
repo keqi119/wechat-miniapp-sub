@@ -59,7 +59,7 @@ function heldFees(v){
  const o=v.offer;
  const booked=v.status==='CONFIRMED';
  if(o?.status==='COMPLETED'){
-  check(v.status==='CLOSED'&&v.revision===2&&o.revision===2&&v.locked===false&&o.canPay===false&&id(o.id)&&v.transferStage==='RETURNED');
+  check(v.status==='CLOSED'&&v.revision===2&&o.revision===2&&v.locked===false&&o.canPay===false&&id(o.id)&&['RETURNED','RESTORED'].includes(v.transferStage));
   return {held:false};
  }
  if(o?.status==='CANCELLED'){
@@ -92,15 +92,16 @@ const milestones={
  CUSTOMER_CONFIRMED:['等待交付完成','你已确认交付凭据，等待现场人员办结。'],
  IN_USE:['指定车使用中','请按约定时间和地点归还指定车。'],
  RETURN_DUE:['指定车已归还','请按约定办理返程，收车凭据已留存。'],
+ RESTORED:['返程车已交付','本次换车已完成，继续使用原订阅。'],
  RETURNED:['交接已完成','指定车已归还，费用另行结算。'],
 };
 function readProgress(v,quote){
  const stage=v.transferStage,records=v.handovers;
- if(stage===undefined){check(!records);return null;}
+ if(stage===undefined){check(!records&&!v.recovery);return null;}
  check((quote.booked||v.status==='CLOSED')&&Object.hasOwn(milestones,stage)&&Array.isArray(records));
  const legs=['ORIGINAL_RETURN','DESIGNATED_DELIVERY','DESIGNATED_RETURN'],names=['交还原车','接收指定车','交还指定车'];
- const length=stage==='ORIGINAL_RETURNED'?1:['RETURN_DUE','RETURNED'].includes(stage)?3:2;
- check(length===records.length&&new Set(records.map(x=>x.id)).size===length&&(stage==='RETURNED')===(v.status==='CLOSED'));
+ const length=stage==='ORIGINAL_RETURNED'?1:['RETURN_DUE','RETURNED','RESTORED'].includes(stage)?3:2;
+ check(length===records.length&&new Set(records.map(x=>x.id)).size===length&&(['RETURNED','RESTORED'].includes(stage))===(v.status==='CLOSED'));
  let at=0;
  const steps=legs.slice(0,length).map((leg,i)=>{
   const h=records.find(r=>r.leg===leg);
@@ -109,7 +110,11 @@ function readProgress(v,quote){
   at=time(h.actualAt);
   return {id:h.id,label:names[i],date:shortTime(h.actualAt),done:status==='COMPLETED'};
  });
- return {steps,title:milestones[stage][0],note:milestones[stage][1],reviewId:stage==='PUBLISHED'?steps[1].id:''};
+ const back=v.recovery;
+ const labels={READY:'查看返程安排',DRAWN:'核对返程车辆',CONFIRMED:stage==='RESTORED'?'查看返程记录':'查看返程交接'};
+ if(back)check(['IN_USE','RETURN_DUE','RESTORED'].includes(stage)&&v.offer?.returnKind!=='END_SEGMENT'&&id(back.id)&&Object.hasOwn(labels,back.status));
+ if(stage==='RESTORED')check(back?.status==='CONFIRMED');
+ return {steps,title:milestones[stage][0],note:milestones[stage][1],returnId:back?.id||'',returnAction:back?labels[back.status]:'',reviewId:stage==='PUBLISHED'?steps[1].id:''};
 }
 function readRecord(v,orderId){
  check(v?.orderId===orderId&&id(v.id)&&id(v.custodyId)&&Object.hasOwn(states,v.status)&&

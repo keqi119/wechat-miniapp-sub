@@ -9,7 +9,7 @@ import type {LuxuryBlindBoxCustody} from '@prisma/client';
 import type {JourneyHarness} from './seven-module-journey-fixtures';
 import {alternateMainCar} from './luxury-scenario-fixture';
 
-export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCustody,customer:any,other:any,archive:(kind:DesignationKind,id:string,revision:number)=>Promise<void>,exchange:'PAY'|'EXPIRED'|'DELIVER'|null=null,ctx?:import('node:test').TestContext){
+export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCustody,customer:any,other:any,archive:(kind:DesignationKind,id:string,revision:number)=>Promise<void>,exchange:'PAY'|'EXPIRED'|'DELIVER'|null=null,ctx?:import('node:test').TestContext,flows?:import('./luxury-blindbox-transfer-fixture').RecoveryFlows){
  const orderId=used.orderId;
  const first=await h.db.vehicle.findUniqueOrThrow({where:{id:used.vehicleId}});
  const agreement=await h.db.partnerAgreementVehicle.findFirstOrThrow({where:{vehicleId:first.id}});
@@ -265,7 +265,7 @@ export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCus
    assert.ok(check.lines.every((l:any)=>l.collectionAgent!=='无'&&l.refundAgent!=='无'));
    assert.equal((await h.db.serial(tx=>requireDesignationArchives(tx,secondId,new Date()))).length,required.length);
    if(exchange){
-    await checkoutJourney(h,used,customer,other,exchange,self,secondId,details,ctx);
+    await checkoutJourney(h,used,customer,other,exchange,self,secondId,details,ctx,flows);
     return req.id;
    }
    await h.post(path+'/'+req.id+'/cancel',{revision:0},customer);

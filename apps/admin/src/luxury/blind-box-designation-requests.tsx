@@ -158,7 +158,7 @@ export function DesignationRequests({orderId,path,rows,write,refreshKey,onTransf
     <button type="button" className="text-button" onClick={read.retry}>刷新交接状态</button></div>
    <div className="blind-application-route"><span>换出　{when(booked.startsAt)} · {booked.outboundLocation}</span>
     <span>交还　{when(booked.endsAt)} · {booked.returnLocation}</span>
-    <span>{booked.offer.returnKind==='END_SEGMENT'?'段末直接归还':booked.offer.returnKind==='ORIGINAL_MODEL'?'返程优先原车型，不保证同一辆车':'返程已留套餐车源，待免费抽取'}</span>
+    <span>{booked.offer.returnKind==='END_SEGMENT'?'段末直接归还':booked.offer.returnKind==='ORIGINAL_MODEL'?'返程优先原车型，不保证同一辆车':'已预留套餐车源，返程时优先核对原车型'}</span>
    </div>
    <DesignationTransfers key={booked.id} path={path} id={booked.id} orderId={orderId} write={write} refresh={onTransfer} revision={refreshKey}/>
   </div>}

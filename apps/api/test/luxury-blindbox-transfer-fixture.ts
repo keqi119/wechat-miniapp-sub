@@ -4,8 +4,9 @@ import type {TestContext} from 'node:test';
 import type {LuxuryBlindBoxCustody} from '@prisma/client';
 import type {JourneyHarness} from './seven-module-journey-fixtures';
 
+export type RecoveryFlows={sign:(id:string,rotation:boolean)=>Promise<void>;deliver:(id:string,km:number)=>Promise<LuxuryBlindBoxCustody>};
 export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustody,customer:any,other:any,
- path:string,paymentId:string,d:any,ctx:TestContext){
+ path:string,paymentId:string,d:any,ctx:TestContext,{sign,deliver}:RecoveryFlows){
  const {orderId}=used,route=path+'/transfers',ops=route.replace('/customer/','/admin/');
  const head=()=>h.get(ops,h.maker),mine=()=>h.get(route,customer);
  const order=()=>h.db.order.findUniqueOrThrow({where:{id:orderId}});
@@ -85,7 +86,56 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  assert.deepEqual(await periods(),before);
  const third=await head();
  assert.equal(third.nextLeg,'DESIGNATED_RETURN');
+ assert.equal(third.canPrepareReturn,true);
+ const list='/customer/luxury/blind-box/designation-orders';
+ assert.ok((await h.get(list,customer)).items.some((item:any)=>item.orderId===orderId));
+ assert.deepEqual((await h.get(list,other)).items,[]);
+ const prepare=ops.replace('/transfers','/return-allocation');
+ const input={version:third.version,idempotencyKey:randomUUID()};
+ await h.reject(prepare,input,h.finance,'FORBIDDEN');
+ await h.reject(prepare,{...input,version:input.version==='0'.repeat(64)?'1'.repeat(64):'0'.repeat(64)},h.maker,'REVISION_CONFLICT');
+ const oldHold=(await locks())[0];
+ assert.notEqual(oldHold.vehicleId,used.vehicleId);
+ const setReady=(id:string,ready:boolean)=>h.db.vehicle.update({where:{id},data:{catalogPublished:ready}});
+ await setReady(oldHold.vehicleId,false);
+ await setReady(used.vehicleId,false);
+ await h.reject(prepare,input,h.maker,'BLIND_BOX_RETURN_SHORTAGE');
+ assert.equal((await locks())[0].id,oldHold.id);
+ await setReady(used.vehicleId,true);
+ const recovery=await h.post(prepare,input);
+ assert.deepEqual(await h.post(prepare,input),recovery);
+ assert.equal((await mine()).recovery.id,recovery.id);
+ assert.equal((await head()).canPrepareReturn,false);
+ assert.equal((await locks()).length,0);
+ const allocation='/customer/luxury/blind-box/allocations/'+recovery.id;
+ const candidates=allocation+'/candidates?round=FIRST';
+ await h.reject(candidates,undefined,other,'NOT_FOUND');
+ const selection=await h.get(candidates,customer);
+ assert.equal(selection.mechanism,'ORIGINAL_MODEL');
+ assert.equal(selection.items.length,1);
+ await setReady(used.vehicleId,false);
+ await setReady(oldHold.vehicleId,true);
+ const changed=await h.get(candidates,customer);
+ assert.notEqual(changed.fingerprint,selection.fingerprint);
+ await h.reject(allocation+'/draw',{round:'FIRST',revision:selection.revision,candidateFingerprint:selection.fingerprint,
+  idempotencyKey:randomUUID()},customer,'BLIND_BOX_CANDIDATES_CHANGED');
+ assert.equal(await h.db.luxuryBlindBoxDraw.count({where:{allocationId:recovery.id}}),0);
+ await setReady(used.vehicleId,true);
+ await setReady(oldHold.vehicleId,false);
+ const mineList='/customer/luxury/blind-box/orders/'+orderId+'/allocations';
+ const opened=(await h.get(mineList,customer)).items.find((r:any)=>r.id===recovery.id);
+ assert.equal(opened.kind,'RETURN');assert.ok(opened.location);assert.equal(opened.designationId,d.designationId);
+ await sign(recovery.id,false);
+ const ready=await h.db.luxuryBlindBoxAllocation.findUniqueOrThrow({where:{id:recovery.id}});
+ assert.equal(ready.currentVehicleId,used.vehicleId);
+ assert.equal(ready.status,'CONFIRMED');
+ assert.equal((await h.db.luxuryBlindBoxDraw.findFirstOrThrow({where:{allocationId:ready.id}})).pointsSpent,0);
+ assert.equal((await order()).vehicleId,assigned);
+ assert.equal(await h.db.luxuryBlindBoxCustody.count({where:{orderId}}),1);
  ctx.mock.timers.setTime(Date.parse(d.endsAt));
+ await h.reject('/admin/luxury/blind-box/orders/'+orderId+'/handovers',{direction:'DELIVERY',allocationId:ready.id,
+  actualAt:new Date().toISOString(),readingKm:611,location:'本地交接场地',inspection:'实际尚未归还',
+  fileIds:[await evidence()],idempotencyKey:randomUUID()},h.maker,'BLIND_BOX_RECOVERY_RECEIPT');
  const back={...common,leg:third.nextLeg,readingKm:drive.readingKm+18,actualAt:new Date().toISOString(),
   fileIds:[await evidence()],version:third.version,idempotencyKey:randomUUID()};
  const last=await h.post(ops,back);
@@ -93,11 +143,32 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  assert.equal((await mine()).steps[2].status,'COMPLETED');
  assert.equal((await h.get('/customer/handovers/'+last.id,customer)).signingReadiness.stage,'RECEIVED');
  assert.equal((await h.post(ops,back)).id,last.id);
- assert.equal((await locks()).length,1);
+ assert.equal((await locks()).length,0);
  assert.equal(await h.db.vehicleReceiptEvent.count({where:{orderId}}),2);
  assert.equal((await h.db.vehicle.findUniqueOrThrow({where:{id:assigned}})).mileageKm,back.readingKm);
  assert.deepEqual(await periods(),before);
  const scoped=(await h.get(path.slice(0,path.lastIndexOf('/')),customer)).items[0];
  assert.equal(scoped.transferStage,'RETURN_DUE');
  assert.deepEqual(scoped.handovers.map((w:any)=>w.id).sort(),[original.id,next.id,last.id].sort());
+ assert.equal(scoped.recovery.id,ready.id);
+ assert.equal(scoped.recovery.status,'CONFIRMED');
+ ctx.mock.timers.tick(60_000);
+ const restored=await deliver(ready.id,611);
+ assert.equal(restored.vehicleId,used.vehicleId);assert.notEqual(restored.id,used.id);
+ assert.equal(+restored.deliveredAt,Date.parse(back.actualAt)+60_000);
+ assert.equal(restored.segmentReservationId,used.segmentReservationId);
+ assert.equal(+restored.rotationDueAt-+restored.deliveredAt,720*3600000);
+ assert.equal(await h.db.vehicleAssignment.count({where:{orderId}}),3);
+ assert.equal(await h.db.luxuryBlindBoxCustody.count({where:{orderId,returnedAt:null}}),1);
+ assert.equal((await h.db.luxuryBlindBoxDesignation.findUniqueOrThrow({where:{id:d.designationId}})).status,'CLOSED');
+ assert.equal((await h.get(path.slice(0,path.lastIndexOf('/')),customer)).items[0].transferStage,'RESTORED');
+ assert.equal((await h.get(list,customer)).items.filter((v:any)=>v.orderId===orderId).length,1);
+ assert.deepEqual(await periods(),before);
+ const {requireElectronicSwapChain}=await import('../src/vehicle-changes/electronic-source');
+ const checkChain=()=>h.db.serial(async tx=>requireElectronicSwapChain(tx,await tx.order.findUniqueOrThrow({where:{id:orderId}})));
+ assert.ok((await checkChain()).ready);
+ await h.db.luxuryBlindBoxAllocation.update({where:{id:ready.id},data:{readinessSnapshot:{...ready.readinessSnapshot as any,priorModelKey:'changed'}}});
+ await assert.rejects(checkChain());
+ await h.db.luxuryBlindBoxAllocation.update({where:{id:ready.id},data:{readinessSnapshot:ready.readinessSnapshot as any}});
+ assert.ok((await checkChain()).ready);
 }

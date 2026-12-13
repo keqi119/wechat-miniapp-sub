@@ -1,3 +1,4 @@
+import {selectRecoveryInventory} from './designation-recovery-policy';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {ensure} from '../common/errors';
@@ -23,6 +24,7 @@ export type Allocation={
  poolVersionId:string;ruleVersionId:string;scope:PoolModel[];
  startsAt:Date;endsAt:Date;status:'READY'|'DRAWN'|'CONFIRMED'|'CANCELLED';revision:number;
  current:ActiveHold|null;redrawCount:number;
+ recovery?:{custodyId:string;priorModelKey:string;vehicleId:string};
  rotation?:{custodyId:string;vehicleId:string;notice?:{revision:number;receivedAt:string;timely:boolean;candidateFingerprint:string}};
 };
 export type DrawCandidateSnapshot=CandidateSnapshot&{
@@ -65,11 +67,16 @@ function checkRound(allocation:Allocation,round:DrawRound){
 
 async function snapshot(store:DrawStore,allocation:Allocation,round:DrawRound,at:Date){
  const stock=await store.eligibleStock(allocation);
- const matchable=allocation.rotation?stock.filter(vehicle=>vehicle.id!==allocation.rotation!.vehicleId):stock;
+ const {recovery}=allocation;
+ const inventory=round==='FIRST'&&recovery?selectRecoveryInventory(allocation.scope,stock,recovery.priorModelKey,recovery.vehicleId):null;
+ const exclude=allocation.rotation?.vehicleId??recovery?.vehicleId;
+ const matchable=inventory?.vehicles??(exclude?stock.filter(vehicle=>vehicle.id!==exclude):stock);
  const candidates=buildCandidateSnapshot(allocation.scope,matchable,at,round==='REDRAW'?allocation.current?.modelKey??undefined:undefined);
  const source={
   allocationId:allocation.id,poolVersionId:allocation.poolVersionId,ruleVersionId:allocation.ruleVersionId,
   startsAt:allocation.startsAt.toISOString(),endsAt:allocation.endsAt.toISOString(),revision:allocation.revision,round,
+  ...(recovery?{recoveryCustodyId:recovery.custodyId,mechanism:inventory?.kind??'POINTS_REDRAW',
+   recoverySupplyHash:canonicalHash(candidates.items)}:{}),
   ...(allocation.rotation?{rotationCustodyId:allocation.rotation.custodyId}:{}),
  };
  return {...candidates,...source,fingerprint:canonicalHash({...source,candidates:candidates.fingerprint})};
@@ -81,7 +88,7 @@ export async function publicCandidates(store:DrawStore,owner:OwnerScope,id:strin
  await store.verifyReady(allocation,at);
  const fresh=await snapshot(store,allocation,round,at);
  return {allocationId:fresh.allocationId,revision:fresh.revision,round,checkedAt:fresh.checkedAt,startsAt:fresh.startsAt,endsAt:fresh.endsAt,
-  fingerprint:fresh.fingerprint,items:disclosedGroups(fresh)};
+  ...(fresh.mechanism?{mechanism:fresh.mechanism}:{}),fingerprint:fresh.fingerprint,items:disclosedGroups(fresh)};
 }
 
 export function publicReceipt(receipt:DrawReceipt){

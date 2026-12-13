@@ -4,6 +4,7 @@ import {Db} from '../common/db';
 import {ensure} from '../common/errors';
 import {customerScope,staffActor} from '../luxury-maincar/controller';
 import {prepareBlindBoxRotation} from './rotation-service';
+import {recoveryProof} from './designation-recovery';
 import {rotationAction,rotationProof} from './rotation-policy';
 import {initialId} from './initial-input';
 import {customerRotationInbox,rotationQueue} from './rotation-queue';
@@ -70,12 +71,15 @@ export class LuxuryBlindBoxRotationController{
    for(const row of rows){
     const parsed=rotationProof.safeParse(row.readinessSnapshot);
     const rotation=row.sourceKey.startsWith('rotation:');
+    const returning=row.sourceKey.startsWith('recovery:');
+    const proof=returning?recoveryProof.safeParse(row.readinessSnapshot):null;
+    if(returning&&(!proof?.success||row.sourceKey!=='recovery:'+proof.data.custodyId))continue;
     if(rotation&&(!parsed.success||row.sourceKey!=='rotation:'+parsed.data.custodyId))continue;
     const current=parsed.success?await tx.luxuryBlindBoxCustody.findFirst({where:{
      id:parsed.data.custodyId,contractId:row.contractId,orderId,customerId:owner.customerId,
     }}):null;
     if(rotation&&!current)continue;
-    if(row.status!=='CONFIRMED'&&(row.endsAt<=now||(rotation?
+    if(row.status!=='CONFIRMED'&&(row.endsAt<=now||(returning?order.status!=='ACTIVE':rotation?
      order.status!=='ACTIVE'||(current?.returnedAt?current.returnKind!=='ROTATION'||order.currentAssignmentId!==null:order.currentAssignmentId!==current?.assignmentId):
      order.status!=='AWAITING_HANDOVER')))continue;
     const draw=row.draws[0];
@@ -89,7 +93,8 @@ export class LuxuryBlindBoxRotationController{
      orderId,customerId:owner.customerId,archiveVersion:{archive:{subjectType:'BLIND_BOX_ALLOCATION',subjectId:row.id}},
     },select:{id:true,kind:true,status:true}}):[];
     items.push({
-     id:row.id,orderId,ruleVersionId:row.ruleVersionId,kind:rotation?'ROTATION':'INITIAL',status:row.status,revision:row.revision,redrawCount:row.redrawCount,handovers:row.handovers,documents:docs,
+     id:row.id,orderId,ruleVersionId:row.ruleVersionId,kind:returning?'RETURN':rotation?'ROTATION':'INITIAL',status:row.status,revision:row.revision,redrawCount:row.redrawCount,handovers:row.handovers,documents:docs,
+     ...(proof?.success?{location:proof.data.handoverLocation,designationId:proof.data.designationId}:{}),
      startsAt:row.startsAt,endsAt:row.endsAt,...(current&&parsed.success?{
       location:parsed.data.handoverLocation,deadlineAt:deadline,noticeDueAt:deadline&&new Date(+deadline-72*3600000),
       receivedAt:parsed.data.notice?.receivedAt??null,timely:parsed.data.notice?.timely??null,

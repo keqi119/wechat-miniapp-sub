@@ -12,7 +12,9 @@ type Status='COMPLETED'|'PUBLISHED'|'OBJECTION_SUBMITTED'|'CUSTOMER_CONFIRMED';
 const titles={ORIGINAL_RETURN:'原车收回',DESIGNATED_DELIVERY:'指定车交付',DESIGNATED_RETURN:'指定车收回'};
 const actions={ORIGINAL_RETURN:'登记原车收回',DESIGNATED_DELIVERY:'登记指定车交付',DESIGNATED_RETURN:'登记指定车收回'};
 const labels={COMPLETED:'已完成',PUBLISHED:'待客户核对',CUSTOMER_CONFIRMED:'客户已确认',OBJECTION_SUBMITTED:'客户提出异议'};
+const recoveryLabels={READY:'返程待客户办理',DRAWN:'待客户确认返程车',CONFIRMED:'返程车已确认'};
 interface Data{
+ canPrepareReturn?:boolean;recovery?:{id:string;status:keyof typeof recoveryLabels;startsAt:string;endsAt:string};
  orderId:string;designationId:string;version:string;nextLeg:Leg|null;pendingCancellation:boolean;returnKind:string;
  nextVehicle:{plate:string;vin:string;model:string;year:number;lessorName:string}|null;location:string;
  steps:{leg:Leg;status:Status;handoverId:string;plate:string;actualAt:string;revision:number;objection?:string}[];
@@ -49,6 +51,10 @@ function Records({path,id,orderId,write,refresh,revision,history}:Props){
    r.steps.some((s,i)=>s.leg!==order[i]||!Object.hasOwn(labels,s.status)||!s.handoverId||!Number.isFinite(Date.parse(s.actualAt))||
     s.status!=='COMPLETED'&&(i!==1||r.steps.length!==2)||!Number.isInteger(s.revision)||s.revision<1))
    throw Error('交接资料与本次换车不一致，请刷新核对。');
+  const returnable=r.returnKind!=='END_SEGMENT'&&r.steps[1]?.status==='COMPLETED';
+  if(r.canPrepareReturn&&(!returnable||r.recovery)||r.recovery&&(!returnable||!r.recovery.id||
+   !Object.hasOwn(recoveryLabels,r.recovery.status)||!(Date.parse(r.recovery.startsAt)<Date.parse(r.recovery.endsAt))))
+   throw Error('返程配车进度已变化，请刷新核对指定车交付及约定返程。');
   const last=r.steps.at(-1);
   const expected=r.pendingCancellation?null:last?.status==='OBJECTION_SUBMITTED'?'DESIGNATED_DELIVERY':
    !last||last.status==='COMPLETED'?order[r.steps.length]??null:null;
@@ -58,7 +64,7 @@ function Records({path,id,orderId,write,refresh,revision,history}:Props){
  const read=useRead(load);
  if(read.error)return <ErrorNotice error={read.error} retry={read.retry}/>;
  if(!read.value)return <span>正在读取交接凭据…</span>;
- const {steps,nextLeg:leg,nextVehicle:car,version,location,pendingCancellation,returnKind}=read.value;
+ const {steps,nextLeg:leg,nextVehicle:car,version,location,pendingCancellation,returnKind,recovery,canPrepareReturn}=read.value;
  const last=steps.at(-1),correction=last?.status==='OBJECTION_SUBMITTED',outbound=leg==='DESIGNATED_DELIVERY';
  const allowed=write&&!history&&can(api.session?.user.permissions??[],'handovers.write');
  const state=pendingCancellation?'请先核对取消申请':!last?'待收回原车':last.status!=='COMPLETED'?labels[last.status]:
@@ -69,6 +75,11 @@ function Records({path,id,orderId,write,refresh,revision,history}:Props){
   {steps.map(step=><a key={step.leg} href={'#handovers?record='+encodeURIComponent(step.handoverId)}>
    {titles[step.leg]} · {step.plate} · {beijingField(step.actualAt).slice(5,16).replace('T',' ')}
   </a>)}
+  {allowed&&canPrepareReturn&&<Command key={'return-'+version} label="安排返程配车" submitLabel="确认安排返程" presentation="drawer"
+   path={path+'/designations/'+encodeURIComponent(id)+'/return-allocation'} permission="luxury.write" after={refresh}
+   note="原套餐内优先安排原车型，无车时提供免费抽取。客户从本次换车查看配车单。交付返程车前请收回指定车并核对签署归档。"
+   build={()=>({version})}/>}
+  {recovery&&<span>{history?'返程交付已完成':recoveryLabels[recovery.status]} · {beijingField(recovery.startsAt).slice(5,16).replace('T',' ')}</span>}
   {correction&&<span role="alert">{last.objection}</span>}
   {car&&<span>{car.plate} · {car.model} {car.year} 款 · {car.vin} · {car.lessorName}</span>}
   {allowed&&leg&&car&&<Command label={correction?'更正指定车交付':actions[leg]} key={version}

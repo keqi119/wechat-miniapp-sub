@@ -4,7 +4,7 @@ const {go,confirm}=require('../../utils/page');
 const cleared={rows:[],current:null,candidates:null,pending:null,message:'',error:'',listError:false,outdated:false};
 Page({
   data:{...cleared,loading:true,busy:false,authenticated:false},
-  onLoad(options){this.orderId=options?.orderId;this.link=options?.allocationId;this.expected=options?.revision;this.sequence=0;},
+  onLoad(options){this.orderId=options?.orderId;this.link=options?.allocationId;this.returnOf=options?.returnOf;this.expected=options?.revision;this.sequence=0;},
   onShow(){this.visible=true;return this.reload();},
   onHide(){this.visible=false;this.sequence++;this.setData({...cleared,loading:true,busy:false});},
   onUnload(){this.onHide();},
@@ -46,13 +46,14 @@ Page({
       const rows=await service.getBlindBoxAllocations(this.orderId);
       if(!this.isCurrent(sequence,owner))return;
       this.loadedOwner=owner;
-      if(this.link){
+      if(this.link||this.returnOf){
         const target=rows.find(row=>row.id===this.link);
-        if(!target||target.status!=='READY'||(this.expected!=null&&String(target.revision)!==String(this.expected))){
-          this.setData({loading:false,outdated:true,message:'这份轮换通知已更新。请返回“用车”查看最新安排。'});
+        if(!target||(this.returnOf?target.kind!=='RETURN'||target.designationId!==this.returnOf:target.status!=='READY')||
+          (this.expected!=null&&String(target.revision)!==String(this.expected))){
+          this.setData({loading:false,outdated:true,message:this.returnOf?'返程安排已更新，请返回本次换车查看。':'这份轮换通知已更新。请返回“用车”查看最新安排。'});
           return;
         }
-        this.link=null;
+        this.link=null;this.returnOf=null;
         preferred=target.id;
       }
       const current=rows.find(row=>row.id===(preferred||selected))||rows.find(row=>['READY','DRAWN'].includes(row.status))||rows[0]||null;
@@ -75,7 +76,7 @@ Page({
     try{
       const candidates=await service.blindBoxCandidates(current.id,round);
       if(!this.isCurrent(sequence,owner))return;
-      if(candidates.revision!==current.revision)throw Error('配车记录已更新，请刷新本单。');
+      if(!!candidates.mechanism!==(current.kind==='RETURN')||candidates.revision!==current.revision)throw Error('配车记录已更新，请刷新本单。');
       if(current.kind==='ROTATION'&&round==='FIRST'&&current.receivedFingerprint&&current.receivedFingerprint!==candidates.fingerprint){
         this.setData({current:{...current,receivedText:'',timely:null},candidates,message:'候选车型或年款有变化，请重新查看并签收本次安排。'});
       }else this.setData({candidates});
@@ -118,8 +119,9 @@ Page({
       }
       const prompt=action==='confirm'?'确认后将按本车型安排实际交接，本次配车无法再重抽。':
         action==='acknowledge-rotation'?'确认已看到本次轮换时间、地点及候选。本次签收仅记录通知到达时间。':
+        candidates?.mechanism==='ORIGINAL_MODEL'?'优先为你匹配原车型的可用实车，年款以本页为准。匹配免费，交接后起算新周期。':
         candidates?.round==='REDRAW'?'成功后扣 1 积分，本单只能重抽一次。':'按当前披露的车型、年款及概率免费抽取一次。';
-      if(!retry&&(!await confirm(action==='acknowledge-rotation'?'签收轮换通知':action==='confirm'?'确认车辆':'抽取车型',prompt)||!this.isCurrent(sequence,owner)))return;
+      if(!retry&&(!await confirm(action==='acknowledge-rotation'?'签收轮换通知':action==='confirm'?'确认车辆':candidates?.mechanism==='ORIGINAL_MODEL'?'匹配返程车':'抽取车型',prompt)||!this.isCurrent(sequence,owner)))return;
       const result=await service.blindBoxAllocationAction(current.id,action,input);
       if(!this.isCurrent(sequence,owner))return;
       succeeded=true;

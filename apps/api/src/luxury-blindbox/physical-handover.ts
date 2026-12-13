@@ -31,7 +31,13 @@ async function deliverySource(tx:Tx,orderId:string,allocationId:string,at:Date){
   409,'BLIND_BOX_NOT_CONFIRMED','交付前须在本段档期内完成本车抽取和车辆确认');
  const previous=await tx.luxuryBlindBoxCustody.findFirst({where:{orderId},orderBy:{deliveredAt:'desc'}});
  const initial=row.sourceKey.startsWith('reservation:');
- ensure(!order.currentAssignmentId&&(initial?order.status==='AWAITING_HANDOVER'&&!previous:order.status==='ACTIVE'&&previous?.returnKind==='ROTATION'&&
+ const returning=row.sourceKey.startsWith('recovery:');
+ if(returning){
+  const {source}=await (await import('./designation-recovery')).verifyRecoveryDelivery(tx,row,at,new Date());
+  ensure(!order.currentAssignmentId&&order.status==='ACTIVE'&&previous?.id===source.s.custody.id,
+   409,'BLIND_BOX_RECOVERY_RECEIPT','请核对当前订单的指定车实际归还凭据');
+  await (await import('./designation-recovery')).requireLiveRecovery(tx,source);
+ }else ensure(!order.currentAssignmentId&&(initial?order.status==='AWAITING_HANDOVER'&&!previous:order.status==='ACTIVE'&&previous?.returnKind==='ROTATION'&&
   previous.returnedAt&&previous.returnedAt<=at&&row.sourceKey==='rotation:'+previous.id&&previous.vehicleId!==row.currentVehicleId),
   409,'BLIND_BOX_PREVIOUS_RETURN_REQUIRED','请核对订单当前车辆及原车实际归还');
  const reservation=await blindBoxReservationStore(tx).readReservation(initial?row.sourceKey.slice(12):previous!.segmentReservationId);

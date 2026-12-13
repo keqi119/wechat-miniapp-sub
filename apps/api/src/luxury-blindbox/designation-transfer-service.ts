@@ -26,8 +26,12 @@ export async function transferView(tx:Tx,orderId:string,id:string,staff:boolean,
  const pending=s.nextLeg==='ORIGINAL_RETURN'&&v.stage!=='BOOKED';
  const nextLeg=pending?null:s.nextLeg;
  const next=nextLeg?vehicleFor(v,nextLeg):null;
+ const recoverable=s.original.returnPlan.kind!=='END_SEGMENT'&&active[1]?.handover.status==='COMPLETED';
+ const recovery=recoverable?await tx.luxuryBlindBoxAllocation.findFirst({where:{orderId,contractId:v.d.contractId,customerId:v.d.customerId,
+  appId:v.d.appId,sourceKey:'recovery:'+s.custody.id},select:{id:true,status:true,startsAt:true,endsAt:true}}):null;
+ const canPrepareReturn=staff&&recoverable&&!recovery&&v.d.status==='CONFIRMED'&&now<s.custody.segmentEndAt;
  return {orderId,designationId:id,nextLeg,steps,startsAt:v.d.startsAt,endsAt:v.d.endsAt,returnKind:s.original.returnPlan.kind,
-  pendingCancellation:pending,...(staff?{version:s.version,nextVehicle:next&&{plate:next.plate,vin:next.vin,model:next.model,year:next.year,lessorName:next.lessorName},
+  ...(recovery?{recovery}:{}),pendingCancellation:pending,...(staff?{canPrepareReturn,version:s.version,nextVehicle:next&&{plate:next.plate,vin:next.vin,model:next.model,year:next.year,lessorName:next.lessorName},
    location:nextLeg==='DESIGNATED_RETURN'?v.request.returnLocation:v.request.outboundLocation}:{})};
 }
 

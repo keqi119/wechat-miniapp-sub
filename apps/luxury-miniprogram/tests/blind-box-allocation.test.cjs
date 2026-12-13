@@ -92,6 +92,43 @@ test('a candidate change requests a fresh receipt before drawing; opening a with
   assert.equal(stale.data.current,null);
   assert.equal(stale.data.outdated,true);
 });
+test('return via the matching designation allows a confirmed B02 while a stale link cannot choose a different car',async()=>{
+ const ready={kind:'RETURN',designationId:'req',status:'CONFIRMED'};
+ const {page}=pageFixture(ready);
+ page.onLoad({orderId:'order',allocationId:'alloc',returnOf:'req'});
+ await page.onShow();
+ assert.equal(page.data.current?.kind,'RETURN');
+ for(const wrong of [{...ready,designationId:'other'},{kind:'INITIAL',status:'READY'},{kind:'ROTATION',status:'READY'}]){
+  const stale=pageFixture(wrong).page;
+  stale.onLoad({orderId:'order',allocationId:'alloc',returnOf:'req'});
+  await stale.onShow();
+  assert.equal(stale.data.current,null);
+  assert.match(stale.data.message,/返程/);
+ }
+});
+test('handoff status follows the completed receipt, not CONFIRMED alone',async()=>{
+ const f=fixture(),api=f.open();
+ const row={id:'alloc',orderId:'ord',kind:'RETURN',ruleVersionId:'BLIND_BOX_R4',revision:2,redrawCount:0,status:'CONFIRMED',
+  selected:{modelLabel:'欧陆 GT',modelYear:2020,lessorName:'合成出租方'},startsAt:now,endsAt:later,designationId:'req',location:'归还地点'};
+ for(const status of ['CUSTOMER_CONFIRMED','COMPLETED']){
+  f.replies.push({items:[{...row,handovers:[{id:'receipt',blindBoxLeg:'DELIVERY',status}]}]});
+  const [record]=await api.getBlindBoxAllocations('ord');
+  assert.equal(record.delivered,status==='COMPLETED');
+  assert.equal(record.statusText,status==='COMPLETED'?'返程车已交付':'车辆已确认');
+ }
+});
+test('return disclosures distinguish an original model from a free package draw and reject inconsistent sources',async()=>{
+ const f=fixture(),api=f.open();
+ const row={id:'alloc',orderId:'ord',kind:'RETURN',ruleVersionId:'BLIND_BOX_R4',revision:1,redrawCount:0,
+  status:'READY',startsAt:now,endsAt:later,designationId:'req',location:'安顺廊桥'};
+ f.replies.push({items:[row]},{items:[{...row,designationId:'../other'}]},
+  {...candidates,mechanism:'ORIGINAL_MODEL'},{...candidates,mechanism:'PACKAGE_REDRAW'},{...candidates,mechanism:'POINTS_REDRAW'});
+ assert.equal((await api.getBlindBoxAllocations('ord'))[0].designationId,'req');
+ await assert.rejects(api.getBlindBoxAllocations('ord'));
+ assert.equal((await api.blindBoxCandidates('alloc','FIRST')).mechanism,'ORIGINAL_MODEL');
+ assert.equal((await api.blindBoxCandidates('alloc','FIRST')).mechanism,'PACKAGE_REDRAW');
+ await assert.rejects(api.blindBoxCandidates('alloc','FIRST'));
+});
 function pageFixture(changes={}) {
   let page,owner='customer',row={id:'alloc',kind:'ROTATION',orderId:'order',status:'READY',revision:1,redrawCount:0,...changes};
   const actions=[];

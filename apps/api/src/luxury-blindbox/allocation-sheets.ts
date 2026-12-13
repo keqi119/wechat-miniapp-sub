@@ -13,7 +13,8 @@ export function blindBoxAllocationSections(f:AllocationFacts){
 }
 export function fillAllocationDocument(kind:AllocationDocumentKind,body:string,f:AllocationFacts,number:string,parties:ArchiveParty[]){
  const first=f.draws[0],last=f.draws[f.draws.length-1],pool=last.snapshot,redrawn=f.draws.length>1;
- const rot=f.rotation,reason=rot?'正常轮换':'初次配车',period=f.startsAt+' 至 '+f.endsAt;
+ const rot=f.rotation,reason=rot?'正常轮换':f.recovery?'指定换用返程（'+
+  (f.recovery.mechanism==='ORIGINAL_MODEL'?'优先安排原确认车型':'原套餐免费抽卡')+'），关联预约 '+f.recovery.designationId:'初次配车',period=f.startsAt+' 至 '+f.endsAt;
  const coverage=f.policies.map(p=>p.insurer+' / '+p.number+' / '+p.start+' 至 '+p.end).join('；');
  const owner=parties.find(p=>p.role==='OWNER')!,customer=parties.find(p=>p.role==='CUSTOMER')!;
  const isCross=f.actualLessorId!==f.originalLessorId;
@@ -21,13 +22,13 @@ export function fillAllocationDocument(kind:AllocationDocumentKind,body:string,f
  const authority='基础订单 '+f.orderId+'，收退授权依据 '+f.terms.authorityReference;
  const pendingHandover='待实际办理，以对应B08实车交接记录为准';
  const fields:Record<string,string[]>=allocationDocumentLabels[kind].role==='allocation'?{
-  '关联及事由':[f.orderId,f.mainNumber,f.segmentId,f.allocationId,reason,rot?.allocationId??'无前序配车单',rot?.oldVin??'本单尚未交付'],
+  '关联及事由':[f.orderId,f.mainNumber,f.segmentId,f.allocationId,reason,rot?.allocationId??f.recovery?.allocationId??'无前序配车单',rot?.oldVin??f.recovery?.oldVin??'本单尚未交付'],
   '套餐及版本':[f.packageName,f.poolVersionId+' / '+f.packageVersion,f.ruleVersionId,'R4，随原签约版本 '+f.packageHash],
   '本次单车供给区间':[f.startsAt,f.endsAt,f.segmentEndAt,pendingHandover,f.location,pool.checkedAt],
   '本次候选':[pool.fingerprint,String(pool.items.length),'1/'+pool.items.length,last.id],
   '乙方确认披露':[f.drawPresentedAt,last.createdAt,customer.name+'，本人账号提交所列清单摘要','以本次签署的抽取记录及各次披露版本为准'],
   '抽取类型和积分':[redrawn?'成功重抽1积分':'首抽0积分','按本人积分账户流水',redrawn?'1':'0',first.id],
-  '轮换通知和办理条件':rot?[rot.oldVin,rot.deadline,rot.notice?.receivedAt??'尚无客户签收记录',rot.notice?String((Date.parse(rot.deadline)-Date.parse(rot.notice.receivedAt))/3600000):'尚未证实',f.poolVersionId,'小程序本人订单配车单 '+f.allocationId,f.location+' / '+f.startsAt]:Array(7).fill('首配不适用'),
+  '轮换通知和办理条件':rot?[rot.oldVin,rot.deadline,rot.notice?.receivedAt??'尚无客户签收记录',rot.notice?String((Date.parse(rot.deadline)-Date.parse(rot.notice.receivedAt))/3600000):'尚未证实',f.poolVersionId,'小程序本人订单配车单 '+f.allocationId,f.location+' / '+f.startsAt]:Array(7).fill(f.recovery?'指定换用返程不适用':'首配不适用'),
   '车型名称及抽取项ID':[pool.items.map(c=>c.label).join('、'),pool.items.map(c=>c.key).join('、')],
   '当次可用年款':[pool.items.map(c=>c.label+'：'+c.years.join('、')).join('；'),last.id],
   '本项概率':['1/'+pool.items.length,(100/pool.items.length).toFixed(2)+'%'],

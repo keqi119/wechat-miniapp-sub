@@ -16,7 +16,8 @@ function time(value) {
 }
 function allocation(row, orderId) {
   check(row && row.orderId===orderId && pathId(row.id) && Object.hasOwn(statuses,row.status) &&
-    ['INITIAL','ROTATION'].includes(row.kind) && revision(row.revision) && [0,1].includes(row.redrawCount));
+    ['INITIAL','ROTATION','RETURN'].includes(row.kind) && revision(row.revision) && [0,1].includes(row.redrawCount));
+  if(row.kind==='RETURN')check(row.ruleVersionId==='BLIND_BOX_R4'&&text(row.location)&&text(row.designationId)&&/^[\w-]{1,128}$/.test(row.designationId));
   if (['DRAWN','CONFIRMED'].includes(row.status)) check(text(row.selected?.modelLabel) && year(row.selected.modelYear) && text(row.selected.lessorName));
   const deliveryLabels={PUBLISHED:'核对本次交付凭据',CUSTOMER_CONFIRMED:'查看已确认交付凭据',COMPLETED:'查看实际交付记录',OBJECTION_SUBMITTED:'查看交付异议'};
   const handovers=(row.handovers||[]).map(proof=>{
@@ -29,7 +30,8 @@ function allocation(row, orderId) {
     check(pathId(doc.id)&&Object.hasOwn(names,doc.kind)&&text(doc.status));
     return {id:doc.id,label:names[doc.kind]+' · '+(doc.status==='ARCHIVED'?'查看归档':'查看签署进度')};
   });
-  return {documents,id:row.id, orderId, kind:row.kind, revision:row.revision, status:row.status, statusText:statuses[row.status],
+  const delivered=(row.handovers||[]).some(h=>h.blindBoxLeg==='DELIVERY'&&h.status==='COMPLETED');
+  return {documents,delivered,designationId:row.kind==='RETURN'?row.designationId:'',id:row.id, orderId, kind:row.kind, revision:row.revision, status:row.status, statusText:row.kind==='RETURN'&&delivered?'返程车已交付':statuses[row.status],
     handovers,ruleVersionId:row.ruleVersionId,redrawCount:row.redrawCount, startsAtText:time(row.startsAt), endsAtText:time(row.endsAt), location:row.location||'',
     receivedFingerprint:sha256(row.receivedFingerprint)?row.receivedFingerprint:'',
     deadlineText:row.deadlineAt?time(row.deadlineAt):'', receivedText:row.receivedAt?time(row.receivedAt):'', timely:row.timely,
@@ -73,7 +75,9 @@ function createBlindBoxAllocationApi(config, request, platform) {
       return {key:item.key,label:item.label,yearsText:item.years.join('、')+' 款',probabilityText:raw.items.length===1?'100%':'1/'+raw.items.length};
     });
     check(new Set(items.map(item=>item.key)).size===items.length);
-    return {allocationId:id, round, revision:raw.revision, fingerprint:raw.fingerprint, items, checkedText:time(raw.checkedAt)};
+    if(raw.mechanism!==undefined)check(round==='REDRAW'?raw.mechanism==='POINTS_REDRAW':
+      raw.mechanism==='PACKAGE_REDRAW'||raw.mechanism==='ORIGINAL_MODEL'&&items.length===1);
+    return {allocationId:id, round, mechanism:raw.mechanism||'', revision:raw.revision, fingerprint:raw.fingerprint, items, checkedText:time(raw.checkedAt)};
   }
   async function action(id, name, input) {
     check(['draw','confirm','acknowledge-rotation'].includes(name));

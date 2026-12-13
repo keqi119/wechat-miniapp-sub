@@ -1,3 +1,4 @@
+import {requireRecoveryBridge,type ExchangeHead} from './designation-recovery-policy';
 import {ensure} from '../common/errors';
 import {rotationSchedule} from './rotation-pricing';
 
@@ -19,8 +20,11 @@ export function assertActualDelivery(event:Handover,assignment:Assignment,segmen
 }
 
 type Prior={id:string;vehicleId:string;segmentReservationId:string;returnedAt:Date|null;returnKind:string|null};
-export function assertPriorCustody(prior:Prior|null,vehicleId:string,segmentId:string,sourceKey:string,at:Date){
+export function assertPriorCustody(prior:Prior|null,vehicleId:string,segmentId:string,sourceKey:string,at:Date,exchange?:ExchangeHead|null){
  ensure(!prior||prior.returnedAt&&prior.returnedAt<=at,409,'BLIND_BOX_PREVIOUS_RETURN_REQUIRED','原车实际归还后方可起算新车周期');
+ if(prior?.returnKind==='EXCHANGE_RETURN'&&prior.segmentReservationId===segmentId)
+  return requireRecoveryBridge(prior,exchange,{vehicleId,segmentId,sourceKey,at});
+ ensure(!exchange,409,'BLIND_BOX_RECOVERY_SOURCE','指定换车交接须关联对应的返程配车单');
  if(prior?.segmentReservationId===segmentId){
   ensure(prior.returnKind==='ROTATION'&&prior.vehicleId!==vehicleId&&sourceKey==='rotation:'+prior.id,
    409,'BLIND_BOX_ROTATION_SOURCE','本次须交付与原车不同的实车，并关联原车的轮换配车单');

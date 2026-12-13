@@ -44,9 +44,12 @@ export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,pa
    +c.rotationDueAt===+custodyClock(c.deliveredAt,c.segmentEndAt).rotationDueAt&&draw&&draw.revision+1===a.revision&&
    draw.vehicleId===c.vehicleId&&draw.holdId===a.currentHoldId&&draw.modelKey===a.currentModelKey&&draw.createdAt<=c.deliveredAt,
    409,mismatch,message);
-  // Until the next contractual allocation is proven, an exchange cannot be used to start a package cycle.
-  ensure(!extra,409,mismatch,message);
-  assertPriorCustody(prior,c.vehicleId,c.segmentReservationId,a.sourceKey,c.deliveredAt);
+  assertPriorCustody(prior,c.vehicleId,c.segmentReservationId,a.sourceKey,c.deliveredAt,extra);
+  if(extra){
+   const {source}=await (await import('./designation-recovery')).readRecovery(tx,a,now);
+   ensure(source.s.v.d.status==='CLOSED'&&source.s.v.offer.status==='COMPLETED'&&source.s.custody.id===prior?.id,409,mismatch,message);
+   extra=null;
+  }
   assertActualDelivery(h,assignment,{startsAt:s.startsAt,endsAt:c.segmentEndAt},now);
   await requireOnlineConfirmation(tx,h);
   const snap=draw.candidateSnapshot as unknown as DrawCandidateSnapshot;
