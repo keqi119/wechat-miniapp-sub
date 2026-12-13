@@ -50,7 +50,39 @@
  .c04-cover h3{font-size:21px}
  .c04-line small{display:block;margin-left:0}
 }
+.c03-periods{margin:14px 0;font-variant-numeric:tabular-nums}
+.c03-periods>div{display:flex;align-items:baseline;gap:4px 20px;flex-wrap:wrap;padding:11px 0;border-bottom:1px solid var(--edge);break-inside:avoid}
+.c03-periods>div:first-child{border-top:1px solid var(--edge)}
+.c03-periods span{color:var(--hint)}
+.c03-periods span:last-child{margin-left:auto;color:var(--ink)}
+.c04-line.c03-rent{container:c03-rent / inline-size}
+@container c03-rent (max-width:760px){
+ .c03-periods>div{display:grid;gap:2px}.c03-periods span:last-child{margin:0}
+}
+.service-month .rent-draft{margin-top:12px;padding-top:14px}
+.service-month .rent-draft>.button.primary{padding:8px 18px;color:#fff;background:#1266c4;border-color:#1266c4}
+.service-month .rent-draft>.button.primary:hover{background:#0c56a9}
+@media print{
+ .c03-periods{margin:6px 0}
+ .c03-periods>div{padding:5px 0;gap:1px 9px}
+ .c04-paper .c03-rent p{margin:4px 0}
+}
 .c04-paper{display:none}
+@media print{
+ .c04-paper.c04-revenue .c04-cover,.c04-paper.c04-revenue .c04-line,.c04-paper.c04-revenue .c04-proof,.c04-paper.c04-revenue .c04-totals{padding:6px 0}
+ .c04-paper.c04-revenue .c04-measure{grid-template-columns:repeat(4,minmax(0,1fr));margin:6px 0}
+ .c04-paper.c04-revenue .c04-line small{display:inline;margin-left:8px}
+ .c04-paper.c04-revenue .c04-totals div:first-child strong{color:inherit}
+ .c04-paper.c04-revenue .c03-periods>div{display:flex;gap:2px 10px;flex-wrap:wrap}
+ .c04-paper.c04-revenue .c04-signatures{display:flex;justify-content:space-between;flex-wrap:wrap}
+ .c04-paper.c04-revenue .c04-signatures p{margin-top:12px}
+ .c04-paper.c04-revenue .c04-signatures p:first-child{flex-basis:100%}
+ .c04-paper.c04-revenue .c04-line .c04-pair,.c04-paper.c04-revenue .c04-source{margin:0;padding-top:3px}
+ .c04-paper.c04-revenue p{margin:3px 0;line-height:1.5}
+ .c04-paper.c04-revenue h3{margin:5px 0;font-size:21px}
+ .c04-paper.c04-revenue h5{margin:5px 0 2px}
+ .c04-paper.c04-revenue code{font-size:11px}
+}
 @media print{
  body.c04-printing{display:block!important;height:auto!important;background:#fff!important;overflow:visible!important;padding:0!important}
  body.c04-printing > :not(.c04-paper){display:none!important}

@@ -5,8 +5,12 @@ import type {Db} from '../common/db';
 import {ensure} from '../common/errors';
 import {fixedRentPreview,fixedRentPreviewRequest} from './fixed-rent-preview';
 import {fixedRentMonthBounds} from './fixed-rent-window';
-import {accountHash,assertAccountFrozen,assertSettlementTotal,commandFields,evidenceIds,financeCommand,requireFinance,type RevenueActor} from './revenue-types';
+import {assertSettlementTotal,commandFields,evidenceIds,financeCommand,requireFinance,type RevenueActor} from './revenue-types';
 import {validateAdjustment} from './fixed-rent-adjustment-source';
+import {monthlyAccount,monthlyParties,monthPeriod} from './statement-origin';
+import {baseClaimType} from './rent-base-claim';
+import {validateBaseStatement} from './rent-base-statement';
+export {monthlyAccount,monthlyParties} from './statement-origin';
 import {checkedEvidence,confirmInput,isMonthly,registerConfirmation,statementHash,validateConfirmation,withStatement} from './monthly-statement-evidence';
 
 // A concurrent request can first meet the SQL unique guard on an old
@@ -27,27 +31,6 @@ function sourceKey(preview:Preview){
  const {agreementVersionId,vehicleId,vin}=preview.agreement;
  return canonicalHash({kind:'C02_FIXED',agreementVersionId,vehicleId,vin,month:preview.facts.month});
 }
-function monthPeriod(month:string){
- const [year,m]=month.split('-').map(Number);
- return {periodStart:new Date(Date.UTC(year,m-1,1)),periodEnd:new Date(Date.UTC(year,m,1))};
-}
-export async function monthlyParties(tx:any,preview:Preview){
- const {archiveVersionId,ownerId}=preview.agreement;
- const archive=await tx.archiveVersion.findUnique({where:{id:archiveVersionId},select:{partiesSnapshot:true,contractNumber:true}});
- const parties=Array.isArray(archive?.partiesSnapshot)?archive.partiesSnapshot:[];
- const owners=parties.filter((p:any)=>p.role==='OWNER'),platforms=parties.filter((p:any)=>p.role==='PLATFORM');
- ensure(owners.length===1&&platforms.length===1&&owners[0].partyId===ownerId&&platforms[0].partyId&&
-  owners[0].name?.trim()&&platforms[0].name?.trim(),409,'C04_PARTIES','合作归档缺少唯一的双方主体信息，请核查原签约文件');
- return {ownerName:owners[0].name,platformName:platforms[0].name,platformId:platforms[0].partyId,contractNumber:archive.contractNumber};
-}
-export async function monthlyAccount(tx:any,ownerId:string,id:string){
- const account=await tx.partnerAccountVersion.findUnique({where:{id}});
- ensure(account?.ownerId===ownerId,404,'NOT_FOUND','收款对象不属于本合作商');
- assertAccountFrozen(account,id,accountHash(account));
- const {accountName,bankName,accountNumber,version}=account;
- return {accountSnapshot:{id,accountName,bankName,accountNumber,version},accountHash:account.contentHash};
-}
-
 export async function createFixedDraft(tx:any,actor:RevenueActor,ownerId:string,raw:unknown){
  await requireFinance(tx,actor);
  const input=draftInput.parse(raw);
@@ -100,6 +83,11 @@ export async function validateMonthlyStatement(tx:any,row:any,lines:any[],before
  ensure(row.accountHash===account.accountHash&&canonicalHash(row.accountSnapshot)===canonicalHash(account.accountSnapshot),
   409,'SETTLEMENT_ACCOUNT_CHANGED','冻结收款资料与已复核版本不一致');
  assertSettlementTotal(lines,row.payableAmount);
+ if(lines.some(l=>l.sourceType===baseClaimType)){
+  await validateBaseStatement(tx,row,lines);
+  if(!beforeProof)await validateConfirmation(tx,row,lines);
+  return true;
+ }
  for(const line of lines){
   const original:Preview=line.sourceSnapshot?.preview;
   const correction=!!line.sourceSnapshot?.adjustment;

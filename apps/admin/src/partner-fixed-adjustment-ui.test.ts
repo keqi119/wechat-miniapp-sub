@@ -40,7 +40,7 @@ test('已确认月结按原车预填新事实，差额、上次原件、不同�
    const page=await browser.newPage({viewport:{width,height:3480}}),writes:any[]=[],previews:any[]=[],unexpected:string[]=[],errors:string[]=[];
    page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(4500);
    const base='/api/admin/partner-settlements';
-   const account={id:'verified',status:'APPROVED',accountNumber:'0000000000001234',accountName:'合成合作商',bankName:'示例银行'};
+   const account={id:'verified',ownerId:'owner',status:'APPROVED',accountNumber:'0000000000001234',accountName:'合成合作商',bankName:'示例银行'};
    const header={id:'c04-demo',ownerId:'owner',periodStart:'2026-11-01',periodEnd:'2026-12-01',status:'PAID',createdBy:'maker',
     createdAt:'2026-12-02T01:00:00Z',accountSnapshot:account,revision:7,payableAmount:2500000,explanation:'2026-11 固定保底 · 1 项逐车约定'};
    const agreement={ownerId:'owner',vehicleId:'car',agreementVersionId:'v1',startsAt:'2026-10-20T01:00:00Z',endsAt:'2027-11-30T10:00:00Z',

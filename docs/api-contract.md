@@ -1,5 +1,15 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 基础月租分成制单 1.4.12
+
+`GET /admin/partners/:ownerId/service-rent` 的已核月份增加 `posting`。按原租金到账和实际保证金核销的北京时间确定收款自然月。`ELIGIBLE` 和 `OPEN` 带 `month`，分别表示可制单和收款月未结束。`CHECK` 表示归属待核，`CLAIMED` 表示本车在该原签约定下的原账单已有草稿或已提交的明细。预约、未完整交接、非租金、跨月分笔未明确分配或部分收款不得直接出单。
+
+`POST /admin/partner-settlements/owners/:ownerId/base-rent` 需要结算查看与编制、收款账户查看权限。提交 `revision=0`、`idempotencyKey`、本合作商的 `accountVersionId` 及 1 至 20 个 `items`。每项仅传试算的 `vehicleId`、`agreementVersionId`、`assignmentId`、服务月序号 `month` 和 `sourceHash`。同单须为同收款月、同签约双方。返回 `id`、`revision`、`status=DRAFT`、整数分 `payableAmount` 和 `statementHash`。
+
+- `C03_BASE` 对原租金账单、签约版本和车辆唯一。相同车重启的多段只制一行。重新核对原档、实际履约、当期收款、异议、账户及已有占用。旧结算收款来源与该来源互斥。来源变化返回 `C04_PREVIEW_CHANGED`，重复占用返回 `C04_DUPLICATE`。
+- 每行冻结本方交接编号、收款依据、分成比例和计算明细。付款权限控制收款明细，平台和其他出租方的逐车资料不会混入本行。提交后仍须另行登记真实的双方确认凭证并独立复核。首次付款沿用原 C04 指令、查询及复核流程。撤回和退回保留快照、释放占用。该单不包含指定、留用附加租金、超期责任、服务或运输费。
+- 先应用 `202612140004_luxury_c04_base`，扩展 C04 冻结、双方凭证与释放约束。旧版未识别新来源，上线后如需退回旧服务，须先停止制单并处理存量新单，保留归档和数据库约束。
+
 ## 抽卡原签服务月租金试算 1.4.11
 
 `GET /admin/partners/:ownerId/service-rent` 沿用 1.4.9 的查询标识、权限与结果字段。已实际交还的抽卡配车和指定车辆也可从 `canReviewBase` 进入。按签约规则自动区分月付主驾与原签 R4 抽卡。请求中不能指定产品类型、计费天数或金额。
