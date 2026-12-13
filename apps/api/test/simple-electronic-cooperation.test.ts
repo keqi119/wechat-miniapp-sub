@@ -291,7 +291,9 @@ for(const perCar of [false,true])test(perCar?'R4 合作双模式签署原件、�
    assert.equal(past.agreement.endsAt,historical!.endsAt.toISOString());
    assert.equal(past.calculation.coveredMs,+historical!.endsAt-ms);
    assert.equal(past.agreement.signedSha256,fixedPreview.agreement.signedSha256);
-   assert.equal(await db.partnerSettlement.count({where:{ownerId}}),3);
+   assert.equal(await db.partnerSettlementLine.count({where:{ownerId,sourceType:'C02_FIXED'}}),3);
+   assert.equal(await db.partnerSettlement.count({where:{ownerId,status:'PAID',explanation:'单独合成费用'}}),1);
+   assert.equal(await db.partnerSettlement.count({where:{ownerId}}),4,'退出不重复生成保底单或手工费用单');
    await assert.rejects(historicalLuxuryWindow(db,saved.latestVersion.id,f.vehicle.id,platform.id),code('LUXURY_TERM_OWNER'));
    return;
   }

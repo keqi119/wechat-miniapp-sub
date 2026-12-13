@@ -1,0 +1,30 @@
+.c04-disclosure{margin:0 0 22px;border:1px solid var(--line);background:var(--paper);border-radius:10px;overflow:hidden}
+.c04-disclosure>button,.c04-item>button{width:100%;border:0;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:52px;font:inherit;color:inherit;text-align:left}
+.c04-disclosure>button{padding:0 18px;font-weight:600;background:transparent}
+.c04-disclosure>button span{font-size:20px}
+.c04-statements{padding:22px 0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;text-align:left}
+.c04-disclosure .c04-statements{border-top:1px solid var(--line);padding:18px}
+.c04-statements h2{font-size:19px;line-height:1.4;margin:0 0 6px}
+.c04-statements .fineprint{font-size:13px;line-height:1.7;color:#655e54;margin:6px 0 14px}
+.c04-item{border-top:1px solid var(--line)}
+.c04-item>button{padding:18px 0;flex-wrap:wrap;font-size:14px;line-height:1.5;background:transparent}
+.c04-item>button span:last-child{font-size:13px;color:#715508}
+.c04-item>button[aria-expanded=true]{box-shadow:inset 0 -2px #e7ac00}
+.c04-item>button strong,.c04-line strong{font-size:16px;font-weight:600}
+.c04-statements .partner-settlement-detail{padding:20px 0 0;border:0;margin:0;font-size:14px}
+.c04-line,.c04-summary,.c04-paid div{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:6px 12px}
+.c04-line{padding:12px 0;border-block:1px solid var(--line)}
+.c04-line+.c04-line{border-top:none}
+.c04-summary h3{font-size:15px;font-weight:500;margin:0}
+.c04-item>button[aria-expanded=true] strong{font-size:19px}
+.c04-paid{padding:12px 16px;background:#f8f6f0;border-radius:8px;margin:8px 0}
+.c04-paid div{padding:5px 0}
+.c04-paid dt{color:#655e54}
+.c04-paid dd{margin:0;font-weight:600}
+.c04-paid div:nth-child(3){font-size:13px;color:#655e54;padding-left:10px}
+@media(max-width:640px){
+ .c04-item>button span:first-child{flex-basis:100%;color:#655e54;font-size:13px}
+ .c04-item>button{padding:14px 0;gap:5px 10px}
+ .c04-disclosure .c04-statements{padding:16px}
+ .c04-paid{padding:10px 12px}
+}

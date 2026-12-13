@@ -2,7 +2,7 @@ import {moneyToCents} from './core.ts';
 export type BusinessValue=string|number|boolean|null|BusinessValue[]|{[key:string]:BusinessValue};
 export type BusinessValues=Record<string,BusinessValue>;
 export type Choice={value:string;label:string};
-export type BusinessField={onUploaded?:(file:{id:string;mimeType:string})=>Promise<void>|void;key:string;label:string;kind?:'text'|'textarea'|'number'|'money'|'signed-money'|'date'|'datetime-local'|'select'|'multi'|'check'|'files'|'rows';required?:boolean;requiredWhen?:{key:string;value:BusinessValue};hint?:string;choices?:Choice[];source?:string;sourceKind?:'record'|'published-document'|'benefit-version'|'product-version'|'requirement-version'|'archive-version'|'cooperation-version';fields?:BusinessField[];when?:{key:string;value:BusinessValue};uploadPath?:string;uploadFields?:Record<string,string>;filePath?:string;downloadAllowed?:boolean};
+export type BusinessField={includeSeconds?:boolean;onUploaded?:(file:{id:string;mimeType:string})=>Promise<void>|void;key:string;label:string;kind?:'text'|'textarea'|'number'|'money'|'signed-money'|'date'|'datetime-local'|'select'|'multi'|'check'|'files'|'rows';required?:boolean;requiredWhen?:{key:string;value:BusinessValue};hint?:string;choices?:Choice[];source?:string;sourceKind?:'record'|'published-document'|'benefit-version'|'product-version'|'requirement-version'|'archive-version'|'cooperation-version';fields?:BusinessField[];when?:{key:string;value:BusinessValue};uploadPath?:string;uploadFields?:Record<string,string>;filePath?:string;downloadAllowed?:boolean};
 export class CommandIdentity {
  private fingerprint='';private key='';
  for(path:string,body:unknown){const fingerprint=JSON.stringify({path,body});if(fingerprint!==this.fingerprint){this.fingerprint=fingerprint;this.key=crypto.randomUUID();}return this.key;}
@@ -18,7 +18,7 @@ export function readFields(fields:BusinessField[],values:BusinessValues):Record<
   }else if(field.kind==='number'){if((value===''||value==null)&&!required)result=null;else {result=Number(value);if(!Number.isSafeInteger(result))throw new Error(`${field.label}请输入整数`);}}
   else if(field.kind==='multi'||field.kind==='files')result=Array.isArray(value)?value:[];
   else if(field.kind==='check')result=value===true;
-  else if(field.kind==='datetime-local')result=value?new Date(`${value}:00+08:00`).toISOString():null;
+  else if(field.kind==='datetime-local')result=value?new Date(`${value}${field.includeSeconds&&String(value).length===19?'':':00'}+08:00`).toISOString():null;
   else result=typeof value==='string'?value.trim():value??'';
   if(required&&(result==null||result===''||Array.isArray(result)&&!result.length||field.kind==='check'&&result!==true))throw new Error(`请填写${field.label}`);
   return[field.key,result];

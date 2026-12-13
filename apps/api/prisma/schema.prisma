@@ -3578,8 +3578,35 @@ model PartnerSettlementLine {
  @@index([settlementId])
  @@index([sourceType,sourceId])
 }
+model PartnerStatementTransfer {
+ id String @id @default(cuid())
+ ownerId String
+ settlementId String
+ version Int
+ amount Int
+ transferKey String @unique
+ request Json
+ requestHash String
+ recordedBy String
+ createdAt DateTime @default(now())
+ @@unique([settlementId,version])
+}
+model PartnerStatementTransferEvent {
+ id String @id @default(cuid())
+ transferId String
+ seq Int
+ kind String
+ payload Json
+ eventHash String
+ receiptKey String? @unique
+ receiptSha256 String[]
+ recordedBy String
+ createdAt DateTime @default(now())
+ @@unique([transferId,seq])
+}
 model PartnerSettlementPayment {
  id String @id @default(cuid())
+ statementTransferId String? @unique
  settlementId String
  version Int
  ownerId String

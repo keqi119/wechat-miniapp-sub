@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {build} from 'vite';
+import {bankHistory,exerciseTransfer} from './statement-transfer-ui-fixture.ts';
 import {chromium,expect,type Browser} from '@playwright/test';
 
 test('保底试算生成独立 C04 草稿，分步确认、退回、复核并核实打印边界',async()=>{
@@ -15,8 +16,9 @@ test('保底试算生成独立 C04 草稿，分步确认、退回、复核并核
  import {FixedRentPreview} from '/src/partner-fixed-rent';
  import '/src/style.css';import '/src/ninda-brand.css';import '/src/domain-ui.css';import '/src/partner-luxury-terms.css';
  const identity={ownerId:'owner',vehicleId:'car',vin:'TEST0000000000001',agreementVersionId:'v1'};
- const caps=['partner.settlements.write','partner.settlements.review','partner.settlements.read','partner.accounts.read','partner.payments.read','partner.payments.record'];
- api.setSession({user:{id:'operator',username:'synthetic',role:'OPERATIONS',partnerCapabilities:caps,permissions:['partners.write']},csrfToken:'demo'});
+ const actor=new URLSearchParams(location.search).get('as')||'operator';
+ const caps=actor==='reader'?['partner.settlements.read']:['partner.payments.review','partner.settlements.write','partner.settlements.review','partner.settlements.read','partner.accounts.read','partner.payments.read','partner.payments.record'];
+ api.setSession({user:{id:actor,username:'synthetic',role:'OPERATIONS',partnerCapabilities:caps,permissions:['partners.write']},csrfToken:'demo'});
  function App(){
   const [hash,set]=React.useState(location.hash);
   React.useEffect(()=>{const on=()=>set(location.hash);window.addEventListener('hashchange',on);return()=>window.removeEventListener('hashchange',on);},[]);
@@ -30,7 +32,7 @@ test('保底试算生成独立 C04 草稿，分步确认、退回、复核并核
  const script=output.output.find((item:any)=>item.isEntry).fileName;
  const styles=output.output.filter((item:any)=>item.fileName.endsWith('.css')).map((item:any)=>'<link rel="stylesheet" href="/'+item.fileName+'">').join('');
  const html='<!doctype html><html lang="zh-CN"><head><meta name="viewport" content="width=device-width,initial-scale=1">'+styles+'</head><body style="display:block;padding:12px;background:#f3f6fa;overflow:auto;height:auto"><div id="root" style="background:white;padding:18px;max-width:1180px;margin:auto;overflow:visible;height:auto"></div><script type="module" src="/'+script+'"></script></body></html>';
- const out=join(root,'.artifacts','partner-c04');await mkdir(out,{recursive:true});
+ const out=join(root,'.artifacts','partner-c04-v145');await mkdir(out,{recursive:true});
  let browser:Browser|undefined;
  try{
   try{browser=await chromium.launch({headless:true});}catch(e){if(!(e instanceof Error)||!e.message.includes("Executable doesn't exist"))throw e;browser=await chromium.launch({channel:'chrome',headless:true});}
@@ -41,6 +43,7 @@ test('保底试算生成独立 C04 草稿，分步确认、退回、复核并核
    const account={id:'verified',status:'APPROVED',accountNumber:'0000000000001234',accountName:'合成合作商',bankName:'示例银行'};
    const header={id:'c04-demo',ownerId:'owner',periodStart:'2026-11-01',periodEnd:'2026-12-01',status:'DRAFT',createdBy:'maker',
     createdAt:'2026-12-02T01:00:00Z',accountSnapshot:account,revision:0,payableAmount:2500000,explanation:'2026-11 固定保底 · 1 项逐车约定'};
+   const bank=bankHistory(header);
    let confirmation:any=null,preview:any,uploads=0;
    await page.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url());
@@ -71,12 +74,15 @@ test('保底试算生成独立 C04 草稿，分步确认、退回、复核并核
      if(url.pathname.startsWith(base)){
       if(get&&path==='/accounts/owner')return route.fulfill({json:[account,{...account,status:'SUBMITTED',id:'unverified'}]});
       if(get&&path==='/partners')return route.fulfill({json:[{id:'owner',name:'合成合作商',subjectType:'ENTERPRISE'}]});
-      if(get&&path==='')return route.fulfill({json:[header]});
-      if(get&&path==='/c04-demo')return route.fulfill({json:{...header,submittedBy:header.revision?'maker':null,payments:[],feedback:[],
-       c04:{status:header.status==='APPROVED'?'VERIFIED':confirmation?'RECORDED':header.status,statementHash:'d'.repeat(64),confirmation},
+      if(get&&path==='')return route.fulfill({json:[{...header,...bank.summary()}]});
+      if(get&&path==='/c04-demo')return route.fulfill({json:{...header,submittedBy:header.revision?'maker':null,payments:[],feedback:bank.feedback(),
+       c04:{...bank.detail(),status:header.revision>=3?'VERIFIED':confirmation?'RECORDED':header.status,statementHash:'d'.repeat(64),confirmation},
        lines:[{id:'line',sourceType:'C02_FIXED',category:'FIXED_RENT',sourceShareAmount:0,payableAmount:2500000,evidenceFileIds:['upload-1'],
         sourceSnapshot:{preview,parties:{ownerName:'合成合作商',platformName:'合成平台',contractNumber:'C01-003'},
          evidence:[{id:'upload-1',sha256:'b'.repeat(64),adminId:'maker'}]}}]}});
+      if(!get&&path.startsWith('/c04-demo/payments/')){
+       const body=request.postDataJSON();writes.push({path,body});bank.apply(path,body);return route.fulfill({json:header});
+      }
       if(!get&&path==='/owners/owner/files')return route.fulfill({json:{id:'upload-'+(++uploads),name:'合成凭证-'+uploads+'.pdf',mimeType:'application/pdf'}});
       if(!get&&['/owners/owner/fixed-rent','/c04-demo/submit','/c04-demo/rent-confirmation','/c04-demo/review'].includes(path)){
        const body=request.postDataJSON();writes.push({path,body});
@@ -141,7 +147,8 @@ test('保底试算生成独立 C04 草稿，分步确认、退回、复核并核
    await expect(page.getByRole('button',{name:'登记线下实付'})).toHaveCount(0);
    await click('复核结算单');await field('审核结论').selectOption('APPROVE');await field('核对说明').fill('合成数据核对');
    await click('提交复核结论');await expect(sheet).toContainText('已复核');
-   await expect(page.getByRole('button',{name:'登记线下实付'})).toBeVisible();
+   await expect(page.getByRole('button',{name:'登记线下实付'})).toHaveCount(0);
+   await expect(page.getByRole('button',{name:'登记付款申请'})).toBeVisible();
    assert.equal(writes.length,4);assert.equal(writes[3].body.revision,2);
    await fit();await sheet.screenshot({path:join(out,'verified-'+width+'.png')});
    await page.evaluate(()=>{window.print=()=>{(window as any).sheet=document.querySelector('.c04-paper')?.textContent;};});
@@ -157,6 +164,8 @@ test('保底试算生成独立 C04 草稿，分步确认、退回、复核并核
     await expect(page.locator('.c04-paper')).toBeVisible();
     await page.pdf({path:join(out,'C04-synthetic.pdf'),format:'A4',margin:{top:'14mm',left:'16mm',right:'16mm',bottom:'14mm'}});
    }
+   await page.emulateMedia({media:'screen'});
+   await exerciseTransfer(page,bank,out,width,writes,fit,upload);
    assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
    await page.close();
   }

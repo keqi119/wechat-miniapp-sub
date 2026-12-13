@@ -5,7 +5,34 @@ export interface ArchiveFile {id:string;name:string;mimeType:string;size:number;
 export interface ArchiveVersion {id:string;version:number;status:string;signedOn?:string;contractNumber?:string;files:ArchiveFile[]}
 export interface ArchiveDetail extends ArchiveSummary {versions:ArchiveVersion[]}
 export interface PartnerOrder {orderId:string;mode:string;stage:string;stageText:string;vehicleTitle?:string;nextAction:{code:string;label:string;enabled:boolean};contracts:ArchiveSummary[];billing:{id:string;status:string;amount:number;paidAmount:number;dueDate:string}[];handovers:{id:string;type:string;status:string}[];parties:{role:string;name:string}[];capabilities:{canReadArchive:boolean;canFeedback:boolean}}
-export interface Settlement {id:string;status:string;periodStart:string;periodEnd:string;payableAmount:number;explanation:string;lines?:{id:string;orderId?:string;category:string;payableAmount:number;explanation:string}[];account?:{accountName?:string;bankName?:string;maskedNumber?:string;accountNumber?:string};feedback?:{id:string;status:string;message:string;resolution?:string}[]}
+export interface Settlement {paymentProgress?:PaymentProgress;id:string;status:string;periodStart:string;periodEnd:string;payableAmount:number;explanation:string;lines?:{id:string;orderId?:string;category:string;payableAmount:number;explanation:string}[];account?:{accountName?:string;bankName?:string;maskedNumber?:string;accountNumber?:string};feedback?:{id:string;status:string;message:string;resolution?:string}[]}
+export type PaymentProgress={phase:string;currentState:string|null;paidFen:number;unpaidFen:number;inFlightFen:number};
+export function settlementProgress(row:Settlement):PaymentProgress|null{
+ const p=row.paymentProgress;
+ if(!p||![row.payableAmount,p.paidFen,p.unpaidFen,p.inFlightFen].every(v=>Number.isSafeInteger(v)&&v>=0)
+   ||p.paidFen+p.unpaidFen!==row.payableAmount||p.inFlightFen>p.unpaidFen)return null;
+ const state=p.currentState;
+ if(p.inFlightFen){
+  if(row.status!=='PAYMENT_RECORDED'||!state)return null;
+  if(p.phase==='IN_REVIEW'&&['FAILED','PAID'].includes(state))return p;
+  return p.phase==='IN_FLIGHT'&&['UNKNOWN','NOT_CREDITED','REQUESTED','RETURNED'].includes(state)?p:null;
+ }
+ if(row.status==='PAID')return p.phase==='PAID'&&state==='CONFIRMED_PAID'&&p.paidFen>0&&!p.unpaidFen?p:null;
+ if(row.status!=='APPROVED')return null;
+ if(!row.payableAmount)return !state&&p.phase==='NO_PAYMENT'?p:null;
+ if(!p.unpaidFen)return null;
+ if(p.paidFen)return p.phase==='PARTIAL'&&(state==='CONFIRMED_FAILED'||state==='CONFIRMED_PAID')?p:null;
+ return (p.phase==='FAILED'&&state==='CONFIRMED_FAILED'||p.phase==='UNPAID'&&!state)?p:null;
+}
+const phases:Record<string,string>={PAID:'已全额核付',PARTIAL:'部分已付',NO_PAYMENT:'本期无需付款',UNPAID:'已复核，待付款',FAILED:'付款失败，待重新安排'};
+const current:Record<string,string>={REQUESTED:'已登记付款申请',UNKNOWN:'付款结果待查询',NOT_CREDITED:'未到账，正在核查',
+ RETURNED:'付款结果重新核查中',FAILED:'失败结果待复核',PAID:'付款凭证待复核'};
+export function settlementLabel(row:Settlement){
+ if(row.paymentProgress===undefined)return partnerStatus(row.status);
+ const p=settlementProgress(row);
+ if(!p)return '付款进度待核实';
+ return phases[p.phase]||current[p.currentState!]||'付款进度待核实';
+}
 export function maskedSettlementAccount(account:NonNullable<Settlement['account']>){const value=account.maskedNumber||account.accountNumber||'';return /^[*•xX]{1,64}\d{4}$/.test(value)?value:'尾号待核对';}
 const labels:Record<string,string>={AWAITING_CONTRACT_REVIEW:'待线下合同审核',AWAITING_PAYMENT:'待客户付款',AWAITING_HANDOVER:'待交车',ACTIVE:'用车中',SETTLING:'还车结算中',COMPLETED:'已完成',CANCELLED:'已取消',DRAFT:'待准备',SUBMITTED:'待复核',REJECTED:'待补充',ARCHIVED:'已归档',INVALIDATED:'已失效',APPROVED:'已复核，待付款',PAYMENT_RECORDED:'已登记实付，待核对',PAID:'已核对付款',OFFSET_REQUIRED:'待抵扣或追偿',PENDING:'待支付',OPEN:'待处理',RESOLVED:'已处理',VERIFIED:'已核验',PUBLISHED:'可订阅',UNPUBLISHED:'未上架',RESERVED:'订单占用',IN_USE:'使用中',DELIVERY:'交车',RETURN:'还车',CUSTOMER_CONFIRMED:'客户已确认查验',OBJECTION_SUBMITTED:'查验有异议'};
 export const partnerStatus=(value:string)=>labels[value]||'待核对';
