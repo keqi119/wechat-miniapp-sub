@@ -49,7 +49,8 @@ export function offerSource(d:LuxuryBlindBoxDesignation,a:Availability,input:z.i
  return {kind:'R4_DESIGNATION_OFFER',designationId:d.id,requestSourceHash:d.sourceHash,customerId:d.customerId,appId:d.appId,
   orderId:d.orderId,custodyId:d.custodyId,contractId:d.contractId,segmentId:s.segmentId,packageHash:s.packageHash,ownerId:s.ownerId,
   vehicleId:s.vehicleId,assignmentId:s.assignmentId,deliveryHandoverId:s.deliveryHandoverId,expiresAt:input.expiresAt.toISOString(),
-  previewHash:preview.sourceHash,availabilityHash:input.availabilityHash,target,returnPlan,quote,evidence,legs};
+  previewHash:preview.sourceHash,availabilityHash:input.availabilityHash,target,returnPlan,quote,evidence,legs,
+  ...(returnPlan.kind==='END_SEGMENT'?{}:{returnDocument:'B05' as const})};
 }
 
 export function verifiedOffer(row:Offer){
@@ -60,6 +61,7 @@ export function verifiedOffer(row:Offer){
   s.quote.terms.distanceEvidenceId===s.evidence?.id&&s.previewHash===canonicalHash({kind:'R4_DESIGNATED_PREVIEW',quote:s.quote,evidence:s.evidence})&&
   canonicalHash(quoteDesignatedVehicle(s.quote.terms))===canonicalHash(s.quote)&&Array.isArray(s.legs));
  const [out,back]=s.legs,plan=s.returnPlan;
+ consistent(s.returnDocument===undefined||s.returnDocument==='B05'&&plan.kind!=='END_SEGMENT');
  consistent(out?.role==='OUTBOUND'&&out.startsAt===row.startsAt.toISOString()&&out.endsAt===row.endsAt.toISOString()&&
   out.stock.id!==s.vehicleId&&out.stock.id===s.target.vehicleId&&out.stock.modelId===s.target.modelId&&
   out.stock.lessorId===s.target.lessorId&&out.stock.lessorName===s.target.lessorName&&s.target.requiresB03===(s.ownerId!==out.stock.lessorId));
@@ -81,10 +83,11 @@ export function assertOfferHolds(offer:Offer,holds:Hold[]){
 }
 
 export function offerSummary(row:Offer,now:Date){
- const {quote,target,returnPlan}=verifiedOffer(row);
+ const {quote,target,returnPlan,returnDocument}=verifiedOffer(row);
  const status=row.status==='HELD'&&row.expiresAt<=now?'EXPIRED':row.status;
  return {id:row.id,sourceHash:row.sourceHash,revision:row.revision,status,expiresAt:row.expiresAt.toISOString(),
   createdAt:row.createdAt.toISOString(),reason:row.releaseReason,returnKind:returnPlan.kind,requiresB03:target.requiresB03,
+  ...(returnDocument?{returnDocument}:{}),
   lessorName:target.lessorName,region:quote.terms.region,distanceMeters:quote.terms.distanceMeters,
   transportFen:quote.transportFen,totalFen:quote.totalFen,canPay:false};
 }

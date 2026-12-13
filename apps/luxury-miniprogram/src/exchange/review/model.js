@@ -12,10 +12,14 @@ function readReview(r,ids){
  const expiry=Date.parse(r.expiresAt),now=Date.parse(r.checkedAt),shown=Date.parse(r.presentedAt);
  check(shown<=now&&now<expiry&&expiry<=Date.parse(r.startsAt)&&
   (r.receiptAt===null||Date.parse(r.receiptAt)>=shown&&Date.parse(r.receiptAt)<=now));
+ const window=r.returnWindow;
+ if(window!==undefined)check(window&&window.code==='B05'&&
+  ['PACKAGE_REDRAW','ORIGINAL_MODEL'].includes(r.returnKind)&&window.startsAt===r.endsAt&&
+  Date.parse(window.endsAt)>Date.parse(window.startsAt)&&Date.parse(window.endsAt)-Date.parse(window.startsAt)<=720*3600000);
  const subtotalFen=r.serviceFeeFen+r.designatedFeeFen;
  const [brand,...name]=r.model.trim().split(/\s+/);
  const image=featureFor([{brand,name:name.join(' '),modelYear:r.year}])?.cover||'';
- return {orderId,designationId,offerId,fingerprint:r.fingerprint,model:r.model,year:r.year,image,plate:r.plate,vin:r.vin,
+ return {orderId,designationId,offerId,returnThrough:window?local(window.endsAt):'',fingerprint:r.fingerprint,model:r.model,year:r.year,image,plate:r.plate,vin:r.vin,
   receiptAt:r.receiptAt,offerRevision:r.offerRevision,endsAt:r.endsAt,charges:{rent:r.designatedFeeFen,service:r.serviceFeeFen,transport:r.transportFen},
   scope:r.scope,condition:r.condition,policies:policyRows(r.policies),remainingMs:expiry-now,
   from:r.outboundLocation,to:r.returnLocation,receiptText:r.receiptAt?local(r.receiptAt):'',
@@ -33,15 +37,16 @@ function readSigning(row,v){
  const s=row.signing;
  if(s===null)return null;
  const kinds=v.cross?['BLIND_BOX_CROSS_DESIGNATED','BLIND_BOX_DESIGNATED_LESSOR']:['BLIND_BOX_DESIGNATED'];
+ if(v.returnThrough)kinds.push('BLIND_BOX_DESIGNATED_RETURN');
  check(id(s.id)&&s.revision===v.offerRevision&&typeof s.canPay==='boolean'&&line(s.channel,250)&&
   Array.isArray(s.documents)&&s.documents.length===kinds.length);
  const tasks=new Set();
  const documents=kinds.map(kind=>{
-  const d=s.documents.find(x=>x.kind===kind),cross=kind==='BLIND_BOX_DESIGNATED_LESSOR';
-  check(d&&d.code===(cross?'B03':'B04')&&Object.hasOwn(statuses,d.status)&&Number.isSafeInteger(d.revision)&&d.revision>=0&&
+  const d=s.documents.find(x=>x.kind===kind),cross=kind==='BLIND_BOX_DESIGNATED_LESSOR',back=kind==='BLIND_BOX_DESIGNATED_RETURN';
+  check(d&&d.code===(back?'B05':cross?'B03':'B04')&&Object.hasOwn(statuses,d.status)&&Number.isSafeInteger(d.revision)&&d.revision>=0&&
    (d.status==='PENDING'?d.id===null:id(d.id)&&!tasks.has(d.id)));
   if(d.id)tasks.add(d.id);
-  return {id:d.id,code:d.code,title:cross?'跨出租方确认单':'指定换用确认单',status:statuses[d.status],
+  return {id:d.id,code:d.code,title:back?'返程与恢复保障':cross?'跨出租方确认单':'指定换用确认单',status:statuses[d.status],
    action:d.status==='ARCHIVED'?'查看归档':d.status==='SIGNING'?'查看签署进度':'查看文件'};
  });
  const keys=v.charges.transport?['rent','service','transport']:['rent','service'];
@@ -71,7 +76,8 @@ function readSigning(row,v){
    lines.every(l=>(l.collect||l.creditor)===name('PLATFORM')&&(l.refund||l.refundPayer)===name('PLATFORM')));
  }
  check(!s.paymentMessage||line(s.paymentMessage,240));
- return {id:s.id,canPay:s.canPay,documents,lines,groups,channel:s.channel,ready:s.ready,expiry:agency?local(s.authorizationEndsAt):'',
+ const archived=code=>s.documents.some(d=>d.code===code&&d.status==='ARCHIVED');
+ return {id:s.id,crossArchived:archived('B03'),returnArchived:archived('B05'),canPay:s.canPay,documents,lines,groups,channel:s.channel,ready:s.ready,expiry:agency?local(s.authorizationEndsAt):'',
   hint:stopped?'本次签署已停止，请联系平台核对。':s.canPay?'文件已归档。请在预留到期前完成预付，到账并核对车源后确认预约。':s.ready?(s.paymentMessage||'所需文件已归档，付款及预约确认另行办理。'):'请逐份核对原文。轮到您签署时，可进入文件办理。'};
 }
 function readCheckout(row,v,s){

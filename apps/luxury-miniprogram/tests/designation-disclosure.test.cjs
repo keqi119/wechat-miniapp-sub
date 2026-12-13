@@ -79,6 +79,35 @@ function paidReady(){
  Object.assign(s,{ready:true,canPay:true,paymentMessage:'',channel:'微信支付'});
  return r;
 }
+test('B05 uses the quoted return time, keeps the draw free and blocks payment with only B04 and B03',()=>{
+ const returnWindow={code:'B05',startsAt:raw.endsAt,endsAt:'2027-04-21T15:00:00Z'};
+ const input={...raw,receiptAt:received,returnWindow};
+ for(const returnKind of ['ORIGINAL_MODEL','PACKAGE_REDRAW']){
+  const view=model.readReview({...input,returnKind},ids);
+  assert.equal(view.returnThrough,'2027-04-21 23:00');
+  const current=paidReady();assert.throws(()=>model.readSigning(current,view));
+  const task={kind:'BLIND_BOX_DESIGNATED_RETURN',code:'B05',status:'ARCHIVED',revision:1,id:'returned'};
+  current.signing.documents.push({...task});
+  const output=model.readSigning(current,view);
+  assert.equal(output.documents.at(-1).title,'返程与恢复保障');
+  assert.equal(output.crossArchived,true);assert.equal(output.returnArchived,true);
+  const mixed=structuredClone(current);Object.assign(mixed.signing,{ready:false,canPay:false});
+  mixed.signing.documents[2].status='SIGNING';
+  const inProgress=model.readSigning(mixed,view);
+  assert.equal(inProgress.crossArchived,true);assert.equal(inProgress.returnArchived,false);
+  assert.equal(output.canPay,true);
+  assert.throws(()=>model.readSigning(current,model.readReview({...raw,receiptAt:received},ids)));
+  for(const patch of [{kind:'BLIND_BOX_DESIGNATED'},{id:'b04'},{code:'B03'},{status:'SIGNING'}]){
+   Object.assign(current.signing.documents[2],task,patch);
+   assert.throws(()=>model.readSigning(current,view));
+   current.signing.documents[2]={kind:'BLIND_BOX_DESIGNATED_RETURN',code:'B05',status:'ARCHIVED',revision:1,id:'returned'};
+  }
+ }
+ assert.throws(()=>model.readReview({...input,returnKind:'END_SEGMENT'},ids));
+ for(const r of [null,{...returnWindow,code:'B04'},{...returnWindow,startsAt:raw.startsAt},{...returnWindow,endsAt:raw.endsAt}]){
+  assert.throws(()=>model.readReview({...input,returnWindow:r},ids));
+ }
+});
 test('only the received binding, all archives and all delegated lines can open an exact B04 bill',async()=>{
  const view=model.readReview({...raw,receiptAt:received},ids);
  const verified=model.readSigning(paidReady(),view);

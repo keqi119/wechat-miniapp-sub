@@ -16,7 +16,7 @@
       <view class="vehicle-line"><text>{{view.plate}}</text><text>{{view.year}} 款</text></view>
       <view class="vin">VIN　{{view.vin}}</view>
       <view class="luxury-row"><text>实际出租方</text><text>{{view.lessor}}</text></view>
-      <view wx:if="{{view.cross}}" class="luxury-tag">{{signing.ready ? '跨出租方用车确认单已归档。' : '跨出租方，需另签实际出租方确认文件。'}}</view>
+      <view wx:if="{{view.cross}}" class="luxury-tag">{{signing.crossArchived ? '跨出租方用车确认单已归档。' : '跨出租方，需另签实际出租方确认文件。'}}</view>
       <view class="condition"><text>车况说明　</text>{{view.condition}}</view>
       <view wx:if="{{view.receiptText}}" class="received">
         <text class="luxury-tag">已查收　{{view.receiptText}}</text>
@@ -35,7 +35,8 @@
       <view class="section"><text>交接安排</text><text>{{view.days}} 天 · 北京时间</text></view>
       <view class="leg"><text>换出</text><text>{{view.start}}</text><text>{{view.from}}</text></view>
       <view class="leg"><text>归还</text><text>{{view.end}}</text><text>{{view.to}}</text></view>
-      <view class="luxury-note">{{view.back}}</view>
+      <view wx:if="{{view.returnThrough}}" class="leg"><text>返程</text><text>{{view.end}}</text><text>供车至 {{view.returnThrough}}</text></view>
+      <view class="luxury-note">{{view.back}}<text wx:if="{{view.returnThrough}}">{{signing.returnArchived ? '' : '付款前须完成 B05 返程保障签署。'}}返程不另收换用费，具体车辆以交接为准。</text></view>
       <view class="section"><text>换车报价</text><text>基础月费照计</text></view>
       <view class="detail"><text>指定费 · ¥{{view.daily}} × {{view.days}} 天</text><text>¥{{view.fee}}</text></view>
       <view class="detail"><text>服务费 · 含换出和换回</text><text>¥{{view.service}}</text></view>

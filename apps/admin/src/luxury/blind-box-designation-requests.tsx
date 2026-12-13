@@ -15,7 +15,7 @@ export type Designation={
  startsAt:string;endsAt:string;days:number;outboundLocation:string;returnLocation:string;
  offer?:{id:string;revision:number;sourceHash:string;status:'HELD'|'RELEASED'|'EXPIRED'|'CONFIRMED'|'CANCELLED';expiresAt:string;createdAt:string;
   requiresB03:boolean;lessorName:string;transportFen:number;totalFen:number;region:string;distanceMeters:number;canPay:false;
-  returnKind:'END_SEGMENT'|'ORIGINAL_MODEL'|'PACKAGE_REDRAW';reason?:string};
+  returnDocument?:'B05';returnKind:'END_SEGMENT'|'ORIGINAL_MODEL'|'PACKAGE_REDRAW';reason?:string};
  locked:boolean;canPay:false;dailyFen:number;designatedFeeFen:number;serviceFeeFen:number;subtotalFen:number;
 };
 export function verifyDesignation(v:Designation,orderId:string){
@@ -30,6 +30,7 @@ export function verifyDesignation(v:Designation,orderId:string){
    !['HELD','EXPIRED','RELEASED','CONFIRMED','CANCELLED'].includes(o.status)||(o.status==='CANCELLED'&&(v.status!=='CANCELLED'||v.revision!==2||o.revision!==2))||o.canPay!==false||!o.lessorName||typeof o.requiresB03!=='boolean'||
    !(Date.parse(o.expiresAt)>Date.parse(o.createdAt)&&Date.parse(o.expiresAt)<=Date.parse(v.startsAt))||
    (v.locked&&v.status!=='REQUESTED'&&(v.status!=='CONFIRMED'||v.revision!==1||o.revision!==1))||!['END_SEGMENT','ORIGINAL_MODEL','PACKAGE_REDRAW'].includes(o.returnKind)||
+   (o.returnDocument!==undefined&&(o.returnDocument!=='B05'||o.returnKind==='END_SEGMENT'))||
    !Number.isSafeInteger(o.distanceMeters)||o.distanceMeters<0||o.distanceMeters>2147483647||
    (o.region!=='INSIDE_OUTER_RING'&&(o.region!=='OUTSIDE_OUTER_RING'||!o.distanceMeters))||
    o.transportFen!==(o.region==='INSIDE_OUTER_RING'?0:Math.floor((o.distanceMeters*750+500)/1000))||
@@ -38,6 +39,7 @@ export function verifyDesignation(v:Designation,orderId:string){
 }
 
 type Disclosure={
+ returnWindow?:{code:'B05';startsAt:string;endsAt:string};returnKind:'END_SEGMENT'|'ORIGINAL_MODEL'|'PACKAGE_REDRAW';
  orderId:string;designationId:string;offerId:string;offerHash:string;offerRevision:number;expiresAt:string;totalFen:number;
  model:string;year:number;plate:string;vin:string;condition:string;lessorName:string;requiresB03:boolean;
  policies:{insurer:string;files:unknown[]}[];checkedAt:string;receiptAt:string|null;presentedAt:string|null;fingerprint:string;
@@ -49,6 +51,9 @@ function SigningFacts({path,request:v,write}:{path:string;request:Designation;wr
   const url=path+'/designations/'+encodeURIComponent(v.id)+'/offers/'+encodeURIComponent(o.id)+'/disclosure';
   const d=await api.request<Disclosure>(url,{signal,permission:'luxury.read'});
   if(d.orderId!==v.orderId||d.designationId!==v.id||d.offerId!==o.id||d.offerHash!==o.sourceHash||d.offerRevision!==o.revision||
+    d.returnKind!==o.returnKind||d.returnWindow?.code!==o.returnDocument||
+    (d.returnWindow!==undefined&&(!d.returnWindow||d.returnWindow.startsAt!==v.endsAt||
+     !(Date.parse(d.returnWindow.endsAt)>Date.parse(v.endsAt)&&Date.parse(d.returnWindow.endsAt)-Date.parse(v.endsAt)<=720*3600000)))||
     d.expiresAt!==o.expiresAt||d.totalFen!==o.totalFen||d.lessorName!==o.lessorName||d.requiresB03!==o.requiresB03||
     d.model!==v.label||d.year!==v.year||!d.vin||!d.plate||!d.condition||!Array.isArray(d.policies)||!d.policies.length||
     !d.policies.every(p=>p.files?.length)||!/^[0-9a-f]{64}$/.test(d.fingerprint)||!(Date.parse(d.checkedAt)<Date.parse(o.expiresAt))||
@@ -61,6 +66,7 @@ function SigningFacts({path,request:v,write}:{path:string;request:Designation;wr
   {read.error?<ErrorNotice error={read.error}/>:d?<div className="blind-application-route">
    <span><strong>{d.plate}</strong>　{d.vin}</span>
    <span>车况　{d.condition}</span>
+   {d.returnWindow&&<span>返程供车　{when(d.returnWindow.startsAt)} 至 {when(d.returnWindow.endsAt)} · 付款前签 B05</span>}
    <span>保单 {d.policies.length} 份 · 附件 {d.policies.reduce((n,p)=>n+p.files.length,0)} 份</span>
    <span>{d.presentedAt?'首次展示 '+when(d.presentedAt):'客户尚未查看'}</span>
    <span>{d.receiptAt?'客户已查收 '+when(d.receiptAt):'待客户确认查收'}</span>
@@ -115,7 +121,7 @@ function Pending({path,request:v,row,write,reload}:{path:string;request:Designat
    <span>指定费 {money(v.designatedFeeFen)} ＋ 服务费 {money(v.serviceFeeFen)}{v.locked&&o?' ＋ 运输费 '+money(o.transportFen):' · 未锁车'}</span></div>
   {o&&<div className="blind-application-route">{v.locked?<><span>{o.lessorName} · {o.requiresB03?'跨出租方，需另办 B03':'同一出租方'}</span>
     <span>{o.region==='INSIDE_OUTER_RING'?'上海外环内':'上海外环外'} · 单程 {o.distanceMeters} 米</span>
-    <span>{o.returnKind==='END_SEGMENT'?'本段结束直接交还':o.returnKind==='ORIGINAL_MODEL'?'返程预留原车型':'返程预留套餐车源，待免费抽取'}</span>
+    <span>{o.returnKind==='END_SEGMENT'?'本段结束直接交还':o.returnKind==='ORIGINAL_MODEL'?'返程优先原车型，不保证同一辆车':'返程预留套餐车源，待免费抽取'}</span>
     <span>预约未确认 · 签署进度见签前资料</span></>:<span>{o.reason||'请重新核对两程车源及费用'}</span>}</div>}
   {v.locked&&mode==='facts'&&<SigningFacts path={path} request={v} write={write}/>}
   {!canCheck&&<p role="status">当前车辆已交还或换出时间已过，请刷新本单核对。</p>}
@@ -150,7 +156,7 @@ export function DesignationRequests({orderId,path,rows,write,refreshKey}:{orderI
     <button type="button" className="text-button" onClick={read.retry}>刷新交接状态</button></div>
    <div className="blind-application-route"><span>换出　{when(booked.startsAt)} · {booked.outboundLocation}</span>
     <span>交还　{when(booked.endsAt)} · {booked.returnLocation}</span>
-    <span>{booked.offer.returnKind==='END_SEGMENT'?'段末直接归还':booked.offer.returnKind==='ORIGINAL_MODEL'?'返程已留原车型':'返程已留套餐车源，待免费抽取'}</span>
+    <span>{booked.offer.returnKind==='END_SEGMENT'?'段末直接归还':booked.offer.returnKind==='ORIGINAL_MODEL'?'返程优先原车型，不保证同一辆车':'返程已留套餐车源，待免费抽取'}</span>
     <span>待实际交接 · 原车仍在用</span></div>
   </div>}
   {pending&&<Pending key={[pending.id,pending.revision,pending.offer?.id,pending.offer?.status].join('-')} path={path} request={pending} row={rows.find(c=>c.id===pending.custodyId&&c.orderId===orderId)} write={write} reload={read.retry}/>}

@@ -12,7 +12,7 @@ const fields={creditor:'债权人',issuer:'开票方',refundPayer:'退款方',co
 type Fee=keyof typeof titles;
 type Field=keyof typeof fields;
 type Selection=Record<Field,string>;
-type Kind='BLIND_BOX_DESIGNATED'|'BLIND_BOX_CROSS_DESIGNATED'|'BLIND_BOX_DESIGNATED_LESSOR';
+type Kind='BLIND_BOX_DESIGNATED_RETURN'|'BLIND_BOX_DESIGNATED'|'BLIND_BOX_CROSS_DESIGNATED'|'BLIND_BOX_DESIGNATED_LESSOR';
 type Party={role:keyof typeof roles;name:string};
 type Payload={
  orderId:string;designationId:string;offerId:string;offerRevision:number;fingerprint:string;receiptAt:string;parties:Party[];
@@ -32,13 +32,14 @@ function checked(d:Payload,{request:v,fingerprint,receiptAt}:Props){
  const o=v.offer!,s=d.signing;
  const expected=o.requiresB03?['OWNER','ACTUAL_OWNER','PLATFORM']:['OWNER','PLATFORM'];
  const kinds=o.requiresB03?['BLIND_BOX_CROSS_DESIGNATED','BLIND_BOX_DESIGNATED_LESSOR']:['BLIND_BOX_DESIGNATED'];
+ if(o.returnDocument==='B05')kinds.push('BLIND_BOX_DESIGNATED_RETURN');
  const charges=items(v);
  if(d.orderId!==v.orderId||d.designationId!==v.id||d.offerId!==o.id||d.offerRevision!==o.revision||
   d.fingerprint!==fingerprint||d.receiptAt!==receiptAt||d.parties.length!==expected.length||
   !expected.every(role=>d.parties.some(p=>p.role===role&&p.name))||
   (s!==null&&(!s.id||s.revision!==o.revision||typeof s.canPay!=='boolean'||s.canPay&&(!s.ready||!!s.paymentMessage)||s.paymentMessage!=null&&typeof s.paymentMessage!=='string'||!s.channel||
    s.documents.length!==kinds.length||!kinds.every(kind=>s.documents.some(x=>x.kind===kind&&
-    x.code===(kind==='BLIND_BOX_DESIGNATED_LESSOR'?'B03':'B04')&&Number.isSafeInteger(x.revision)&&x.revision>=0&&
+    x.code===(kind==='BLIND_BOX_DESIGNATED_RETURN'?'B05':kind==='BLIND_BOX_DESIGNATED_LESSOR'?'B03':'B04')&&Number.isSafeInteger(x.revision)&&x.revision>=0&&
     (x.status==='PENDING'?x.id===null:!!x.id)))||s.ready!==s.documents.every(x=>x.status==='ARCHIVED')||
    s.lines.length!==charges.length||!charges.every(f=>s.lines.some(l=>l.key===f.key&&l.amountFen===f.amount&&l.label&&allFields.every(k=>l[k]))))))
   throw Error('签署资料与当前预留或查收版本不一致，请刷新本单。');
@@ -59,6 +60,7 @@ export function DesignationSigning(props:Props){
   <div className="blind-application-line"><strong>{stopped?'签署已停止，请释放预留后重新办理':s.canPay?'已归档 · 待客户预付':s.ready?'已归档 · 待核对收款':'换用文件签署'}</strong>
    <span>{s.channel}{s.authorizationEndsAt?' · 授权至 '+beijingField(s.authorizationEndsAt).replace('T',' '):''}</span>
    <button type="button" className="text-button" onClick={read.retry}>刷新文件状态</button></div>
+  {request.offer?.returnDocument&&<small>返程由原订阅出租方、客户和平台确认。若返程另换出租方，须按返程实车另办跨方签署。</small>}
   {s.ready&&s.paymentMessage&&<span>{s.paymentMessage}</span>}
   <div className="blind-application-route">{s.lines.map(l=><span key={l.key}>{l.label} {money(l.amountFen)} · 债权人 {l.creditor} · 开票 {l.issuer} · 退款 {l.refundPayer} · 代收 {l.collectionAgent} · 代退 {l.refundAgent}</span>)}</div>
   <div className="blind-application-line"><AllocationDocuments row={{id:s.id,revision:s.revision,requiredDocuments:s.documents.map(x=>x.kind),

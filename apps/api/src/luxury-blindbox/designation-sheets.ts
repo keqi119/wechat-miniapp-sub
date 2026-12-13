@@ -1,6 +1,7 @@
 import {ensure} from '../common/errors';
 import {partyPrintValue,type ArchiveParty} from '../offline-documents/parties';
 import {designationLabels,type DesignationKind} from './designation-document-kinds';
+import {fillPlannedReturn,plannedReturnSections} from './designation-return-form';
 import type {DesignationSource} from './designation-document-source';
 
 const money=(fen:number)=>(fen/100).toFixed(2)+' 元';
@@ -37,7 +38,8 @@ function returnPlan(f:DesignationSource){
  return back+'。预计供车区间 '+time(r.startsAt)+' 至 '+time(r.endsAt)+'，以届时真实车源及应签文件为准';
 }
 
-export function designationSections(f:DesignationSource){
+export function designationSections(f:DesignationSource,kind?:DesignationKind){
+ if(kind==='BLIND_BOX_DESIGNATED_RETURN')return plannedReturnSections(f);
  const m=f.manifest,b=f.baseTerms,r=f.prior;
  const items=designationLines(f),period=time(m.startsAt)+' 至 '+time(m.endsAt);
  const rows=[
@@ -58,7 +60,8 @@ export function designationSections(f:DesignationSource){
   ['运输',m.region==='INSIDE_OUTER_RING'?'上海外环内免费。':'上海外环外单程 '+m.distanceMeters/1000+' 公里 × 7.50 元 = '+money(m.transportFen)+'，只计一次。依据 '+f.evidence.id],
   ['预约合计',money(m.totalFen)+'，应于截止前付清，另见对应支付流水。未另定额外运输。'],
   ['返程安排',time(m.endsAt)+' / '+m.returnLocation+'。'+returnPlan(f)],
-  ['返程文件',m.returnKind==='END_SEGMENT'?'无返程，不适用。':'由订阅出租方协调。实际出租方及对应 B05、跨方文件按届时实际安排确认，不预填抽卡结果或通知送达。'],
+  ['返程文件',m.returnKind==='END_SEGMENT'?'无返程，不适用。':f.returnBasis?
+   '同报价 B05 返程保障须在付款前签署。返程实车另按当时车源核对，跨方须另有对应返程实车的 B03。':'由订阅出租方协调。实际出租方及对应 B05、跨方文件按届时实际安排确认，不预填抽卡结果或通知送达。'],
   ['交付与结算',pending+'。费用调整、实际退款、迟还及异常凭据按原合同据实另记，不预认交付或违约。'],
  ];
  return [{title:'本次主动指定换用 · 交易条件',rows:rows.map(([label,value])=>({label,value}))},
@@ -74,6 +77,7 @@ export function designationSections(f:DesignationSource){
 // Keep the approved fixed text. For B04, replace the dual-purpose tables with the A-only sections above.
 export function fillDesignationDocument(kind:DesignationKind,body:string,f:DesignationSource,number:string,parties:ArchiveParty[]){
  const data=designationLabels[kind],m=f.manifest,b=f.baseTerms,r=f.prior;
+ if(data.role==='return')return fillPlannedReturn(body,f,number,parties);
  ensure(m.requiresB03===data.cross,409,'BLIND_BOX_DESIGNATION_PARTIES');
  const lines=body.split('签署确认\n')[0].trim().split('\n');
  if(data.role==='designated'){

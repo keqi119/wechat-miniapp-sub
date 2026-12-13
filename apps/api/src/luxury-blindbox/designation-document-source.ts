@@ -2,6 +2,8 @@ import type {Prisma} from '@prisma/client';
 import {audit,hash} from '../common/data';
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
+import {periods,shanghaiDay} from '../usage/rules';
+import {requireSignedBlindBoxR4} from './r4-contract';
 import {requireCurrentQualification} from '../customers/qualifications';
 import {depositApplicationInclude,depositPaymentCapacity} from '../billing/deposit-applications';
 import {archiveCommand} from '../offline-documents/command';
@@ -57,15 +59,28 @@ export async function buildSigningSource(tx:Tx,d:Disclosure,terms:ConfirmedFees,
  const depositPaid=deposits.reduce((n,p)=>n+p.amount,0);
  const depositAvailable=deposits.reduce((n,p)=>n+depositPaymentCapacity(p,p.depositApplications),0);
  const templates=[];
- for(const kind of designationKinds(m.requiresB03)){
+ for(const kind of designationKinds(m.requiresB03,!!m.returnWindow)){
   const role=designationLabels[kind].role,ref=pkg.documents[role];
   const doc=await tx.legalDocument.findUniqueOrThrow({where:{id:ref.id}});
   ensure(matchesBlindBoxR4Ref(role,ref)&&matchesBlindBoxR4Document(role,doc)&&
    canonicalHash(approvedBlindBoxDocument(doc,role,now)??null)===canonicalHash(ref),
-   409,'BLIND_BOX_DESIGNATION_TEMPLATE','请核对此单原签版本对应的指定换用及跨出租方文书');
+   409,'BLIND_BOX_DESIGNATION_TEMPLATE','请核对此单原签版本对应的指定换用、跨出租方及返程文书');
   templates.push({kind,ref,bodyHash:hash(doc.content)});
  }
  const stock=s.legs[0].stock;
+ // Only offers originally issued with the return undertaking receive B05.
+ // A revision cannot add documents to an already frozen signing source.
+ let returnBasis;
+ if(m.returnWindow){
+  const {effectiveAt,contractId}=await requireSignedBlindBoxR4(tx,s.orderId);
+  const day=shanghaiDay(effectiveAt);
+  const contractEndAt=new Date(+effectiveAt+(+periods(day,12).at(-1)!.endDate-Date.parse(day)));
+  ensure(d.presentation&&d.presentation.createdAt<=receipt.receivedAt&&contractId===s.contractId&&contractEndAt>=current.segmentEndAt&&s.legs[1]?.role==='RETURN'&&
+   m.returnWindow.startsAt===m.endsAt&&Date.parse(m.returnWindow.endsAt)<=+current.segmentEndAt,
+   409,'BLIND_BOX_RETURN_WINDOW','本次返程须与有效合同、用车段及留车期间一致');
+  returnBasis={allocationId:held.allocationId,contractEndsAt:contractEndAt.toISOString(),presentedAt:d.presentation.createdAt.toISOString(),
+   returnHoldId:s.legs[1].holdId,originalModelId:current.originalModelId};
+ }
  return {kind:'R4_DESIGNATION_SIGNING' as const,orderId:s.orderId,offerId:d.row.id,designationId:request.id,appId:s.appId,customerId:s.customerId,
   receiptId:receipt.id,receivedAt:receipt.receivedAt.toISOString(),fingerprint:d.fingerprint,offerHash:d.row.sourceHash,offerRevision:d.row.revision,
   contractId:s.contractId,ownerId:s.ownerId,packageName:pkg.name,packageVersion:pkg.version,packageHash:s.packageHash,segmentId:s.segmentId,
@@ -73,7 +88,7 @@ export async function buildSigningSource(tx:Tx,d:Disclosure,terms:ConfirmedFees,
   depositPaid,depositAvailable,qualificationId:qualification.id,baseTerms,...parties,templates,terms,
   prior:{custodyId:held.id,deliveredAt:held.deliveredAt.toISOString(),handoverId:s.deliveryHandoverId,assignmentId:s.assignmentId,model:car.brand+' '+car.model,
    year:prior.modelYear,lessorName:prior.lessorName,lessorId:prior.lessorId,vehicleId:car.id,vin:held.vin,plate:car.plateNumber},
-  stock,manifest:m,returnPlan:s.returnPlan,quoteHash:s.quote.quoteHash,evidence:s.evidence};
+  stock,manifest:m,returnPlan:s.returnPlan,...(returnBasis?{returnBasis}:{}),quoteHash:s.quote.quoteHash,evidence:s.evidence};
 }
 export type DesignationSource=Awaited<ReturnType<typeof buildSigningSource>>;
 export function unchangedSource(ok:unknown):asserts ok{

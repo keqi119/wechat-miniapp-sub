@@ -14,9 +14,23 @@ import {requireBlindBoxInitialEnabled} from './initial-input';
 type Tx=Prisma.TransactionClient;
 type Bound={id:string;kind:DesignationKind;contractId:string;archiveVersionId:string;businessHash:string;orderId:string;customerId:string};
 const key=(subjectId:string,kind:DesignationKind)=>({subjectType:designationSubject,subjectId,kind});
+// B05 fixes the original lessor's return obligation. A different outbound supplier
+// already signs B03/B04 and is not presumed to supply the separate return leg.
+function signingParties(f:DesignationSource,kind:DesignationKind){
+ return kind==='BLIND_BOX_DESIGNATED_RETURN'?f.parties.filter(p=>p.role!=='ACTUAL_OWNER'):f.parties;
+}
+function documentsFor(f:DesignationSource){
+ const returning=!!f.manifest.returnWindow;
+ unchangedSource(returning===!!f.returnBasis&&(!returning||f.returnPlan.kind!=='END_SEGMENT'&&
+  f.manifest.returnWindow?.code==='B05'&&f.manifest.returnWindow.startsAt===f.returnPlan.startsAt&&
+  f.manifest.returnWindow.endsAt===f.returnPlan.endsAt&&f.manifest.endsAt===f.returnPlan.startsAt));
+ const required=designationKinds(f.manifest.requiresB03,returning);
+ unchangedSource(f.templates.length===required.length&&required.every(k=>f.templates.some(t=>t.kind===k)));
+ return required;
+}
 function documentSnapshot(f:DesignationSource,id:string,kind:DesignationKind){
  const template=f.templates.find(t=>t.kind===kind);
- ensure(template&&designationLabels[kind].cross===f.manifest.requiresB03&&matchesBlindBoxR4Ref(designationLabels[kind].role,template.ref),
+ ensure(template&&documentsFor(f).includes(kind)&&matchesBlindBoxR4Ref(designationLabels[kind].role,template.ref),
   409,'BLIND_BOX_DESIGNATION_DOCUMENT','请按实际出租方核对本次应签文件');
  return {kind,signingId:id,template:template.ref,bodyHash:template.bodyHash,source:f};
 }
@@ -28,10 +42,10 @@ export async function designationPreparation(tx:Tx,kind:DesignationKind,id:strin
  const contract=archive?await tx.contract.findFirst({where:{kind,offlineArchiveId:archive.id,orderId:f.orderId,customerId:f.customerId},
   orderBy:{createdAt:'desc'},include:{electronicTask:{include:{parties:true}}}}):null;
  return {...key(id,kind),archiveKind:kind,orderId:f.orderId,customerId:f.customerId,ownerId:f.ownerId,revision:f.offerRevision,
-  contract,businessHash,parties:f.parties,context:{kind,signaturePolicy:'MANUAL_ONLY',orderId:f.orderId,platformSubjectId:f.platformId,
+  contract,businessHash,parties:signingParties(f,kind),context:{kind,signaturePolicy:'MANUAL_ONLY',orderId:f.orderId,platformSubjectId:f.platformId,
    cooperationVersionId:f.stock.agreementVersionId,vehicleIds:[f.stock.id]},
   scope:{designationDocument:doc,vehicleFacts:[{id:f.stock.id,vin:f.manifest.vin,plateNumber:f.manifest.plate}]},
-  templateId:doc.template.id,templateHash:doc.bodyHash,sections:designationSections(f),variables:{}};
+  templateId:doc.template.id,templateHash:doc.bodyHash,sections:designationSections(f,kind),variables:{}};
 }
 
 // Archive provider evidence as it was signed. A late callback cannot reopen or extend a reservation.
@@ -40,6 +54,7 @@ async function frozenProof(tx:Tx,id:string,task:Bound,now:Date){
  const version=await tx.archiveVersion.findUniqueOrThrow({where:{id:task.archiveVersionId},include:{archive:true,electronicTask:true}});
  const signing=await tx.luxuryBlindBoxDesignationSigning.findUniqueOrThrow({where:{id}});
  const f=signing.source as unknown as DesignationSource,doc=documentSnapshot(f,id,task.kind),a=version.archive;
+ const participants=signingParties(f,task.kind);
  const snap=version.scopeSnapshot as {designationDocument?:unknown;templateHash?:string};
  ensure(proof&&proof.taskId===task.id&&proof.kind===task.kind&&proof.businessHash===task.businessHash&&
   a.kind===task.kind&&a.subjectId===id&&a.subjectType===designationSubject&&a.orderId===task.orderId&&a.ownerId===f.ownerId&&
@@ -47,8 +62,8 @@ async function frozenProof(tx:Tx,id:string,task:Bound,now:Date){
   snap.templateHash===doc.bodyHash&&version.businessSnapshotHash===task.businessHash&&version.electronicTask?.contractId===task.contractId&&
   version.electronicTask.id===task.id&&task.orderId===f.orderId&&task.customerId===f.customerId&&signing.offerId===f.offerId&&
   signing.receiptId===f.receiptId&&canonicalHash(f)===signing.sourceHash&&canonicalHash(doc)===task.businessHash&&
-  canonicalHash(snap.designationDocument??null)===task.businessHash&&canonicalHash(version.partiesSnapshot)===canonicalHash(f.parties)&&
-  proof.parties.length===f.parties.length&&f.parties.every(p=>proof.parties.some(q=>q.role===p.role&&q.subjectId===p.partyId&&q.mode==='MANUAL')),
+  canonicalHash(snap.designationDocument??null)===task.businessHash&&canonicalHash(version.partiesSnapshot)===canonicalHash(participants)&&
+  proof.parties.length===participants.length&&participants.every(p=>proof.parties.some(q=>q.role===p.role&&q.subjectId===p.partyId&&q.mode==='MANUAL')),
   409,'BLIND_BOX_DESIGNATION_ARCHIVE','本次文书与原报价、实际出租方或归档文件不符');
  return {version,proof};
 }
@@ -72,7 +87,7 @@ export async function archivedDesignation(tx:Tx,id:string,at:Date){
 
 async function checkedArchives(tx:Tx,id:string,at:Date,f:DesignationSource){
  const result=[];
- for(const kind of designationKinds(f.manifest.requiresB03)){
+ for(const kind of documentsFor(f)){
   const archive=await tx.documentArchive.findUnique({where:{subjectType_subjectId_kind:key(id,kind)}});
   const task=archive?.currentApprovedVersionId?await tx.electronicSigningTask.findUnique({
    where:{archiveVersionId:archive.currentApprovedVersionId},include:{contract:true}}):null;
@@ -98,7 +113,7 @@ export async function signingView(tx:Tx,scope:DesignationScope,owner:{customerId
   parties:info.parties.filter(p=>p.role!=='CUSTOMER').map(({name,role})=>({name,role}))};
  if(!s||!f)return {...head,signing:null};
  const documents=[];
- for(const kind of designationKinds(d.manifest.requiresB03)){
+ for(const kind of documentsFor(f)){
   const task=await tx.electronicSigningTask.findFirst({where:{orderId:scope.orderId,customerId:d.row.customerId,kind,
    archiveVersion:{archive:key(s.id,kind)}},orderBy:{createdAt:'desc'},select:{id:true,kind:true,status:true,revision:true,businessHash:true}});
   if(task)unchangedSource(task.businessHash===canonicalHash(documentSnapshot(f,s.id,kind)));
