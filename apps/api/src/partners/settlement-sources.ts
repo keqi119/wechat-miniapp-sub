@@ -1,3 +1,4 @@
+import {additionalClaimKey,additionalClaimType} from './rent-additional-claim';
 import {ensure} from '../common/errors';
 import {assertOriginalRefundCapacity,assertSourceShare,businessDayStart} from './revenue-types';
 export type SettlementSource={sourceType:'PAYMENT'|'REFUND';sourceId:string;orderId:string;ruleVersionId:string|null;billType:string;amount:number;used:number;available:number;occurredAt:string;paymentId:string;disputed:boolean;originalLines:Array<{id:string;settlementId:string;sourceShareAmount:number;payableAmount:number}>};
@@ -9,8 +10,10 @@ export async function readSettlementSource(tx:any,ownerId:string,type:'PAYMENT'|
  const payment=await tx.payment.findUnique({where:{id:refund?.paymentId||id},include:{bill:{include:{order:true}},refunds:true}});
  ensure(payment?.status==='SUCCEEDED'&&payment.bill.order.finalPlanSnapshot?.lessorSnapshot?.ownerId===ownerId&&!payment.reconciliationRequired,409,'SETTLEMENT_SOURCE_INVALID','来源不是本合作商已核对的真实收款');
  const order=payment.bill.order;ensure(!payment.bill.type.toUpperCase().includes('DEPOSIT'),409,'DEPOSIT_NOT_REVENUE','押金不能作为分润来源');
- const claimed=payment.bill.id&&await tx.partnerSettlementLine.count({where:{orderId:order.id,sourceType:'C03_BASE',
-  rentClaimKey:{not:null},sourceSnapshot:{path:['preview','month','billId'],equals:payment.bill.id}}});
+ const extra=['BLIND_BOX_DESIGNATION_PREPAY','BLIND_BOX_RETENTION_RENT'].includes(payment.bill.type);
+ const claimed=payment.bill.id&&await tx.partnerSettlementLine.count({where:extra?
+  {orderId:order.id,sourceType:additionalClaimType,rentClaimKey:additionalClaimKey(payment.bill.id)}:
+  {orderId:order.id,sourceType:'C03_BASE',rentClaimKey:{not:null},sourceSnapshot:{path:['preview','month','billId'],equals:payment.bill.id}}});
  const pendingRefund=payment.refunds.some((r:any)=>['PENDING_APPROVAL','PROCESSING'].includes(r.status));
  const openFeedback=await tx.archiveFeedback.count({where:{status:'OPEN',version:{archive:{orderId:order.id}}}});
  const shares=await allocated(tx,type,id,excludeSettlementId);let used=shares.reduce((n:number,l:any)=>n+l.sourceShareAmount,0);if(type==='PAYMENT'&&shares.length){const corrections=await tx.partnerSettlementLine.findMany({where:{originalSettlementLineId:{in:shares.map((l:any)=>l.id)}}});const finalStates=await tx.partnerSettlement.findMany({where:{id:{in:corrections.map((l:any)=>l.settlementId)},status:{in:['PAID','OFFSET_REQUIRED']}}});used-=corrections.filter((l:any)=>finalStates.some((s:any)=>s.id===l.settlementId)).reduce((n:number,l:any)=>n+l.sourceShareAmount,0);}

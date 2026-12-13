@@ -1,3 +1,4 @@
+import {AdditionalRentLine} from './partner-extra-rent-line';
 import {BaseRentLine} from './partner-base-rent-line';
 import {createPortal} from 'react-dom';
 import {api} from './core';
@@ -62,6 +63,7 @@ function CorrectionSummary({row,change:x,paper,reviewed,paid}:{row:Row;change:Ro
  </>;
 }
 function LineDetail({row,line,paper,payment}:{row:Row;line:Row;paper:boolean;payment?:Row}){
+ if(line.sourceType==='C03_ADDITIONAL')return <AdditionalRentLine line={line} payment={payment} paper={paper}/>;
  if(line.sourceType==='C03_BASE')return <BaseRentLine line={line} payment={payment} paper={paper}/>;
  const {preview,parties,evidence}=line.sourceSnapshot;
  const {agreement:a,facts,calculation:c}=preview;
@@ -103,8 +105,9 @@ function LineDetail({row,line,paper,payment}:{row:Row;line:Row;paper:boolean;pay
 function Statement({row,paper=false}:{row:Row;paper?:boolean}){
  const {statementHash,confirmation:proof}=row.c04;
  const {parties,adjustment}=row.lines[0].sourceSnapshot;
- const rent=row.lines[0].sourceType==='C03_BASE';
- const kind=rent?'基础月租分成':'固定保底';
+ const extra=row.lines[0].sourceType==='C03_ADDITIONAL',rent=extra||row.lines[0].sourceType==='C03_BASE';
+ const types=new Set(extra?row.lines.map((l:Row)=>l.sourceSnapshot.preview.kind):[]);
+ const kind=extra?(types.size>1?'指定及留用租金分成':types.has('RETENTION')?'留用租金分成':'指定租金分成'):rent?'基础月租分成':'固定保底';
  const basis=rent?row.lines.reduce((n:number,l:Row)=>n+l.sourceShareAmount,0):0;
  const pending=rent?0:row.lines.reduce((n:number,l:Row)=>n+l.sourceSnapshot.preview.calculation.reviewCeilingFen,0);
  const account=row.accountSnapshot;
@@ -115,7 +118,7 @@ function Statement({row,paper=false}:{row:Row;paper?:boolean}){
    <div className="c04-pair"><span>C04　/　{row.periodStart.slice(0,7)}　·　{kind}</span><b>{stage(row)}</b></div>
    <h3>{adjustment?'固定保底更正单':'月度对账单'}</h3>
    <p>{parties.ownerName}　与　{parties.platformName}</p>
-   <small>单据编号　{row.id}　·　流程版本 {row.revision}　·　编制于 {beijingTime(row.createdAt)}</small>
+   <small className="c04-metadata"><span>单据编号　{row.id}</span><span>流程版本 {row.revision}</span><span>编制于 {beijingTime(row.createdAt)}</span></small>
   </header>
   {adjustment?<CorrectionSummary row={row} paper={paper} change={adjustment} reviewed={reviewed} paid={paid}/>:<div className="c04-totals">
    <div>{reviewed?'已复核应付':'拟对账金额'}<strong>{yuan(row.payableAmount)}</strong></div>

@@ -246,6 +246,14 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   await second.settle(30,2081);
   const {checkDrawMonths}=await import('./partner-draw-month-fixture');
   await checkDrawMonths(h,used,next,startsAt);
+  const {exerciseAdditionalStatement}=await import('./partner-base-statement-fixture');
+  const agreement=await h.db.partnerAgreementVehicle.findUniqueOrThrow({where:{vehicleId:next.vehicleId}});
+  const rentUrl='/admin/partners/'+agreement.ownerId+'/additional-rent?'+new URLSearchParams({
+   vehicleId:next.vehicleId,assignmentId:next.assignmentId,agreementVersionId:agreement.agreementVersionId});
+  assert.equal((await h.get(rentUrl)).result.posting.state,'OPEN');
+  ctx.mock.timers.setTime(Date.now()+35*86400000);
+  const operator=await h.staff('OPERATIONS','retention-close');
+  await exerciseAdditionalStatement(h.db,()=>h.get(rentUrl,operator),'RETENTION');
   assert.equal(h.esignCalls+h.externalCalls+h.payment.providerCalls,0);
   return;
  }

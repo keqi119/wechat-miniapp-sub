@@ -9,7 +9,7 @@ import {saveFile,streamFile,validMime} from '../files/storage';
 import {RevenueRuleService,PartnerAccountService} from './revenue-rules';
 import {recoveryOptions,recordRecovery,resolveRecovery} from './statement-recoveries';
 import {adjustRent} from './fixed-rent-adjustments';
-import {createBaseDraft} from './rent-base-statement';
+import {createBaseDraft,createAdditionalDraft} from './rent-statement';
 import {createFixedDraft,confirmRent,discardRent,serialMonthly} from './monthly-statements';
 import {SettlementService} from './settlements';
 import {withPaymentProgress} from './statement-transfer-progress';
@@ -44,6 +44,9 @@ export class PartnerSettlementController{
  @Get()list(@Req()r:any,@Query('ownerId')ownerId?:string){return this.db.serial(tx=>this.settlements.list(tx,r.admin,ownerId));}
  @Get('partners')partners(@Req()r:any){return this.db.serial(async tx=>{const staff=await tx.adminUser.findUnique({where:{id:r.admin.id}}),capability=getPartnerCapabilities(staff).find(key=>['partner.rules.read','partner.accounts.read','partner.settlements.read','partner.payments.read'].includes(key));ensure(capability,403,'FORBIDDEN','未获授合作资料查询权限');await requirePartnerCapability(tx,r.admin,capability);return tx.vehicleOwner.findMany({orderBy:{createdAt:'desc'},take:200,select:{id:true,name:true,subjectType:true,status:true}});});}
  @Post()create(@Req()r:any,@Body()raw:unknown){const{ownerId,...body}=ownerBody.parse(raw);return this.db.serial(tx=>this.settlements.create(tx,r.admin,ownerId,body));}
+ @Post('owners/:ownerId/additional-rent')additionalDraft(@Req()r:any,@Param('ownerId')ownerId:string,@Body()body:unknown){
+  return serialMonthly(this.db,tx=>createAdditionalDraft(tx,r.admin,ownerId,body));
+ }
  @Post('owners/:ownerId/base-rent')baseDraft(@Req()r:any,@Param('ownerId')ownerId:string,@Body()body:unknown){
   return serialMonthly(this.db,tx=>createBaseDraft(tx,r.admin,ownerId,body));
  }

@@ -29,7 +29,7 @@ export async function checkedEvidence(tx:any,ownerId:string,ids:string[],kind='S
  return list.map(({id,sha256,size,adminId,mimeType})=>({id,sha256,size,adminId,mimeType}));
 }
 
-export function isMonthly(lines:any[]){return lines.some(l=>l.sourceType==='C02_FIXED'||l.sourceType==='C03_BASE');}
+export function isMonthly(lines:any[]){return lines.some(l=>l.sourceType==='C02_FIXED'||l.sourceType==='C03_BASE'||l.sourceType==='C03_ADDITIONAL');}
 export function statementHash(row:any,lines:any[]){
  const {id,ownerId,createdBy,createdAt,periodStart,periodEnd,accountVersionId,accountHash,payableAmount,explanation}=row;
  // Ignore display masking, workflow state, and the claim slot released on rejection.

@@ -1,30 +1,16 @@
+import {RentalEvidence} from './partner-rental-evidence';
 import type {Row} from './domain-ui';
 import {beijingTime,exactTime,yuan} from './partner-fixed-rent-model';
 
 const service:Record<string,string>={MAIN:'主驾',RESTORE:'恢复主驾',SCENE:'场景换用',DRAW:'抽卡配车',DESIGNATED:'指定换用'};
 type Props={line:Row;payment?:Row;paper:boolean};
 export function BaseRentLine({line,paper,payment}:Props){
- const {preview,parties}=line.sourceSnapshot;
- const {orderId,agreement:a,handover,payments,month:m}=preview;
+ const {orderId,agreement:a,month:m}=line.sourceSnapshot.preview;
  const isDraw=m.rule==='R4_DRAW_CALENDAR';
- const references=<div className="c04-source">
-  <p>原合作文件　{parties.contractNumber}　·　{a.number} 第 {a.version} 版</p>
-  <p>原签约定期间　{beijingTime(a.startsAt)} 至 {beijingTime(a.endsAt)}</p>
-  <p>原签文件摘要　<code>{a.signedSha256}</code></p>
-  <p>车辆　{a.vehicleId}　·　VIN　{a.vin}</p>
-  <h5>实际交接</h5>
-  {handover.map((d:Row,i:number)=><p key={d.assignmentId}>
-   第 {i+1} 段　·　交付 {d.deliveryId}　·　交还 {d.returnId}　·　回执 {d.receiptId}
-   <br/>归档　{d.archiveIds.join(' · ')}
-  </p>)}
-  <h5>原账单收款</h5>
-  {payments.length?payments.map((p:Row)=><p key={p.kind+p.id}>
-   {p.kind==='CASH'?'收款':'保证金核销'}　{yuan(p.amountFen)}　·　{beijingTime(p.occurredAt)}　·　{p.paymentId}
-   {p.kind!=='CASH'&&'　·　核销记录 '+p.id}
-  </p>):<p>收款凭证仅对有查看权限的人员展示。</p>}
+ const references=<RentalEvidence line={line}>
   <p>已排除指定及留用附加租金、换用服务及运输费、未用月份最低承诺租金、超期责任款与赔偿。</p>
   <p>归集依据摘要　<code>{m.sourceHash}</code></p>
- </div>;
+ </RentalEvidence>;
  return <section className="c04-line c03-rent">
   <div className="c04-pair">
    <h4>{a.plateNumber} <small>{a.number} · 第 {a.version} 版</small></h4>

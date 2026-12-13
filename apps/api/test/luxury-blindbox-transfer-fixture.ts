@@ -218,6 +218,9 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
   assert.equal(result.line.transportFen,9450);
   assert.equal(result.line.sourceHash,(await h.get(rentUrl)).result.line.sourceHash);
   assert.equal((await h.raw(rentUrl+'&partnerRateBps=9900')).status,400);
+  const {exerciseAdditionalStatement}=await import('./partner-base-statement-fixture');
+  ctx.mock.timers.setTime(Date.now()+35*86400000);
+  await exerciseAdditionalStatement(h.db,()=>h.get(rentUrl),'DESIGNATION');
  }
  assert.equal(await points(),beforePoints+(late?379700:199800));
  assert.equal(await journal(),postings+(late?3:6));

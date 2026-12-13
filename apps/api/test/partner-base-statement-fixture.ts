@@ -29,11 +29,33 @@ async function team(db:Db,ownerId:string){
   status:'APPROVED',createdBy:a.admin.id,reviewedBy:b.admin.id,reviewedAt:new Date(),evidenceFileIds:[await file('ACCOUNT')]}});
  return {controller,a,b,c,d,none,limited,file,account};
 }
+async function paySynthetic(t:Awaited<ReturnType<typeof team>>,detail:any,entry:any,amountFen:number){
+ const {controller,b,c,d,file}=t,{id}=detail;
+ const review=(revision:number)=>({...key(revision),decision:'APPROVE',reason:'合成无争议部分'});
+ const proof={...key(1),statementHash:detail.c04.statementHash,documentNumber:'S-'+randomUUID(),
+  ownerSigner:'合成车方',platformSigner:'合成平台方',ownerAuthority:'合成授权一',platformAuthority:'合成授权二',
+  confirmedAt:bj(Date.now()-1000),evidenceFileIds:[await file('SETTLEMENT')]};
+ await controller.confirmRent(c,id,proof);
+ await assert.rejects(controller.review(c,id,review(2)),check('SETTLEMENT_SELF_REVIEW'));
+ assert.equal((await controller.review(b,id,review(2))).status,'APPROVED');
+ const instruction={...key(3),transactionId:randomUUID(),applicant:'合成经办',channel:'模拟线下',requestedAt:bj(Date.now()),
+  evidenceFileIds:[await file('PAYMENT')],allocations:[{lineId:entry.id,amountFen,dueOn:bj(Date.now()).slice(0,10),dueBasis:'合成原签付款条件'}]};
+ const move=await controller.startTransfer(c,id,instruction);
+ const result=await controller.observeTransfer(c,id,move.transferId,{...key(4),outcome:'PAID',queriedAt:bj(Date.now()),queryRef:randomUUID(),
+  note:'模拟原回单',evidenceFileIds:[await file('PAYMENT')],paidAt:bj(Date.now()),amountFen,receipt:randomUUID()});
+ const action={...review(5),observationId:result.eventId};
+ await controller.reconcileTransfer(d,id,move.transferId,action);
+ await controller.reconcileTransfer(d,id,move.transferId,action);
+ const finished=await controller.detail(b,id);
+ assert.equal(finished.status,'PAID');assert.equal(finished.c04.balance.paidFen,amountFen);
+ assert.equal(finished.payments.length,1);assert.equal(finished.c04.balance.unpaidFen,0);
+}
+
 export async function exerciseBaseStatement(db:Db,ready:any,confirm=true){
  const {ownerId,vehicleId,agreementVersionId}=ready,m=ready.months[0];
  assert.equal(m.state,'READY');assert.equal(m.posting.state,'ELIGIBLE');
  const teamData=await team(db,ownerId);
- const {controller,a,b,c,d,none,file,account}=teamData;
+ const {controller,a,b,none,account}=teamData;
  const line={vehicleId,agreementVersionId,assignmentId:m.lines[0].assignmentId,month:m.month,sourceHash:m.sourceHash};
  const alternative={...line,assignmentId:m.lines.at(-1).assignmentId};
  const draft=(items=[line])=>({...key(),items,accountVersionId:account.id});
@@ -90,23 +112,55 @@ export async function exerciseBaseStatement(db:Db,ready:any,confirm=true){
   assert.equal((await db.partnerSettlementLine.findUniqueOrThrow({where:{id:entry.id}})).rentClaimKey,null);
   return;
  }
- const proof={...key(1),statementHash:detail.c04.statementHash,documentNumber:'S-'+randomUUID(),
-  ownerSigner:'合成车方',platformSigner:'合成平台方',ownerAuthority:'合成授权一',platformAuthority:'合成授权二',
-  confirmedAt:bj(Date.now()-1000),evidenceFileIds:[await file('SETTLEMENT')]};
- await controller.confirmRent(c,id,proof);
- await assert.rejects(controller.review(c,id,review(2)),check('SETTLEMENT_SELF_REVIEW'));
- assert.equal((await controller.review(b,id,review(2))).status,'APPROVED');
- const amountFen=m.partnerFen;
- const instruction={...key(3),transactionId:randomUUID(),applicant:'合成经办',channel:'模拟线下',requestedAt:bj(Date.now()),
-  evidenceFileIds:[await file('PAYMENT')],allocations:[{lineId:entry.id,amountFen,dueOn:bj(Date.now()).slice(0,10),dueBasis:'合成原签付款条件'}]};
- const move=await controller.startTransfer(c,id,instruction);
- const result=await controller.observeTransfer(c,id,move.transferId,{...key(4),outcome:'PAID',queriedAt:bj(Date.now()),queryRef:randomUUID(),
-  note:'模拟原回单',evidenceFileIds:[await file('PAYMENT')],paidAt:bj(Date.now()),amountFen,receipt:randomUUID()});
- const action={...review(5),observationId:result.eventId};
- await controller.reconcileTransfer(d,id,move.transferId,action);
- await controller.reconcileTransfer(d,id,move.transferId,action);
- const finished=await controller.detail(b,id);
- assert.equal(finished.status,'PAID');assert.equal(finished.c04.balance.paidFen,amountFen);
- assert.equal(finished.payments.length,1);assert.equal(finished.c04.balance.unpaidFen,0);
+ await paySynthetic(teamData,detail,entry,m.partnerFen);
  await assert.rejects(create(draft()),check('C04_DUPLICATE'));
+}
+
+export async function exerciseAdditionalStatement(db:Db,latest:()=>Promise<any>,kind:'RETENTION'|'DESIGNATION'){
+ const view=await latest(),{ownerId,vehicleId,assignmentId,agreementVersionId,result}=view;
+ assert.equal(result.kind,kind);assert.equal(result.state,'READY');
+ assert.equal(result.payments,undefined);assert.equal(result.decision,undefined);
+ assert.equal(result.posting.state,'ELIGIBLE');
+ const item={vehicleId,assignmentId,agreementVersionId,kind,sourceHash:result.line.sourceHash};
+ const t=await team(db,ownerId),{controller,a,b,none,limited,account}=t;
+ const command=(items=[item])=>({...key(),accountVersionId:account.id,items});
+ const create=(input:any)=>controller.additionalDraft(a,ownerId,input);
+ await assert.rejects(controller.additionalDraft(none,ownerId,command()),check('FORBIDDEN'));
+ await assert.rejects(controller.additionalDraft(limited,ownerId,command()),check('FORBIDDEN'));
+ await assert.rejects(create({...command(),payableAmount:1}),{name:'ZodError'});
+ await assert.rejects(create(command([{...item,sourceHash:'a'.repeat(64)}])),check('C04_PREVIEW_CHANGED'));
+ await assert.rejects(create(command([{...item,kind:kind==='RETENTION'?'DESIGNATION':'RETENTION'}])),check('C04_PREVIEW_CHANGED'));
+ await assert.rejects(create(command([item,item])),check('C04_DUPLICATE'));
+ const body=command(),[first,replay]=await Promise.all([create(body),create(body)]);
+ assert.equal(first.id,replay.id);
+ assert.equal((await latest()).result.posting.state,'CLAIMED');
+ await assert.rejects(create(command()),check('C04_DUPLICATE'));
+ await controller.discardRent(a,first.id,{...key(),reason:'模拟撤回，保留原单'});
+ assert.equal((await latest()).result.posting.state,'ELIGIBLE');
+ const {id}=await create(command()),detail=await controller.detail(b,id);
+ const entry=detail.lines[0],p=entry.sourceSnapshot.preview;
+ assert.equal(entry.sourceType,'C03_ADDITIONAL');assert.equal(entry.sourceShareAmount,result.line.basisFen);
+ assert.equal(detail.payableAmount,result.line.partnerFen);assert.equal(detail.c04.status,'DRAFT');
+ assert.equal(p.kind,kind);assert.equal(p.postedMonth,result.posting.month);
+ assert.equal(p.handover.assignmentId,assignmentId);assert.equal(p.agreement.vehicleId,vehicleId);
+ assert.equal(p.agreement.ownerId,ownerId);assert.equal(p.agreement.agreementVersionId,agreementVersionId);
+ assert.deepEqual(p.additional,result.line);assert.ok(p.decision.id&&p.decision.sourceHash);
+ assert.equal(p.payments.length,1);assert.ok(!JSON.stringify(p).includes('providerTransactionId')&&!JSON.stringify(p).includes('customerId'));
+ const masked=await controller.detail(limited,id);assert.deepEqual(masked.lines[0].sourceSnapshot.preview.payments,[]);
+ if(kind==='DESIGNATION'){
+  assert.equal(p.decision.lines.find((l:any)=>l.key==='rent').costFen,199800);
+  assert.equal(p.decision.obligations.length,2);assert.equal(p.additional.serviceFen,80000);
+  assert.equal(p.additional.transportFen,9450);assert.equal(p.additional.reductionFen,99900);
+ }else assert.equal(p.additional.serviceFen+p.additional.transportFen,0);
+ await assert.rejects(db.partnerSettlementLine.update({where:{id:entry.id},data:{payableAmount:1}}),/C02_LINE_IMMUTABLE/);
+ await assert.rejects(db.partnerSettlement.update({where:{id},data:{status:'APPROVED'}}),/C04_BILATERAL_REQUIRED/);
+ const receipt={id:p.payments[0].paymentId};
+ await db.payment.update({where:receipt,data:{reconciliationRequired:true}});
+ await assert.rejects(controller.submit(a,id,key()),check('C04_PREVIEW_CHANGED'));
+ await db.payment.update({where:receipt,data:{reconciliationRequired:false}});
+ await controller.submit(a,id,key());
+ await assert.rejects(controller.review(b,id,{...key(1),decision:'APPROVE',reason:'合成复核'}),check('C04_BILATERAL_REQUIRED'));
+ await paySynthetic(t,detail,entry,result.line.partnerFen);
+ assert.equal((await latest()).result.posting.state,'CLAIMED');
+ await assert.rejects(create(command()),check('C04_DUPLICATE'));
 }
