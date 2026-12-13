@@ -1,6 +1,6 @@
 <view class="luxury-page exchange statement">
   <view class="road">
-    <image class="road-art" src="/assets/drive/openair.webp" mode="aspectFill" aria-hidden="true"/>
+    <image class="road-art" src="/assets/drive/openair.jpg" mode="aspectFill" aria-hidden="true"/>
     <view class="road-scrim"></view>
     <view class="road-caption">
       <text class="luxury-tag">指定换车　 /　{{row ? row.stageText : '结算记录'}}</text>

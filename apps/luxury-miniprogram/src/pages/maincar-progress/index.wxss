@@ -1,1 +1,8 @@
 @import "../../styles/luxury.wxss";
+.edition-lead{height:470rpx}
+.edition-lead.compact{height:266rpx}
+.edition-lead.compact .edition-image{top:-16vw}
+.edition-lead .edition-image{height:144vw;top:-5vw}
+.luxury-card{background:transparent;border:0;padding:0 0 28rpx;border-radius:0;border-bottom:1rpx solid #2b2e31}
+.luxury-card-title{margin:8rpx 0}
+.luxury-row button{max-width:40%;font-size:14px}

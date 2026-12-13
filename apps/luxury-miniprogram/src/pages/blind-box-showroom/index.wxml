@@ -12,7 +12,7 @@
  <view wx:elif="{{!items.length}}" class="status">当前暂无已发布的抽卡套餐。</view>
  <button wx:for="{{items}}" wx:key="id" class="package {{item.editorial ? 'illustrated' : ''}}" data-id="{{item.id}}" bindtap="open" aria-label="查看{{item.displayName}}，{{item.models.length}}个车型组，{{item.monthlyFeeText}}每月">
   <view wx:if="{{item.editorial}}" class="issue-photo">
-   <image class="issue-car" src="{{item.editorial.photo}}" webp="{{true}}" mode="aspectFill" binderror="coverFailed" data-id="{{item.id}}" data-src="{{item.editorial.photo}}" aria-hidden="true"/>
+   <image class="issue-car" src="{{item.editorial.photo}}" mode="aspectFill" binderror="coverFailed" data-id="{{item.id}}" data-src="{{item.editorial.photo}}" aria-hidden="true"/>
    <view class="issue-credit">{{item.editorial.city}}　/　AI 生成</view>
   </view>
   <view class="package-row">

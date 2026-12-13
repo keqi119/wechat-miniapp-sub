@@ -16,6 +16,7 @@ Page({
   previous(){if(this.data.page>1){this.setData({page:this.data.page-1});return this.reload();}},
   next(){if(this.data.page*20<this.data.total){this.setData({page:this.data.page+1});return this.reload();}},
   open(e){go('/pages/maincar-progress/index?id='+encodeURIComponent(e.currentTarget.dataset.id));},
+  browse(){go('/pages/home/index');},
   openProfile(){go('/pages/profile/index');},
   openApplication(){const row=this.data.entry;if(row?.applicationId)go('/pages/application-detail/index?id='+encodeURIComponent(row.applicationId)+'&mainCarRequestId='+encodeURIComponent(row.id));},
   reason(e){if(!this.data.busy && !this.data.pending)this.setData({reason:e.detail.value});},

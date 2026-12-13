@@ -1,6 +1,6 @@
 <view class="luxury-page exchange">
   <view class="road">
-    <image class="road-art" src="/assets/drive/openair.webp" mode="aspectFill" aria-hidden="true" />
+    <image class="road-art" src="/assets/drive/openair.jpg" mode="aspectFill" aria-hidden="true" />
     <image wx:if="{{pending.image || chosen.image}}" class="road-art selected car-scene" src="{{pending.image || chosen.image}}" mode="aspectFill" aria-hidden="true" />
     <view class="road-scrim"></view>
     <text wx:if="{{pending.image || chosen.image}}" class="art-label">AI 场景示意</text>
