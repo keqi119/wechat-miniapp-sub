@@ -109,6 +109,8 @@ export async function completeDesignationDelivery(tx:Tx,h:Handover,actor:string,
   409,'BLIND_BOX_HANDOVER_REQUIRED','须先由客户确认当前指定车交付记录');
  const s=await transferSource(tx,orderId,link.checkout.offer.designationId,now);
  validTransfer(s.active.at(-1)?.handoverId===h.id);
+ if(process.env.LUXURY_POINTS_ACCRUAL_ENABLED==='true')
+  await tx.$queryRaw`SELECT "customerId" FROM "LuxuryPointsAccount" WHERE "customerId"=${customerId} FOR UPDATE`;
  const {hold,vehicle}=await lockedTransferVehicle(tx,s,'DESIGNATED_DELIVERY',h.actualAt,h.readingKm,now);
  validTransfer(hold&&vehicle.id===h.vehicleId);
  await requireOnlineConfirmation(tx,h);
@@ -124,6 +126,10 @@ export async function completeDesignationDelivery(tx:Tx,h:Handover,actor:string,
   confirmedMileageKm:h.readingKm,revision:{increment:1}}});
  await archiveOnlineCompletion(tx,h,actor,now);
  const result=await tx.handover.update({where:{id:h.id,status:'CUSTOMER_CONFIRMED'},data:{status:'COMPLETED',completedAt:now,assignmentId:a.id}});
+ if(process.env.LUXURY_POINTS_ACCRUAL_ENABLED==='true'){
+  const {recordDesignationDeliveryPoints}=await import('../luxury-points/designation-posting');
+  await recordDesignationDeliveryPoints(tx,s.v,h.id,now);
+ }
  await audit(tx,actor,'BLIND_BOX_DESIGNATION_DELIVERED','handovers',h.id,{assignmentId:a.id,sourceHash:link.sourceHash});
  return result;
 }

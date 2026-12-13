@@ -76,8 +76,18 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
   documentId,termsVersion,termsHash,termsAccepted:true,idempotencyKey:randomUUID()},customer);
  assert.equal((await order()).currentAssignmentId,null);
  assert.equal((await locks()).length,2);
+ const previous=process.env.LUXURY_POINTS_ACCRUAL_ENABLED;
+ ctx.after(()=>{if(previous===undefined)delete process.env.LUXURY_POINTS_ACCRUAL_ENABLED;else process.env.LUXURY_POINTS_ACCRUAL_ENABLED=previous;});
+ process.env.LUXURY_POINTS_ACCRUAL_ENABLED='true';
+ const customerId=used.customerId;
+ const points=async()=>((await h.db.luxuryPointsAccount.findUnique({where:{customerId}}))?.state as any)?.netConsumptionFen??0;
+ const beforePoints=await points();
+ const journal=async()=>h.db.luxuryPointsJournal.count({where:{customerId}});
+ const postings=await journal();
  const finish='/admin/handovers/'+next.id+'/complete',done={revision,idempotencyKey:randomUUID()};
  await h.post(finish,done);await h.post(finish,done);
+ assert.equal(await points(),beforePoints+379700);
+ assert.equal(await journal(),postings+3);
  const active=await order();
  assert.equal(active.vehicleId,assigned);assert.ok(active.currentAssignmentId);
  assert.deepEqual((await locks()).map(l=>l.capacityRole),['RETURN']);
@@ -175,5 +185,7 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  await h.db.luxuryBlindBoxAllocation.update({where:{id:ready.id},data:{readinessSnapshot:ready.readinessSnapshot as any}});
  assert.ok((await checkChain()).ready);
  await finishRefund();
+ assert.equal(await points(),beforePoints+199800);
+ assert.equal(await journal(),postings+6);
  assert.ok((await checkChain()).ready);
 }

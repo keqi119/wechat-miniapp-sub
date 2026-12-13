@@ -1,3 +1,6 @@
 {
-  "navigationBarTitleText": "我的积分"
+  "navigationBarTitleText": "我的积分",
+  "navigationBarBackgroundColor": "#070809",
+  "navigationBarTextStyle": "white",
+  "backgroundColor": "#070809"
 }

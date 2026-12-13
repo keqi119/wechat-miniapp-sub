@@ -1,3 +1,4 @@
+import {designationBillType} from '../luxury-blindbox/designation-checkout-policy';
 import {retentionBillType} from '../luxury-blindbox/retention';
 import {guardRetentionBill} from '../luxury-blindbox/retention-billing';
 import {blindBoxR4RuleVersion} from '../luxury-blindbox/r4-documents';
@@ -216,6 +217,10 @@ async function approvedSceneRefundSplit(tx: Tx, state: PointsLedger, refund: Pri
 /** Called only after an actual provider receipt or independently verified bank receipt was persisted. */
 export async function recordLuxuryPointsRefund(tx: Tx, refundId: string, at: Date) {
   const refund = await tx.refund.findUnique({where: {id: refundId}, include: {payment: {include: {bill: {include: {order: {select: {originAppId: true, customerId: true, businessKind: true}}}}}}, obligation: true}});
+  if (refund?.payment.bill.type===designationBillType) {
+    const {recordDesignationRefundPoints}=await import('./designation-posting');
+    return recordDesignationRefundPoints(tx,refundId,at);
+  }
   if (!refund || !refundReceiptIdentity(refund) || normalRefundAmount(refund) !== refund.amount ||
     refund.customerId !== refund.payment.customerId || refund.customerId !== refund.payment.bill.customerId ||
     refund.customerId !== refund.payment.bill.order.customerId || refund.payment.bill.order.originAppId !== luxuryAppId ||
