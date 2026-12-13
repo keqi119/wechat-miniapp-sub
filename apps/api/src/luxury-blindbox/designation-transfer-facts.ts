@@ -89,11 +89,21 @@ export async function readTransferFacts(tx:Tx,orderId:string,designationId:strin
 export type TransferFacts=Awaited<ReturnType<typeof readTransferFacts>>;
 
 // Replay actual B08 between package allocations. A quote never counts as a delivery.
-export async function exchangeHead(tx:Tx,c:LuxuryBlindBoxCustody,now:Date){
+export async function exchangeHead(tx:Tx,c:LuxuryBlindBoxCustody,now:Date,
+ verifiedSupplies?:import('../partners/rent-performance-policy').Supply[]){
  const leg=await tx.luxuryBlindBoxDesignationTransfer.findFirst({where:{handoverId:c.returnHandoverId!,orderId:c.orderId,leg:'ORIGINAL_RETURN'},
   select:{checkout:{select:{offer:{select:{designationId:true}}}}}});
  validTransfer(leg);
- return verifyExchangeHead(tx,c,await readTransferFacts(tx,c.orderId,leg.checkout.offer.designationId,now));
+ const facts=await readTransferFacts(tx,c.orderId,leg.checkout.offer.designationId,now);
+ const head=await verifyExchangeHead(tx,c,facts);
+ if(verifiedSupplies&&head.count){
+  const {active,v}=facts,drive=active[1].handover;
+  validTransfer(drive.assignmentId&&drive.vehicleId===v.f.stock.id&&v.f.manifest.vin);
+  verifiedSupplies.push({source:'DESIGNATED',assignmentId:drive.assignmentId,segmentId:c.segmentReservationId,
+   ownerId:v.f.stock.lessorId,vehicleId:v.f.stock.id,vin:v.f.manifest.vin,agreementVersionId:v.f.stock.agreementVersionId,
+   contentHash:v.f.stock.agreementHash,archiveIds:v.s.proof.map(p=>p.versionId)});
+ }
+ return head;
 }
 export async function verifyExchangeHead(tx:Tx,c:LuxuryBlindBoxCustody,{active,v,originalReceipt}:TransferFacts){
  const [out,drive,back]=active.map(r=>r.handover);

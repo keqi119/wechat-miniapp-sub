@@ -8,6 +8,7 @@ import {FilesController} from '../src/files/files';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {JourneyHarness,command} from './seven-module-journey-fixtures';
+import {signJourneyRevenue} from './partner-rent-journey-fixture';
 import {mainCarSources,mainCarCustomer,appId} from './maincar-request-fixture';
 import {seedVirtualEnterpriseProof,finishVirtualTask} from './v31-virtual-fixture';
 import {lessorIdentityHash} from '../src/owner-signing/lessor';
@@ -21,7 +22,7 @@ import {ContractPdfArtifactWriterService} from '../src/contract/contract-pdf-art
 import {activateElectronicSubscription,readElectronicSubscriptionReady} from '../src/electronic-documents/subscription';
 import {buildDefaultCommercialTerms} from '../src/applications/final-plan-defaults';
 
-export async function segmentedJourney(clock:any,afterDelivery?:(h:any,order:any,customer:any,vehicle:any)=>Promise<void>,beforeDelivery?:(h:any,order:any,customer:any,vehicle:any)=>Promise<void>,options:{prepaidMonths?:3|6|12;commercialV2?:boolean;dailyRent?:boolean;useDefaultContactAddress?:boolean;beforeActivation?:(h:any,order:any,customer:any)=>Promise<void>}={}){
+export async function segmentedJourney(clock:any,afterDelivery?:(h:any,order:any,customer:any,vehicle:any)=>Promise<void>,beforeDelivery?:(h:any,order:any,customer:any,vehicle:any)=>Promise<void>,options:{signedRevenue?:boolean;prepaidMonths?:3|6|12;commercialV2?:boolean;dailyRent?:boolean;useDefaultContactAddress?:boolean;beforeActivation?:(h:any,order:any,customer:any)=>Promise<void>}={}){
  const selected=options.prepaidMonths;
  const fees={3:4499900,6:4199900,12:3799900};
  if(selected)assert.ok(options.dailyRent,'月付链路须核验 R4 正文与订阅月特别约定');
@@ -34,7 +35,7 @@ export async function segmentedJourney(clock:any,afterDelivery?:(h:any,order:any
  try{
   set('WECHAT_MINIPROGRAM_APP_ID','test-standard');set('WECHAT_ADDITIONAL_MINIPROGRAMS_JSON',JSON.stringify([{appId,secret:'synthetic-only'}]));
   await h.start();set('NEW_ORDER_CONTRACT_MODE','ELECTRONIC');set('LUXURY_MAINCAR_TRANSACTIONS_ENABLED','true');
-  const {vehicle,plan,offer}=await mainCarSources(h),customer=await mainCarCustomer(h,'分段主驾链路');
+  const {vehicle,plan,offer,ownerId:owner}=await mainCarSources(h,undefined,options.signedRevenue),customer=await mainCarCustomer(h,'分段主驾链路');
   const version=await h.db.productVersion.update({where:{id:offer.productVersionId},data:{configurationVersion:3,...(selected?{termMonthlyFees:fees}:{}),mileagePerMonthKm:2200,excessMileagePriceAmount:1500},include:{items:{include:{benefitVersion:true}}}});
   const productSnapshot=versionSnapshot(version);await h.db.vehicleListing.update({where:{subscriptionPlanId:plan.id},data:{snapshot:productSnapshot,productSourceHash:canonicalHash(productSnapshot)}});
   await h.db.subscriptionPlan.update({where:{id:plan.id},data:{mileagePerMonthKm:2200,excessMileagePriceAmount:1500}});
@@ -43,12 +44,12 @@ export async function segmentedJourney(clock:any,afterDelivery?:(h:any,order:any
   if(currentCommercialRules)await h.db.legalDocument.update({where:{id:offer.policyDraft.scenePolicyDocumentId},data:{type:scenePolicyType,version:((await h.db.legalDocument.aggregate({where:{type:scenePolicyType},_max:{version:true}}))._max.version??0)+1}});
 
   const now=new Date(),start=earliestSegmentDay(new Date(),false);
-  const owner=(await h.db.partnerAgreementVehicle.findUniqueOrThrow({where:{vehicleId:vehicle.id}})).ownerId;
   const platform=await h.db.vehicleOwner.create({data:{name:'上海宁达信息科技有限公司',address:'合成地址',createdBy:h.maker.id}});
   const ownerActor=await h.customer('主驾出租人'),platformActor=await h.customer('主驾平台');
   await seedVirtualEnterpriseProof(h,owner,ownerActor.id);
   const enterprise=await seedVirtualEnterpriseProof(h,platform.id,platformActor.id);
   set('FADADA_PLATFORM_CUSTOMER_ID',enterprise.account.providerCustomerId!);set('FADADA_PLATFORM_SIGNATURE_ID',enterprise.seal.providerSignatureId);
+  if(options.signedRevenue)await signJourneyRevenue(h,vehicle.id,owner,ownerActor.id,platform.id,platformActor.id);
   await h.db.customer.update({where:{id:customer.id},data:{mobile:'138'+Math.floor(10000000+Math.random()*89999999)}});
   await h.db.eSignAccount.update({where:{customerId:customer.id},data:{checkedAt:now,certStatus:'BOUND',certSerialNo:randomUUID(),certValidFrom:new Date(Date.now()-86400000),certValidUntil:new Date(Date.now()+86400000),certSubjectHash:'a'.repeat(64),certEvidenceHash:'b'.repeat(64),certCheckedAt:now}});
   await h.db.legalDocument.update({where:{id:offer.policyDraft.quarterPolicyDocumentId},data:{content:JSON.stringify({schema:'LUXURY_MAINCAR_MONTHLY_V1',earlyReturnAllowance:'ACTUAL_DAYS_CEIL_KM',body:'每月{{baseAllowanceKm}}公里，不结转；超额{{excessPriceYuan}}元/公里。'})}});

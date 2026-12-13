@@ -77,7 +77,12 @@ export async function quoteReady(tx:any,applicationId:string,planRevision:number
    ensure(gate.ready,409,gate.blockers[0]?.code||'MAINCAR_NOT_READY',gate.blockers[0]?.message);
    lessorSnapshot={...lessorSnapshot,mainCarContractSource:plan.lessorSnapshot.mainCarContractSource} as any;
   }
-  ensure(plan.lessorSnapshot&&lessorIdentityHash(plan.lessorSnapshot)===lessorIdentityHash(lessorSnapshot),409,'OWNER_LESSOR_CHANGED','出租方资格、合作范围或告知已变化，请重新出具方案');
+  // JSONB can reorder nested per-vehicle terms. Compare their full values at this gate only.
+  // The identity hash on the customer's original consent must remain unchanged.
+  const sameLessor=plan.lessorSnapshot&&((plan.lessorSnapshot.luxuryTerm||lessorSnapshot.luxuryTerm)
+   ?canonicalHash(plan.lessorSnapshot)===canonicalHash(lessorSnapshot)
+   :lessorIdentityHash(plan.lessorSnapshot)===lessorIdentityHash(lessorSnapshot));
+  ensure(sameLessor,409,'OWNER_LESSOR_CHANGED','出租方资格、合作范围或告知已变化，请重新出具方案');
   revenueRuleSnapshot=mainCarApplication(app)?await snapshotLuxuryRevenueRule(tx,lessorSnapshot.ownerId,app.vehicleId,lessorSnapshot.leaseRange,lessorSnapshot)
    :await snapshotRevenueRule(tx,lessorSnapshot.ownerId,app.vehicleId,range.startDate,range.endDate);
   ensure(plan.revenueRuleSnapshot&&plan.revenueRuleSnapshot.versionId===revenueRuleSnapshot.versionId&&plan.revenueRuleSnapshot.contentHash===revenueRuleSnapshot.contentHash,409,'REVENUE_RULE_CHANGED','适用合作约定已变化，请重新出具方案');

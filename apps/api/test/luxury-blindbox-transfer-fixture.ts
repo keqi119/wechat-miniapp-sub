@@ -180,8 +180,19 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  assert.equal((await h.get(list,customer)).items.filter((v:any)=>v.orderId===orderId).length,1);
  assert.deepEqual(await periods(),before);
  const {requireElectronicSwapChain}=await import('../src/vehicle-changes/electronic-source');
- const checkChain=()=>h.db.serial(async tx=>requireElectronicSwapChain(tx,await tx.order.findUniqueOrThrow({where:{id:orderId}})));
- assert.ok((await checkChain()).ready);
+ const supplySequence:import('../src/partners/rent-performance-policy').Supply[]=[];
+ const checkChain=(target?:typeof supplySequence,replaceHead=false)=>h.db.serial(async tx=>{
+  const snapshot=await tx.order.findUniqueOrThrow({where:{id:orderId}});
+  return requireElectronicSwapChain(tx,replaceHead?{...snapshot,vehicleId:assigned}:snapshot,target);
+ });
+ assert.ok((await checkChain(supplySequence)).ready);
+ assert.deepEqual(supplySequence.map(e=>e.source),['DRAW','DESIGNATED','DRAW']);
+ assert.deepEqual(supplySequence.map(e=>e.vehicleId),[used.vehicleId,assigned,restored.vehicleId]);
+ assert.deepEqual(supplySequence.map(e=>e.assignmentId),[used.assignmentId,active.currentAssignmentId,restored.assignmentId]);
+ assert.ok(supplySequence.every(e=>e.ownerId&&e.agreementVersionId&&e.archiveIds.length&&e.vin));
+ const rejected:typeof supplySequence=[];
+ await assert.rejects(checkChain(rejected,true));
+ assert.deepEqual(rejected,[],'the supplied vehicle must match the effective order before any evidence is released');
  await h.db.luxuryBlindBoxAllocation.update({where:{id:ready.id},data:{readinessSnapshot:{...ready.readinessSnapshot as any,priorModelKey:'changed'}}});
  await assert.rejects(checkChain());
  await h.db.luxuryBlindBoxAllocation.update({where:{id:ready.id},data:{readinessSnapshot:ready.readinessSnapshot as any}});

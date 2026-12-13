@@ -1,0 +1,40 @@
+.rent-performance{container:drive-report / inline-size;margin:12px 0 0;padding:20px 24px 15px;border:1px solid var(--lux-line);border-radius:8px;font-size:14px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.rent-performance>header,.rent-performance>header div:last-child,.rent-performance>header label{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.rent-performance>header{justify-content:space-between;margin:0}
+.rent-performance h4{color:var(--lux-ink);margin:0;font-size:17px}
+.rent-performance>header span,.rent-performance dt,.rent-notes,.rent-none{color:#526984;font-size:13px}
+.rent-performance>header input{width:155px;min-width:100px}
+.fixed-block .rent-performance>header button{border-radius:5px;padding:7px 16px;background:var(--lux-blue);color:white}
+.rent-head{display:grid;grid-template-columns:2fr 1.25fr 1fr;gap:15px;padding:14px 18px;margin:16px 0;background:#edf4fa;color:#47627c;font-size:13px}
+.rent-head strong{color:var(--lux-ink);font-size:21px;display:block;font-weight:600}
+.rent-head small{font:inherit}
+.rent-head div:first-child strong{color:#115c98}
+.rent-warning{color:#835318;font-size:13px;margin:0 0 14px;padding:0 0 0 12px;border-left:3px solid #d5a15b}
+.rent-performance .rent-trip{padding:0}
+.rent-performance .rent-trip summary{padding:12px 0}
+.rent-performance .rent-trip summary:hover{color:#115c98}
+.rent-performance .rent-summary{display:inline-grid;width:calc(100% - 24px);vertical-align:middle;align-items:baseline;grid-template-columns:1fr 1.55fr max-content;gap:10px}
+.rent-performance .rent-summary strong{min-width:0;font-weight:600}
+.rent-performance .rent-summary b{margin:0;font-weight:600}
+.rent-trip dl{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;margin:0 0 14px;padding:15px;background:#f5f8fb;font-size:13px}
+.rent-trip dl div{display:grid;grid-template-columns:90px 1fr}
+.rent-trip dl div:last-child{grid-column:1/-1}
+.rent-trip dd{margin:0}
+.rent-notes{margin:0;padding:14px 0 0;border-top:1px solid var(--lux-line)}
+.rent-none{padding:16px 0;text-align:center}
+@container drive-report (max-width:825px){
+ .rent-performance .rent-summary{grid-template-columns:1fr max-content;gap:4px}
+ .rent-summary span:nth-child(2){grid-row:2;grid-column:1/-1;color:#47627c;font-size:13px}
+ .rent-head strong{font-size:17px}
+}
+@container drive-report (max-width:570px){
+ .rent-head{grid-template-columns:1fr 1fr;gap:8px;padding:12px}
+ .rent-head div:first-child{grid-column:1/-1;border-bottom:1px solid var(--lux-line);padding-bottom:8px}
+ .rent-performance>header div:last-child,.rent-performance>header label{width:100%;justify-content:space-between}
+ .rent-performance>header button{width:100%}
+ .rent-trip dl,.rent-performance .rent-summary{display:grid;grid-template-columns:1fr;gap:7px}
+ .rent-performance .rent-summary{display:inline-grid}
+}
+@container luxury-agreement (max-width:550px){
+ .rent-performance{padding:14px 12px}
+}

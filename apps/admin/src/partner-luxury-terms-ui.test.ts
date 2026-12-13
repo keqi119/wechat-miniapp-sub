@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {checkPerformance} from './rent-performance-fixture.ts';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {mkdir} from 'node:fs/promises';
@@ -19,7 +20,7 @@ test('逐车协议录入、C02 试算、待核、归属校验和窄屏展示，�
   const [source,update]=React.useState(null);
   const activate=()=>{const [first,...others]=source.electronicTerms.luxury.vehicles;
    update({...source,status:'ACTIVE',id:'version-id',ownerId:'owner',electronicTerms:{...source.electronicTerms,luxury:{...source.electronicTerms.luxury,
-    vehicles:[{...first,partialDay:'ELAPSED_TIME',monthlyAmountFen:3000000,startsAt:'2026-10-20T09:00:00+08:00'},...others]}}});};
+    vehicles:[{...first,partialDay:'ELAPSED_TIME',monthlyAmountFen:3000000,startsAt:'2026-10-20T09:00:00+08:00'},...others.map(o=>({...o,startsAt:'2026-09-01T00:00:00+08:00'}))]}}});};
   return source?React.createElement(React.Fragment,null,React.createElement(LuxuryTermsSummary,{source}),React.createElement('button',{onClick:activate},'模拟双方生效')):React.createElement(LuxuryCooperationEditor,{owner,initiallyOpen:true,after:async()=>{},onResult:update});
  }
  createRoot(document.getElementById('root')).render(React.createElement(App));`;
@@ -108,6 +109,7 @@ test('逐车协议录入、C02 试算、待核、归属校验和窄屏展示，�
    await fit();await expect(page.getByText(/固定保底 ¥30,000.01/)).toBeVisible();await expect(page.getByText(/合作商 78.25%/)).toBeVisible();
    await page.screenshot({path:join(out,'read-'+width+'.png'),fullPage:true});
    await expect(page.getByRole('button',{name:'试算保底租金'})).toHaveCount(0);
+   await expect(page.getByRole('button',{name:'核对履约'})).toHaveCount(0);
    await click(/^模拟双方生效$/);
    await expect(page.getByRole('button',{name:'试算保底租金'})).toHaveCount(1);
    await click(/^试算保底租金$/);
@@ -158,6 +160,7 @@ test('逐车协议录入、C02 试算、待核、归属校验和窄屏展示，�
    await expect(form.getByRole('alert')).toContainText('归属');
    await expect(form.getByText('¥26,000.00',{exact:true})).toHaveCount(0);
    await fit();
+   await checkPerformance(page,out,width,fit);
    assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);await page.close();
   }
  }finally{await browser?.close();}
