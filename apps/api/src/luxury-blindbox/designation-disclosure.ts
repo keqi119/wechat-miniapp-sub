@@ -69,6 +69,8 @@ export async function readDesignationDisclosure(tx:Tx,scope:Scope,owner:Owner|nu
  const manifest={orderId,designationId,offerId,offerHash:row.sourceHash,offerRevision:row.revision,
   model:d.label,year:d.year,vin:car.vin,plate:car.plateNumber,condition:car.conditionDisclosure,lessorName:s.target.lessorName,
   policies,requiresB03:s.target.requiresB03,returnKind:s.returnPlan.kind,
+  ...(s.returnDocument&&s.returnPlan.kind!=='END_SEGMENT'?{returnWindow:{code:s.returnDocument,
+   startsAt:s.returnPlan.startsAt,endsAt:s.returnPlan.endsAt}}:{}),
   scope:'本次披露适用于指定换用车辆及所列期间。'+(s.target.requiresB03?
    '本车由另一出租方提供，仅为本次签约和交接向实际出租方提供姓名、联系方式、签约身份及用车信息。签署前请核对实际出租方文件。':''),
   days:d.days,startsAt:d.startsAt,endsAt:d.endsAt,expiresAt:s.expiresAt,outboundLocation:d.outboundLocation,returnLocation:d.returnLocation,

@@ -52,12 +52,14 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
   }});
   if(path.endsWith('/booking'))return route.fulfill({json:booking});
   const scope={orderId:'box',custodyId:'active',startsAt:'2031-02-01T00:00:00.000Z',endsAt:'2031-02-04T00:00:00.000Z',checkedAt:'2031-01-30T00:00:00Z',locked:false,canPay:false};
+  const returning=prepaid==='designation',back={code:'B05',startsAt:scope.endsAt,endsAt:'2031-02-08T00:00:00.000Z'};
   const choice={modelId:'chosen',year:2018,label:'跨包车型',availabilityHash:'a'.repeat(64)};
   if(path.endsWith('/designations/d1/offers/o1/signing')){
    const signing=writes.find(w=>w.fees);
    if(request.method()==='POST')writes.push(request.postDataJSON());
    const parties=[{role:'OWNER',name:'原出租方'},{role:'ACTUAL_OWNER',name:'另一出租方'},{role:'PLATFORM',name:'测试平台'}];
    const docs=[{code:'B04',kind:'BLIND_BOX_CROSS_DESIGNATED'},{code:'B03',kind:'BLIND_BOX_DESIGNATED_LESSOR'}];
+   if(returning)docs.push({code:'B05',kind:'BLIND_BOX_DESIGNATED_RETURN'});
    const saved={id:'sign-id',revision:0,ready:false,canPay:false,lines:[{key:'rent',label:'指定费',amountFen:299700},{key:'service',label:'整次服务费',amountFen:80000}].map(x=>({...x,creditor:'另一出租方',issuer:'另一出租方',refundPayer:'另一出租方',collectionAgent:'无',refundAgent:'无'})),channel:'原渠道',documents:docs.map(d=>({...d,id:null,revision:0,status:'PENDING'}))};
    return route.fulfill({json:{orderId:'box',designationId:'d1',offerId:'o1',fingerprint:'a'.repeat(64),offerRevision:0,
     receiptAt:'2031-01-30T01:02:00Z',parties,signing:signing||request.method()==='POST'?saved:null}});
@@ -66,7 +68,7 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
    assert.equal(request.method(),'GET');
    return route.fulfill({json:{...scope,designationId:'d1',offerId:'o1',offerHash:'c'.repeat(64),offerRevision:0,totalFen:379700,
     model:choice.label,year:choice.year,plate:'合成车牌',vin:'TEST-VEHICLE-001',condition:'合成车况',
-    lessorName:'另一出租方',requiresB03:true,policies:[{insurer:'测试保险',files:[{name:'本车附件'}]}],
+    lessorName:'另一出租方',requiresB03:true,returnKind:returning?'PACKAGE_REDRAW':'END_SEGMENT',returnWindow:returning?back:undefined,policies:[{insurer:'测试保险',files:[{name:'本车附件'}]}],
     expiresAt:writes[0].expiresAt,receiptAt:'2031-01-30T01:02:00Z',presentedAt:'2031-01-30T01:00:00Z',
     checkedAt:'2031-01-30T01:05:00Z',fingerprint:'a'.repeat(64)}});
   }
@@ -75,14 +77,14 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
    if(decline||!path.endsWith('/designations')){assert.equal(request.method(),'POST');writes.push(request.postDataJSON());}
    const offered=writes[0]?.previewHash,released=!!offered&&writes.some(w=>w.sourceHash);
    const offer=offered?{id:'o1',sourceHash:'c'.repeat(64),revision:released?1:0,status:released?'RELEASED':'HELD',
-    expiresAt:writes[0].expiresAt,createdAt:new Date().toISOString(),returnKind:'END_SEGMENT',lessorName:'另一出租方',
+    expiresAt:writes[0].expiresAt,createdAt:new Date().toISOString(),returnKind:returning?'PACKAGE_REDRAW':'END_SEGMENT',returnDocument:returning?'B05':undefined,lessorName:'另一出租方',
     reason:released?writes.at(-1).reason:null,requiresB03:true,region:'INSIDE_OUTER_RING',distanceMeters:0,
     transportFen:0,totalFen:379700,canPay:false}:undefined;
    const listed=prepaid==='designation'||prepaid==='viewDesignation';
    const row={...scope,...choice,id:'d1',revision:offered?0:writes.length,status:!offered&&writes.length?'DECLINED':'REQUESTED',days:3,
     locked:!!offered&&!released,offer,
     createdAt:'2031-01-29T12:00:00Z',outboundLocation:'合成换出点',returnLocation:'合成返程点',
-    fromOriginalPool:false,returnKind:'END_SEGMENT',serviceFeeFen:80000,dailyFen:99900,designatedFeeFen:299700,subtotalFen:379700,
+    fromOriginalPool:false,returnKind:returning?'PACKAGE_REDRAW':'END_SEGMENT',serviceFeeFen:80000,dailyFen:99900,designatedFeeFen:299700,subtotalFen:379700,
     reason:writes.at(-1)?.reason};
    return route.fulfill({json:request.method()==='POST'?row:{orderId:'box',items:listed?[row]:[]}});
   }
@@ -104,7 +106,7 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
    }
    return route.fulfill({json:result});
   }
-  if(path.endsWith('/custody'))return route.fulfill({json:{confirmed:[],items:[{id:'active',orderId:'box',vin:'TEST',deliveredAt:'2031-01-28T00:00:00Z',returnedAt:null,segmentEndAt:scope.endsAt,rotationDueAt:'2031-02-27T00:00:00Z',noticeDueAt:null,rotation:null}]}});
+  if(path.endsWith('/custody'))return route.fulfill({json:{confirmed:[],items:[{id:'active',orderId:'box',vin:'TEST',deliveredAt:'2031-01-28T00:00:00Z',returnedAt:null,segmentEndAt:returning?back.endsAt:scope.endsAt,rotationDueAt:'2031-02-27T00:00:00Z',noticeDueAt:null,rotation:null}]}});
   if(path.endsWith('/active/designated-options')){
    assert.equal(request.method(),'GET');assert.equal(url.searchParams.get('days'),'3');assert.equal(url.searchParams.get('startsAt'),scope.startsAt);
    return route.fulfill({json:{...scope,items:[choice]}});
@@ -112,7 +114,7 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
   if(path.endsWith('/active/designated-preview')){
    assert.equal(request.method(),'GET');assert.equal(url.searchParams.get('modelId'),'chosen');
    assert.equal(url.searchParams.get('availabilityHash'),choice.availabilityHash);assert.equal(url.searchParams.get('distanceEvidenceId'),'proof');
-   return route.fulfill({json:{...scope,kind:'R4_DESIGNATED_PREVIEW',sourceHash:'b'.repeat(64),target:{...choice,vehicleId:'next',lessorId:'other',lessorName:'另一出租方',requiresB03:true},returnPlan:{kind:'END_SEGMENT'},
+   return route.fulfill({json:{...scope,kind:'R4_DESIGNATED_PREVIEW',sourceHash:'b'.repeat(64),target:{...choice,vehicleId:'next',lessorId:'other',lessorName:'另一出租方',requiresB03:true},returnPlan:returning?{kind:'PACKAGE_REDRAW',modelCount:2,startsAt:back.startsAt,endsAt:back.endsAt}:{kind:'END_SEGMENT'},
     quote:{chargeDays:3,dailyDesignatedFen:99900,designatedFeeFen:299700,serviceFeeFen:80000,transportFen:0,totalFen:379700}}});
   }
   if(path.endsWith('/maincar-offers/offer'))return route.fulfill({json:{id:'offer',vehicleIds:['car-a','car-b']}});
@@ -291,6 +293,8 @@ test('a reviewed request holds only after explicit staff action and can be relea
   await save.click();
   await expect(panel.getByRole('button',{name:'生成 B04 指定换用确认单'})).toBeVisible();
   await expect(panel.getByRole('button',{name:'生成 B03 指定换用跨出租方确认单'})).toBeVisible();
+  await expect(panel.getByRole('button',{name:'生成 B05 返程与恢复保障'})).toBeVisible();
+  await expect(panel).toContainText('2031-02-08 08:00');
   assert.equal(writes[1].fees.rent.creditor,'ACTUAL_OWNER');assert.equal(writes[1].fees.transport,null);
   assert.equal(writes[1].authorizationEndsAt,null);assert.ok(!('totalFen' in writes[1]));
   await panel.getByRole('button',{name:'释放预留'}).click();

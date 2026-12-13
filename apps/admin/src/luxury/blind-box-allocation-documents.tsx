@@ -2,6 +2,7 @@ import {api,can} from '../core';
 import {Command} from '../domain-ui';
 
 const names={BLIND_BOX_DESIGNATED:'B04 指定换用确认单',BLIND_BOX_CROSS_DESIGNATED:'B04 指定换用确认单',
+ BLIND_BOX_DESIGNATED_RETURN:'B05 返程与恢复保障',
  BLIND_BOX_DESIGNATED_LESSOR:'B03 指定换用跨出租方确认单',
  BLIND_BOX_ALLOCATION:'B02 配车确认单',BLIND_BOX_CROSS_ALLOCATION:'B02 跨出租方配车确认单',BLIND_BOX_CROSS_LESSOR:'B03 跨出租方确认单'};
 type Kind=keyof typeof names;

@@ -43,6 +43,19 @@ test('designation B04 uses three parties, cross lessor adds B03 and the actual o
  }
  for(const kind of ['VEHICLE_SWAP','BLIND_BOX_CROSS_LESSOR','SUBSCRIPTION','__proto__'])assert.equal(designationKind(kind),false);
 });
+test('a committed return window adds a separate B05 for the original subscriber, lessor and platform',()=>{
+ for(const cross of [true,false]){
+  const kinds=designationKinds(cross,true);
+  assert.deepEqual(kinds.slice(0,-1),designationKinds(cross));
+  assert.equal(kinds.at(-1),'BLIND_BOX_DESIGNATED_RETURN');
+  assert.equal(kinds.filter(k=>k==='BLIND_BOX_DESIGNATED_RETURN').length,1);
+  assert.deepEqual(requiredSignerRoles(kinds.at(-1)!),['CUSTOMER','OWNER','PLATFORM']);
+  assert.equal(designationKind(kinds.at(-1)),true);
+  assert.deepEqual(companySigningReference({kind:kinds.at(-1),parties:[{role:'ACTUAL_OWNER',subjectId:'other'}]},
+   {kind:'OWNER',id:'operator',ownerId:'other'}),{});
+  assert.deepEqual(designationKinds(cross,false),designationKinds(cross));
+ }
+});
 test('fee entitlement needs an explicit declaration for each charged item, no anonymous delegate, amount or free-leg authority',()=>{
  const parse=(v:unknown,scope=paid)=>checkedFeeTerms(signingTerms.parse(v),scope);
  const direct=parse(input);

@@ -181,13 +181,26 @@ export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCus
   assert.doesNotMatch(JSON.stringify(member),/customerId|vehicleId|agreementHash|storageKey|createdBy|authorityReference/);
   const payInput={signingId,fingerprint:facts.fingerprint,idempotencyKey:randomUUID()};
   if(exchange)await h.reject(live+'/checkout',payInput,customer,'BLIND_BOX_DESIGNATION_DOCUMENT_REQUIRED');
-  const kinds=designationKinds(facts.requiresB03);
+  const returning=facts.returnKind!=='END_SEGMENT';
+  assert.equal(facts.returnWindow?.code,returning?'B05':undefined);
+  if(returning){
+   assert.equal(facts.returnWindow.startsAt,facts.endsAt);
+   assert.ok(Date.parse(facts.returnWindow.endsAt)>Date.parse(facts.endsAt));
+   assert.deepEqual(Object.keys(facts.returnWindow).sort(),['code','endsAt','startsAt']);
+  }
+  const kinds=designationKinds(facts.requiresB03,returning);
   assert.deepEqual(member.signing.documents.map((d:any)=>d.kind),kinds);
   await assert.rejects(h.db.serial(tx=>requireDesignationArchives(tx,signingId,new Date())));
   await assert.rejects(h.db.serial(tx=>designationPreparation(tx,facts.requiresB03?'BLIND_BOX_DESIGNATED':'BLIND_BOX_CROSS_DESIGNATED',signingId)));
   for(const [idx,kind] of kinds.entries()){
    const source=await h.db.serial(tx=>designationPreparation(tx,kind,signingId));
-   assert.equal(source.parties.length,facts.requiresB03?4:3);
+   assert.equal(source.parties.length,facts.requiresB03&&kind!=='BLIND_BOX_DESIGNATED_RETURN'?4:3);
+   if(kind==='BLIND_BOX_DESIGNATED_RETURN'){
+    assert.equal(source.parties.some(p=>p.role==='ACTUAL_OWNER'),false);
+    assert.equal(source.scope.designationDocument.source.returnBasis!.allocationId,used.allocationId);
+    assert.equal(source.scope.designationDocument.source.manifest.returnWindow!.startsAt,facts.endsAt);
+    assert.equal((await h.get(memberPath,customer)).signing.ready,false);
+   }
    assert.equal(source.scope.designationDocument.source.fingerprint,facts.fingerprint);
    await archive(kind,signingId,0);
    const current=(await h.get(memberPath,customer)).signing;
@@ -238,8 +251,15 @@ export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCus
     fees:{rent:delegated,service:delegated,transport:delegated},idempotencyKey:randomUUID()});
    const secondId=result.signing.id;
    assert.notEqual(secondId,signingId);
-   const required=designationKinds(details.requiresB03);
-   for(const kind of required)await archive(kind,secondId,0);
+   const required=designationKinds(details.requiresB03,details.returnKind!=='END_SEGMENT');
+   for(const kind of required){
+    if(kind==='BLIND_BOX_DESIGNATED_RETURN'&&exchange){
+     const unfinished=(await h.get(self+'/signing',customer)).signing;
+     assert.equal(unfinished.canPay,false);
+     await h.reject(self+'/checkout',{signingId:secondId,fingerprint:details.fingerprint,idempotencyKey:randomUUID()},customer,'BLIND_BOX_DESIGNATION_DOCUMENT_REQUIRED');
+    }
+    await archive(kind,secondId,0);
+   }
    const check=(await h.get(self+'/signing',customer)).signing;
    assert.equal(check.ready,true);assert.equal(check.canPay,!!exchange);assert.equal(check.documents.length,required.length);
    assert.ok(check.lines.every((l:any)=>l.collectionAgent!=='无'&&l.refundAgent!=='无'));

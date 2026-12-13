@@ -1007,3 +1007,10 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - 后台列表后加 `/:paymentId/assessment` 发送 POST。字段含 revision、idempotencyKey、cause、reason、basisId、noDelivery 与 shareEvidence 两项明确确认、costs 数组。仅 CUSTOMER 可登记无法避免的成本，逐笔给出原付款行 line、种类 kind、说明 detail、凭据 evidenceId、unavoidable、incurredFen、avoidedFen、returnedFen、disputedFen。净额为已发生扣除已避免和已退回。供方原因 SUPPLIER 和未用于预约的实收 UNAPPLIED 不扣费。首次核定未交车才成对释放本预约，未应用的额外付款不能取消另一笔已确认预约。
 - 复核 POST `/:paymentId/review`，提交 revision、idempotencyKey、sourceHash、decision（APPROVE 或 REVISE）、note。独立复核通过只建立本次增量退款义务，期限为确认后七个工作日。退回更正不恢复预约。争议可复核后追加退还，各行已核定应退不能减少。命令按版本、参与人、幂等键和内容核对。
 - 财务 GET `/admin/payments/:id/reconciliations` 附 designationSettlement。该路径后加 `/designation/review` 可复核，加 `/designation/evidence/:fileId` 可核对凭据。迟到款先双人核对 REFUND_ONLY，再凭本笔义务、原收款和有效代退权限申请微信原路退款，到账后再按 REFUNDED 核对。退款申请沿用原独立审批与回执查验。已确认退还部分不重新形成应收。不得通过通用退款绕过本次费用核对，也不据此发放积分或分润。
+
+## 2026-12-13 · 豪车 1.3.8 指定换车返程确认
+
+- 延续 1.3.7 接口。凡新预留的报价有返程安排，offer 带 `returnDocument: "B05"`，指定换用签前资料另含 `returnWindow: { code, startsAt, endsAt }`。该区间从指定归还时点开始，限于本次返程单车供给期，不超过当前用车段和合同。只向客户披露计划、地点和时间。预留的保障车源不代表已经配车或确认特定 VIN。
+- 新 B05 文书类型 `BLIND_BOX_DESIGNATED_RETURN`，沿用指定换用签署资料 ID 和电子文书办理入口。B04 与之关联，同报价分别签署归档。签署方为原订阅出租方、承租方和平台。跨出租方换出原有 B03 和 B04 仍由四方签。返程如更换实际出租方，需在实际配车后另按实车履行披露与跨方签署。
+- B05 引用原签套餐与合同、原配车单、原交接、付款前资料展示和查收时间。无法恢复、临时代步、租金核减、放假、实物接收与退款等后续事实另记。预付前核对模板、报价、查收、三方签署及归档原件，缺任何必需档案不生成应付账单。无额外服务费。
+- `END_SEGMENT` 直接交还，不新增 B05。旧报价依据已冻结的原始资料核对，不补造新文书，不修改既往签署或付款。此版处理付款前承诺，不能作为交付或返程完成的证据。
