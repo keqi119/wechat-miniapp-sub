@@ -9,6 +9,8 @@ import {lockOrder} from '../offline-documents/readiness';
 import {customerScope,staffActor} from '../luxury-maincar/controller';
 import {initialId,requireBlindBoxInitialEnabled} from './initial-input';
 import {readDesignatedAvailability} from './designated-preview';
+import {signingView} from './designation-documents';
+import {registerSigning} from './designation-document-source';
 import {offerInput,releaseInput} from './designation-offer-state';
 import {holdDesignation,withdrawOffer} from './designation-offers';
 import {cancelInput,customerOptions,decideDesignation,declineInput,designationInput,designationQuery,listDesignations,submitDesignation} from './designation-requests';
@@ -118,6 +120,29 @@ export class BlindBoxDesignationController{
   return this.db.serial(async tx=>{
    await staffActor(tx,req,false);
    return showDesignation(tx,offerScope(raw),null);
+  });
+ }
+ @Get('customer/luxury/blind-box/orders/:orderId/designations/:id/offers/:offerId/signing')
+ signing(@Param() raw:FileScope,@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   const scope=offerScope(raw),actor=await designationOwner(tx,req,scope.orderId);
+   return signingView(tx,scope,actor,new Date());
+  });
+ }
+ @Get('admin/luxury/blind-box/orders/:orderId/designations/:id/offers/:offerId/signing')
+ staffSigning(@Param() raw:FileScope,@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   await staffActor(tx,req,false);
+   return signingView(tx,offerScope(raw),null,new Date());
+  });
+ }
+ @Post('admin/luxury/blind-box/orders/:orderId/designations/:id/offers/:offerId/signing')
+ prepareSigning(@Param() raw:FileScope,@Req() req:unknown,@Body() input:unknown){
+  requireBlindBoxInitialEnabled();
+  return this.db.serial(async tx=>{
+   const staff=await staffActor(tx,req,true),scope=offerScope(raw);
+   await lockOrder(tx,scope.orderId);
+   return registerSigning(tx,scope,staff,input);
   });
  }
  @Get('admin/luxury/blind-box/orders/:orderId/designations')

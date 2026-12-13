@@ -34,6 +34,8 @@ import {assertV31SourcesCurrent} from '../contract-terms/sources';
 import {isSimpleElectronicCooperation,cooperationTemplateRef,assertSimpleCooperationFilesCurrent} from './simple-cooperation-files';
 import {simpleCooperationSnapshot,prepareSimpleCooperationDocument,assertSimpleCooperationVehicleBindings,simpleCooperationVehicleFacts} from './simple-cooperation-document';
 import {assertBlindBoxSubscriptionArchive,blindBoxInitialOrder,blindBoxSigningContext,blindBoxSubscriptionSections,currentBlindBoxSigningSource} from '../luxury-blindbox/initial-signing-source';
+import {designationKind} from '../luxury-blindbox/designation-document-kinds';
+import {designationPreparation} from '../luxury-blindbox/designation-documents';
 import {allocationDocumentKind} from '../luxury-blindbox/allocation-document-kinds';
 import {allocationPreparation} from '../luxury-blindbox/allocation-signing';
 import {requireCurrentStaff} from '../auth/staff-session';
@@ -61,6 +63,7 @@ async function platformParty(tx:any){
  ensure(owner?.name===NINDA_PLATFORM_LEGAL_ENTITY&&owner.subjectType==='ENTERPRISE',409,'ELECTRONIC_PLATFORM_MISMATCH','平台账号必须独立绑定上海宁达信息科技有限公司');return{role:'PLATFORM',partyId:owner.id,name:owner.name,subjectType:owner.subjectType,creditCode:owner.creditCode};
 }
 export async function resolveElectronicPreparation(tx:any,kind:ElectronicDocumentKind,resourceId:string):Promise<ElectronicPreparationContext>{
+ if(designationKind(kind))return designationPreparation(tx,kind,resourceId);
  if(allocationDocumentKind(kind))return allocationPreparation(tx,kind,resourceId);
  if(kind==='COOPERATION_GRANT'){
   const base=await resolveElectronicPreparation(tx,'COOPERATION',resourceId);
@@ -155,8 +158,9 @@ export async function prepareElectronicDocument(tx:any,raw:unknown,actorId:strin
   if(blindBox)await requireCurrentStaff(tx,{id:actorId,role:staff.role,authVersion:staff.authVersion},'electronic-documents');
   const retention=source.scope.retentionSource;
   const allocationDoc=source.scope.allocationDocument;
-  if(allocationDoc)await requireCurrentStaff(tx,{id:actorId,role:staff.role,authVersion:staff.authVersion},'electronic-documents',true);
-  const dedicatedSource=mainCarSource||sceneAgreement||blindBox||retention||allocationDoc;
+  const designationDoc=source.scope.designationDocument;
+  if(allocationDoc||designationDoc)await requireCurrentStaff(tx,{id:actorId,role:staff.role,authVersion:staff.authVersion},'electronic-documents',true);
+  const dedicatedSource=mainCarSource||sceneAgreement||blindBox||retention||allocationDoc||designationDoc;
   const v31Sources=dedicatedSource?null:source.sealGrantId?(await tx.electronicSealGrant.findUniqueOrThrow({where:{id:source.sealGrantId}})).sourceSnapshot:await freezeV31Preparation(tx,{kind:input.kind==='COOPERATION_GRANT'?'COOPERATION':input.kind,resourceId:input.resourceId,revision:['PRE_DELIVERY_CANCELLATION','EARLY_TERMINATION'].includes(input.kind)?source.scope.confirmedRevision:['VEHICLE_SWAP','RENEWAL'].includes(input.kind)?source.scope.quoteRevision:input.revision,businessHash:source.businessHash});
   const old=source.sealGrantId?await tx.electronicSigningTask.findUnique({where:{sealGrantId:source.sealGrantId},include:{parties:true}}):source.cooperationVersionId?await tx.electronicSigningTask.findUnique({where:{cooperationVersionId:source.cooperationVersionId},include:{parties:true}}):source.contract?.electronicTask;
   ensure(!old||!['WITHDRAWN','DECLINED','EXPIRED','RETIRED'].includes(old.status)||!old.parties.some((p:any)=>p.attemptedAt)||old.stopStatus==='PROVIDER_CLOSED',409,'ELECTRONIC_STOP_REVIEW_REQUIRED','原版本已有外部签署请求，须先核验关闭与法律状态');
@@ -164,6 +168,7 @@ export async function prepareElectronicDocument(tx:any,raw:unknown,actorId:strin
    ensure(old.businessHash===source.businessHash,409,'ELECTRONIC_BUSINESS_CHANGED','原任务与当前业务版本不一致');
    const frozen=await tx.archiveVersion.findUnique({where:{id:old.archiveVersionId}});
    if(retention)ensure(frozen?.scopeSnapshot?.sourceKind==='BLIND_BOX_RETENTION'&&canonicalHash(frozen.scopeSnapshot.retentionSource)===source.businessHash&&frozen.templateId===source.templateId,409,'BLIND_BOX_RETENTION_CHANGED');
+   else if(designationDoc)ensure(frozen?.templateId===source.templateId&&frozen.scopeSnapshot?.templateHash===source.templateHash&&canonicalHash(frozen.scopeSnapshot?.designationDocument??null)===source.businessHash,409,'BLIND_BOX_DESIGNATION_SIGNING_CHANGED','请核对本次指定换用签署稿');
    else if(allocationDoc)ensure(frozen?.templateId===source.templateId&&canonicalHash(frozen.scopeSnapshot?.allocationDocument??null)===canonicalHash(allocationDoc),409,'BLIND_BOX_ALLOCATION_DOCUMENT_SOURCE','请核对冻结配车文书');
    else if(blindBox)assertBlindBoxSubscriptionArchive(await tx.order.findUnique({where:{id:source.orderId}}),blindBox,frozen,source.contract);
    else if(sceneAgreement){ensure(frozen?.scopeSnapshot?.sceneAgreement&&canonicalHash(frozen.scopeSnapshot.sceneAgreement)===canonicalHash(sceneAgreement)&&frozen.templateId===source.templateId&&frozen.scopeSnapshot.templateHash===source.templateHash,409,'SCENE_AGREEMENT_SCOPE_CHANGED');}
@@ -172,14 +177,14 @@ export async function prepareElectronicDocument(tx:any,raw:unknown,actorId:strin
    assertV31PreparationSourcesCurrent(frozen.scopeSnapshot.v31Sources,v31Sources);}
    return{archiveVersionId:old.archiveVersionId,taskId:old.id};
   }
-  ensure(!old||!(sceneAgreement||retention),409,'SCENE_SIGNED_REVISION_REQUIRED','关闭的签署须在新报价版本重新办理');
+  ensure(!old||!(sceneAgreement||retention||designationDoc),409,'SCENE_SIGNED_REVISION_REQUIRED','关闭的签署须在新报价版本重新办理');
   ensure(!old||!(source.cooperationVersionId||source.sealGrantId),409,'ELECTRONIC_COOPERATION_SOURCE','已关闭合作签署请保存新的合作条款版本');
   const virtualSource=(v31Sources as any)?.snapshot?.virtualAcceptance,virtual=virtualSource?await requireCurrentVirtualScope(tx,{vehicleId:virtualSource.vehicleId,customerId:source.customerId,orderId:source.orderId,action:'PREPARE'}):null;
   const scopedTemplate=virtual?input.kind==='SUBSCRIPTION'?virtual.subscriptionTemplateId:input.kind==='COOPERATION'?virtual.cooperationTemplateId:input.kind==='COOPERATION_GRANT'?virtual.grantTemplateId:null:null;
   ensure(!virtual||scopedTemplate&&(!input.templateId||input.templateId===scopedTemplate),409,'VIRTUAL_TEMPLATE_MISMATCH','必须使用范围冻结的初始文书');
   const templateId=source.templateId||scopedTemplate||input.templateId;ensure(!source.templateId||!input.templateId||source.templateId===input.templateId,409,'ELECTRONIC_TEMPLATE_CHANGED','请使用客户已确认的模板版本');
   const template=templateId?await tx.legalDocument.findUnique({where:{id:templateId}}):await tx.legalDocument.findFirst({where:{type:v31TemplateType(input.kind),status:'PUBLISHED'},orderBy:{version:'desc'}});
-  const templateType=allocationDoc?.template.type??retention?.template.type??blindBox?.template.type??(sceneAgreement?sceneAgreement.template.schema??'ELECTRONIC_LUXURY_SCENE_V1':mainCarSource?mainCarSource.family:v31TemplateType(input.kind));
+  const templateType=designationDoc?.template.type??allocationDoc?.template.type??retention?.template.type??blindBox?.template.type??(sceneAgreement?sceneAgreement.template.schema??'ELECTRONIC_LUXURY_SCENE_V1':mainCarSource?mainCarSource.family:v31TemplateType(input.kind));
   ensure(template?.type===templateType,409,'LEGAL_NOT_APPROVED',blindBox?'盲盒订阅须使用本单冻结的专用正文':sceneAgreement?'场景协议须使用本单冻结业务版本的专用正文':mainCarSource?'主驾订阅须使用独立审定的专用正文':'新协议须使用独立审定的 V3.1 正文');
   approvedElectronicBody(template,input.kind,mainCarSource?.template,sceneAgreement?.template,blindBox?.template,!!retention);
   ensure(!source.templateHash||source.templateHash===hash(template.content),409,'ELECTRONIC_TEMPLATE_CHANGED','冻结的已审定正文已变化');
@@ -202,6 +207,7 @@ export async function prepareElectronicDocument(tx:any,raw:unknown,actorId:strin
    v31Snapshot!.grantReference={agreementNumber:main.archiveVersion.contractNumber,agreementHash:main.archiveVersion.scopeSnapshot.bodyHash,attachmentOne:mainDocument.sections.slice(start,end)};
   }
   const print:ElectronicPrintInput={mainCarR4Form:source.scope.mainCarR4Form,otherMainCarScene:source.scope.otherMainCarScene,retention:!!retention,sceneTemplate:sceneAgreement?.template,mainCarTemplate:mainCarSource?.template,blindBoxPrintFacts:blindBox?.printFacts,blindBoxTemplate:blindBox?.template,blindBoxBaseAttachments:blindBox?.baseAttachments,kind:input.kind,number,version:version.version,businessHash:source.businessHash,template,parties:printParties,sections:source.sections,variables:source.variables,usageAppendix:source.usageAppendix,v31Snapshot,...(virtual?{virtualAcceptance:{schema:'NINDA_VIRTUAL_ACCEPTANCE_V1' as const,scopeId:virtual.id,configurationHash:virtual.configurationHash,customerId:virtual.customerId,ownerId:virtual.ownerId,platformId:virtual.platformId,templateHash:hash(template.content),noticeHash:virtual.noticeHash,wrapperHash:virtual.wrapperHash}}:{})};
+  if(designationDoc)print.designationFacts=designationDoc.source;
   if(allocationDoc)print.allocationFacts=allocationDoc.facts;
   const model=buildElectronicPrintModel(print),rendered=await renderElectronicDocument(print,options.fontPath),file=await writer.persistPdf(rendered.buffer,{customerId:source.customerId??null,name:`${template.title}-${number}.pdf`,purpose:'electronic-source'},tx);
   const bodyHash=canonicalHash(model.body);
@@ -209,7 +215,7 @@ export async function prepareElectronicDocument(tx:any,raw:unknown,actorId:strin
   // Full rendered text contains private identity/contact data. Only the protected PDF stores it.
   const bodyReference=JSON.stringify({format:'PRIVATE_ELECTRONIC_PDF',archiveVersionId:version.id,sourceFileId:file.id,sourceSha256:file.sha256,bodyHash});
   let contract=source.contract;
-  if(allocationDoc&&!contract)contract=await tx.contract.create({data:{orderId:source.orderId,customerId:source.customerId,executionMode:'ELECTRONIC',kind:input.kind,documentHash:source.businessHash}});
+  if((allocationDoc||designationDoc)&&!contract)contract=await tx.contract.create({data:{orderId:source.orderId,customerId:source.customerId,executionMode:'ELECTRONIC',kind:input.kind,documentHash:source.businessHash}});
   if(sceneAgreement&&!contract)contract=await tx.contract.create({data:{orderId:source.orderId,customerId:source.customerId,executionMode:'ELECTRONIC',kind:'AMENDMENT',delayQuoteId:source.subjectId,documentHash:source.businessHash}});
   if(contract){const data={orderId:source.orderId,customerId:source.customerId,executionMode:'ELECTRONIC',kind:contract.kind,documentHash:source.businessHash,sourceFileId:file.id,documentId:template.id,templateVersion:template.version,body:bodyReference,offlineArchiveId:archive.id};contract=old?await tx.contract.create({data}):await tx.contract.update({where:{id:contract.id},data});}
   const task=await createElectronicTask(tx,{archiveVersionId:version.id,contractId:contract?.id,cooperationVersionId:source.cooperationVersionId,sealGrantId:source.sealGrantId,context:source.context,parties,approvedBy:actorId,now:new Date()});

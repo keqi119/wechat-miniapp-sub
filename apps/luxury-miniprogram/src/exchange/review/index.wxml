@@ -18,6 +18,20 @@
       <view class="luxury-row"><text>实际出租方</text><text>{{view.lessor}}</text></view>
       <view wx:if="{{view.cross}}" class="luxury-tag">跨出租方，需另签实际出租方确认文件。</view>
       <view class="condition"><text>车况说明　</text>{{view.condition}}</view>
+      <view wx:if="{{view.receiptText}}" class="received">
+        <text class="luxury-tag">已查收　{{view.receiptText}}</text>
+        <view wx:if="{{checking}}" class="luxury-note">正在核对签署安排…</view>
+        <block wx:elif="{{signing}}">
+          <view class="section"><text>换用文件</text><text>{{signing.ready ? '已归档' : '签署进度'}}</text></view>
+          <view wx:for="{{signing.documents}}" wx:key="code" class="doc-row">
+            <view><text class="doc-code">{{item.code}}</text>{{item.title}}<text class="doc-state">{{item.status}}</text></view>
+            <button wx:if="{{item.id}}" class="quiet" disabled="{{busy}}" data-id="{{item.id}}" bindtap="openDocument">{{item.action}} ↗</button>
+          </view>
+          <view class="luxury-note">{{signing.hint}}</view>
+        </block>
+        <view wx:elif="{{!problem}}">平台正在核对签署安排，请稍后刷新。</view>
+        <view class="luxury-note">预约确认前可返回申请页免费撤回。</view>
+      </view>
       <view class="section"><text>交接安排</text><text>{{view.days}} 天 · 北京时间</text></view>
       <view class="leg"><text>换出</text><text>{{view.start}}</text><text>{{view.from}}</text></view>
       <view class="leg"><text>归还</text><text>{{view.end}}</text><text>{{view.to}}</text></view>
@@ -27,6 +41,16 @@
       <view class="detail"><text>服务费 · 含换出和换回</text><text>¥{{view.service}}</text></view>
       <view class="detail"><text>运输费 · {{view.distance}}</text><text>¥{{view.transport}}</text></view>
       <view class="detail sum"><text>本次合计</text><text>¥{{view.total}}</text></view>
+      <block wx:if="{{signing}}">
+          <view class="section"><text>收退与开票</text><text>{{signing.channel}}</text></view>
+          <view wx:for="{{signing.groups}}" wx:key="key" class="fee-owner">
+            <view class="luxury-row"><text>{{item.label}}</text></view>
+            <view>债权人　{{item.creditor}}</view><view>开票方　{{item.issuer}}</view><view>退款方　{{item.refundPayer}}</view>
+            <view wx:if="{{item.collect}}">代收方　{{item.collect}}</view>
+            <view wx:if="{{item.refund}}">代退方　{{item.refund}}</view>
+          </view>
+          <view class="luxury-note">{{signing.expiry ? '平台受托授权至 ' + signing.expiry + '（北京时间）' : '各方自行办理收款及退款'}}</view>
+      </block>
       <view class="section"><text>本车保险</text><text>{{view.policies.length}} 份保单</text></view>
       <view class="policy" wx:for="{{view.policies}}" wx:key="id" wx:for-item="policy">
         <view class="insurer">{{policy.insurer}}</view>
@@ -39,10 +63,7 @@
         </button>
       </view>
       <view class="luxury-note">{{view.scope}}</view>
-      <view wx:if="{{view.receiptText}}" class="received">
-        <text class="luxury-tag">已查收　{{view.receiptText}}</text>
-        <view>平台将核对签署安排，当前尚未签署或扣款。预约确认前可返回申请页免费撤回。</view>
-      </view>
+      <view class="luxury-note footnote" wx:if="{{view.receiptText}}">{{signing ? '已查收，签署进度见上方「换用文件」。' : '已记录本次查收，尚未扣款。'}}</view>
       <block wx:else>
         <checkbox-group bindchange="toggle">
           <label class="luxury-check"><checkbox value="reviewed" color="#493219" checked="{{reviewed}}" disabled="{{busy}}" />

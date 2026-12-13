@@ -9,6 +9,8 @@ import {recordFailedTerminationQuery} from './termination-failed-query';
 import {activateTermination06} from '../orders/termination';
 import {activateCancellation04} from '../orders/cancellation04';
 import {confirmV31Authority,reviewV31Authority,switchV31Authority,listV31Authorities} from './authority-commands';
+import {designationKind} from '../luxury-blindbox/designation-document-kinds';
+import {designationPreparation} from '../luxury-blindbox/designation-documents';
 import {allocationDocumentKind} from '../luxury-blindbox/allocation-document-kinds';
 import {allocationPreparation} from '../luxury-blindbox/allocation-signing';
 import {assertGrantSourcesCurrent} from './seal-authorization';
@@ -22,7 +24,7 @@ import {canonicalHash} from '../customers/types';
 import {archiveCommand} from '../offline-documents/command';
 import {ContractPdfArtifactWriterService} from '../contract/contract-pdf-artifact-writer.service';
 import {verifiedCallback} from '../esign/fadada/fadada-safety';
-import {electronicAccess,ElectronicActor} from './access';
+import {companySigningReference,electronicAccess,ElectronicActor} from './access';
 import {resolveSigningParties,requireElectronicOwnerActor} from './identities';
 import {assertElectronicTaskSnapshot,electronicTaskFacts,frozenParty,lockElectronicTask,reserveElectronicOperation} from './repository';
 import {electronicHash,electronicAutoAuthorityReady,nextSigningAction,selectSigningModes} from './policy';
@@ -84,6 +86,13 @@ export class ElectronicDocumentService{
    const s=await (await import('../luxury-blindbox/retention-signing')).retentionSigning(tx,version.scopeSnapshot.retentionId,this.now());
    ensure(s.businessHash===task.businessHash&&s.contract?.id===task.contractId&&s.templateId===version.templateId,409,'BLIND_BOX_RETENTION_CHANGED');
   }
+  if(checkLiveSources&&designationKind(task.kind)){
+   const s=await designationPreparation(tx,task.kind,version.archive.subjectId,this.now());
+   ensure(s.subjectType===version.archive.subjectType&&version.archive.kind===task.kind&&s.contract?.id===task.contractId&&
+    s.businessHash===task.businessHash&&s.templateId===version.templateId&&s.templateHash===version.scopeSnapshot?.templateHash&&
+    canonicalHash(version.scopeSnapshot?.designationDocument??null)===s.businessHash,409,'BLIND_BOX_DESIGNATION_SIGNING_CHANGED',
+    '指定车、报价或查收资料有变化，请重新核对');
+  }
   if(checkLiveSources&&allocationDocumentKind(task.kind)){
    ensure(version.archive.subjectType==='BLIND_BOX_ALLOCATION'&&version.archive.kind===task.kind&&version.scopeSnapshot?.allocationDocument?.allocationId===version.archive.subjectId,409,'BLIND_BOX_ALLOCATION_DOCUMENT_SOURCE');
    const s=await allocationPreparation(tx,task.kind,version.archive.subjectId);
@@ -131,10 +140,10 @@ export class ElectronicDocumentService{
   }
   return lockElectronicTask(tx,task.id);
  }
- private view(task:any){
+ private view(task:any,actor?:ElectronicActor){
   const version=task.archiveVersion,sources=version?.scopeSnapshot?.v31Sources,refs=sources?.snapshot;
   const reference=(v:any)=>v?{id:v.id,version:v.version??null,revision:v.revision??null,hash:v.hash??null}:null;
-  const frozenSources={hash:sources?.hash??null,context:sources?.context?{kind:sources.context.kind,resourceId:sources.context.resourceId,revision:sources.context.revision}:null,cooperationVersionId:task.snapshot?.context?.cooperationVersionId??null,cooperation:reference(refs?.cooperation),products:(refs?.products??[]).map(reference),templates:(refs?.templates??[]).map(reference),parties:Object.fromEntries(Object.entries(refs?.parties??{}).map(([role,value])=>[role,reference(value)]))};
+  const frozenSources={hash:sources?.hash??null,context:sources?.context?{kind:sources.context.kind,resourceId:sources.context.resourceId,revision:sources.context.revision}:null,cooperationVersionId:task.snapshot?.context?.cooperationVersionId??null,cooperation:reference(refs?.cooperation),products:(refs?.products??[]).map(reference),templates:(refs?.templates??[]).map(reference),parties:refs?.parties?Object.fromEntries(Object.entries(refs.parties).map(([role,value])=>[role,reference(value)])):companySigningReference(task,actor)};
 
   let action=nextSigningAction(electronicTaskFacts(task),this.now());if(task.sealGrant?.revokedAt&&['SIGN','UPLOAD'].includes(action.kind))action={kind:'BLOCKED',code:'V31_GRANT_REVOKED'};return{id:task.id,signaturePolicy:task.snapshot?.context?.signaturePolicy??null,signingPolicyLabel:task.snapshot?.context?.signaturePolicy==='MANUAL_ONLY'?'自动用印未启用（本轮逐份确认）':null,frozenSources,archive:version?{id:version.archiveId,versionId:version.id,version:version.version,contractNumber:version.contractNumber,status:version.status,sourceKind:version.scopeSnapshot?.sourceKind??null,templateId:version.templateId,templateVersion:version.templateVersion,originalFileManifestHash:version.fileManifestHash,invalidatedAt:version.invalidatedAt}:null,filingStatus:task.filingStatus,verifiedAt:task.parties.map((p:any)=>({role:p.role,verifiedAt:p.verifiedAt,evidenceCheckedAt:p.evidenceCheckedAt})),archiveVersionId:task.archiveVersionId,orderId:task.orderId,kind:task.kind,status:task.status,revision:task.revision,sourceSha256:task.sourceSha256,executionMode:'ESIGN',grant:task.sealGrant?{id:task.sealGrant.id,version:task.sealGrant.version,revision:task.sealGrant.revision,sourceHash:task.sealGrant.sourceHash,cooperationVersionId:task.sealGrant.cooperationVersionId,previousGrantId:task.sealGrant.previousGrantId,signedAt:task.sealGrant.signedAt,archivedAt:task.sealGrant.archivedAt,revokedAt:task.sealGrant.revokedAt}:null,parties:task.parties.map((p:any)=>({role:p.role,subjectType:p.subjectType,mode:p.mode,status:p.status,signedAt:p.providerSignedAt})),nextAction:action,lastErrorCode:task.lastErrorCode,archivedAt:task.archivedAt,stopStatus:task.stopStatus,evidenceReviewStatus:task.evidenceReviewStatus,legalCompletedAt:task.legalCompletedAt,finalFileAvailable:(task.status==='ARCHIVED'||!!task.stoppedEvidenceId)&&!!task.finalFileId};
  }
@@ -147,14 +156,14 @@ export class ElectronicDocumentService{
   const capability=this.provider.capability?.()??{configured:false,signingEnabled:false};
   return this.db.serial(tx=>readCooperationWorkspace(tx,actor,ownerId,versionId,capability,this.now(),task=>this.view(task),task=>readCooperationNotices(tx,task,this.sms.configured(),this.now())));
  }
- async detail(actor:ElectronicActor,id:string){const task=await this.db.electronicSigningTask.findUnique({where:{id},include:{parties:true,sealGrant:true,archiveVersion:true}});ensure(task,404,'NOT_FOUND','电子合同不存在');await this.access(this.db,actor,task,false,true);return this.view(task);}
+ async detail(actor:ElectronicActor,id:string){const task=await this.db.electronicSigningTask.findUnique({where:{id},include:{parties:true,sealGrant:true,archiveVersion:true}});ensure(task,404,'NOT_FOUND','电子合同不存在');await this.access(this.db,actor,task,false,true);return this.view(task,actor);}
  async prepare(actor:ElectronicActor,raw:unknown){ensure(actor.kind==='ADMIN',403,'FORBIDDEN','仅运营可准备电子协议');const result=await this.db.serial(tx=>prepareElectronicDocument(tx,raw,actor.id,this.writer));return this.detail(actor,result.taskId);}
  async list(actor:ElectronicActor,orderId?:string,paging:unknown={},orders?:string[],ownerGroup?:'pending'|'archived'){
   const q=z.object({page:z.coerce.number().int().min(1).max(10000).default(1),pageSize:z.coerce.number().int().min(1).max(100).default(20)}).strict().parse(paging);
   const where:any={...(orderId?{orderId}:{})};
   if(actor.kind==='CUSTOMER'){where.customerId=actor.id;if(orders)where.AND=[{orderId:{in:orders}}];where.parties={some:{role:'CUSTOMER',subjectId:actor.id}};}
   else if(actor.kind==='OWNER'){
-   ensure(actor.ownerId,404,'NOT_FOUND','企业不存在');await requireOwnerLegalRepresentative(this.db,actor.id,actor.ownerId);where.OR=[{ownerId:actor.ownerId},{platformSubjectId:actor.ownerId},{kind:{in:['BLIND_BOX_CROSS_ALLOCATION','BLIND_BOX_CROSS_LESSOR']},parties:{some:{role:'ACTUAL_OWNER',subjectId:actor.ownerId}}}];
+   ensure(actor.ownerId,404,'NOT_FOUND','企业不存在');await requireOwnerLegalRepresentative(this.db,actor.id,actor.ownerId);where.OR=[{ownerId:actor.ownerId},{platformSubjectId:actor.ownerId},{kind:{in:['BLIND_BOX_CROSS_ALLOCATION','BLIND_BOX_CROSS_LESSOR','BLIND_BOX_CROSS_DESIGNATED','BLIND_BOX_DESIGNATED_LESSOR']},parties:{some:{role:'ACTUAL_OWNER',subjectId:actor.ownerId}}}];
    // Keep stopped evidence and post-signature filing visible through the default list.
    // The group predicate intersects the company scope before both count and pagination.
    if(ownerGroup==='pending')Object.assign(where,{
@@ -167,7 +176,7 @@ export class ElectronicDocumentService{
   }
   else await this.access(this.db,actor,{parties:[]});
   const [rows,total]=await Promise.all([this.db.electronicSigningTask.findMany({where,include:{parties:true,sealGrant:true,archiveVersion:true},orderBy:[{createdAt:'desc'},{id:'desc'}],skip:(q.page-1)*q.pageSize,take:q.pageSize}),this.db.electronicSigningTask.count({where})]);
-  return{items:rows.map(t=>this.view(t)),total,...q};
+  return{items:rows.map(t=>this.view(t,actor)),total,...q};
  }
  async dependencies(actor:ElectronicActor,id:string){
   const task:any=await this.db.electronicSigningTask.findUnique({where:{id},include:{parties:true,sealGrant:true,archiveVersion:true}});ensure(task,404,'NOT_FOUND');await this.access(this.db,actor,task,false,true);

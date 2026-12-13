@@ -77,6 +77,34 @@ test('actual legal app binds PDF consent, confirms grant cancellation once and i
   assert.ok(redPixels>70,'signature Widget /FT /Sig /AP /N must remain visible on the canvas');
   pending.parties[0].status='SIGNED';pending.parties[0].signedAt='2026-11-10T00:00:00Z';pending.nextAction={kind:'SIGN',role:'PLATFORM'};
   await page.getByRole('button',{name:'查看主合作协议，待签署'}).click();await expect(page.getByRole('button',{name:'查看主合作协议，待签署'}).locator('.legal-signer-mark').first()).toHaveText('✓');
+  // Same company switches from a cooperation agreement to the vehicle's actual lessor role.
+  const cooperation={...pending};
+  Object.assign(pending,{kind:'BLIND_BOX_CROSS_DESIGNATED',status:'SIGNING',stopStatus:null,revision:4,
+   frozenSources:{parties:{ACTUAL_OWNER:{id:'company'}}},nextAction:{kind:'SIGN',role:'OWNER'},
+   parties:[party('CUSTOMER','SIGNED'),party('OWNER','PENDING'),party('ACTUAL_OWNER','PENDING'),party('PLATFORM','PENDING')]});
+  const documents=page.getByRole('button',{name:'查看独立用印授权，待归档'});
+  const selectChanged=async()=>{
+   await documents.click();
+   await expect(page.getByRole('heading',{name:'独立用印授权',exact:true})).toBeVisible();
+   await page.locator('.legal-document-card').nth(1).click();
+  };
+  await selectChanged();
+  await expect(page.getByRole('heading',{name:'B04 指定换用确认单',exact:true})).toBeVisible();
+  await expect(page.locator('.legal-task-detail .legal-signer')).toHaveCount(4);
+  await expect(page.locator('.legal-task-detail')).toContainText('实际出租方');
+  const manual=page.getByRole('button',{name:'本人逐份签署',exact:true});
+  await expect(manual).toHaveCount(0);
+  pending.parties[1]=party('OWNER','SIGNED');pending.nextAction={kind:'SIGN',role:'ACTUAL_OWNER'};pending.revision++;
+  await selectChanged();
+  await expect(manual).toBeDisabled();
+  await page.getByRole('button',{name:'阅读文件原件'}).click();
+  const corporate=page.getByRole('checkbox',{name:'本人已阅读本版完整 PDF 并同意签署'});
+  await expect(corporate).toBeEnabled();await corporate.check();await expect(manual).toBeEnabled();
+  await page.getByRole('button',{name:'关闭阅读'}).click();
+  await expect(manual).toBeDisabled();
+  Object.assign(pending,cooperation);
+  await selectChanged();
+  await expect(page.getByRole('heading',{name:'主合作协议',exact:true})).toBeVisible();
   pending.parties[0].status='PENDING';pending.parties[0].signedAt=null;pending.nextAction={kind:'SIGN',role:'OWNER'};
   await page.getByRole('button',{name:'查看独立用印授权，待归档'}).click();await page.getByRole('button',{name:'查看主合作协议，待签署'}).click();const consent=page.getByRole('checkbox',{name:'本人已阅读本版完整 PDF 并同意签署'});
   await expect(consent).toBeDisabled();pdfFailure=true;await page.getByRole('button',{name:'阅读文件原件'}).click();await expect(page.getByText('文件暂时无法读取',{exact:true})).toBeVisible();await expect(consent).toBeDisabled();

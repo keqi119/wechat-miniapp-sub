@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {designationKinds,type DesignationKind} from '../src/luxury-blindbox/designation-document-kinds';
+import {designationPreparation,requireDesignationArchives} from '../src/luxury-blindbox/designation-documents';
 import {sweepDesignationOffers} from '../src/luxury-blindbox/designation-offers';
 import {readAnnualBlindBoxHolds} from '../src/luxury-scenarios/annual-inventory-blindbox';
 import type {LuxuryBlindBoxCustody} from '@prisma/client';
 import type {JourneyHarness} from './seven-module-journey-fixtures';
 import {alternateMainCar} from './luxury-scenario-fixture';
 
-export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCustody,customer:any,other:any){
+export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCustody,customer:any,other:any,archive:(kind:DesignationKind,id:string,revision:number)=>Promise<void>){
  const orderId=used.orderId;
  const first=await h.db.vehicle.findUniqueOrThrow({where:{id:used.vehicleId}});
  const agreement=await h.db.partnerAgreementVehicle.findFirstOrThrow({where:{vehicleId:first.id}});
@@ -56,7 +58,7 @@ export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCus
  const preview=await h.get(previewPath);
  const publish=admin+'/'+firstRequest.id+'/offer';
  const releaseUrl=(id:string)=>admin+'/'+firstRequest.id+'/offers/'+id+'/release';
- const expiresAt=new Date(Date.now()+120000).toISOString();
+ const expiresAt=new Date(Date.now()+1800000).toISOString();
  const body={revision:0,...params,previewHash:preview.sourceHash,expiresAt,idempotencyKey:randomUUID()};
  const old=process.env.LUXURY_BLIND_BOX_RESERVATION_EXPIRY_ENABLED;
  try{
@@ -150,6 +152,99 @@ export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCus
   assert.ok(final.locked);assert.equal((await vehicles()).length,2);
   assert.equal((await h.post(url,release)).offer.id,locked.offer.id);
   assert.equal((await h.get(path,customer)).items[0].offer.id,final.offer.id);
+  const live=path+'/'+firstRequest.id+'/offers/'+final.offer.id;
+  const staffPath=live.replace('/customer/','/admin/')+'/signing';
+  const docPath=live+'/disclosure',facts=await h.get(docPath,customer);
+  const role=facts.requiresB03?'ACTUAL_OWNER':'OWNER';
+  const direct={creditor:role,issuer:role,refundPayer:role,collectionAgent:'DIRECT',refundAgent:'DIRECT'};
+  const terms={offerRevision:0,fingerprint:facts.fingerprint,confirmed:true,authorizationEndsAt:null,
+   fees:{rent:direct,service:direct,transport:direct},idempotencyKey:randomUUID()};
+  await h.reject(staffPath,terms,h.finance,'FORBIDDEN');
+  await h.reject(staffPath,terms,h.maker,'BLIND_BOX_DESIGNATION_RECEIPT_REQUIRED');
+  await h.post(docPath+'/receipt',acknowledge(facts.fingerprint),customer);
+  await h.reject(staffPath,{...terms,fingerprint:next.fingerprint},h.maker,'BLIND_BOX_DESIGNATION_DISCLOSURE_CHANGED');
+  const summary=await h.get(staffPath);
+  assert.equal(summary.offerId,final.offer.id);assert.equal(summary.signing,null);
+  const signed=await h.post(staffPath,terms);
+  assert.equal(signed.offerId,final.offer.id);assert.ok(signed.signing.id);
+  assert.deepEqual(await h.post(staffPath,terms),signed);
+  await h.reject(staffPath,{...terms,confirmed:false},h.maker,'VALIDATION');
+  await h.reject(staffPath,{...terms,idempotencyKey:randomUUID()},h.maker,'BLIND_BOX_DESIGNATION_SIGNING_EXISTS');
+  const signingId=signed.signing.id,memberPath=live+'/signing';
+  await h.reject(memberPath,undefined,other,'NOT_FOUND');
+  const member=await h.get(memberPath,customer);
+  assert.equal(member.signing.id,signingId);assert.equal(member.signing.ready,false);
+  assert.equal(member.signing.lines.length,3);
+  assert.doesNotMatch(JSON.stringify(member),/customerId|vehicleId|agreementHash|storageKey|createdBy|authorityReference/);
+  const kinds=designationKinds(facts.requiresB03);
+  assert.deepEqual(member.signing.documents.map((d:any)=>d.kind),kinds);
+  await assert.rejects(h.db.serial(tx=>requireDesignationArchives(tx,signingId,new Date())));
+  await assert.rejects(h.db.serial(tx=>designationPreparation(tx,facts.requiresB03?'BLIND_BOX_DESIGNATED':'BLIND_BOX_CROSS_DESIGNATED',signingId)));
+  for(const [idx,kind] of kinds.entries()){
+   const source=await h.db.serial(tx=>designationPreparation(tx,kind,signingId));
+   assert.equal(source.parties.length,facts.requiresB03?4:3);
+   assert.equal(source.scope.designationDocument.source.fingerprint,facts.fingerprint);
+   await archive(kind,signingId,0);
+   const current=(await h.get(memberPath,customer)).signing;
+   assert.equal(current.documents[idx].status,'ARCHIVED');
+   assert.equal(current.ready,idx===kinds.length-1);
+   assert.equal(current.canPay,false);
+  }
+  const proof=await h.db.serial(tx=>requireDesignationArchives(tx,signingId,new Date()));
+  assert.equal(proof.length,kinds.length);
+  assert.equal((await h.get(staffPath)).signing.ready,true);
+  await h.db.vehicle.update({where:{id:target.id},data:{conditionDisclosure:'签后补充车况，须重新核对'}});
+  await h.reject(memberPath,undefined,customer,'BLIND_BOX_DESIGNATION_SIGNING_CHANGED');
+  await assert.rejects(h.db.serial(tx=>requireDesignationArchives(tx,signingId,new Date())));
+  await h.db.vehicle.update({where:{id:target.id},data:{conditionDisclosure:condition}});
+  await assert.rejects(h.db.serial(tx=>requireDesignationArchives(tx,signingId,new Date(expiresAt))));
+  const off=await h.post(cancel,{revision:0},customer);
+  assert.equal(off.status,'CANCELLED');
+  await h.reject(memberPath,undefined,customer,'BLIND_BOX_DESIGNATION_CLOSED');
+  await assert.rejects(h.db.serial(tx=>requireDesignationArchives(tx,signingId,new Date())));
+  // Exercise the other party count on a fresh pair of vehicles from the other lessor.
+  const frozen=await h.db.luxuryBlindBoxDesignationSigning.findUniqueOrThrow({where:{id:signingId}});
+  const source=frozen.source as unknown as {ownerId:string;manifest:{vin:string}};
+  const nextOwner=facts.requiresB03?source.ownerId:agreement.ownerId;
+  assert.equal(nextOwner===source.ownerId,facts.requiresB03);
+  const extras=[];
+  for(let i=0;i<2;i++){
+   const car=await alternateMainCar(h,first,nextOwner);
+   const extra=await h.db.vehicle.update({where:{id:car.id},data:{plateNumber:'合成'+h.prefix.slice(-4)+(i+5),
+    conditionDisclosure:'核验用换车车况',coverFileId:first.coverFileId,mediaFileIds:first.mediaFileIds}});
+   extras.push(extra.id);
+  }
+  assert.notEqual(target.id,support.id);
+  await h.db.vehicle.updateMany({where:{id:{in:[target.id,support.id]}},data:{catalogPublished:false}});
+  try{
+   const offers=await h.get(options,customer),againInput={...input,availabilityHash:offers.items[0].availabilityHash,idempotencyKey:randomUUID()};
+   const req=await h.post(path,againInput,customer);
+   const reqPreview=await h.get(previewPath.replace(input.availabilityHash,againInput.availabilityHash));
+   const res=await h.post(admin+'/'+req.id+'/offer',{...body,availabilityHash:againInput.availabilityHash,
+    previewHash:reqPreview.sourceHash,idempotencyKey:randomUUID()});
+   const self=path+'/'+req.id+'/offers/'+res.offer.id,details=await h.get(self+'/disclosure',customer);
+   assert.equal(details.requiresB03,!facts.requiresB03);
+   await h.post(self+'/disclosure/receipt',acknowledge(details.fingerprint),customer);
+   const company=details.requiresB03?'ACTUAL_OWNER':'OWNER',delegated={...direct,creditor:company,issuer:company,refundPayer:company,
+    collectionAgent:'PLATFORM',refundAgent:'PLATFORM'};
+   const result=await h.post(self.replace('/customer/','/admin/')+'/signing',{...terms,fingerprint:details.fingerprint,
+    authorizationEndsAt:new Date(Date.parse(details.endsAt)+86400000).toISOString(),
+    fees:{rent:delegated,service:delegated,transport:delegated},idempotencyKey:randomUUID()});
+   const secondId=result.signing.id;
+   assert.notEqual(secondId,signingId);
+   const required=designationKinds(details.requiresB03);
+   for(const kind of required)await archive(kind,secondId,0);
+   const check=(await h.get(self+'/signing',customer)).signing;
+   assert.equal(check.ready,true);assert.equal(check.canPay,false);assert.equal(check.documents.length,required.length);
+   assert.ok(check.lines.every((l:any)=>l.collectionAgent!=='无'&&l.refundAgent!=='无'));
+   assert.equal((await h.db.serial(tx=>requireDesignationArchives(tx,secondId,new Date()))).length,required.length);
+   await h.post(path+'/'+req.id+'/cancel',{revision:0},customer);
+  }finally{
+   await h.db.vehicle.updateMany({where:{id:{in:extras}},data:{catalogPublished:false}});
+   await h.db.vehicle.updateMany({where:{id:{in:[target.id,support.id]}},data:{catalogPublished:true}});
+  }
+  assert.equal(await h.db.bill.count({where:{orderId}}),before);
+  assert.equal((await h.db.order.findUniqueOrThrow({where:{id:orderId}})).currentAssignmentId,used.assignmentId);
  }finally{
   if(old===undefined)delete process.env.LUXURY_BLIND_BOX_RESERVATION_EXPIRY_ENABLED;
   else process.env.LUXURY_BLIND_BOX_RESERVATION_EXPIRY_ENABLED=old;

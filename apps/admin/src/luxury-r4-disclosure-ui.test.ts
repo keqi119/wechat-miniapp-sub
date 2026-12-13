@@ -53,6 +53,15 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
   if(path.endsWith('/booking'))return route.fulfill({json:booking});
   const scope={orderId:'box',custodyId:'active',startsAt:'2031-02-01T00:00:00.000Z',endsAt:'2031-02-04T00:00:00.000Z',checkedAt:'2031-01-30T00:00:00Z',locked:false,canPay:false};
   const choice={modelId:'chosen',year:2018,label:'跨包车型',availabilityHash:'a'.repeat(64)};
+  if(path.endsWith('/designations/d1/offers/o1/signing')){
+   const signing=writes.find(w=>w.fees);
+   if(request.method()==='POST')writes.push(request.postDataJSON());
+   const parties=[{role:'OWNER',name:'原出租方'},{role:'ACTUAL_OWNER',name:'另一出租方'},{role:'PLATFORM',name:'测试平台'}];
+   const docs=[{code:'B04',kind:'BLIND_BOX_CROSS_DESIGNATED'},{code:'B03',kind:'BLIND_BOX_DESIGNATED_LESSOR'}];
+   const saved={id:'sign-id',revision:0,ready:false,canPay:false,lines:[{key:'rent',label:'指定费',amountFen:299700},{key:'service',label:'整次服务费',amountFen:80000}].map(x=>({...x,creditor:'另一出租方',issuer:'另一出租方',refundPayer:'另一出租方',collectionAgent:'无',refundAgent:'无'})),channel:'原渠道',documents:docs.map(d=>({...d,id:null,revision:0,status:'PENDING'}))};
+   return route.fulfill({json:{orderId:'box',designationId:'d1',offerId:'o1',fingerprint:'a'.repeat(64),offerRevision:0,
+    receiptAt:'2031-01-30T01:02:00Z',parties,signing:signing||request.method()==='POST'?saved:null}});
+  }
   if(path.endsWith('/designations/d1/offers/o1/disclosure')){
    assert.equal(request.method(),'GET');
    return route.fulfill({json:{...scope,designationId:'d1',offerId:'o1',offerHash:'c'.repeat(64),offerRevision:0,totalFen:379700,
@@ -64,7 +73,7 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
   if(path.endsWith('/designations/d1/decline')||path.endsWith('/designations')||path.endsWith('/d1/offer')||path.endsWith('/o1/release')){
    const decline=path.endsWith('/decline');
    if(decline||!path.endsWith('/designations')){assert.equal(request.method(),'POST');writes.push(request.postDataJSON());}
-   const offered=writes[0]?.previewHash,released=!!offered&&writes.length>1;
+   const offered=writes[0]?.previewHash,released=!!offered&&writes.some(w=>w.sourceHash);
    const offer=offered?{id:'o1',sourceHash:'c'.repeat(64),revision:released?1:0,status:released?'RELEASED':'HELD',
     expiresAt:writes[0].expiresAt,createdAt:new Date().toISOString(),returnKind:'END_SEGMENT',lessorName:'另一出租方',
     reason:released?writes.at(-1).reason:null,requiresB03:true,region:'INSIDE_OUTER_RING',distanceMeters:0,
@@ -268,13 +277,29 @@ test('a reviewed request holds only after explicit staff action and can be relea
   await expect(panel).toContainText('TEST-VEHICLE-001',{timeout:2500});await expect(panel).toContainText('合成车况');
   await expect(panel).toContainText('客户已查收');await expect(panel).toContainText('2031-01-30 09:02');
   await expect(panel).toContainText('保单 1 份');assert.equal(writes.length,1);
+  const save=panel.getByRole('button',{name:'确认签署条件'});
+  await expect(save).toBeDisabled();await expect(panel.getByLabel('运输费债权人')).toHaveCount(0);
+  for(const label of ['指定费','服务费']){
+   await panel.getByLabel(label+'债权人').selectOption('ACTUAL_OWNER');
+   await panel.getByLabel(label+'开票方').selectOption('ACTUAL_OWNER');
+   await panel.getByLabel(label+'退款方').selectOption('ACTUAL_OWNER');
+  }
+  await panel.getByLabel('指定费代收').selectOption('PLATFORM');
+  await expect(panel.getByLabel('授权截止（北京时间）')).toBeVisible();await expect(save).toBeDisabled();
+  await panel.getByLabel('指定费代收').selectOption('DIRECT');
+  await panel.getByLabel('已核对收退及开票安排').check();
+  await save.click();
+  await expect(panel.getByRole('button',{name:'生成 B04 指定换用确认单'})).toBeVisible();
+  await expect(panel.getByRole('button',{name:'生成 B03 指定换用跨出租方确认单'})).toBeVisible();
+  assert.equal(writes[1].fees.rent.creditor,'ACTUAL_OWNER');assert.equal(writes[1].fees.transport,null);
+  assert.equal(writes[1].authorizationEndsAt,null);assert.ok(!('totalFen' in writes[1]));
   await panel.getByRole('button',{name:'释放预留'}).click();
   await expect(panel).not.toContainText('TEST-VEHICLE-001');
   await expect(panel.getByRole('button',{name:'确认释放'})).toBeDisabled();
   await panel.getByLabel('告知客户的原因').fill('车辆整备，稍后重新核对');
   await panel.getByRole('button',{name:'确认释放'}).click();
   await expect(panel).toContainText('预留已释放');await expect(panel.getByRole('button',{name:'办理申请'})).toBeVisible();
-  assert.deepEqual(writes[1],{revision:0,sourceHash:'c'.repeat(64),reason:'车辆整备，稍后重新核对'});
+  assert.deepEqual(writes[2],{revision:0,sourceHash:'c'.repeat(64),reason:'车辆整备，稍后重新核对'});
   assert.deepEqual(errors,[]);
  }finally{await page.close();}
 });

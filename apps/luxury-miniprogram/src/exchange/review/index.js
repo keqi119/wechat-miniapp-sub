@@ -1,7 +1,7 @@
 const service=require('../../services/index');
-const {readReview,local}=require('./model');
+const {readReview,local,readSigning}=require('./model');
 const {go}=require('../../utils/page');
-const clean={view:null,reviewed:false,busy:false,loading:false,problem:'',login:false};
+const clean={view:null,signing:null,checking:false,reviewed:false,busy:false,loading:false,problem:'',login:false};
 Page({
  data:{...clean,loading:true},
  onLoad({orderId,designationId,offerId}={}){
@@ -39,9 +39,24 @@ Page({
     if(!this.current(seq))return;
     this.stop();this.setData({...clean,problem:'预留需重新核对，请刷新本单。'});
    },Math.min(2147483000,delay));
+   if(view.receiptText)await this.signingStatus(view,seq);
   }catch(e){
    if(this.current(seq))this.setData({...clean,problem:e.message||'暂时无法读取资料，请刷新。'});
   }
+ },
+ async signingStatus(view,seq){
+  this.setData({checking:true,signing:null});
+  try{
+   const row=await service.getDesignationSigning(view);
+   if(this.current(seq))this.setData({signing:readSigning(row,view),checking:false});
+  }catch(e){
+   if(this.current(seq))this.setData({signing:null,checking:false,problem:e.message||'签署进度暂时无法读取，请刷新。'});
+  }
+ },
+ openDocument(e){
+  const {view,busy,signing}=this.data,id=e.currentTarget.dataset.id;
+  if(!view||busy||!id||!signing?.documents.some(x=>x.id===id)||!this.current(this.seq))return;
+  go('/pages/electronic-contracts/index?orderId='+encodeURIComponent(view.orderId)+'&taskId='+encodeURIComponent(id));
  },
  signIn(){go('/pages/profile/index');},
  toggle(e){
@@ -66,7 +81,10 @@ Page({
   this.setData({busy:true,problem:''});
   try{
    const receipt=await service.acknowledgeDesignation(view);
-   if(this.current(seq))this.setData({busy:false,reviewed:false,view:{...view,receiptText:local(receipt)}});
+   if(!this.current(seq))return;
+   const received={...view,receiptAt:receipt,receiptText:local(receipt)};
+   this.setData({busy:false,reviewed:false,view:received});
+   await this.signingStatus(received,seq);
   }catch(e){
    if(!this.current(seq))return;
    this.stop();this.setData({...clean,problem:e.statusCode>=400&&e.statusCode<500?e.message:'查收结果待核对，请刷新查看。'});

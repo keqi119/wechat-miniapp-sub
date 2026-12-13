@@ -972,3 +972,13 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - `GET {base}/files/:fileId?fingerprint=...` 仅本人，重新读取当前签前资料，校验资料指纹、保单对本车的单车附件绑定、文件用途与摘要，流式输出。
 - `POST {base}/receipt` 仅本人，写入开关与初始抽卡一致。严格接收 `{acknowledged:true,reviewedQuote:true,fingerprint}`，本订单加锁，保存展示依据、完整资料快照、版本指纹和查收时间。同一预留同一资料重试返回原回执。此操作不签署、不支付、不确认预约、不发消息，也不启动新的用车或里程周期。
 - 预留过期或已释放返回 `BLIND_BOX_DESIGNATION_CLOSED`。未展示返回 `BLIND_BOX_DESIGNATION_NOT_SHOWN`。旧指纹返回 `BLIND_BOX_DESIGNATION_DISCLOSURE_CHANGED`，需要重新读取并核对。身份和订单不匹配返回 404。此阶段 `canPay=false`。
+
+## 豪车随机抽卡 1.3.5　指定换用文件与归档
+
+仅适用已签 R4 指定换用，入参和响应的金额均为整数分。下文 `{base}` 为 `/{source}/luxury/blind-box/orders/:orderId/designations/:id/offers/:offerId/signing`，`{source}` 为 `customer` 或 `admin`。
+
+- `GET {base}` 校验来源应用与承租人，后台核验豪车读取权限。返回本次报价、查收时间、指纹、签署主体角色与名称、`signing`。未确认费用时后者为空。已确认时返回签署关联编号、版本、逐项金额、收退与开票主体、委托期限、渠道及所需文件的类型、编号、状态和版本。仅全部核验归档后 `ready=true`。本版 `canPay=false`。
+- `POST {base}` 限后台，同时要求豪车写入和电子文书写入权限。在订单锁内验证车源、预留有效期、客户对当前版本的查收、原订阅、实际用车、资格及车辆与合作资料。提交 `{offerRevision,fingerprint,confirmed:true,fees,authorizationEndsAt,idempotencyKey}`，返回 `{offerId,signing:{id}}`。同一预留只能有一份签署基础。任何变化须复核，撤销后重新办理使用新预留。
+- `fees` 必含 `rent`、`service`、`transport`。运输费为零时 `transport=null`。各行明确 `creditor,issuer,refundPayer`（`OWNER`、`PLATFORM` 或跨出租方时的 `ACTUAL_OWNER`）和 `collectionAgent,refundAgent`（`DIRECT`、`PLATFORM`）。平台自身直接收退不得重复列为受托代收退。委托时需提交覆盖用车期间的截止时刻，其余使用空值。客户端无权指定金额。
+- 复用运营电子文书的准备、发起、同步，客户和企业实名本人阅读签署及回调归档流程。`resourceId` 为本次 `signing.id`，准备时核验预留版本。B04 指定换用模块为 `BLIND_BOX_DESIGNATED`。跨方须同时使用 `BLIND_BOX_CROSS_DESIGNATED` 和 `BLIND_BOX_DESIGNATED_LESSOR`（B03）。跨方两份均须客户、订阅出租方、实际出租方、平台四方签署。保留原合同与本次文书的模板及正文摘要、主体、车况、保险、费用、有效期和签署证据快照。合作商中心在专用电子文书的角色映射中只补入登录企业自身的引用。
+- 归档复核原件、签署顺序与主体、模板、收讫时间、业务摘要和签后文件。迟到的归档回执只记录签署证据，不延长或恢复预留。签署本身不创建账单、不扣款、不登记交付、不重置轮换周期。

@@ -3,6 +3,7 @@ import {api,money} from '../core';
 import {ErrorNotice} from '../ui';
 import {useRead} from './workspace';
 import {beijingField,type Custody} from './blind-box-custody-model';
+import {DesignationSigning} from './blind-box-designation-signing';
 import {DesignatedPrecheck} from './blind-box-designated';
 
 const statuses={REQUESTED:'待办理',CANCELLED:'已撤回',DECLINED:'已退回',EXPIRED:'已过期',CLOSED:'已关闭'};
@@ -40,7 +41,7 @@ type Disclosure={
  model:string;year:number;plate:string;vin:string;condition:string;lessorName:string;requiresB03:boolean;
  policies:{insurer:string;files:unknown[]}[];checkedAt:string;receiptAt:string|null;presentedAt:string|null;fingerprint:string;
 };
-function SigningFacts({path,request:v}:{path:string;request:Designation}){
+function SigningFacts({path,request:v,write}:{path:string;request:Designation;write:boolean}){
  const load=useCallback(async(signal?:AbortSignal)=>{
   const o=v.offer;
   if(!v.locked||!o)throw Error('请刷新预留状态。');
@@ -65,6 +66,8 @@ function SigningFacts({path,request:v}:{path:string;request:Designation}){
    <span>核对时间 {when(d.checkedAt)}</span>
   </div>:<span role="status">正在核对车源及本车保单…</span>}
   {(!!read.error||!!d)&&<button type="button" className="text-button" onClick={read.retry}>刷新查收状态</button>}
+  {d?.receiptAt&&v.offer&&<DesignationSigning key={d.fingerprint} url={path+'/designations/'+encodeURIComponent(v.id)+'/offers/'+encodeURIComponent(v.offer.id)+'/signing'}
+   write={write} request={v} fingerprint={d.fingerprint} receiptAt={d.receiptAt}/>}
  </div>;
 }
 
@@ -112,8 +115,8 @@ function Pending({path,request:v,row,write,reload}:{path:string;request:Designat
   {o&&<div className="blind-application-route">{v.locked?<><span>{o.lessorName} · {o.requiresB03?'跨出租方，需另办 B03':'同一出租方'}</span>
     <span>{o.region==='INSIDE_OUTER_RING'?'上海外环内':'上海外环外'} · 单程 {o.distanceMeters} 米</span>
     <span>{o.returnKind==='END_SEGMENT'?'本段结束直接交还':o.returnKind==='ORIGINAL_MODEL'?'返程预留原车型':'返程预留套餐车源，待免费抽取'}</span>
-    <span>待确认 · 未签署，未收款</span></>:<span>{o.reason||'请重新核对两程车源及费用'}</span>}</div>}
-  {v.locked&&mode==='facts'&&<SigningFacts path={path} request={v}/>}
+    <span>预约未确认 · 签署进度见签前资料</span></>:<span>{o.reason||'请重新核对两程车源及费用'}</span>}</div>}
+  {v.locked&&mode==='facts'&&<SigningFacts path={path} request={v} write={write}/>}
   {!canCheck&&<p role="status">当前车辆已交还或换出时间已过，请刷新本单核对。</p>}
   {mode==='check'&&row&&canCheck&&<DesignatedPrecheck row={row} path={path} request={v} reload={write?reload:undefined} close={()=>show(null)}/>}
   {(mode==='decline'||releasing&&o&&v.locked)&&write&&<form className="blind-application-line" onSubmit={e=>{e.preventDefault();void decide();}}>
