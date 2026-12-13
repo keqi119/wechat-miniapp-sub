@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {ownerRentLine} from './partner-statement-portal-fixture';
 import type {Db} from '../src/common/db';
 import type {team} from './partner-base-statement-fixture';
 
@@ -95,5 +96,10 @@ export async function exerciseRentAdjustment(db:Db,t:Awaited<ReturnType<typeof t
  const closed=await controller.detail(b,originalId);
  assert.equal(closed.status,'SETTLED');assert.equal(closed.c04.balance.unpaidFen,0);
  assert.equal(closed.c04.balance.paidFen-40000,151848);
+ const originalView=await ownerRentLine(db,b.admin.id,closed);
+ const updateView=await ownerRentLine(db,b.admin.id,settled);
+ assert.equal(originalView.basisFen,299700);assert.equal(originalView.balance.offsetFen,35924);
+ assert.equal(updateView.kind,'DESIGNATION_ADJUSTMENT');assert.equal(updateView.basisFen,199800);
+ assert.equal(updateView.previousFen,227772);assert.equal(updateView.updatedFen,151848);
  assert.equal(closed.c04.statementHash,p.statementHash);assert.equal((await preview()).state,'CLAIMED');
 }

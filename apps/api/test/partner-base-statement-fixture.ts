@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {ownerRentLine} from './partner-statement-portal-fixture';
 import type {Db} from '../src/common/db';
 import {partnerCapabilities} from '../src/partners/capabilities';
 import {accountHash} from '../src/partners/revenue-types';
@@ -27,7 +28,7 @@ export async function team(db:Db,ownerId:string){
  const count=await db.partnerAccountVersion.count({where:{ownerId}});
  const account=await db.partnerAccountVersion.create({data:{ownerId,version:count+1,...values,contentHash:accountHash(values),
   status:'APPROVED',createdBy:a.admin.id,reviewedBy:b.admin.id,reviewedAt:new Date(),evidenceFileIds:[await file('ACCOUNT')]}});
- return {controller,a,b,c,d,none,limited,file,account};
+ return {db,controller,a,b,c,d,none,limited,file,account};
 }
 async function paySynthetic(t:Awaited<ReturnType<typeof team>>,detail:any,entry:any,amountFen:number,partial=false){
  const {controller,b,c,d,file}=t,{id}=detail;
@@ -49,6 +50,11 @@ async function paySynthetic(t:Awaited<ReturnType<typeof team>>,detail:any,entry:
  const finished=await controller.detail(b,id);
  assert.equal(finished.status,partial?'APPROVED':'PAID');assert.equal(finished.c04.balance.paidFen,amountFen);
  assert.equal(finished.payments.length,1);assert.equal(finished.c04.balance.unpaidFen,detail.payableAmount-amountFen);
+ const view=await ownerRentLine(t.db,b.admin.id,finished);
+ const preview=entry.sourceSnapshot.preview;
+ assert.equal(view.kind,preview.kind??'BASE');
+ if(view.kind==='BASE')assert.equal(view.serviceMonth,preview.month.month);
+ if(view.kind==='RETENTION')assert.equal(view.minutes,preview.additional.minutes);
 }
 
 export async function exerciseBaseStatement(db:Db,ready:any,confirm=true){

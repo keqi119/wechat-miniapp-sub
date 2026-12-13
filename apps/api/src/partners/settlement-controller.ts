@@ -14,6 +14,7 @@ import {createBaseDraft,createAdditionalDraft} from './rent-statement';
 import {createFixedDraft,confirmRent,discardRent,serialMonthly} from './monthly-statements';
 import {SettlementService} from './settlements';
 import {withPaymentProgress} from './statement-transfer-progress';
+import {partnerStatementDetail} from './statement-portal';
 import {startTransfer,observeTransfer,reconcileTransfer} from './statement-transfers';
 import {SettlementPaymentService} from './settlement-payments';
 import {getSettlementSources} from './settlement-sources';
@@ -109,6 +110,11 @@ export class PartnerFinanceWorkspaceController{
  constructor(@Inject(Db)private db:Db){}
  @Get('revenue-rules')rules(@Req()r:any,@Param('ownerId')ownerId:string){return this.db.serial(async(tx:any)=>{await requirePartnerReadAccess(tx,r.partnerPortalSession,ownerId);const versions=await tx.partnerRevenueRuleVersion.findMany({where:{ownerId,status:'APPROVED'},orderBy:{createdAt:'desc'},take:100});return versions.map((v:any)=>({id:v.id,ruleId:v.ruleId,version:v.version,validFrom:v.validFrom,validUntil:v.validUntil,vehicleIds:v.vehicleIds,terms:v.terms}));});}
  @Get('settlements')settlements(@Req()r:any,@Param('ownerId')ownerId:string){return this.db.serial(async(tx:any)=>{await requirePartnerReadAccess(tx,r.partnerPortalSession,ownerId);const items=await tx.partnerSettlement.findMany({where:{ownerId,status:{in:['APPROVED','PAYMENT_RECORDED','PAID','OFFSET_REQUIRED','SETTLED','RECOVERED']}},select:{id:true,status:true,periodStart:true,periodEnd:true,payableAmount:true,explanation:true,createdAt:true},orderBy:{createdAt:'desc'},take:100});return withPaymentProgress(tx,items,ownerId);});}
- @Get('settlements/:id')settlement(@Req()r:any,@Param('ownerId')ownerId:string,@Param('id')id:string){return this.db.serial(async(tx:any)=>{await requirePartnerReadAccess(tx,r.partnerPortalSession,ownerId);const row=await tx.partnerSettlement.findUnique({where:{id}});ensure(row?.ownerId===ownerId&&['APPROVED','PAYMENT_RECORDED','PAID','OFFSET_REQUIRED','SETTLED','RECOVERED'].includes(row.status),404,'NOT_FOUND','结算单不存在');const lines=await tx.partnerSettlementLine.findMany({where:{settlementId:id},select:{id:true,orderId:true,category:true,payableAmount:true,explanation:true}});const [{paymentProgress,recoveryProgress}]=await withPaymentProgress(tx,[row],ownerId);return{...(recoveryProgress?{recoveryProgress}:{}),...(paymentProgress?{paymentProgress}:{}),id:row.id,status:row.status,periodStart:row.periodStart,periodEnd:row.periodEnd,payableAmount:row.payableAmount,explanation:row.explanation,account:maskedAccount(row.accountSnapshot),lines,feedback:await tx.partnerSettlementFeedback.findMany({where:{settlementId:id},select:{id:true,status:true,message:true,resolution:true,createdAt:true}})};});}
+ @Get('settlements/:id')settlement(@Req()r:any,@Param('ownerId')ownerId:string,@Param('id')id:string){
+  return this.db.serial(async(tx:any)=>{
+   await requirePartnerReadAccess(tx,r.partnerPortalSession,ownerId);
+   return partnerStatementDetail(tx,ownerId,id);
+  });
+ }
  @Post('settlements/:id/feedback')feedback(@Req()r:any,@Param('ownerId')ownerId:string,@Param('id')_id:string,@Body()_raw:unknown){return this.db.serial(async(tx:any)=>{await requirePartnerReadAccess(tx,r.partnerPortalSession,ownerId);ensure(false,403,'PARTNER_READ_ONLY','合作商中心仅提供只读查看，请联系平台运营登记反馈');});}
 }

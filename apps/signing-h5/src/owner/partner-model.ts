@@ -5,7 +5,27 @@ export interface ArchiveFile {id:string;name:string;mimeType:string;size:number;
 export interface ArchiveVersion {id:string;version:number;status:string;signedOn?:string;contractNumber?:string;files:ArchiveFile[]}
 export interface ArchiveDetail extends ArchiveSummary {versions:ArchiveVersion[]}
 export interface PartnerOrder {orderId:string;mode:string;stage:string;stageText:string;vehicleTitle?:string;nextAction:{code:string;label:string;enabled:boolean};contracts:ArchiveSummary[];billing:{id:string;status:string;amount:number;paidAmount:number;dueDate:string}[];handovers:{id:string;type:string;status:string}[];parties:{role:string;name:string}[];capabilities:{canReadArchive:boolean;canFeedback:boolean}}
-export interface Settlement {recoveryProgress?:RecoveryProgress;paymentProgress?:PaymentProgress;id:string;status:string;periodStart:string;periodEnd:string;payableAmount:number;explanation:string;lines?:{id:string;orderId?:string;category:string;payableAmount:number;explanation:string}[];account?:{accountName?:string;bankName?:string;maskedNumber?:string;accountNumber?:string};feedback?:{id:string;status:string;message:string;resolution?:string}[]}
+interface SettlementAgreement {
+ plateNumber:string;agreementNumber:string;agreementVersion:string;statementDay:number;
+ balance?:{paidFen:number;offsetFen:number;unpaidFen:number;dueOn:string|null};
+}
+interface ChangedCharge {sequence:number;previousFen:number;updatedFen:number}
+interface FixedRent {
+ month:string;monthlyAmountFen:number;daysInMonth:number;payableMs:number;suspendedMs:number;
+ reviewMs:number;vacantMs:number;reviewCeilingFen:number;
+}
+interface SharedRent {
+ rateBps:number;postedMonth:string;basisFen:number;periods:{from:string;to:string;basisFen?:number;partnerFen?:number}[];
+}
+export type VehicleStatement=SettlementAgreement&(
+ (FixedRent&({kind:'FIXED'}|({kind:'FIXED_ADJUSTMENT'}&ChangedCharge)))|
+ (SharedRent&({kind:'BASE';serviceMonth:number}|{kind:'DESIGNATION'}|{kind:'RETENTION';minutes:number}|
+  ({kind:'DESIGNATION_ADJUSTMENT';previousBasisFen:number;updatedBasisFen:number}&ChangedCharge)))
+);
+export interface SettlementLine {
+ id:string;orderId?:string;category:string;payableAmount:number;explanation:string;summary?:VehicleStatement;
+}
+export interface Settlement {recoveryProgress?:RecoveryProgress;paymentProgress?:PaymentProgress;id:string;status:string;periodStart:string;periodEnd:string;payableAmount:number;explanation:string;lines?:SettlementLine[];account?:{accountName?:string;bankName?:string;maskedNumber?:string;accountNumber?:string};feedback?:{id:string;status:string;message:string;resolution?:string}[]}
 export type RecoveryProgress={phase:string;returnedFen:number;offsetFen:number;outstandingFen:number;reviewFen:number};
 export type PaymentProgress={phase:string;currentState:string|null;paidFen:number;unpaidFen:number;inFlightFen:number;
  offsetFen?:number;pendingOffsetFen?:number};

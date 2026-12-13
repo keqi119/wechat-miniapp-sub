@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {Db} from '../src/common/db';
-import {PartnerFinanceWorkspaceController,PartnerSettlementController} from '../src/partners/settlement-controller';
+import {rentReader} from './partner-statement-portal-fixture';
+import {PartnerSettlementController} from '../src/partners/settlement-controller';
 import {rejectLegacyReceipt} from '../src/partners/statement-transfer-receipts';
 import {partnerCapabilities} from '../src/partners/capabilities';
 
@@ -19,15 +20,12 @@ export async function verifyTransfers(db:Db,controller:PartnerSettlementControll
  const q=(revision:number,outcome:string,evidence:string)=>({...key(revision),outcome,queriedAt,queryRef:randomUUID(),note:'模拟线下回查',evidenceFileIds:[evidence]});
  const paid=(revision:number,evidence=receipt)=>({...q(revision,'PAID',evidence),paidAt:queriedAt,amountFen:1000000,receipt:'Bank-1-'+suffix});
  const decision=(revision:number,observationId:string,decision='APPROVE')=>({...key(revision),observationId,decision,reason:'合成复核记录'});
- const portal=new PartnerFinanceWorkspaceController(db);
- const grant=await db.partnerPortalAccess.create({data:{ownerId,accessVersion:1,status:'ENABLED',displayName:'合成只读授权',
-  mobileHash:randomUUID(),maskedMobile:'***',bindingMethod:'REVIEWED',reviewedBy:b.admin.id,reviewedAt:new Date()}});
- const viewer={partnerPortalSession:await db.partnerPortalSession.create({data:{id:randomUUID(),mode:'PARTNER_READONLY',
-  mobileHash:grant.mobileHash!,maskedMobile:'***',csrfToken:randomUUID(),expiresAt:new Date(Date.now()+3600000),consentSnapshot:[],
-  scopeSnapshot:[{accessId:grant.id,ownerId,accessVersion:1}]}})};
+ const {portal,viewer,grant}=await rentReader(db,ownerId,b.admin.id);
  const ownerSummary=async()=>{
   const items=await portal.settlements(viewer,ownerId),current=items.find((x:any)=>x.id===id);
   const detail=await portal.settlement(viewer,ownerId,id);
+  assert.equal((detail.lines[0] as any).summary.kind,'FIXED');
+  assert.equal((detail.lines[0] as any).summary.balance.unpaidFen,detail.paymentProgress?.unpaidFen);
   assert.ok(current?.paymentProgress);assert.deepEqual(current.paymentProgress,detail.paymentProgress);
   const admin=(await controller.list(b,ownerId)).find((x:any)=>x.id===id);
   assert.deepEqual(admin?.paymentProgress,current.paymentProgress);
