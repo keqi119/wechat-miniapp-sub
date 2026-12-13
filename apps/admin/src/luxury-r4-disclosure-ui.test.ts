@@ -25,7 +25,7 @@ before(async()=>{
 });
 after(async()=>{await browser?.close();});
 const disclosure={insuranceDetails:'保险详情',insuranceReference:'披露编号',explanationReference:'接收编号'};
-async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid'|'rotation'|'designation'|'viewDesignation'|'transfer'|'recovery'){
+async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid'|'rotation'|'designation'|'viewDesignation'|'transfer'|'recovery'|'retention'|'missingOwner'){
  const page=await browser.newPage(),writes:any[]=[],errors:string[]=[];
  page.setDefaultTimeout(6000);page.on('pageerror',e=>errors.push(e.message));
  const origin='https://disclosure.test',hash='a'.repeat(64);
@@ -111,6 +111,16 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
      transportFen:0,totalFen:379700,canPay:false}}]}});
    return route.fulfill({json:request.method()==='POST'?row:{orderId:'box',items:listed?[row]:[]}});
   }
+  if((prepaid==='retention'||prepaid==='missingOwner')&&path.endsWith('/retentions')){
+   const row={...scope,vin:'TEST',status:'AWAITING_SIGNATURE',revision:2,estimatedFen:8325,taskId:null,billId:null,settled:false};
+   return route.fulfill({json:{items:[
+    {...row,id:'b04_other',ownerName:'本次合成车辆公司',signingKind:'BLIND_BOX_CROSS_RETENTION',subscriptionOwnerName:prepaid==='retention'?'原订阅公司':''},
+    {...row,id:'b04_original',ownerName:'原订阅公司'}
+   ]}});
+  }
+  if(path.endsWith('/admin/electronic-documents/prepare')){
+   assert.equal(request.method(),'POST');writes.push(request.postDataJSON());return route.fulfill({json:{taskId:'prepared'}});
+  }
   if(prepaid==='rotation'&&path.endsWith('/custody'))return route.fulfill({json:{confirmed:[],items:[
    {id:'late',orderId:'box',vin:'SYNTHETIC-A',deliveredAt:'2030-12-28T00:00:00.000Z',returnedAt:'2031-01-27T03:00:00.000Z',
     segmentEndAt:scope.endsAt,rotationDueAt:'2031-01-27T00:00:00.000Z',noticeDueAt:'2031-01-24T00:00:00.000Z',rotation:null}
@@ -148,7 +158,7 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
   return route.fulfill({json:{items:[],total:0}});
  });
  if(box)await page.clock.setFixedTime(new Date('2031-01-30T00:00:00Z'));
- await page.goto(origin+'/'+(prepaid==='requests'?'?requests#luxury-maincar-requests':prepaid==='rotation'?'?rotation':prepaid==='designation'||prepaid==='transfer'||prepaid==='recovery'?'?designation':box?'?box':plan?'?plan':''));
+ await page.goto(origin+'/'+(prepaid==='requests'?'?requests#luxury-maincar-requests':(prepaid==='rotation'||prepaid==='retention'||prepaid==='missingOwner')?'?rotation':prepaid==='designation'||prepaid==='transfer'||prepaid==='recovery'?'?designation':box?'?box':plan?'?plan':''));
  return {page,writes,errors};
 }
 test('main-car prepayment separates selected time, first rent, pause and minimum on request details',async()=>{
@@ -182,6 +192,30 @@ test('monthly quote cannot proceed without an authoritative first month amount',
   await expect(page.getByRole('button',{name:'生成待审方案'})).toHaveCount(0);
   assert.deepEqual(errors,[]);
  }finally{await page.close();}
+});
+test('retention uses the archived supplier, selects the correct task kind and blocks incomplete cross-lessor quotes',async()=>{
+ for(const variant of ['retention','missingOwner'] as const){
+  const {page,writes,errors}=await fixture(false,true,variant);
+  try{
+   if(variant==='missingOwner'){
+    await expect(page.getByText('本单留用资料待重新读取')).toBeVisible();
+    await expect(page.getByRole('button',{name:'准备四方签署'})).toHaveCount(0);
+    assert.deepEqual(writes,[]);
+   }else{
+    const table=page.getByRole('table',{name:'原车留用确认单（B04）'});
+    await expect(table).toContainText('订阅出租方 · 原订阅公司');
+    await expect(table).toContainText('实际出租方 · 本次合成车辆公司');
+    assert.deepEqual(writes,[]);
+    for(const [i,label] of ['准备四方签署','准备三方签署'].entries()){
+     await table.getByRole('button',{name:label}).click();
+     await expect.poll(()=>writes.length).toBe(i+1);
+     const id=i?'b04_original':'b04_other';
+     assert.deepEqual(writes[i],{kind:i?'VEHICLE_SWAP':'BLIND_BOX_CROSS_RETENTION',resourceId:id,revision:2,idempotencyKey:'b04-prepare:'+id+':2'});
+    }
+   }
+   assert.deepEqual(errors,[]);
+  }finally{await page.close();}
+ }
 });
 test('B08 shows on returned VINs and only submits the current reviewed evidence after an explicit preview',async()=>{
  const {page,writes,errors}=await fixture(false,true,'rotation');try{

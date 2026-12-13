@@ -2,6 +2,7 @@ import type {LegalTask} from './legal-client';
 
 const confirmations:Record<string,string>={
  BLIND_BOX_ALLOCATION:'B02 配车确认单',BLIND_BOX_CROSS_ALLOCATION:'B02 跨出租方配车确认单',BLIND_BOX_CROSS_LESSOR:'B03 跨出租方确认单',
+ BLIND_BOX_CROSS_RETENTION:'B04 原车留用确认单',
  BLIND_BOX_DESIGNATED:'B04 指定换用确认单',BLIND_BOX_CROSS_DESIGNATED:'B04 指定换用确认单',BLIND_BOX_DESIGNATED_LESSOR:'B03 指定换用跨出租方确认单'
 };
 export function legalTaskRole(task:LegalTask,ownerId:string){

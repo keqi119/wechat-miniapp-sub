@@ -1,4 +1,20 @@
 @import "../../styles/rotation.wxss";
+.retention-page .luxury-hero{padding-bottom:0}
+.retention-page .luxury-card{background:transparent;border:0;border-top:1px solid #303339;border-radius:0;margin:22rpx 0 0;padding:34rpx 0 20rpx}
+.retention-heading{display:flex;align-items:baseline;justify-content:space-between;gap:14rpx}
+.retention-heading .luxury-card-title{min-width:0;line-height:1.32;margin:0}
+.retention-heading .luxury-tag{display:inline-block;flex:none;margin:0;padding:0;background:transparent}
+.retention-vin{letter-spacing:.04em;color:#b9bec3;font-size:max(12px,24rpx);margin-top:12rpx}
+.retention-total{border-top:1px solid #303339;margin-top:26rpx;padding:24rpx 0 0}
+.retention-page .fee-summary{flex-wrap:wrap}
+.retention-page .luxury-price{margin:0;letter-spacing:-.025em}
+.retention-page .luxury-note{margin-top:16rpx}
+.retention-page .period{flex-wrap:wrap;padding-top:6rpx}
+.retention-page .luxury-primary{margin-top:32rpx}
+.retention-parties{margin:26rpx 0 12rpx;padding:14rpx 0;border-top:1px solid #303339;border-bottom:1px solid #303339}
+.retention-parties view{display:flex;gap:24rpx;justify-content:space-between;line-height:1.6;padding:8rpx 0;font-size:max(14px,27rpx)}
+.retention-parties text:first-child{flex:none;color:#bec4cb}
+.retention-parties text+text{text-align:right;min-width:0;word-break:break-all}
 .rotation-span{margin-top:20rpx;border-top:1px solid #303339;padding-top:20rpx;font-size:max(13px,25rpx);line-height:1.6}
 .fee-summary,.period,.minutes{display:flex;align-items:center;justify-content:space-between;gap:8rpx}
 .fee-summary{font-size:max(17px,34rpx);padding-top:10rpx}

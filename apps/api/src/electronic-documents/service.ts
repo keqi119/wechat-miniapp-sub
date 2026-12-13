@@ -84,7 +84,7 @@ export class ElectronicDocumentService{
    }ensure(order&&order.contractMode==='ELECTRONIC'&&order.customerId===task.customerId&&(task.kind==='PRE_DELIVERY_CANCELLATION'?order.status!=='RETIRED':!['CANCELLED','RETIRED'].includes(order.status)),409,'ELECTRONIC_BUSINESS_CHANGED','原订单已停止或归属发生变化');}
   if(checkLiveSources&&version.scopeSnapshot?.sourceKind==='BLIND_BOX_RETENTION'){
    const s=await (await import('../luxury-blindbox/retention-signing')).retentionSigning(tx,version.scopeSnapshot.retentionId,this.now());
-   ensure(s.businessHash===task.businessHash&&s.contract?.id===task.contractId&&s.templateId===version.templateId,409,'BLIND_BOX_RETENTION_CHANGED');
+   ensure(s.kind===task.kind&&s.businessHash===task.businessHash&&s.contract?.id===task.contractId&&s.templateId===version.templateId,409,'BLIND_BOX_RETENTION_CHANGED');
   }
   if(checkLiveSources&&designationKind(task.kind)){
    const s=await designationPreparation(tx,task.kind,version.archive.subjectId,this.now());
@@ -163,7 +163,7 @@ export class ElectronicDocumentService{
   const where:any={...(orderId?{orderId}:{})};
   if(actor.kind==='CUSTOMER'){where.customerId=actor.id;if(orders)where.AND=[{orderId:{in:orders}}];where.parties={some:{role:'CUSTOMER',subjectId:actor.id}};}
   else if(actor.kind==='OWNER'){
-   ensure(actor.ownerId,404,'NOT_FOUND','企业不存在');await requireOwnerLegalRepresentative(this.db,actor.id,actor.ownerId);where.OR=[{ownerId:actor.ownerId},{platformSubjectId:actor.ownerId},{kind:{in:['BLIND_BOX_CROSS_ALLOCATION','BLIND_BOX_CROSS_LESSOR','BLIND_BOX_CROSS_DESIGNATED','BLIND_BOX_DESIGNATED_LESSOR']},parties:{some:{role:'ACTUAL_OWNER',subjectId:actor.ownerId}}}];
+   ensure(actor.ownerId,404,'NOT_FOUND','企业不存在');await requireOwnerLegalRepresentative(this.db,actor.id,actor.ownerId);where.OR=[{ownerId:actor.ownerId},{platformSubjectId:actor.ownerId},{kind:{in:['BLIND_BOX_CROSS_ALLOCATION','BLIND_BOX_CROSS_LESSOR','BLIND_BOX_CROSS_DESIGNATED','BLIND_BOX_DESIGNATED_LESSOR','BLIND_BOX_CROSS_RETENTION']},parties:{some:{role:'ACTUAL_OWNER',subjectId:actor.ownerId}}}];
    // Keep stopped evidence and post-signature filing visible through the default list.
    // The group predicate intersects the company scope before both count and pagination.
    if(ownerGroup==='pending')Object.assign(where,{

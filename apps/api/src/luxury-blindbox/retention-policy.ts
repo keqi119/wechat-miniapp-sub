@@ -29,7 +29,7 @@ export function custodyRotationView<T extends {status:string}>(
 }
 /** Per-transaction field rows are emitted from the frozen quote. Later return and settlement facts stay in B08. */
 export function retentionBody(template:any,kind:string,retention:boolean):string{
- ensure(retention&&kind==='VEHICLE_SWAP'&&template?.type===blindBoxDocumentTypes.designated&&matchesBlindBoxR4Document('designated',template)&&
+ ensure(retention&&(kind==='VEHICLE_SWAP'||kind==='BLIND_BOX_CROSS_RETENTION')&&template?.type===blindBoxDocumentTypes.designated&&matchesBlindBoxR4Document('designated',template)&&
   template.status==='PUBLISHED'&&template.confirmedBy&&template.confirmedAt&&template.version>=1,
   409,'BLIND_BOX_RETENTION_TEMPLATE','本次留用须使用本单冻结且已启用的 R4 付费指定换用及原车留用确认单');
  return template.content.split('签署确认\n')[0].split('\n').filter((line:string)=>!line.includes(' ｜ ')).join('\n').trim();

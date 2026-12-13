@@ -104,7 +104,7 @@ export function buildElectronicPrintModel(input:ElectronicPrintInput){
  const checkedText=designation||allocation?input.parties.reduce((s,p)=>p.name?s.split(p.name).join(''):s,body+JSON.stringify(input.sections)):(virtualAcceptance||isR4||input.retention||input.mainCarR4Form)&&ownerName?(body+JSON.stringify(input.sections)).split(ownerName).join(''):body+JSON.stringify(input.sections);
  ensure(!/\{\{|\}\}/.test(body)&&!/晓浪/.test(checkedText),409,'ELECTRONIC_TEMPLATE_INCOMPLETE','电子协议含未填内容或不符的业务主体');
  ensure(input.number&&input.number.length<=100&&Number.isInteger(input.version)&&input.version>0&&/^[a-f0-9]{64}$/.test(input.businessHash),409,'ELECTRONIC_DOCUMENT_INVALID','电子协议编号或冻结版本不完整');
- const labels:Record<string,string>={CUSTOMER:'承租人',OWNER:input.kind.startsWith('COOPERATION')?'合作方':input.blindBoxTemplate||allocation||designation?'订阅出租方':'实际出租方',ACTUAL_OWNER:'本次实际出租方',PLATFORM:'平台服务方'};
+ const labels:Record<string,string>={CUSTOMER:'承租人',OWNER:input.kind.startsWith('COOPERATION')?'合作方':input.blindBoxTemplate||allocation||designation||input.kind==='BLIND_BOX_CROSS_RETENTION'?'订阅出租方':'实际出租方',ACTUAL_OWNER:'本次实际出租方',PLATFORM:'平台服务方'};
  return{...input,virtualAcceptance,body:virtualAcceptance?VIRTUAL_NOTICE+'\n'+VIRTUAL_PRECEDENCE+'\n'+body:body,structuredNodes:v31?.sections,signatureNotes:v31?.signatureNotes,signers:roles.map(role=>{const party=input.parties.find(p=>p.role===role)!;return{...party,role,label:v31?.roleLabels[role]??labels[role],details:partyPrintValue(party)};})};
 }
 /** Private formal PDF. Identity numbers are render inputs, never an electronic task JSON field. */

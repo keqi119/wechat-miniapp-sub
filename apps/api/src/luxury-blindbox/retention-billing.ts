@@ -28,7 +28,7 @@ export async function returnedCustodyFacts(tx:any,orderId:string,custodyId:strin
   ensure(r.customerConfirmedAt&&r.archiveVersionId&&r.signedAt&&r.customerId===c.customerId&&r.vehicleId===c.vehicleId,409,'BLIND_BOX_RETENTION_ARCHIVE');
   const proof=await signedRetentionProof(tx,r,r.archiveVersionId);
   ensure(+r.signedAt===Math.max(...proof.parties.map(p=>Date.parse(p.providerSignedAt)))&&r.customerConfirmedAt<=r.signedAt&&r.signedAt<=r.startsAt,
-   409,'BLIND_BOX_RETENTION_ARCHIVE','本次留用三方事前确认时点不符');
+   409,'BLIND_BOX_RETENTION_ARCHIVE','本次留用各方事前确认时点不符');
   terms.push({vehicleId:c.vehicleId,startAt:+r.startsAt,endAt:+r.endsAt,confirmedAt:+r.signedAt,confirmationId:proof.archiveVersionId,availabilityEvidenceId:r.sourceHash});
  }
  return {signed,c,receipt,terms};

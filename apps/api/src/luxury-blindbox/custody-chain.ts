@@ -31,6 +31,8 @@ export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,pa
  ensure(original&&original.partyId===plan.lessorSnapshot.ownerId&&parties.some(p=>p.role==='CUSTOMER'&&p.partyId===order.customerId)&&
   parties.some(p=>p.role==='PLATFORM')&&pkg.ruleVersionId===blindBoxR4RuleVersion,409,mismatch,message);
  let prior:typeof rows[number]|null=null;
+ let supply:{custodyId:string;assignmentId:string;vehicleId:string;vin:string;lessorId:string;
+  allocationId:string;cooperationVersionId:string;allocationArchiveId:string;crossArchiveId:string|null;actualOwner:ArchiveParty}|null=null;
  let counted=rows.length;
  let extra:Awaited<ReturnType<typeof import('./designation-transfer-facts').exchangeHead>>|null=null;
  for(const c of rows){
@@ -69,6 +71,15 @@ export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,pa
   const checklist=h.checklist as {label:string;value:string}[];
   ensure(Array.isArray(checklist)&&checklist.some(i=>i.label==='车辆确认单档案版本'&&i.value===docs.allocation.archiveVersionId)&&
    (!docs.crossLessor||checklist.some(i=>i.label==='跨出租方确认单档案版本'&&i.value===docs.crossLessor!.archiveVersionId)),409,mismatch,message);
+  if(!c.returnedAt){
+   const role=lessorId===original.partyId?'OWNER':'ACTUAL_OWNER';
+   const approved=await tx.archiveVersion.findUniqueOrThrow({where:{id:docs.allocation.archiveVersionId},select:{partiesSnapshot:true}});
+   const actual=(approved.partiesSnapshot as unknown as ArchiveParty[]).find(p=>p.role===role&&p.partyId===lessorId);
+   ensure(actual,409,mismatch,message);
+   supply={custodyId:c.id,assignmentId:c.assignmentId,vehicleId:c.vehicleId,vin:c.vin,lessorId,
+    allocationId:a.id,cooperationVersionId:agreementVersionId,allocationArchiveId:docs.allocation.archiveVersionId,
+    crossArchiveId:docs.crossLessor?.archiveVersionId??null,actualOwner:actual};
+  }
   if(c.returnedAt){
    ensure(returned&&returned.status==='COMPLETED'&&returned.orderId===order.id&&returned.customerId===order.customerId&&
     returned.vehicleId===c.vehicleId&&returned.assignmentId===assignment.id&&returned.id===assignment.returnHandoverId&&
@@ -87,5 +98,5 @@ export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,pa
  }
  const last=rows[rows.length-1];
  ensure(counted===assignments&&order.currentAssignmentId===(extra?extra.assignmentId:last.returnedAt?null:last.assignmentId),409,mismatch,message);
- return {vehicleId:extra?.vehicleId??last.vehicleId,assignmentId:order.currentAssignmentId};
+ return {vehicleId:extra?.vehicleId??last.vehicleId,assignmentId:order.currentAssignmentId,supply};
 }

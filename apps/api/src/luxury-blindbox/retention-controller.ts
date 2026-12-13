@@ -6,6 +6,8 @@ import {lockOrder} from '../offline-documents/readiness';
 import {ensure} from '../common/errors';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {customerScope,staffActor} from '../luxury-maincar/controller';
+import {projectRetentionSettlement} from './retention-projection';
+import {retentionRoles} from './retention-supply';
 import {confirmRetentionOffer,createRetentionOffer} from './retention';
 import {customerRotationReviews,previewRotationReview,readRotationReview,settleRotationReview} from './rotation-settlement';
 import {settleRetention} from './retention-billing';
@@ -13,12 +15,17 @@ import {requireBlindBoxInitialEnabled} from './initial-input';
 
 async function list(tx:any,orderId:string,customerId?:string){
  const rows=await tx.luxuryBlindBoxRetention.findMany({where:{orderId,...(customerId?{customerId}:{})},orderBy:{createdAt:'desc'}});
+ const statements=await tx.luxuryBlindBoxRetentionSettlement.findMany({
+  where:{orderId,...(customerId?{customerId}:{}),custodyId:{in:rows.filter((r:any)=>r.status==='EFFECTIVE').map((r:any)=>r.custodyId)}},
+  select:{orderId:true,customerId:true,custodyId:true,sourceHash:true,source:true,billId:true}
+ });
+ const byCustody=new Map<string,typeof statements[number]>(statements.map((s:any)=>[s.custodyId,s]));
  return {items:await Promise.all(rows.map(async(r:any)=>{
   const s=r.source;
   const task=r.contractId?await tx.electronicSigningTask.findUnique({where:{contractId:r.contractId},select:{id:true,status:true}}):null;
-  const settled=await tx.luxuryBlindBoxRetentionSettlement.findUnique({where:{custodyId:r.custodyId},select:{billId:true}});
-  return {id:r.id,orderId,revision:r.revision,status:r.status,sourceHash:r.sourceHash,vehicleId:r.vehicleId,vin:s.vin,plate:s.plate,model:s.model,year:s.year,billId:settled?.billId??null,settled:!!settled,
-   custodyId:r.custodyId,ownerName:s.ownerName,startsAt:r.startsAt,endsAt:r.endsAt,estimatedFen:s.estimatedFen,dailyFen:99900,
+  return {id:r.id,orderId,revision:r.revision,status:r.status,sourceHash:r.sourceHash,vehicleId:r.vehicleId,vin:s.vin,plate:s.plate,model:s.model,year:s.year,...projectRetentionSettlement(r,byCustody.get(r.custodyId)??null),
+   custodyId:r.custodyId,ownerName:s.ownerName,signingKind:retentionRoles(s.crossSupply),
+   ...(s.crossSupply?{subscriptionOwnerName:s.crossSupply.originalOwnerName}:{}),startsAt:r.startsAt,endsAt:r.endsAt,estimatedFen:s.estimatedFen,dailyFen:99900,
    returnPlan:s.returnPlan,handoverLocation:s.handoverLocation,monthlyFen:s.monthlyFen,collection:s.collection,
    signedAt:r.signedAt,taskId:task?.id??null,taskStatus:task?.status??null,contractId:r.contractId};
  }))};

@@ -1,5 +1,5 @@
-<view class="luxury-page">
- <view wx:if="{{!settlements.length}}" class="luxury-hero"><view class="luxury-title">{{items.length ? '原车留用报价' : '本单记录'}}</view></view>
+<view class="luxury-page retention-page">
+ <view wx:if="{{!settlements.length}}" class="luxury-hero"><view class="luxury-title">{{items.length ? '原车留用' : '本单记录'}}</view></view>
  <view wx:if="{{loading}}" class="luxury-empty">正在读取本单记录…</view>
  <view wx:elif="{{!items.length && !settlements.length && !error && !reviewError}}" class="luxury-empty">本单暂无原车留用或轮换超期结算。</view>
  <view wx:if="{{reviewError}}" class="luxury-error">{{reviewError}}</view>
@@ -19,18 +19,29 @@
   <view class="luxury-note">按每天 999 元折算，排除非本人责任及已结清时段。每次连续超期宽限 60 分钟，同一时段不再收迟还费。</view>
   <button wx:if="{{item.billId}}" class="luxury-primary" data-id="{{item.billId}}" bindtap="openBill">查看超期账单</button>
  </view>
- <view wx:if="{{items.length && settlements.length}}" class="luxury-card-title">原车留用报价</view>
+ <view wx:if="{{items.length && settlements.length}}" class="luxury-card-title">原车留用</view>
  <view wx:if="{{error}}" class="luxury-error">{{error}}</view>
  <view wx:for="{{items}}" wx:key="id" class="luxury-card">
-  <text class="luxury-tag">{{item.label}}</text><view class="luxury-card-title">{{item.model}} · {{item.year}}款</view>
-  <view class="luxury-note">{{item.plate}} · {{item.vin}} · {{item.ownerName}}</view>
-  <view class="luxury-row"><text>开始</text><text>{{item.startsText}}</text></view><view class="luxury-row"><text>结束</text><text>{{item.endsText}}</text></view>
-  <view class="luxury-row"><text>留用费预计</text><text>¥{{item.estimate}}</text></view>
-  <view class="luxury-note">按 999 元/日折算实际分钟，原套餐月费 ¥{{item.monthly}} 继续计收。本次服务费与运输费均为 0 元。</view>
+  <view class="retention-heading"><view class="luxury-card-title">{{item.model}} · {{item.year}}款</view><text class="luxury-tag">{{item.label}}</text></view>
+  <view class="retention-vin">{{item.plate ? item.plate + ' · ' : ''}}{{item.vin}}</view>
+  <view class="retention-parties">
+   <view wx:if="{{item.crossLessor}}"><text>订阅出租方</text><text>{{item.subscriptionOwnerName}}</text></view>
+   <view><text>{{item.crossLessor ? '实际出租方' : '出租方'}}</text><text>{{item.ownerName}}</text></view>
+  </view>
+  <view class="period"><text>约定开始</text><text>{{item.startsText}}</text></view>
+  <view class="period"><text>约定结束</text><text>{{item.endsText}}</text></view>
   <view class="luxury-note">{{item.returnPlan}} · {{item.handoverLocation}}</view>
-  <button wx:if="{{item.taskId || item.status === 'OFFERED'}}" class="luxury-primary" data-id="{{item.id}}" bindtap="act" disabled="{{busy}}">{{item.taskId ? '查看签署文件' : '确认本次留用报价'}}</button>
-  <view wx:elif="{{item.status === 'AWAITING_SIGNATURE'}}" class="luxury-note">报价已确认，等待运营准备三方签署文件。</view>
-  <button wx:if="{{item.billId}}" class="luxury-secondary" data-id="{{item.billId}}" bindtap="openBill">查看留用账单</button>
+  <view wx:if="{{item.statement}}" class="retention-total">
+   <view class="fee-summary"><text>实际留用费</text><text class="luxury-price">¥{{item.actualText}}</text></view>
+   <view class="luxury-note">本次用车共留用 {{item.durationText}}<text wx:if="{{item.statement.termCount > 1}}">，含 {{item.statement.termCount}} 段留用</text>。本段原报价 ¥{{item.estimate}}。</view>
+  </view>
+  <view wx:elif="{{item.settled && item.status === 'EFFECTIVE'}}" class="luxury-note">本段原报价 ¥{{item.estimate}}，已计入本车留用结算。</view>
+  <view wx:else class="fee-summary retention-total"><text>{{item.status === 'CANCELLED' ? '原报价' : '预计留用费'}}</text><text class="luxury-price">¥{{item.estimate}}</text></view>
+  <view class="luxury-note">按 999 元/日折算实际分钟，原套餐月费 ¥{{item.monthly}} 继续计收。留用不收服务费和运输费。</view>
+  <view wx:if="{{item.status === 'OFFERED'}}" class="luxury-note">确认报价后还需{{item.partiesText}}签署。生效前请按原约定还车。</view>
+  <button wx:if="{{item.taskId || item.status === 'OFFERED'}}" class="{{item.billId ? 'luxury-secondary' : 'luxury-primary'}}" data-id="{{item.id}}" bindtap="act" disabled="{{busy}}">{{item.taskId ? '查看签署文件' : '确认本次留用报价'}}</button>
+  <view wx:elif="{{item.status === 'AWAITING_SIGNATURE'}}" class="luxury-note">报价已确认，等待运营准备{{item.partiesText}}签署文件。</view>
+  <button wx:if="{{item.billId}}" class="luxury-primary" data-id="{{item.billId}}" bindtap="openBill">查看留用账单</button>
  </view>
  <button class="luxury-secondary" bindtap="reload" disabled="{{busy || loading}}">刷新本单</button>
 </view>

@@ -12,6 +12,8 @@ import {depositApplicationInclude,depositPaymentCapacity} from '../billing/depos
 import {lockOrder} from '../offline-documents/readiness';
 import {archiveCommand} from '../offline-documents/command';
 import {requireSignedBlindBoxR4} from './r4-contract';
+import {verifiedCustodyHead} from './custody-chain';
+import {requireDeliverySupply} from './retention-supply';
 import {parseBlindBoxPackageSnapshot} from './package-policy';
 import {initialId} from './initial-input';
 import {parseBlindBoxR4Terms} from './r4-order-terms';
@@ -44,9 +46,16 @@ export async function retentionSource(tx:any,orderId:string,input:Pick<z.infer<t
  ensure(!blocks.some(b=>b.start<endsAt&&b.end>startsAt),409,'BLIND_BOX_RETENTION_STOCK','留用期间存在其他排单、预约或维修');
  const agreement=await readLuxuryAgreementSnapshot(tx,vehicleId,{startsAt,endsAt});
  const plan=order.finalPlanSnapshot,pkg=parseBlindBoxPackageSnapshot(plan.blindBoxPackageSnapshot);
- ensure(agreement&&agreement.ownerId===plan.lessorSnapshot.ownerId,409,'BLIND_BOX_RETENTION_LESSOR','本车出租方与签约出租方须一致。跨主体须先办理真实签署的承接文件');
+ ensure(agreement,409,'BLIND_BOX_RETENTION_LESSOR','供车授权未覆盖本次完整留用期间');
  const owner=await tx.vehicleOwner.findFirst({where:{id:agreement.ownerId,status:{not:'SUSPENDED'}}});
- ensure(owner?.name===plan.lessorSnapshot.name,409,'BLIND_BOX_RETENTION_LESSOR','签约出租方资料已变化');
+ const head=await verifiedCustodyHead(tx,order,signed.contractId,plan.partiesSnapshot,now);
+ const original=plan.partiesSnapshot.find((p:any)=>p.role==='OWNER');
+ const crossSupply=requireDeliverySupply(head?.supply,custody,original,owner);
+ // B01 freezes the credit code in lessorSnapshot, not in the signer list.
+ const issuer=crossSupply?await tx.vehicleOwner.findUnique({where:{id:original.partyId}}):owner;
+ ensure(issuer&&issuer.status!=='SUSPENDED'&&issuer.id===plan.lessorSnapshot.ownerId&&issuer.name===original.name&&
+  issuer.subjectType===original.subjectType&&(issuer.creditCode??null)===(plan.lessorSnapshot.creditCode??null),
+  409,'BLIND_BOX_RETENTION_LESSOR','订阅出租方资料已变化');
  const policies=await insuredWindowVersions(tx,vehicleId,startsAt,endsAt);
  ensure(policies?.length,409,'BLIND_BOX_RETENTION_INSURANCE','请核验覆盖完整留用期的保险及原件');
  const versions=await tx.insurancePolicyVersion.findMany({where:{id:{in:policies}},select:{fileIds:true}});
@@ -61,7 +70,7 @@ export async function retentionSource(tx:any,orderId:string,input:Pick<z.infer<t
  ensure(template.version===pkg.documents.designated.version,409,'BLIND_BOX_RETENTION_TEMPLATE');
  const terms=parseBlindBoxR4Terms(plan.blindBoxQuote.orderTerms,plan.months);
  const preview=previewRetentionRent({vehicleId,handoverId:custody.deliveryHandoverId,returnedAt:null,deliveredAt:+custody.deliveredAt,serviceEndAt:+custody.segmentEndAt},+startsAt,+endsAt);
- const source={kind:'R4_RETENTION',orderId,customerId:signed.customerId,contractId:signed.contractId,packageHash:pkg.snapshotHash,packageName:pkg.name,
+ const source={kind:'R4_RETENTION',...(crossSupply?{crossSupply}:{}),orderId,customerId:signed.customerId,contractId:signed.contractId,packageHash:pkg.snapshotHash,packageName:pkg.name,
   custodyId:custody.id,segmentId:custody.segmentReservationId,deliveryId:custody.deliveryHandoverId,vehicleId,vin:custody.vin,plate:car.plateNumber,
   model:car.modelDefinition.name,year:car.modelDefinition.modelYear,ownerId:owner.id,ownerName:owner.name,agreementId:agreement.agreementVersionId,agreementHash:agreement.contentHash,
   ...(agreement.luxuryTerm?{cooperationTermHash:agreement.luxuryTerm.termHash,cooperationArchiveId:agreement.luxuryTerm.archiveVersionId}:{}),
