@@ -35,8 +35,41 @@ export function verifyDesignation(v:Designation,orderId:string){
  return v;
 }
 
+type Disclosure={
+ orderId:string;designationId:string;offerId:string;offerHash:string;offerRevision:number;expiresAt:string;totalFen:number;
+ model:string;year:number;plate:string;vin:string;condition:string;lessorName:string;requiresB03:boolean;
+ policies:{insurer:string;files:unknown[]}[];checkedAt:string;receiptAt:string|null;presentedAt:string|null;fingerprint:string;
+};
+function SigningFacts({path,request:v}:{path:string;request:Designation}){
+ const load=useCallback(async(signal?:AbortSignal)=>{
+  const o=v.offer;
+  if(!v.locked||!o)throw Error('请刷新预留状态。');
+  const url=path+'/designations/'+encodeURIComponent(v.id)+'/offers/'+encodeURIComponent(o.id)+'/disclosure';
+  const d=await api.request<Disclosure>(url,{signal,permission:'luxury.read'});
+  if(d.orderId!==v.orderId||d.designationId!==v.id||d.offerId!==o.id||d.offerHash!==o.sourceHash||d.offerRevision!==o.revision||
+    d.expiresAt!==o.expiresAt||d.totalFen!==o.totalFen||d.lessorName!==o.lessorName||d.requiresB03!==o.requiresB03||
+    d.model!==v.label||d.year!==v.year||!d.vin||!d.plate||!d.condition||!Array.isArray(d.policies)||!d.policies.length||
+    !d.policies.every(p=>p.files?.length)||!/^[0-9a-f]{64}$/.test(d.fingerprint)||!(Date.parse(d.checkedAt)<Date.parse(o.expiresAt))||
+    (d.receiptAt&&(!d.presentedAt||!(Date.parse(d.receiptAt)>=Date.parse(d.presentedAt)&&Date.parse(d.receiptAt)<=Date.parse(d.checkedAt)))))
+   throw Error('签前资料与当前预留不一致，请刷新本单。');
+  return d;
+ },[path,v]);
+ const read=useRead(load),d=read.value;
+ return <div aria-label="实车与查收情况" role="region">
+  {read.error?<ErrorNotice error={read.error}/>:d?<div className="blind-application-route">
+   <span><strong>{d.plate}</strong>　{d.vin}</span>
+   <span>车况　{d.condition}</span>
+   <span>保单 {d.policies.length} 份 · 附件 {d.policies.reduce((n,p)=>n+p.files.length,0)} 份</span>
+   <span>{d.presentedAt?'首次展示 '+when(d.presentedAt):'客户尚未查看'}</span>
+   <span>{d.receiptAt?'客户已查收 '+when(d.receiptAt):'待客户确认查收'}</span>
+   <span>核对时间 {when(d.checkedAt)}</span>
+  </div>:<span role="status">正在核对车源及本车保单…</span>}
+  {(!!read.error||!!d)&&<button type="button" className="text-button" onClick={read.retry}>刷新查收状态</button>}
+ </div>;
+}
+
 function Pending({path,request:v,row,write,reload}:{path:string;request:Designation;row?:Custody;write:boolean;reload:()=>void}){
- const [mode,show]=useState<'check'|'release'|'decline'|null>(null),[reason,change]=useState(''),[error,fail]=useState<unknown>();
+ const [mode,show]=useState<'check'|'release'|'decline'|'facts'|null>(null),[reason,change]=useState(''),[error,fail]=useState<unknown>();
  const [busy,setBusy]=useState(false),guard=useRef(false);
  const canCheck=row&&!row.returnedAt&&Date.parse(row.deliveredAt)<=Date.now()&&Date.now()<Date.parse(v.startsAt);
  const o=v.offer,releasing=mode==='release';
@@ -68,6 +101,7 @@ function Pending({path,request:v,row,write,reload}:{path:string;request:Designat
    <span>{when(v.startsAt)} 至 {when(v.endsAt)} · {v.days} 天</span>
    {v.locked&&o?<span>合计 {money(o.totalFen)} · 预留至 {when(o.expiresAt)}</span>:<span>预估 {money(v.subtotalFen)}，运输另计</span>}
    <div>
+    {v.locked&&<button type="button" className="button" disabled={busy} aria-expanded={mode==='facts'} onClick={()=>{show(mode==='facts'?null:'facts');fail(undefined);}}>{mode==='facts'?'收起签前资料':'核对签前资料'}</button>}
     {v.locked&&write&&<button className="button" type="button" disabled={busy} onClick={()=>{show('release');change('');fail(undefined);}}>释放预留</button>}
     {canCheck&&!v.locked&&<button type="button" className="button" disabled={busy} aria-expanded={mode==='check'} onClick={()=>{show(mode==='check'?null:'check');fail(undefined);}}>办理申请</button>}
     {write&&<button type="button" className="text-button" disabled={busy} onClick={()=>{show(mode==='decline'?null:'decline');change('');fail(undefined);}}>无法安排</button>}
@@ -79,6 +113,7 @@ function Pending({path,request:v,row,write,reload}:{path:string;request:Designat
     <span>{o.region==='INSIDE_OUTER_RING'?'上海外环内':'上海外环外'} · 单程 {o.distanceMeters} 米</span>
     <span>{o.returnKind==='END_SEGMENT'?'本段结束直接交还':o.returnKind==='ORIGINAL_MODEL'?'返程预留原车型':'返程预留套餐车源，待免费抽取'}</span>
     <span>待确认 · 未签署，未收款</span></>:<span>{o.reason||'请重新核对两程车源及费用'}</span>}</div>}
+  {v.locked&&mode==='facts'&&<SigningFacts path={path} request={v}/>}
   {!canCheck&&<p role="status">当前车辆已交还或换出时间已过，请刷新本单核对。</p>}
   {mode==='check'&&row&&canCheck&&<DesignatedPrecheck row={row} path={path} request={v} reload={write?reload:undefined} close={()=>show(null)}/>}
   {(mode==='decline'||releasing&&o&&v.locked)&&write&&<form className="blind-application-line" onSubmit={e=>{e.preventDefault();void decide();}}>

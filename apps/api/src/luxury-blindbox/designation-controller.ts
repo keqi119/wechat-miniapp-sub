@@ -1,6 +1,8 @@
-import {Body,Controller,Get,Inject,Param,Post,Query,Req} from '@nestjs/common';
+import {Body,Controller,Get,Inject,Param,Post,Query,Req,Res} from '@nestjs/common';
 import type {Prisma} from '@prisma/client';
 import {blindBoxR4RuleVersion} from './r4-documents';
+import {streamFile} from '../files/storage';
+import {acknowledgeDesignation,documentedPolicy,fingerprintInput,readDesignationDisclosure,showDesignation} from './designation-disclosure';
 import {Db} from '../common/db';
 import {ensure} from '../common/errors';
 import {lockOrder} from '../offline-documents/readiness';
@@ -18,6 +20,11 @@ export async function designationOwner(tx:Prisma.TransactionClient,req:unknown,o
  ensure(order&&order.id===orderId&&actor.customerId&&actor.appId&&order.customerId===actor.customerId&&order.originAppId===actor.appId,
   404,'NOT_FOUND','未找到本订单');
  return {customerId:actor.customerId,appId:actor.appId};
+}
+
+type FileScope={orderId:string;id:string;offerId:string};
+function offerScope({orderId,id,offerId}:FileScope){
+ return {orderId:initialId.parse(orderId),designationId:initialId.parse(id),offerId:initialId.parse(offerId)};
 }
 
 @Controller()
@@ -74,6 +81,43 @@ export class BlindBoxDesignationController{
    const actor=await designationOwner(tx,req,orderId);
    await lockOrder(tx,orderId);
    return decideDesignation(tx,orderId,initialId.parse(id),{action:'CANCELLED',actor,...cancelInput.parse(raw)},new Date());
+  });
+ }
+ @Get('customer/luxury/blind-box/orders/:orderId/designations/:id/offers/:offerId/disclosure')
+ disclosure(@Param() raw:FileScope,@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   const scope=offerScope(raw),actor=await designationOwner(tx,req,scope.orderId);
+   await lockOrder(tx,scope.orderId);
+   return showDesignation(tx,scope,actor);
+  });
+ }
+ @Get('customer/luxury/blind-box/orders/:orderId/designations/:id/offers/:offerId/disclosure/files/:fileId')
+ async file(@Param() raw:FileScope&{fileId:string},@Query('fingerprint') fingerprint:string,@Req() req:unknown,@Res() res:any){
+  const file=await this.db.serial(async tx=>{
+   const scope=offerScope(raw),actor=await designationOwner(tx,req,scope.orderId);
+   const disclosure=await readDesignationDisclosure(tx,scope,actor,new Date());
+   const ref=documentedPolicy(disclosure,fingerprintInput.parse(fingerprint),initialId.parse(raw.fileId));
+   const stored=await tx.storedFile.findFirst({where:{id:ref.id,sha256:ref.sha256,purpose:'insurance'}});
+   ensure(stored,404,'NOT_FOUND','文件已变更，请重新核对');
+   return stored;
+  });
+  res.setHeader('Cache-Control','private, no-store');
+  return streamFile(file,res,{relativeToStorageRoot:true});
+ }
+ @Post('customer/luxury/blind-box/orders/:orderId/designations/:id/offers/:offerId/disclosure/receipt')
+ receipt(@Param() raw:FileScope,@Body() input:unknown,@Req() req:unknown){
+  requireBlindBoxInitialEnabled();
+  return this.db.serial(async tx=>{
+   const scope=offerScope(raw),actor=await designationOwner(tx,req,scope.orderId);
+   await lockOrder(tx,scope.orderId);
+   return acknowledgeDesignation(tx,scope,actor,input);
+  });
+ }
+ @Get('admin/luxury/blind-box/orders/:orderId/designations/:id/offers/:offerId/disclosure')
+ staffDisclosure(@Param() raw:FileScope,@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   await staffActor(tx,req,false);
+   return showDesignation(tx,offerScope(raw),null);
   });
  }
  @Get('admin/luxury/blind-box/orders/:orderId/designations')

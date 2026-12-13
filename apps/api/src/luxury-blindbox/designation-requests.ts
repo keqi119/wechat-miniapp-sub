@@ -57,7 +57,7 @@ export function verifiedRequest(row:LuxuryBlindBoxDesignation){
 }
 
 export const lastOffer={offers:{take:1,orderBy:[{createdAt:'desc'},{id:'desc'}]}} satisfies Prisma.LuxuryBlindBoxDesignationInclude;
-export function requestView(row:LuxuryBlindBoxDesignation&{offers?:LuxuryBlindBoxDesignationOffer[]},now:Date,selected=row.offers?.[0]){
+export function verifyRequestOffer(row:LuxuryBlindBoxDesignation,selected?:LuxuryBlindBoxDesignationOffer){
  const s=verifiedRequest(row);
  if(selected){
   const source=verifiedOffer(selected);
@@ -67,6 +67,10 @@ export function requestView(row:LuxuryBlindBoxDesignation&{offers?:LuxuryBlindBo
    source.quote.serviceFeeFen===s.serviceFeeFen&&+selected.startsAt===+row.startsAt&&+selected.endsAt===+row.endsAt,
    409,'BLIND_BOX_OFFER_CHANGED','预留与申请不一致，请联系客服');
  }
+ return s;
+}
+export function requestView(row:LuxuryBlindBoxDesignation&{offers?:LuxuryBlindBoxDesignationOffer[]},now:Date,selected=row.offers?.[0]){
+ const s=verifyRequestOffer(row,selected);
  const offer=selected?offerSummary(selected,now):null;
  return {id:row.id,orderId:row.orderId,custodyId:row.custodyId,revision:row.revision,status:publicState(row,now),
   modelId:s.modelId,label:s.label,year:s.year,days:s.days,fromOriginalPool:s.fromOriginalPool,returnKind:s.returnKind,

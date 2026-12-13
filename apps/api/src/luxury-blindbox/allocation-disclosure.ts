@@ -22,16 +22,7 @@ export async function allocationDisclosure(tx:Tx,id:string,owner:Owner){
  const vehicle=await tx.vehicle.findUniqueOrThrow({where:{id:draw.vehicleId}});
  const versions=await insuredWindowVersions(tx,vehicle.id,row.startsAt,row.endsAt);
  ensure(versions?.length&&car&&vehicle.conditionDisclosure?.trim()&&vehicle.plateNumber,409,'BLIND_BOX_DISCLOSURE_MISSING','请运营补齐本车车况、车牌及完整用车期间保单');
- const policies=await tx.insurancePolicyVersion.findMany({where:{id:{in:versions}},include:{policy:true},orderBy:{id:'asc'}});
- const shown=[];
- for(const p of policies){
-  const links=await tx.insurancePolicyFile.findMany({where:{policyId:p.policyId,fileId:{in:p.fileIds},vehicleIds:{has:vehicle.id}}});
-  const files=await tx.storedFile.findMany({where:{id:{in:singleVehicleDisclosureFiles(links,vehicle.id)},purpose:'insurance'},
-   select:{id:true,name:true,mimeType:true,sha256:true},orderBy:{id:'asc'}});
-  ensure(files.length>0,409,'BLIND_BOX_DISCLOSURE_MISSING','请补充仅含本车资料的保单附件，供客户阅读');
-  shown.push({id:p.id,insurer:p.insurerSnapshot??p.policy.insurer,number:p.policyNumberSnapshot??p.policy.policyNumber,start:p.startAt.toISOString(),end:p.endAt.toISOString(),
-   coverage:p.vehicleIds.length===1?p.coverageItems:[],terms:p.vehicleIds.length===1?p.terms:'保险范围及限制详见本车专属附件',files});
- }
+ const shown=await vehiclePolicyDisclosure(tx,vehicle,versions);
  const scope='本次车辆和保险条件适用于本配车单；客户确认收到所列材料。'+
   '如实际出租方与原出租方不同，仅在本次配车、签署及交接所需范围向所列实际出租方提供客户姓名、联系方式、签约身份及用车信息。';
  const manifest={allocationId:id,drawId:draw.id,customerId:owner.customerId,orderId:row.orderId,contractId:signed.contractId,
@@ -59,4 +50,19 @@ export async function acknowledgeDisclosure(tx:Tx,id:string,owner:Owner,fingerpr
  ensure(shown,409,'BLIND_BOX_DISCLOSURE_REQUIRED','请先阅读本次配车的保险和车况披露');
  const receipt=await audit(tx,owner.customerId,'BLIND_BOX_DISCLOSURE_RECEIVED',resource,id,{fingerprint,displayId:shown.id,drawId:d.manifest.drawId},'CUSTOMER');
  return {receiptAt:receipt.createdAt.toISOString()};
+}
+
+export async function vehiclePolicyDisclosure(tx:Tx,vehicle:{id:string},versions:string[]){
+ const policies=await tx.insurancePolicyVersion.findMany({where:{id:{in:versions}},include:{policy:true},orderBy:{id:'asc'}});
+ ensure(policies.length===new Set(versions).size,409,'BLIND_BOX_DISCLOSURE_MISSING','请核对本车完整保险资料');
+ const shown=[];
+ for(const p of policies){
+  const links=await tx.insurancePolicyFile.findMany({where:{policyId:p.policyId,fileId:{in:p.fileIds},vehicleIds:{has:vehicle.id}}});
+  const files=await tx.storedFile.findMany({where:{id:{in:singleVehicleDisclosureFiles(links,vehicle.id)},purpose:'insurance'},
+   select:{id:true,name:true,mimeType:true,sha256:true},orderBy:{id:'asc'}});
+  ensure(files.length>0,409,'BLIND_BOX_DISCLOSURE_MISSING','请补充仅含本车资料的保单附件，供客户阅读');
+  shown.push({id:p.id,insurer:p.insurerSnapshot??p.policy.insurer,number:p.policyNumberSnapshot??p.policy.policyNumber,start:p.startAt.toISOString(),end:p.endAt.toISOString(),
+   coverage:p.vehicleIds.length===1?p.coverageItems:[],terms:p.vehicleIds.length===1?p.terms:'保险范围及限制详见本车专属附件',files});
+ }
+ return shown;
 }

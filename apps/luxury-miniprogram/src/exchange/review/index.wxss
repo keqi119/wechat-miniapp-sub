@@ -1,0 +1,25 @@
+@import "../request/index.wxss";
+.vehicle-line,.leg,.exchange .attachment{display:flex;align-items:baseline;justify-content:space-between;gap:18rpx}
+.vehicle-line{font-size:max(15px,29rpx);color:#c1c5c8}
+.vehicle-line text:first-child{font-size:max(21px,42rpx);font-weight:500;letter-spacing:.045em;color:#f7f6f4}
+.vin{font:normal max(13px,26rpx)/1.6 ui-monospace,monospace;color:#bdc0c3;margin:4rpx 0 12rpx}
+.condition{line-height:1.6;padding-top:12rpx;text-align:left;white-space:pre-wrap}
+.condition text{color:#bec4cb}
+@media (max-width:370px){
+ .exchange .leg{display:grid;grid-template-columns:auto 1fr;gap:6rpx 28rpx}
+ .exchange .leg text:last-child{grid-column:2;text-align:left;color:#c9c9c8}
+}
+.leg{padding:10rpx 0;line-height:1.5}
+.leg text:first-child{color:#bec4cb}
+.leg text:last-child{flex:1;min-width:0;text-align:right}
+.policy{padding:12rpx 0 16rpx;border-bottom:1px solid #34373b;margin-bottom:12rpx}
+.insurer{font-size:max(16px,31rpx);color:#f5f1ea}
+.policy .luxury-note{margin-top:4rpx}
+.exchange .attachment{width:100%;margin-top:4rpx;text-align:left;padding:18rpx 0}
+.attachment text:first-child{min-width:0;word-break:break-all}
+.attachment text:last-child{flex-shrink:0}
+.exchange .luxury-check{margin:32rpx 0 12rpx;line-height:1.55;align-items:flex-start}
+.exchange .luxury-check checkbox{margin-top:4rpx}
+.footnote,.exchange .refresh{text-align:center;margin:20rpx auto 0}
+.received{margin-top:26rpx;border-top:1px solid #625441;padding-top:22rpx;line-height:1.6;font-size:max(14px,27rpx)}
+.exchange .luxury-primary[disabled]{background:#313436;color:#c6c6c4}

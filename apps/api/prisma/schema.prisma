@@ -2574,7 +2574,26 @@ model LuxuryBlindBoxCustody {
  @@index([orderId,deliveredAt])
 }
 
+model LuxuryBlindBoxDesignationReceipt {
+ id String @id @default(cuid())
+ offerId String
+ orderId String
+ customerId String
+ appId String
+ offer LuxuryBlindBoxDesignationOffer @relation(fields:[offerId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LBDRcp_scope_fkey")
+ offerHash String
+ offerRevision Int
+ manifest Json
+ fingerprint String
+ presentationId String
+ receivedAt DateTime @default(now())
+ @@unique([offerId,fingerprint],map:"LBDRcp_receipt_key")
+ @@unique([id,offerId],map:"LBDRcp_offer_key")
+}
+
 model LuxuryBlindBoxDesignationOffer {
+ receipts LuxuryBlindBoxDesignationReceipt[]
+ @@unique([id,orderId,customerId],map:"LBDO_customer_key")
  id String @id @default(cuid())
  designationId String
  orderId String
