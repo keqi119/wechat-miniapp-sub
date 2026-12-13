@@ -12,7 +12,8 @@ import {retentionBillType} from '../luxury-blindbox/retention';
 import {additionalSource,projectAdditional,retainedIntervals,type SpecialReceipt} from './rent-additional-policy';
 import type {RentDrive} from './rent-performance-policy';
 import {paidBaseRent} from './rent-service-funds';
-import {scopedRentDrive,verifyReceiptSources} from './rent-service-preview';
+import {scopedRentDrive} from './rent-service-preview';
+import {verifyReceiptSources} from './rent-service-source';
 
 type Tx=Prisma.TransactionClient;
 type Kind=SpecialReceipt['kind'];

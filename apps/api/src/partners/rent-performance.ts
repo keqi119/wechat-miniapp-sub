@@ -33,7 +33,7 @@ export async function reviewRentPerformance(tx:Prisma.TransactionClient,ownerId:
    const {drive}=await reader.read(a);
    if(drive.ownerId!==ownerId||drive.agreementVersionId!==agreementVersionId){pending.push({status:'CHECK'});continue;}
    confirmed.push(drive);
-   if(isMonthlyMainCar((await reader.checkedOrder(drive.orderId)).order))monthly.add(drive.orderId);
+   if(drive.source==='DRAW'||drive.source==='DESIGNATED'||isMonthlyMainCar((await reader.checkedOrder(drive.orderId)).order))monthly.add(drive.orderId);
   }catch(error){
    if(!(error instanceof ZodError||error instanceof HttpException&&[400,404,409,422].includes(error.getStatus())))throw error;
    pending.push({status:'CHECK'});

@@ -50,16 +50,18 @@ export function serviceSlots(clock:Slot[],months:number[]){
 
 // Map actual custody to a cumulative service clock. Never display these offsets
 // as wall-clock dates. The verified original interval remains on every row.
-export function projectServiceMonth({orderId,customerId,subscriptionId,month,clock,funds,supplies}:MonthInput){
+type CalendarPeriod={offset:number;basis:{rule:'R4_DRAW_CALENDAR';from:string;to:string;billingMs:number}};
+export function projectServiceMonth({orderId,customerId,subscriptionId,month,clock,funds,supplies}:MonthInput,calendar?:CalendarPeriod){
  monthSource(orderId&&customerId&&subscriptionId&&Number.isInteger(month)&&month>=1&&month<=12);
- const start=(month-1)*prepaidMonthMs,end=start+prepaidMonthMs;
+ const duration=calendar?.basis.billingMs??prepaidMonthMs,start=calendar?.offset??(month-1)*duration,end=start+duration;
+ monthSource(Number.isSafeInteger(duration)&&duration>0&&Number.isSafeInteger(start)&&start>=0);
  const elapsed=clock.length?cumulativeEnd(clock[clock.length-1]):0;
  const slots=clock.filter(s=>s.offset<end&&cumulativeEnd(s)>start);
  const summary={month,billId:funds.billId,billSequence:funds.billSequence,grossFen:funds.grossFen,
   cashFen:funds.cashFen,depositFen:funds.depositFen,usedMs:Math.max(0,Math.min(end,elapsed)-start)};
  function outcome(state:ServiceMonthState,coveredMs:number,lines:Line[]=[]){
   const data={...summary,state,coveredMs,lines};
-  return {...data,sourceHash:canonicalHash({schema:'SERVICE_MONTH_C03_V1',subscriptionId,orderId,customerId,
+  return {...data,sourceHash:canonicalHash({schema:calendar?'DRAW_SERVICE_MONTH_C03_V1':'SERVICE_MONTH_C03_V1',...(calendar?{period:calendar.basis}:{}),subscriptionId,orderId,customerId,
    data,payments:funds.payments})};
  }
  monthSource(!overlaps(supplies.map(x=>x.drive)).size);
@@ -75,7 +77,7 @@ export function projectServiceMonth({orderId,customerId,subscriptionId,month,clo
  }).sort((a,b)=>a.left-b.left);
  const covered=selected.reduce((n,r)=>n+r.right-r.left,0);
  if(elapsed<end)return outcome('INCOMPLETE',covered);
- if(covered!==prepaidMonthMs)return outcome('HANDOVER',covered);
+ if(covered!==duration)return outcome('HANDOVER',covered);
  if(!funds.verified)return outcome('FUNDS',covered);
  const paid=funds.cashFen+funds.depositFen;
  if(selected.some(r=>r.projected.mode==='REVENUE_SHARE'&&r.supply.rounding!=='LARGEST_REMAINDER'))

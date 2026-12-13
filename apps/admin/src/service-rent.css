@@ -5,6 +5,8 @@
 .service-title,.service-period,.service-source{display:flex;justify-content:space-between;flex-wrap:wrap;align-items:baseline;gap:6px 14px}
 .service-title{margin-bottom:14px;color:#536c86}
 .service-title strong{font-size:15px;color:var(--lux-ink)}
+.service-calendar{display:flex;align-items:baseline;gap:4px 15px;flex-wrap:wrap;color:#476480;border-bottom:1px solid var(--lux-line);padding:0 0 11px;margin:0 0 12px}
+.service-calendar strong{color:var(--lux-ink);font-weight:500}
 .service-figures{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:12px}
 .service-figures strong{display:block;font-weight:600;font-size:17px;color:var(--lux-ink)}
 .service-figures div:first-child strong{color:#125f9d;font-size:21px}

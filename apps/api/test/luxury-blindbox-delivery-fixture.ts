@@ -122,7 +122,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  }
  await drawAndSign(allocation.id,false);
  assert.equal(await h.db.luxuryBlindBoxCustody.count({where:{orderId:order.id}}),0);
- ctx.mock.timers.setTime(+startsAt+60_000);
+ ctx.mock.timers.setTime(+startsAt+(exchange==='RETAIN'?0:60_000));
  const physical='/admin/luxury/blind-box/orders/'+order.id+'/handovers';
  async function deliver(allocationId:string,readingKm:number){
   await h.db.eSignAccount.update({where:{customerId:customer.id},data:{checkedAt:new Date()}});
@@ -236,7 +236,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   ctx.mock.timers.setTime(+first.end);
   await receive(allocation.id,'ROTATION_RETURN',630);
   await first.settle(120,8325);
-  ctx.mock.timers.tick(60_000);
+  // Hand the next car over at the instant the first is physically received.
   const next=await deliver(rotation.id,700);
   assert.notEqual(next.vehicleId,used.vehicleId);
   const second=await retain(next);
@@ -244,6 +244,8 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   ctx.mock.timers.setTime(+next.rotationDueAt+30*60_000);
   await receive(rotation.id,'SEGMENT_RETURN',710);
   await second.settle(30,2081);
+  const {checkDrawMonths}=await import('./partner-draw-month-fixture');
+  await checkDrawMonths(h,used,next,startsAt);
   assert.equal(h.esignCalls+h.externalCalls+h.payment.providerCalls,0);
   return;
  }

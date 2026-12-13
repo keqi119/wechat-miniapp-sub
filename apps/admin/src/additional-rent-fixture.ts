@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {checkDrawMonth} from './draw-month-fixture.ts';
 import {join} from 'node:path';
 import {mkdir} from 'node:fs/promises';
 import {expect,type Page,type Locator} from '@playwright/test';
@@ -25,6 +26,7 @@ export async function checkAdditionalRent(page:Page,view:Locator,out:string,widt
   await route.fulfill({json:{...identity,orderId,assignmentId,driveHash:(n===4?'b':next?'3':'2').repeat(64),result}});
  });
  await view.locator('summary').nth(1).click();
+ await checkDrawMonth(page,view,out,width,fit,true);
  const region=view.getByRole('region',{name:'附加租金试算'});
  const load=()=>region.getByRole('button').click();
  await load();await expect(region).toContainText('¥2,345.15');
@@ -38,6 +40,7 @@ export async function checkAdditionalRent(page:Page,view:Locator,out:string,widt
  await query('2026-07');
  await expect(view).not.toContainText('20261117');
  await view.locator('summary').first().click();
+ await checkDrawMonth(page,view,out,width,fit,false);
  await load();await expect(region).toContainText('¥65.14');await expect(region).toContainText('120 分钟');
  await expect(region).toContainText('¥83.25');await expect(region).toContainText('2026-07-01 09:00');
  await expect(region).not.toContainText('¥800.00');
