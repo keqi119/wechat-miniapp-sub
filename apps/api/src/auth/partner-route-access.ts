@@ -20,6 +20,7 @@ export function partnerRouteAllowed(staff:any,path:string,method:string):boolean
     ||(parts.length===6&&parts[2]==='agreements'&&parts[4]==='files'&&read)
     ||(parts.length===3&&parts[2]==='company-admin'&&read)
     ||(parts.length===4&&parts[2]==='company-admin'&&['invitation','disable'].includes(parts[3])&&method==='POST')
+    ||(parts.length===4&&parts[2]==='fixed-rent'&&parts[3]==='preview'&&method==='POST')
     ||(parts.length===3&&parts[2]==='revenue'&&read);
   if(simple)return direct;
   if(parts.includes('identities'))return false;

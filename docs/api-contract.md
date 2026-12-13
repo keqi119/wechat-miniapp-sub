@@ -1,5 +1,15 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 固定保底按车试算 1.4.3
+
+运营或管理员在已签生效的逐车保底约定下调用 `POST /admin/partners/:ownerId/fixed-rent/preview`。这是只读试算，沿用后台登录、岗位校验和 CSRF。未写入正式应收应付、付款、客户账单或分成。合作方核对只可使用另外保存并审核的事实，不能以本次试算代替。
+
+- 传原 `agreementVersionId`、`vehicleId`、自然月 `month`（YYYY-MM）、`deployments` 和 `events`。服务端读取归档的 C02 月额、VIN、部分日算法、签署摘要和真实生效区间。供车方、版本或模式不匹配时拒绝。旧签约记录不套用新算法。
+- 时段均为北京时间，格式为 `2026-11-01T00:00:00+08:00`，可含毫秒。起点计入，终点不计入。每笔实际投放提供交接编号 `id`、`startsAt`、`endsAt`。未退出时结束传 null，已退出须附 `exitRef`。多次投放不重叠。
+- 停供和空置逐笔传上述编号和时间，以及 `kind`、`reason` 和 `evidenceRef`。空置 `VACANT` 仍计租。其余须有 `noticeRef`，已恢复还要有 `restoredRef`。供方停供 `SUPPLIER` 或约定计付 `PAYABLE` 需有 `decisionRef`。未认定的填 `REVIEW`。相互冲突的证据只将相交部分转待核。凭证编号用于定位事实，本接口不认证单据。
+- 返回 `mode=PREVIEW`、`agreement`、`facts`、`calculation` 和内容 `digest`。以服务端当前时刻为限，按授权与实际投放交集分日切开，重叠停供不重复扣。月额乘以可计付毫秒数除以当月毫秒数，按车辆、协议版本和自然月合计后四舍五入至分。仅在明确按实际时长计付时自动核算部分日，附件约定下有疑义的自然日列待核。
+- `payableFen` 为试算值。`reviewCeilingFen` 为按实际时长折算的待核参考差额，不能直接作为应付金额。`completeMonth=false` 表示还未走完本月。各分段附来源编号。重复试算无入账副作用，不提供支付授权。
+
 ## 随机抽卡原车留用 1.4.2
 
 适用已签随机抽卡 R4。沿用订单下的 `/admin/luxury/blind-box/orders/:orderId/retentions` 及 `/customer/luxury/blind-box/orders/:orderId/retentions`。新报价需核对当前实车、实际交接、B01 原出租方、交付时 B02 和必要的 B03、有效授权、保险和可用时段。只改变车辆绑定不能改变原始供车主体。未变更老合同或旧报价内容。
