@@ -7,6 +7,7 @@ import {ensure} from '../common/errors';
 import {archiveCommand} from '../offline-documents/command';
 import {saveFile,streamFile,validMime} from '../files/storage';
 import {RevenueRuleService,PartnerAccountService} from './revenue-rules';
+import {adjustRent} from './fixed-rent-adjustments';
 import {createFixedDraft,confirmRent,discardRent,serialMonthly} from './monthly-statements';
 import {SettlementService} from './settlements';
 import {withPaymentProgress} from './statement-transfer-progress';
@@ -43,6 +44,9 @@ export class PartnerSettlementController{
  @Post()create(@Req()r:any,@Body()raw:unknown){const{ownerId,...body}=ownerBody.parse(raw);return this.db.serial(tx=>this.settlements.create(tx,r.admin,ownerId,body));}
  @Post('owners/:ownerId/fixed-rent')fixedDraft(@Req()r:any,@Param('ownerId')ownerId:string,@Body()body:unknown){
   return serialMonthly(this.db,tx=>createFixedDraft(tx,r.admin,ownerId,body));
+ }
+ @Post(':id/fixed-adjustment')adjustRent(@Req()r:any,@Param('id')id:string,@Body()body:unknown){
+  return serialMonthly(this.db,tx=>adjustRent(tx,r.admin,id,body));
  }
  @Post(':id/rent-confirmation')confirmRent(@Req()r:any,@Param('id')id:string,@Body()body:unknown){
   return serialMonthly(this.db,tx=>confirmRent(tx,r.admin,id,body));

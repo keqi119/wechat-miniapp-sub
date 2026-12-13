@@ -36,11 +36,19 @@ export function statementHash(row:any,lines:any[]){
   ({id,ownerId,category,sourceType,sourceId,sourceSnapshot,payableAmount,explanation,evidenceFileIds})).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
  return canonicalHash({version:'C04_V1',id,ownerId,createdBy,createdAt,periodStart,periodEnd,accountVersionId,accountHash,payableAmount,explanation,entries});
 }
+async function adjustmentLinks(tx:any,row:any,lines:any[]){
+ const successors=await tx.partnerSettlementLine.findMany({where:{ownerId:row.ownerId,sourceType:'C02_FIXED',
+  originalSettlementLineId:{in:lines.map(l=>l.id)}},select:{originalSettlementLineId:true,settlementId:true}});
+ if(!successors.length)return [];
+ const records=await tx.partnerSettlement.findMany({where:{id:{in:successors.map((s:any)=>s.settlementId)},ownerId:row.ownerId},
+  select:{id:true,status:true,payableAmount:true,createdAt:true},orderBy:{createdAt:'desc'}});
+ return records.map((s:any)=>({...s,originalLineId:successors.find((l:any)=>l.settlementId===s.id).originalSettlementLineId}));
+}
 export async function monthlyDetail(tx:any,row:any,lines:any[],readPayments=false){
  if(!isMonthly(lines))return {};
  const proof=await tx.partnerStatementConfirmation.findUnique({where:{settlementId:row.id}});
  const verified=['APPROVED','OFFSET_REQUIRED','PAYMENT_RECORDED','PAID'].includes(row.status);
- return {c04:{...await transferDetail(tx,row,lines,readPayments),statementHash:statementHash(row,lines),
+ return {c04:{adjustments:await adjustmentLinks(tx,row,lines),...await transferDetail(tx,row,lines,readPayments),statementHash:statementHash(row,lines),
   status:verified?'VERIFIED':row.status==='SUBMITTED'&&proof?'RECORDED':row.status,
   confirmation:proof?{...proof.basis,documentNumber:proof.documentNumber,evidenceFileIds:proof.evidenceFileIds,
    recordedBy:proof.recordedBy,recordedAt:proof.createdAt,proofHash:proof.proofHash}:null}};

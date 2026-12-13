@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {api} from './core';
 import {ErrorNotice} from './ui';
 import {deployment,eventRow,exactTime,localMonth,beijingTime,kinds,matchPreview,previewBody,reasons,yuan,
- type EventRow,type Inputs,type Identity,type Result} from './partner-fixed-rent-model';
+ restoreInputs,type Correction,type EventRow,type Inputs,type Identity,type Result} from './partner-fixed-rent-model';
 import {FixedDraft} from './partner-fixed-draft';
 import './partner-fixed-rent.css';
 
@@ -44,8 +44,8 @@ function Output({result}:{result:Result}){
 }
 function blank():Inputs{return {month:localMonth(Date.now()),deployments:[deployment()],events:[]};}
 
-export function FixedRentPreview({identity,monthlyAmountFen}:{identity:Identity;monthlyAmountFen:number}){
- const [open,setOpen]=useState(false),[draft,setDraft]=useState(blank);
+export function FixedRentPreview({identity,monthlyAmountFen,correction}:{identity:Identity;monthlyAmountFen:number;correction?:Correction}){
+ const [open,setOpen]=useState(false),[draft,setDraft]=useState(()=>correction?restoreInputs(correction.facts):blank());
  const [busy,pending]=useState(false),[error,fail]=useState<unknown>(),[result,show]=useState<Result>();
  const request=useRef<AbortController|null>(null);
  const invalidate=()=>{request.current?.abort();request.current=null;pending(false);show(undefined);fail(undefined);};
@@ -70,10 +70,10 @@ export function FixedRentPreview({identity,monthlyAmountFen}:{identity:Identity;
   <span>{label}</span><input type={type} value={value} step={type==='datetime-local'?1:undefined} placeholder={hint}
     maxLength={label==='事由'?500:128} onChange={e=>onChange(e.target.value)}/></label>;
  return <div className="fixed-block">
-  <button type="button" className="fixed-open" aria-expanded={open} onClick={()=>setOpen(!open)}>{open?'收起试算':'试算保底租金'}</button>
+  <button type="button" className="fixed-open" aria-expanded={open} onClick={()=>setOpen(!open)}>{open?'收起试算':correction?'按新事实更正':'试算保底租金'}</button>
   {open&&<section className="fixed-preview" aria-label="固定保底试算">
-   <header><div><h4>固定保底试算</h4><small>北京时间 · 按实际投放填写，结束时刻不计入。</small></div>
-    {field('对账月份',draft.month,month=>update({month}),'month')}</header>
+   <header><div><h4>{correction?draft.month+' · 更正试算':'固定保底试算'}</h4><small>北京时间 · 按实际投放填写，结束时刻不计入。</small></div>
+    {correction?<small>上次核定　{yuan(correction.previousFen)}</small>:field('对账月份',draft.month,month=>update({month}),'month')}</header>
    {draft.deployments.map((row,index)=>{
     const change=(key:keyof typeof row)=>(v:string)=>update({deployments:draft.deployments.map((x,i)=>i===index?{...x,[key]:v,
      ...(key==='endsAt'&&!v?{exitRef:''}:{})}:x)});
@@ -114,9 +114,9 @@ export function FixedRentPreview({identity,monthlyAmountFen}:{identity:Identity;
     <button type="button" disabled={draft.deployments.length>=64} onClick={()=>update({deployments:[...draft.deployments,deployment()]})}>添加投放记录</button>
    </div>
    <div className="fixed-actions"><small>可供车辆空置仍计租。试算不保存资料，不生成应付单。</small>
-    <button type="button" onClick={run} disabled={busy}>{busy?'正在核对约定…':'查看试算结果'}</button></div>
+    <button type="button" onClick={run} disabled={busy}>{busy?'正在核对约定…':correction?'重算本月差额':'查看试算结果'}</button></div>
    {!!error&&<ErrorNotice error={error}/>}
-   {result&&<><Output result={result}/><FixedDraft key={result.digest} result={result} identity={identity} draft={draft}/></>}
+   {result&&<><Output result={result}/><FixedDraft key={result.digest} result={result} identity={identity} draft={draft} correction={correction}/></>}
   </section>}
  </div>;
 }

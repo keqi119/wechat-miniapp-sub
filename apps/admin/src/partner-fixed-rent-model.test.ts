@@ -1,10 +1,18 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {beijingTime,exactTime,localMonth,deployment,eventRow,previewBody,matchPreview,yuan,type Result,type Inputs} from './partner-fixed-rent-model.ts';
+import {beijingTime,exactTime,localMonth,deployment,eventRow,previewBody,matchPreview,restoreInputs,yuan,type Result,type Inputs} from './partner-fixed-rent-model.ts';
 
 const key={ownerId:'o',agreementVersionId:'signed',vehicleId:'v',vin:'VIN'};
 const draft:Inputs={month:'2026-11',deployments:[{...deployment(),id:'投放一',startsAt:'2026-11-01T00:00'}],
  events:[{...eventRow(),id:'记录一',reason:'例行保养',kind:'REVIEW',startsAt:'2026-11-15T09:00:01.123',noticeRef:'通知',evidenceRef:'工单'}]};
+test('从已归档原单预填更正记录，保留精确时间、空字段和交接凭证，隔离原始快照',()=>{
+ const snapshot=previewBody(key,{...draft,deployments:[{...draft.deployments[0],endsAt:'2026-12-03T12:39:09',exitRef:'退回'}]});
+ const restored=restoreInputs(snapshot);
+ assert.equal(restored.events[0].decisionRef,'');assert.equal(restored.events[0].endsAt,'');
+ assert.equal(restored.events[0].startsAt,'2026-11-15T09:00:01.123');
+ assert.deepEqual(previewBody(key,restored),snapshot);
+ restored.events[0].reason='重新认定';assert.equal(snapshot.events[0].reason,'例行保养');
+});
 test('按北京时间显示自然月与秒级边界，保留签署归档毫秒差及整数分',()=>{
  assert.equal(localMonth(Date.parse('2028-02-29T15:59:59.999Z')),'2028-02');
  assert.equal(beijingTime('2028-02-29T16:00:00Z'),'2028-03-01 00:00:00');
