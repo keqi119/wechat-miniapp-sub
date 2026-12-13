@@ -39,7 +39,7 @@ export function financeActionCapability(action:string):PartnerCapability{
  if(action.startsWith('account.review:'))return 'partner.accounts.review';
  if(action.startsWith('settlement.payment.record:'))return 'partner.payments.record';
  if(action.startsWith('settlement.payment.reconcile:'))return 'partner.payments.review';
- if(action==='settlement.create'||action.startsWith('settlement.submit:')||action.startsWith('settlement.feedback.'))return 'partner.settlements.write';
+ if(action==='settlement.create'||action.startsWith('settlement.rent.')||action.startsWith('settlement.submit:')||action.startsWith('settlement.feedback.'))return 'partner.settlements.write';
  if(action.startsWith('settlement.review:'))return 'partner.settlements.review';
  const upload:Record<string,PartnerCapability>={RULE:'partner.rules.write',ACCOUNT:'partner.accounts.write',SETTLEMENT:'partner.settlements.write',PAYMENT:'partner.payments.record'};
  if(action.startsWith('file.upload:')&&upload[action.slice(12)])return upload[action.slice(12)];

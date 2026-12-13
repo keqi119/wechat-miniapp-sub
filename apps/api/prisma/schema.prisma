@@ -3544,8 +3544,22 @@ model PartnerSettlement {
  createdAt DateTime @default(now())
  @@index([ownerId,status])
 }
+model PartnerStatementConfirmation {
+ settlementId String @id
+ ownerId String
+ documentNumber String
+ statementHash String
+ basis Json
+ evidenceFileIds String[]
+ evidenceSha256 String[]
+ proofHash String
+ recordedBy String
+ createdAt DateTime @default(now())
+ @@unique([ownerId,documentNumber])
+}
 model PartnerSettlementLine {
  id String @id @default(cuid())
+ rentClaimKey String? @unique
  settlementId String
  ownerId String
  orderId String?

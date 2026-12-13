@@ -3,6 +3,7 @@ import {api} from './core';
 import {ErrorNotice} from './ui';
 import {deployment,eventRow,exactTime,localMonth,beijingTime,kinds,matchPreview,previewBody,reasons,yuan,
  type EventRow,type Inputs,type Identity,type Result} from './partner-fixed-rent-model';
+import {FixedDraft} from './partner-fixed-draft';
 import './partner-fixed-rent.css';
 
 const percent=(n:number,total:number)=>(100*n/total)+'%';
@@ -115,7 +116,7 @@ export function FixedRentPreview({identity,monthlyAmountFen}:{identity:Identity;
    <div className="fixed-actions"><small>可供车辆空置仍计租。试算不保存资料，不生成应付单。</small>
     <button type="button" onClick={run} disabled={busy}>{busy?'正在核对约定…':'查看试算结果'}</button></div>
    {!!error&&<ErrorNotice error={error}/>}
-   {result&&<Output result={result}/>}
+   {result&&<><Output result={result}/><FixedDraft key={result.digest} result={result} identity={identity} draft={draft}/></>}
   </section>}
  </div>;
 }
