@@ -72,6 +72,44 @@ test('a stale request never displays an earlier customer’s info or carries the
  const wait=p.load();f.change();reply(raw);await wait;assert.equal(p.data.view,null);
 });
 
+function paidReady(){
+ const r=signing(),s=r.signing;
+ s.lines.forEach(l=>{l.refundAgent='示例平台';});
+ s.documents.forEach(d=>{d.id=d.code.toLowerCase();d.status='ARCHIVED';});
+ Object.assign(s,{ready:true,canPay:true,paymentMessage:'',channel:'微信支付'});
+ return r;
+}
+test('only the received binding, all archives and all delegated lines can open an exact B04 bill',async()=>{
+ const view=model.readReview({...raw,receiptAt:received},ids);
+ const verified=model.readSigning(paidReady(),view);
+ assert.equal(verified.canPay,true);
+ const response={...ids,fingerprint,signingId:'doc',billId:'bill',amountFen:389150,expiresAt:raw.expiresAt,status:'AWAITING_PAYMENT'};
+ assert.equal(model.readCheckout(response,view,verified),'bill');
+ for(const patch of [{orderId:'bad'},{designationId:'bad'},{offerId:'bad'},{signingId:'bad'},{billId:'../bill'},{amountFen:389151},{status:'REVIEW'},{expiresAt:'other'}])
+  assert.throws(()=>model.readCheckout({...response,...patch},view,verified));
+ for(const patch of [{ready:false},{channel:'银行转账'},{paymentMessage:'待核对'},{lines:signing().signing.lines}]){
+  const r=paidReady();Object.assign(r.signing,patch);assert.throws(()=>model.readSigning(r,view));
+ }
+ const calls=[];
+ const api=createDisclosureApi({storageKey:'user',apiBase:'https://test.invalid'},r=>{
+  calls.push(r);r.success({statusCode:200,data:response});
+ },{getStorageSync:()=>({customer:{id:'A'},token:'sample',expiresAt:'2099-01-01'})});
+ await api.checkoutDesignation(view,verified);
+ const req=calls[0];
+ assert.ok(req.url.endsWith('/orders/order/designations/req/offers/offer/checkout'));assert.equal(req.method,'POST');
+ assert.deepEqual(Object.keys(req.data).sort(),['fingerprint','idempotencyKey','signingId']);
+ assert.equal(req.data.signingId,'doc');assert.equal(req.data.fingerprint,fingerprint);
+ await api.checkoutDesignation(view,verified);
+ assert.equal(calls[1].data.idempotencyKey,req.data.idempotencyKey);
+ const f=fixture(),p=f.page;
+ f.set({...raw,receiptAt:received});f.service.getDesignationSigning=async()=>paidReady();
+ await p.onShow();let done,count=0;
+ f.service.checkoutDesignation=()=>new Promise(resolve=>{done=resolve;count++;});
+ const buying=p.checkout();await p.checkout();assert.equal(count,1);done(response);await buying;
+ assert.deepEqual(f.routes,['/pages/record/index?type=bills&id=bill']);
+ await p.onShow();const next=p.checkout();f.change();done(response);await next;
+ assert.equal(f.routes.length,1);assert.equal(p.data.view,null);
+});
 function signing(cross=true){
  const parties=[{role:'OWNER',name:cross?'订阅出租方':raw.lessorName},{role:'PLATFORM',name:'示例平台'}];
  if(cross)parties.push({role:'ACTUAL_OWNER',name:raw.lessorName});
@@ -90,7 +128,7 @@ test('checked fee, authority, task identity and counterparty must match the exac
   assert.equal(valid.lines[2].amount,'94.50');assert.equal(valid.ready,false);
   assert.equal(valid.groups.length,1);assert.match(valid.groups[0].label,/指定换用租金、换用服务费、运输费/);
   const split=model.readSigning({...r,signing:{...s,lines:s.lines.map(l=>l.key==='service'?{...l,issuer:'示例平台'}:l)}},view);
-  assert.equal(split.groups.length,3);assert.equal(split.groups[1].issuer,'示例平台');
+  assert.equal(split.groups.length,2);assert.equal(split.groups[0].label,'指定换用租金、运输费');assert.equal(split.groups[1].issuer,'示例平台');
   assert.equal(split.groups[0].issuer,raw.lessorName);
   assert.equal(model.readSigning({...r,signing:null},view),null);
   for(const patch of [{orderId:'other'},{designationId:'other'},{offerId:'other'},{offerRevision:3},{receiptAt:null},{fingerprint:'0'.repeat(64)},{parties:[]}]){

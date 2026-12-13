@@ -12,10 +12,12 @@
   <view class="request-body">
   <view wx:if="{{loading}}" class="luxury-empty">正在读取本单换车安排…</view>
   <block wx:else>
+    <view wx:if="{{paymentReview}}" class="feedback" role="alert">有一笔换车预付款正在核对，暂未确认相应预约。请勿重复支付，可联系平台查询。</view>
     <view wx:if="{{ok}}" class="feedback">{{ok}}</view>
     <block wx:if="{{pending}}">
-      <view wx:if="{{pending.held}}" class="hold-window"><text>车源预留至</text><text>{{pending.expires}}</text></view>
-      <view wx:elif="{{pending.note}}" class="luxury-note">{{pending.note}}</view>
+      <view wx:if="{{pending.booked}}" class="hold-window"><text>预约已确认</text><text>请按约定时间交接</text></view>
+      <view wx:elif="{{pending.held}}" class="hold-window"><text>车源预留至</text><text>{{pending.expires}}</text></view>
+      <view wx:elif="{{pending.note}}" class="luxury-note">{{paymentReview ? '本次预留已结束，原报价不再有效。' : pending.note}}</view>
       <view class="times">
         <view><text>换出</text>{{pending.start}}</view>
         <view><text>归还</text>{{pending.end}}</view>
@@ -69,15 +71,15 @@
       </label>
     </block>
     <block wx:if="{{pending || quote.items.length}}">
-      <view wx:if="{{pending.held}}" class="section"><text>本次报价</text><text>等待确认 · 暂不付款</text></view>
+      <view wx:if="{{pending.held}}" class="section"><text>{{pending.booked ? '费用明细' : '本次报价'}}</text><text>{{pending.booked ? '基础月费照计' : '归档后可核对账单'}}</text></view>
       <view wx:else class="section"><text>费用预估</text><text>未锁车 · 暂不付款</text></view>
       <view class="detail"><text>指定费 · ¥{{pending ? pending.daily : quote.daily}} × {{pending ? pending.days : days}} 天</text><text>¥{{pending ? pending.fee : quote.fee}}</text></view>
       <view class="detail"><text>换车服务费 · 含换出和换回</text><text>¥{{pending ? pending.service : quote.service}}</text></view>
       <view wx:if="{{!pending.held}}" class="detail"><text>运输费</text><text>待确认</text></view>
       <block wx:if="{{pending.held}}">
         <view class="detail"><text>运输费 · {{pending.distance}}</text><text>¥{{pending.transport}}</text></view>
-        <view class="detail sum"><text>报价合计</text><text>¥{{pending.total}}</text></view>
-        <view class="luxury-note">基础月费照计。{{pending.inside ? '上海外环内免运输费。' : '运输按单程每公里 7.50 元计收一次。'}}{{pending.cross ? '更换出租方需另行签署确认文件。' : ''}}预约确认前可免费撤回，预留到期自动释放。</view>
+        <view class="detail sum"><text>{{pending.booked ? '已预付' : '报价合计'}}</text><text>¥{{pending.total}}</text></view>
+        <view class="luxury-note">{{pending.booked ? '' : '基础月费照计。'}}{{pending.inside ? '上海外环内免运输费。' : '运输按单程每公里 7.50 元计收一次。'}}{{pending.booked ? '返程按本次约定安排，实际使用时间以交接记录为准。' : '预约确认前可免费撤回，预留到期自动释放。'}}</view>
       </block>
       <view wx:else class="detail sum"><text>小计 · 未含运输费</text><text>¥{{pending ? pending.subtotal : quote.subtotal}}</text></view>
       <view wx:if="{{!pending.held}}" class="luxury-note">基础月费照常计算。上海外环内运输免费，外环外按确认的单程距离计费，每公里 7.50 元，整次只收一次。平台确认预约前可免费撤回。</view>
@@ -90,8 +92,8 @@
     </block>
     <view wx:if="{{error}}" class="luxury-error" role="alert">{{error}}</view>
     <button wx:if="{{chosen}}" class="luxury-primary" loading="{{busy}}" disabled="{{busy}}" bindtap="send">{{unknown ? '重试同一笔申请' : '提交换车申请'}}</button>
-    <button wx:if="{{pending.held}}" class="luxury-primary" disabled="{{busy}}" bindtap="review">核对实车与报价</button>
-    <button wx:if="{{pending}}" class="luxury-secondary" loading="{{busy}}" disabled="{{busy}}" bindtap="cancel">撤回申请</button>
+    <button wx:if="{{pending.held && !pending.booked}}" class="luxury-primary" disabled="{{busy}}" bindtap="review">核对实车与报价</button>
+    <button wx:if="{{pending && !pending.booked}}" class="luxury-secondary" loading="{{busy}}" disabled="{{busy}}" bindtap="cancel">撤回申请</button>
     <button wx:if="{{signIn}}" class="luxury-primary" bindtap="signIn">前往登录</button>
     <view class="tools">
       <button wx:if="{{items.length}}" class="quiet" bindtap="history">{{history ? '收起' : '查看'}}历史申请 · {{items.length}}</button>

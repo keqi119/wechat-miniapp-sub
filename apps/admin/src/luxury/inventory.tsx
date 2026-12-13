@@ -13,7 +13,7 @@ import './inventory.css';
 
 const statusNames:Record<InventoryStatus,string>={FREE:'空闲',IN_USE:'租用中',BOOKED:'已预约',HELD:'报价预留',UNAVAILABLE:'不可排期',PROJECTED_FREE:'预计空闲',UNKNOWN:'待核对'};
 const statusMarks:Record<InventoryStatus,string>={FREE:'空',IN_USE:'租',BOOKED:'约',HELD:'留',UNAVAILABLE:'停',PROJECTED_FREE:'预',UNKNOWN:'待'};
-const blindBoxLabels:Record<BlindBoxDayStage,string>={DESIGNATION_OUTBOUND:'指定换出预留',DESIGNATION_RETURN:'套餐返程预留',RESERVATION_HELD:'盲盒签约前预留',AWAITING_DRAW:'待开盒',DRAWN:'已开盒待确认',CONFIRMED:'已确认待交接',LOCKED:'盲盒锁车占用'};
+const blindBoxLabels:Record<BlindBoxDayStage,string>={BOOKED_OUTBOUND:'指定换出已预约',BOOKED_RETURN:'套餐返程已预约',DESIGNATION_OUTBOUND:'指定换出预留',DESIGNATION_RETURN:'套餐返程预留',RESERVATION_HELD:'盲盒签约前预留',AWAITING_DRAW:'待开盒',DRAWN:'已开盒待确认',CONFIRMED:'已确认待交接',LOCKED:'盲盒锁车占用'};
 const weekdays=['日','一','二','三','四','五','六'];
 const timeLabel=(at:string)=>inputDate(at).slice(0,16).replace('T',' ');
 const vehicleName=(vehicle:InventoryVehicle)=>[vehicle.plateNumber||'未登记车牌',vehicle.title].join(' · ');

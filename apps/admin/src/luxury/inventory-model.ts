@@ -4,7 +4,7 @@ export const inventoryStatuses=['FREE','IN_USE','BOOKED','HELD','UNAVAILABLE','P
 export type InventoryStatus=typeof inventoryStatuses[number];
 type IntervalStatus=Exclude<InventoryStatus,'FREE'>;
 export type InventoryInterval={startAt:string;endAt:string;status:IntervalStatus;scenarioId?:string};
-const blindBoxStages=['DESIGNATION_OUTBOUND','DESIGNATION_RETURN','RESERVATION_HELD','AWAITING_DRAW','DRAWN','CONFIRMED'] as const;
+const blindBoxStages=['BOOKED_OUTBOUND','BOOKED_RETURN','DESIGNATION_OUTBOUND','DESIGNATION_RETURN','RESERVATION_HELD','AWAITING_DRAW','DRAWN','CONFIRMED'] as const;
 type BlindBoxHold={
  holdId:string;reservationId:string;allocationId:string|null;orderId:string|null;poolVersionId:string;
  stage:typeof blindBoxStages[number];startsAt:string;endsAt:string;expiresAt:string|null;expiryReviewRequired:boolean;globallyBlocksAdmission:true;

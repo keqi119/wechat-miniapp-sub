@@ -33,7 +33,7 @@ function readSigning(row,v){
  const s=row.signing;
  if(s===null)return null;
  const kinds=v.cross?['BLIND_BOX_CROSS_DESIGNATED','BLIND_BOX_DESIGNATED_LESSOR']:['BLIND_BOX_DESIGNATED'];
- check(id(s.id)&&s.revision===v.offerRevision&&s.canPay===false&&line(s.channel,250)&&
+ check(id(s.id)&&s.revision===v.offerRevision&&typeof s.canPay==='boolean'&&line(s.channel,250)&&
   Array.isArray(s.documents)&&s.documents.length===kinds.length);
  const tasks=new Set();
  const documents=kinds.map(kind=>{
@@ -60,9 +60,24 @@ function readSigning(row,v){
  });
  check(agency?Date.parse(s.authorizationEndsAt)>Date.parse(v.endsAt):s.authorizationEndsAt===null);
  const stopped=s.documents.some(d=>['WITHDRAWN','DECLINED','EXPIRED','RETIRED'].includes(d.status));
- const same=lines.every(l=>['creditor','issuer','refundPayer','collect','refund'].every(key=>l[key]===lines[0][key]));
- const groups=same?[{...lines[0],label:lines.map(l=>l.label).join('、')}]:lines;
- return {documents,lines,groups,channel:s.channel,ready:s.ready,expiry:agency?local(s.authorizationEndsAt):'',
-  hint:stopped?'本次签署已停止，请联系平台核对。':s.ready?'所需文件已归档，付款及预约确认另行办理。':'请逐份核对原文。轮到您签署时，可进入文件办理。'};
+ const groups=[];
+ for(const l of lines){
+  const match=groups.find(g=>['creditor','issuer','refundPayer','collect','refund'].every(key=>g[key]===l[key]));
+  if(match)match.label+='、'+l.label;
+  else groups.push({...l});
+ }
+ if(s.canPay){
+  check(s.ready&&!s.paymentMessage&&['微信支付','微信小程序支付','微信小程序微信支付'].includes(s.channel.trim())&&
+   lines.every(l=>(l.collect||l.creditor)===name('PLATFORM')&&(l.refund||l.refundPayer)===name('PLATFORM')));
+ }
+ check(!s.paymentMessage||line(s.paymentMessage,240));
+ return {id:s.id,canPay:s.canPay,documents,lines,groups,channel:s.channel,ready:s.ready,expiry:agency?local(s.authorizationEndsAt):'',
+  hint:stopped?'本次签署已停止，请联系平台核对。':s.canPay?'文件已归档。请在预留到期前完成预付，到账并核对车源后确认预约。':s.ready?(s.paymentMessage||'所需文件已归档，付款及预约确认另行办理。'):'请逐份核对原文。轮到您签署时，可进入文件办理。'};
 }
-module.exports={readReview,local,readSigning};
+function readCheckout(row,v,s){
+ check(s?.ready&&s.canPay&&row?.orderId===v.orderId&&row.designationId===v.designationId&&row.offerId===v.offerId&&
+  row.signingId===s.id&&row.fingerprint===v.fingerprint&&row.expiresAt===v.expiresAt&&id(row.billId)&&
+  row.amountFen===v.charges.rent+v.charges.service+v.charges.transport&&['AWAITING_PAYMENT','CONFIRMED'].includes(row.status));
+ return row.billId;
+}
+module.exports={readReview,local,readSigning,readCheckout};

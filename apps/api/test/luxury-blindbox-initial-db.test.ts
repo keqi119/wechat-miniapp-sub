@@ -13,7 +13,7 @@ import {command,JourneyHarness} from './seven-module-journey-fixtures';
 import {blindBoxR4Texts} from '../src/luxury-blindbox/r4-documents';
 import {runR4Delivery,prepareRotationCars} from './luxury-blindbox-delivery-fixture';
 
-for(const r4 of [false,true])test(r4?'R4 accepted order proceeds through B01, B02 and real delivery and return':'first blind-box quote requires current real risk evidence and confirmation binds one order, draft contract and exact bills',
+for(const [r4,exchange] of [[false,null],[true,null],[true,'PAY'],[true,'EXPIRED']] as const)test(exchange?'R4 designated exchange '+exchange:r4?'R4 accepted order proceeds through B01, B02 and real delivery and return':'first blind-box quote requires current real risk evidence and confirmation binds one order, draft contract and exact bills',
  {skip:(r4&&missingDocuments('blindbox'))||process.env.NODE_ENV!=='test'},async ctx=>{
   const h=new JourneyHarness();
   const flags=['WECHAT_MINIPROGRAM_APP_ID','WECHAT_ADDITIONAL_MINIPROGRAMS_JSON','LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED',
@@ -116,7 +116,7 @@ for(const r4 of [false,true])test(r4?'R4 accepted order proceeds through B01, B0
    const credit=await h.post('/admin/applications/'+appId+'/credit-verifications',{
     consentId:consent.consent.id,creditRevision:consent.creditRevision,band:'B700_749',customerPresented:true,idempotencyKey:randomUUID(),
    });
-   const orderTerms={customerAddress:'合成地址',handoverLocation:'合成交付中心',platformContact:'合成平台服务中心',payee:'合成出租方',collectionAgent:'无',refundPayer:'合成出租方',refundAgent:'无',channel:'合成渠道',authorityReference:'合成授权第1版',totalMonths:3};
+   const orderTerms={customerAddress:'合成地址',handoverLocation:'合成交付中心',platformContact:'合成平台服务中心',payee:'合成出租方',collectionAgent:'无',refundPayer:'合成出租方',refundAgent:'无',channel:exchange?'微信支付':'合成渠道',authorityReference:'合成授权第1版',totalMonths:3};
    const prepared=await h.post(item+'/candidate',{...command(attached.revision),...(r4?{orderTerms}:{})});
    assert.equal(prepared.candidate.reviewStatus,'DRAFT');
    await h.reject(item+'/quote',command(prepared.revision),h.maker,'RISK_REVIEW_REQUIRED');
@@ -154,7 +154,7 @@ for(const r4 of [false,true])test(r4?'R4 accepted order proceeds through B01, B0
     ['DEPOSIT',0,8762400,'DRAFT'],...Array.from({length:segmentMonths},(_,i)=>['SUBSCRIPTION',i+1,4381200,'DRAFT']),
    ]);
    assert.equal(h.payment.providerCalls+h.esignCalls+h.externalCalls,0);
-   if(r4)await runR4Delivery(h,ctx,order,customer,other,startsAt);
+   if(r4)await runR4Delivery(h,ctx,order,customer,other,startsAt,exchange);
   }finally{
    try{
     if(packageId&&!r4)await h.db.serial(async tx=>{

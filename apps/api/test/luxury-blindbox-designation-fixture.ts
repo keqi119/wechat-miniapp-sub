@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {checkoutJourney} from './luxury-blindbox-checkout-fixture';
 import {designationKinds,type DesignationKind} from '../src/luxury-blindbox/designation-document-kinds';
 import {designationPreparation,requireDesignationArchives} from '../src/luxury-blindbox/designation-documents';
 import {sweepDesignationOffers} from '../src/luxury-blindbox/designation-offers';
@@ -8,7 +9,7 @@ import type {LuxuryBlindBoxCustody} from '@prisma/client';
 import type {JourneyHarness} from './seven-module-journey-fixtures';
 import {alternateMainCar} from './luxury-scenario-fixture';
 
-export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCustody,customer:any,other:any,archive:(kind:DesignationKind,id:string,revision:number)=>Promise<void>){
+export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCustody,customer:any,other:any,archive:(kind:DesignationKind,id:string,revision:number)=>Promise<void>,exchange:'PAY'|'EXPIRED'|null=null){
  const orderId=used.orderId;
  const first=await h.db.vehicle.findUniqueOrThrow({where:{id:used.vehicleId}});
  const agreement=await h.db.partnerAgreementVehicle.findFirstOrThrow({where:{vehicleId:first.id}});
@@ -60,7 +61,9 @@ export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCus
  const releaseUrl=(id:string)=>admin+'/'+firstRequest.id+'/offers/'+id+'/release';
  const expiresAt=new Date(Date.now()+1800000).toISOString();
  const body={revision:0,...params,previewHash:preview.sourceHash,expiresAt,idempotencyKey:randomUUID()};
+ const checkoutFlag=process.env.LUXURY_BLIND_BOX_CHECKOUT_ENABLED;
  const old=process.env.LUXURY_BLIND_BOX_RESERVATION_EXPIRY_ENABLED;
+ process.env.LUXURY_BLIND_BOX_CHECKOUT_ENABLED=exchange?'true':'false';
  try{
   process.env.LUXURY_BLIND_BOX_RESERVATION_EXPIRY_ENABLED='false';
   const disabled=await h.raw(publish,body,h.maker);
@@ -176,6 +179,8 @@ export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCus
   assert.equal(member.signing.id,signingId);assert.equal(member.signing.ready,false);
   assert.equal(member.signing.lines.length,3);
   assert.doesNotMatch(JSON.stringify(member),/customerId|vehicleId|agreementHash|storageKey|createdBy|authorityReference/);
+  const payInput={signingId,fingerprint:facts.fingerprint,idempotencyKey:randomUUID()};
+  if(exchange)await h.reject(live+'/checkout',payInput,customer,'BLIND_BOX_DESIGNATION_DOCUMENT_REQUIRED');
   const kinds=designationKinds(facts.requiresB03);
   assert.deepEqual(member.signing.documents.map((d:any)=>d.kind),kinds);
   await assert.rejects(h.db.serial(tx=>requireDesignationArchives(tx,signingId,new Date())));
@@ -193,6 +198,7 @@ export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCus
   const proof=await h.db.serial(tx=>requireDesignationArchives(tx,signingId,new Date()));
   assert.equal(proof.length,kinds.length);
   assert.equal((await h.get(staffPath)).signing.ready,true);
+  if(exchange)await h.reject(live+'/checkout',payInput,customer,'BLIND_BOX_DESIGNATION_COLLECTION');
   await h.db.vehicle.update({where:{id:target.id},data:{conditionDisclosure:'签后补充车况，须重新核对'}});
   await h.reject(memberPath,undefined,customer,'BLIND_BOX_DESIGNATION_SIGNING_CHANGED');
   await assert.rejects(h.db.serial(tx=>requireDesignationArchives(tx,signingId,new Date())));
@@ -235,9 +241,13 @@ export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCus
    const required=designationKinds(details.requiresB03);
    for(const kind of required)await archive(kind,secondId,0);
    const check=(await h.get(self+'/signing',customer)).signing;
-   assert.equal(check.ready,true);assert.equal(check.canPay,false);assert.equal(check.documents.length,required.length);
+   assert.equal(check.ready,true);assert.equal(check.canPay,!!exchange);assert.equal(check.documents.length,required.length);
    assert.ok(check.lines.every((l:any)=>l.collectionAgent!=='无'&&l.refundAgent!=='无'));
    assert.equal((await h.db.serial(tx=>requireDesignationArchives(tx,secondId,new Date()))).length,required.length);
+   if(exchange){
+    await checkoutJourney(h,used,customer,other,exchange,self,secondId,details);
+    return req.id;
+   }
    await h.post(path+'/'+req.id+'/cancel',{revision:0},customer);
   }finally{
    await h.db.vehicle.updateMany({where:{id:{in:extras}},data:{catalogPublished:false}});
@@ -246,6 +256,8 @@ export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCus
   assert.equal(await h.db.bill.count({where:{orderId}}),before);
   assert.equal((await h.db.order.findUniqueOrThrow({where:{id:orderId}})).currentAssignmentId,used.assignmentId);
  }finally{
+  if(checkoutFlag===undefined)delete process.env.LUXURY_BLIND_BOX_CHECKOUT_ENABLED;
+  else process.env.LUXURY_BLIND_BOX_CHECKOUT_ENABLED=checkoutFlag;
   if(old===undefined)delete process.env.LUXURY_BLIND_BOX_RESERVATION_EXPIRY_ENABLED;
   else process.env.LUXURY_BLIND_BOX_RESERVATION_EXPIRY_ENABLED=old;
  }

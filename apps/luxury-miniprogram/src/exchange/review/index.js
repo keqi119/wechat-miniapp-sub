@@ -1,5 +1,5 @@
 const service=require('../../services/index');
-const {readReview,local,readSigning}=require('./model');
+const {readReview,local,readSigning,readCheckout}=require('./model');
 const {go}=require('../../utils/page');
 const clean={view:null,signing:null,checking:false,reviewed:false,busy:false,loading:false,problem:'',login:false};
 Page({
@@ -73,6 +73,21 @@ Page({
   }catch(e){
    if(!this.current(seq))return;
    this.stop();this.setData({...clean,problem:e.message||'文件已变化，请刷新。'});
+  }
+ },
+ async checkout(){
+  const {view,signing,busy}=this.data,seq=this.seq;
+  if(busy||!view?.receiptText||!signing?.canPay||!this.current(seq))return;
+  this.setData({busy:true,problem:''});
+  try{
+   const row=await service.checkoutDesignation(view,signing);
+   if(!this.current(seq))return;
+   const billId=readCheckout(row,view,signing);
+   this.setData({busy:false});
+   go('/pages/record/index?type=bills&id='+encodeURIComponent(billId));
+  }catch(e){
+   if(!this.current(seq))return;
+   this.stop();this.setData({...clean,problem:e.statusCode>=400&&e.statusCode<500?e.message:'暂时无法核对预付账单。请刷新或前往「我的」查看账单。'});
   }
  },
  async submit(){

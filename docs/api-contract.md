@@ -982,3 +982,17 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - `fees` 必含 `rent`、`service`、`transport`。运输费为零时 `transport=null`。各行明确 `creditor,issuer,refundPayer`（`OWNER`、`PLATFORM` 或跨出租方时的 `ACTUAL_OWNER`）和 `collectionAgent,refundAgent`（`DIRECT`、`PLATFORM`）。平台自身直接收退不得重复列为受托代收退。委托时需提交覆盖用车期间的截止时刻，其余使用空值。客户端无权指定金额。
 - 复用运营电子文书的准备、发起、同步，客户和企业实名本人阅读签署及回调归档流程。`resourceId` 为本次 `signing.id`，准备时核验预留版本。B04 指定换用模块为 `BLIND_BOX_DESIGNATED`。跨方须同时使用 `BLIND_BOX_CROSS_DESIGNATED` 和 `BLIND_BOX_DESIGNATED_LESSOR`（B03）。跨方两份均须客户、订阅出租方、实际出租方、平台四方签署。保留原合同与本次文书的模板及正文摘要、主体、车况、保险、费用、有效期和签署证据快照。合作商中心在专用电子文书的角色映射中只补入登录企业自身的引用。
 - 归档复核原件、签署顺序与主体、模板、收讫时间、业务摘要和签后文件。迟到的归档回执只记录签署证据，不延长或恢复预留。签署本身不创建账单、不扣款、不登记交付、不重置轮换周期。
+
+## 2026-12-13 · 豪车 1.3.6 随机抽卡指定换车预付
+
+仅适用于原签 R4 且实际交付、在用的随机抽卡订单。货币单位为整数分。既有指定换车报价保留期为左闭右开。
+
+- 在 `/customer/luxury/blind-box/orders/:orderId/designations/:id/offers/:offerId` 下，`GET /signing` 保留归档状态 `ready`，新增 `signing.paymentMessage`。仅所需文书已归档、所有应收费用约定允许平台收退、约定微信支付、交易和收款已开放且无本次待核对记录时，`signing.canPay` 才可为真。列表和签前披露的 `canPay:false` 仍表示不能从列表或查收动作直接支付。未授权、线下渠道或状态存疑时展示核对说明，禁止擅自改变收款主体。
+- 同一路径下 `POST /checkout` 只接受 `signingId,fingerprint,idempotencyKey`。绑定客户、原小程序、订单、申请、预留、实际出租方、查收快照、同方 B04 或跨方 B04 和 B03 原件、收退主体、车况、保险与往返车源。价格、日期和实车均由服务端复核。响应为 `orderId,designationId,offerId,signingId,fingerprint,status,amountFen,billId,expiresAt`。一个预留一张 `BLIND_BOX_DESIGNATION_PREPAY` 账单，重复发起恢复该账单。已确认重试返回 `CONFIRMED`。客户进入原账单核对后主动发起微信支付。
+- 预付仅归集指定租金、一次服务费及有价运输。仅在原交易开关和收款开关均开启时发起。回执核对使用交易之前的有效约定，不以开关关闭为由丢弃既有流水。处理时间须仍在保留期内，渠道成功时间不得早于开账秒或晚于处理时刻。真实付款记录另有商户、小程序、付款人、交易号与金额校验。
+- 确认成功后，申请与预留共同进入 `CONFIRMED`，原 `expiresAt` 作为报价历史保留，车辆锁的过期时间清空，库存标记 `BOOKED_OUTBOUND` 和适用时的 `BOOKED_RETURN`。不再按限时预留释放。用车段末直接交还时仅占换出车。付款不改变在用车、交接或当月里程，不在收款时发积分或分成。
+- 预留到期或提前撤回后，未付账单作废。迟到、条件变化或状态异常的成功回执保留实收事实并标记收款核对，原预约不会复活。客户和有权运营在申请列表通过可选 `paymentReview:true` 得知待核对状态。重复回执不重复确认或入账。已付取消及返程按后续交接和退款记录处理，普通撤回不可操作已付预约。
+
+- 豪车小程序「我的」中的本人账单、付款记录及对应通知支持随机抽卡订单。记录列表和详情仍逐单校验客户归属与应用，订单、交接及其他资料沿用各自的读取权限。
+
+- 指定换车预付款独立核对。缺少基于实际履约情况的应退明细时，通用退款申请不能直接支用该笔实收。

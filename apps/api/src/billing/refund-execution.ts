@@ -1,3 +1,4 @@
+import {designationBillType} from '../luxury-blindbox/designation-checkout-policy';
 import {refundCashState} from './refund-proof';
 import {readPaymentDepositApplied} from './deposit-applications';
 import {ensure} from '../common/errors';
@@ -19,6 +20,8 @@ export async function lockRefund(tx:any,id:string){
  return tx.refund.findUniqueOrThrow({where:{id},include:{payment:{include:{bill:true}}}});
 }
 export async function refundObligationGuard(tx:any,payment:any,amount:number,obligationId?:string,excludeId?:string,execution?:{method:string;accountHash?:string;collectAccountOnly?:boolean}){
+ const bill=await tx.bill.findUniqueOrThrow({where:{id:payment.billId}});
+ ensure(bill.type!==designationBillType,409,'BLIND_BOX_DESIGNATION_REFUND_REQUIRED','请先核对指定换车预约及对应的应退明细，再按原支付记录办理退款');
  const depositApplied=await readPaymentDepositApplied(tx,payment.id);
  if(depositApplied){const refunds=await tx.refund.findMany({where:{paymentId:payment.id,id:{not:excludeId??''}}});ensure(amount<=payment.amount-refundCashState(refunds).reserved-depositApplied,409,'REFUND_DEPOSIT_APPLIED','保证金已用于本单债务，不可重复退还');}
  if(!obligationId){
@@ -29,7 +32,7 @@ export async function refundObligationGuard(tx:any,payment:any,amount:number,obl
    ensure(amount<=payment.amount-refundCashState(refunds).reserved-unused,409,'REFUND_OBLIGATION_REQUIRED');
   }
   ensure(!payment.reconciliationRequired,409,'PAYMENT_RECONCILIATION_REQUIRED');return null;}
- const o=await tx.refundObligation.findUnique({where:{id:obligationId}}),bill=await tx.bill.findUniqueOrThrow({where:{id:payment.billId}});
+ const o=await tx.refundObligation.findUnique({where:{id:obligationId}});
  ensure(o&&o.paymentId===payment.id&&o.customerId===payment.customerId&&o.orderId===bill.orderId&&bill.customerId===o.customerId&&canonicalHash(o.source)===o.sourceHash&&o.source.originalPaymentAmount===payment.amount&&payment.status==='SUCCEEDED'&&payment.providerTransactionId&&payment.succeededAt,409,'REFUND_OBLIGATION_SOURCE');
  if(o.sourceKind==='LUXURY_REDUCTION'){
   const a=await tx.billAdjustment.findFirst({where:{id:o.source.adjustmentId,billId:bill.id,lineId:o.sourceId,orderId:bill.orderId,customerId:o.customerId},include:{line:{include:{settlement:true}}}});

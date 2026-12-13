@@ -1,3 +1,5 @@
+import {designationBillType} from '../luxury-blindbox/designation-checkout-policy';
+import {guardDesignationBill,recordDesignationReceipt} from '../luxury-blindbox/designation-checkout';
 import {retentionBillType} from '../luxury-blindbox/retention';
 import {guardRetentionBill} from '../luxury-blindbox/retention-billing';
 import {rotationOverdueType} from '../luxury-blindbox/rotation-assessment';
@@ -55,7 +57,8 @@ export class BillingService {
     if(order.businessKind==='LUXURY_BLIND_BOX'){
       ensure(process.env.LUXURY_BLIND_BOX_CHECKOUT_ENABLED==='true',503,'BLIND_BOX_CHECKOUT_DISABLED','盲盒首段线上收款暂未开放');
       if(useSettlement(bill.type))await requireContractReady(tx,order.id,'PAYMENT');
-      if(bill.type===rotationOverdueType)await guardRotationOverdueBill(tx,bill,order,this.clock());
+      if(bill.type===designationBillType)await guardDesignationBill(tx,bill,order,this.clock());
+      else if(bill.type===rotationOverdueType)await guardRotationOverdueBill(tx,bill,order,this.clock());
       else if(bill.type===retentionBillType)await guardRetentionBill(tx,bill,order,this.clock());
       else await guardInitialBlindBoxPayment(tx,bill,order,this.clock());
       return;
@@ -163,7 +166,7 @@ export class BillingService {
         const current=!payment.succeededAt&&channelSuccessAt?await tx.payment.update({where:{id:paymentId},data:{succeededAt:channelSuccessAt}}):payment;
         if(event.status==='SUCCEEDED'){
           const order=await tx.order.findUnique({where:{id:payment.bill.orderId},select:{businessKind:true,id:true}});
-          if(order?.businessKind==='LUXURY_BLIND_BOX'&&!current.reconciliationRequired&&!useSettlement(payment.bill.type))blindBoxOrderId=order.id;
+          if(order?.businessKind==='LUXURY_BLIND_BOX'&&!current.reconciliationRequired&&payment.bill.type!==designationBillType&&!useSettlement(payment.bill.type))blindBoxOrderId=order.id;
           else if(order?.businessKind!=='LUXURY_BLIND_BOX')await recordSimpleRevenuePayment(tx,paymentId);
         }
         return current;
@@ -187,7 +190,8 @@ export class BillingService {
         }
         const luxuryPayment=order.businessKind==='LUXURY_MAINCAR'&&['SUBSCRIPTION','LUXURY_SCENE','LUXURY_EXTENSION','LUXURY_SETTLEMENT','LUXURY_SUBSCRIPTION_SETTLEMENT'].includes(payment.bill.type);
         if(!reconciliationReason&&blindBoxPayment){
-          try{if(payment.bill.type===rotationOverdueType)await guardRotationOverdueBill(tx,payment.bill,order,channelSuccessAt??confirmedAt);
+          try{if(payment.bill.type===designationBillType)await guardDesignationBill(tx,payment.bill,order,confirmedAt,{payment,paidAt:channelSuccessAt,transactionId:event.transactionId});
+           else if(payment.bill.type===rotationOverdueType)await guardRotationOverdueBill(tx,payment.bill,order,channelSuccessAt??confirmedAt);
            else if(payment.bill.type===retentionBillType)await guardRetentionBill(tx,payment.bill,order,channelSuccessAt??confirmedAt);
            else await guardInitialBlindBoxPayment(tx,payment.bill,order,confirmedAt,{at:channelSuccessAt});}
           catch(error){if(!(error instanceof HttpException))throw error;reconciliationReason=this.code(error)||'BLIND_BOX_PAYMENT_REVIEW';}
@@ -208,12 +212,16 @@ export class BillingService {
         await notify(tx, payment.customerId, '付款已确认', '渠道已核验付款到账。', 'payments', payment.id);
       }
       const updated = await tx.payment.update({ where: { id: paymentId }, data: { status: event.status, ...(event.transactionId ? { providerTransactionId: event.transactionId } : {}),...(event.status==='SUCCEEDED'?{revision:{increment:1},reconciliationRequired:!!reconciliationReason,reconciliationReason,succeededAt:payment.succeededAt||channelSuccessAt||confirmedAt}:{}) } });
+      if(event.status==='SUCCEEDED'&&blindBoxPayment&&payment.bill.type===designationBillType)
+        await recordDesignationReceipt(tx,payment.bill.id,payment.id,confirmedAt,updated.succeededAt??confirmedAt,reconciliationReason);
       if(event.status==='SUCCEEDED'&&!blindBoxPayment)await recordSimpleRevenuePayment(tx,paymentId);
       if(event.status==='SUCCEEDED'&&payment.bill.luxurySegmentId)await(await import('../luxury-subscription/finance-cancellation')).prepareSegmentReductionRefunds(tx,payment.billId);
       if(event.status==='SUCCEEDED'&&!reconciliationReason){
         if(blindBoxPayment){
-          await recordBlindBoxReceiptPoints(tx,payment.bill,confirmedAt);
-          if(!useSettlement(payment.bill.type))blindBoxOrderId=payment.bill.orderId;
+          if(payment.bill.type!==designationBillType){
+            await recordBlindBoxReceiptPoints(tx,payment.bill,confirmedAt);
+            if(!useSettlement(payment.bill.type))blindBoxOrderId=payment.bill.orderId;
+          }
         }else{
           if(process.env.LUXURY_POINTS_ACCRUAL_ENABLED==='true')await recordLuxuryPointsBill(tx,payment.billId,confirmedAt);
           await advanceToHandover(tx,payment.bill.orderId);
@@ -239,6 +247,8 @@ export class BillingService {
     const claim = await this.db.serial(async tx => {
       const reference=await tx.bill.findFirst({where:{id:billId,customerId:customer.id}});ensure(reference,404,'NOT_FOUND','账单不存在');await lockOrder(tx,reference.orderId);
       const bill=await tx.bill.findUniqueOrThrow({where:{id:billId}}),order=await tx.order.findUniqueOrThrow({where:{id:bill.orderId}});
+      if(bill.type===designationBillType)ensure(selected&&selected.appId===customer.appId&&order.originAppId===customer.appId&&selected.merchantId,
+        409,'PAYMENT_APP_MISMATCH','请从本单原小程序支付并核对收款商户');
       await this.paymentGuards(tx,bill,order);
       const existing = await tx.payment.findUnique({ where: { customerId_idempotencyKey: { customerId: customer.id, idempotencyKey } } });
       if (existing) ensure(existing.billId === billId, 409, 'IDEMPOTENCY_CONFLICT', '请求编号已用于其他账单');

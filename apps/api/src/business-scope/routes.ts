@@ -69,10 +69,15 @@ async function checkResource(tx:any,scope:CustomerBusinessScope,category:string,
  if(!orderId)return missing();
  await requireOrderScope(tx,scope,orderId,{includeBlindBox});
 }
+// The subscription order is served by its own workspace. Only personal issued
+// bills and their payment receipts share the record viewer with other products.
+function financialRecord(scope:CustomerBusinessScope,category:string){
+ return scope.appId===luxuryAppId&&(category==='bills'||category==='payments');
+}
 async function visibleNotification(tx:any,scope:CustomerBusinessScope,row:any){
  const type=row.resourceType,id=row.resourceId;
  if(!type||!id||!['orders','applications','payments','refunds',...Object.keys(models)].includes(type))return false;
- try{await checkResource(tx,scope,type,id,type==='handovers'&&await blindBoxHandoverVisible(tx,scope,id));return true;}
+ try{await checkResource(tx,scope,type,id,financialRecord(scope,type)||type==='handovers'&&await blindBoxHandoverVisible(tx,scope,id));return true;}
  catch(error:any){if(error.getStatus?.()===404)return false;throw error;}
 }
 async function blindBoxHandoverVisible(tx:any,scope:CustomerBusinessScope,id:string){
@@ -85,7 +90,7 @@ export async function scopedRecordWhere(tx:any,scope:CustomerBusinessScope,type:
   const allowed=[];for(const row of notes)if(await visibleNotification(tx,scope,row))allowed.push(row.id);
   return {id:{in:allowed}};
  }
- const ids=await scopedOrderIds(tx,scope);
+ const ids=await scopedOrderIds(tx,scope,{includeBlindBox:financialRecord(scope,type)});
  if(type==='orders')return {id:{in:ids}};
  if(type==='payments')return {OR:[{appId:scope.appId},...(scope.appId===miniappRegistry().legacyAppId?[{appId:null}]:[])],bill:{orderId:{in:ids},customerId:scope.customerId}};
  return {orderId:{in:ids}};
@@ -106,7 +111,7 @@ export async function assertBusinessRoute(tx:any,scope:CustomerBusinessScope,pat
   category==='bills'&&parts.length===4&&parts[3]?.toLowerCase()==='pay'||
   category==='payments'&&(parts.length===3||parts.length===4&&parts[3]?.toLowerCase()==='close');
  if(['technical-acceptances','virtual-acceptance'].includes(category)||category==='applications'&&!id)requireBusinessKind(scope,'STANDARD_SUBSCRIPTION');
- if(category==='records'&&parts[3])await checkResource(tx,scope,id,parts[3]);
+ if(category==='records'&&parts[3])await checkResource(tx,scope,id,parts[3],parts.length===4&&financialRecord(scope,id));
  else if(category==='electronic-documents'&&id?.toLowerCase()==='workspace')await checkResource(tx,scope,'orders',parts[3],includeBlindBox);
  else if(id&&(['orders','applications','files','payments','refunds','notifications','usage-segments'].includes(category)||Object.hasOwn(models,category)))await checkResource(tx,scope,category,id,includeBlindBox);
  for(const value of [request.body?.orderId,request.query?.orderId])if(value!=null){

@@ -22,7 +22,7 @@ const blindBoxHoldSelect={
 } satisfies Prisma.VehicleHoldSelect;
 type HoldSource=Prisma.VehicleHoldGetPayload<{select:typeof blindBoxHoldSelect}>;
 type ReservationSource=NonNullable<HoldSource['blindBoxReservation']>;
-type WorkflowStage='DESIGNATION_OUTBOUND'|'DESIGNATION_RETURN'|'RESERVATION_HELD'|'AWAITING_DRAW'|'DRAWN'|'CONFIRMED';
+type WorkflowStage='BOOKED_OUTBOUND'|'BOOKED_RETURN'|'DESIGNATION_OUTBOUND'|'DESIGNATION_RETURN'|'RESERVATION_HELD'|'AWAITING_DRAW'|'DRAWN'|'CONFIRMED';
 const drawStages=new Map<string,WorkflowStage>([['READY','AWAITING_DRAW'],['DRAWN','DRAWN'],['CONFIRMED','CONFIRMED']]);
 
 function holdDetails(holdId:string,reservation:ReservationSource,stage:WorkflowStage,expiresAt:Date|null,now:Date){
@@ -39,14 +39,16 @@ function describeBlindBoxHold(hold:HoldSource,now:Date,rotationReservation?:Rese
  const {id,kind,vehicleId,expiresAt,orderId,blindBoxReservation,blindBoxAllocation}=hold;
  if(kind===designationHoldKind){
   const o=hold.designationOffer,r=o?.designation.custody.reservation;
-  if(!o||!r||o.status!=='HELD'||o.designation.status!=='REQUESTED'||!expiresAt||+o.expiresAt!==+expiresAt||
+  const booked=o?.status==='CONFIRMED'&&o.designation.status==='CONFIRMED'&&expiresAt===null;
+  if(!o||!r||(!booked&&(o.status!=='HELD'||o.designation.status!=='REQUESTED'||!expiresAt||+o.expiresAt!==+expiresAt))||
    r.status!=='PROMOTED'||r.appId!==luxuryAppId||o.orderId!==orderId||r.orderId!==orderId||r.customerId!==o.customerId||
    r.ruleVersionId!==blindBoxR4RuleVersion)return;
   try{
    const s=verifiedOffer(o);
    const leg=s.legs.find(l=>l.stock.id===vehicleId&&l.holdId===hold.id&&l.role===hold.capacityRole);
    if(!leg||s.requestSourceHash!==o.designation.sourceHash||s.segmentId!==r.id)return;
-   const stage=leg.role==='OUTBOUND'?'DESIGNATION_OUTBOUND':'DESIGNATION_RETURN';
+   const stage=booked?(leg.role==='OUTBOUND'?'BOOKED_OUTBOUND':'BOOKED_RETURN'):
+    leg.role==='OUTBOUND'?'DESIGNATION_OUTBOUND':'DESIGNATION_RETURN';
    return {...holdDetails(id,r,stage,expiresAt,now),startsAt:leg.startsAt,endsAt:leg.endsAt,cycle:'DESIGNATION' as const};
   }catch{return;}
  }

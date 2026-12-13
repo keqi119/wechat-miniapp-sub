@@ -1,5 +1,6 @@
 import type {Prisma} from '@prisma/client';
 import {ensure} from '../common/errors';
+import {checkoutAvailability} from './designation-checkout-policy';
 import {canonicalHash} from '../customers/types';
 import {loadElectronicArchiveProof} from '../electronic-documents/archive';
 import type {ElectronicPreparationContext} from '../electronic-documents/prepare';
@@ -62,8 +63,11 @@ export async function archiveDesignation(tx:Tx,task:Bound){
 }
 
 export async function requireDesignationArchives(tx:Tx,id:string,at:Date){
+ return (await archivedDesignation(tx,id,at)).proof;
+}
+export async function archivedDesignation(tx:Tx,id:string,at:Date){
  const f=await readSigningSource(tx,id,at);
- return checkedArchives(tx,id,at,f);
+ return {f,proof:await checkedArchives(tx,id,at,f)};
 }
 
 async function checkedArchives(tx:Tx,id:string,at:Date,f:DesignationSource){
@@ -102,6 +106,9 @@ export async function signingView(tx:Tx,scope:DesignationScope,owner:{customerId
  }
  const ready=documents.every(x=>x.status==='ARCHIVED');
  if(ready)await checkedArchives(tx,s.id,now,f);
- return {...head,signing:{id:s.id,revision:f.offerRevision,ready,canPay:false,documents,channel:f.baseTerms.channel,
+ const issue=ready?checkoutAvailability(f.terms,f.baseTerms.channel,now):'';
+ const checkout=ready?await tx.luxuryBlindBoxDesignationCheckout.findUnique({where:{signingId:s.id},select:{status:true}}):null;
+ const paymentMessage=checkout&&checkout.status!=='AWAITING_PAYMENT'?'本单已有收款记录，请联系平台核对，暂勿重复支付。':issue;
+ return {...head,signing:{id:s.id,revision:f.offerRevision,ready,canPay:ready&&!paymentMessage,paymentMessage,documents,channel:f.baseTerms.channel,
   lines:designationLines(f),authorizationEndsAt:f.terms.authorizationEndsAt}};
 }

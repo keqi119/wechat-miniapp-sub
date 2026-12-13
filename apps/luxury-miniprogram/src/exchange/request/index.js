@@ -2,7 +2,7 @@ const service=require('../../services/index');
 const {go,confirm}=require('../../utils/page');
 const {selection,readList,readOptions,readRecord,line}=require('./model');
 
-const clear={current:null,pending:null,items:[],quote:null,chosen:null,date:'',time:'',days:3,
+const clear={paymentReview:false,current:null,pending:null,items:[],quote:null,chosen:null,date:'',time:'',days:3,
  outboundLocation:'',returnLocation:'',same:false,problem:'',message:'',error:'',ok:'',history:false,
  loading:false,busy:false,checking:false,failed:false,unknown:false};
 const periods=Array.from({length:12},(_,i)=>(i+3)+' 天');
@@ -16,7 +16,7 @@ Page({
  },
  scheduleExpiry(state){
   const p=state.pending,seq=this.seq;
-  if(!p?.held)return;
+  if(!p?.held||p.booked)return;
   const delay=Date.parse(p.expiresAt)-Date.parse(state.checkedAt);
   this.expiry=setTimeout(()=>{
    if(!this.visible||seq!==this.seq||!this.current(seq))return;
@@ -60,7 +60,7 @@ Page({
  },
  review(){
   const p=this.data.pending;
-  if(this.data.busy||!this.current()||!p?.held||!p.offerId)return;
+  if(this.data.busy||!this.current()||!p?.held||p.booked||!p.offerId)return;
   go('/exchange/review/index?orderId='+this.orderId+'&designationId='+p.id+'&offerId='+p.offerId);
  },
  signIn(){go('/pages/profile/index');},
@@ -132,7 +132,7 @@ Page({
  },
  async cancel(){
   const seq=this.seq,pending=this.data.pending;
-  if(!this.current()||this.data.busy||!pending)return;
+  if(!this.current()||this.data.busy||!pending||pending.booked)return;
   this.setData({busy:true,error:'',ok:''});
   try{
    if(!await confirm('撤回换车申请？','平台确认前撤回不收费。')||!this.current(seq))return;

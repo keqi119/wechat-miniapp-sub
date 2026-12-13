@@ -74,9 +74,9 @@ export function verifiedOffer(row:Offer){
 type Hold={id:string;vehicleId:string;orderId:string|null;kind:string;capacityRole:string|null;designationOfferId:string|null;status:string;expiresAt:Date|null};
 export function assertOfferHolds(offer:Offer,holds:Hold[]){
  const {legs}=verifiedOffer(offer);
- consistent(offer.status==='HELD'&&holds.length===legs.length&&legs.every(l=>holds.some(h=>h.kind===designationHoldKind&&
+ consistent((offer.status==='HELD'||offer.status==='CONFIRMED')&&holds.length===legs.length&&legs.every(l=>holds.some(h=>h.kind===designationHoldKind&&
   h.orderId===offer.orderId&&h.designationOfferId===offer.id&&h.capacityRole===l.role&&h.status==='HELD'&&h.id===l.holdId&&
-  h.vehicleId===l.stock.id&&h.expiresAt&&+h.expiresAt===+offer.expiresAt)));
+  h.vehicleId===l.stock.id&&(offer.status==='CONFIRMED'?h.expiresAt===null:h.expiresAt&&+h.expiresAt===+offer.expiresAt))));
  return legs;
 }
 
