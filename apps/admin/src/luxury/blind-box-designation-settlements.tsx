@@ -3,6 +3,7 @@ import {api,can,money} from '../core';
 import {endpoint,FormFields} from '../domain-ui';
 import {ErrorNotice} from '../ui';
 import {useRead} from './workspace';
+import {LateReview} from './blind-box-designation-late';
 import {beijingField} from './blind-box-custody-model';
 import {usageProposal,performanceCauses,type UsageForm,actions,assessment,blankCost,causes,kinds,stages,verifySettlement,type Cost,type Form,type Proposed,type Statement} from './designation-settlement-model';
 const when=(t:string)=>beijingField(t).slice(0,16).replace('T',' ');
@@ -172,6 +173,7 @@ function Operations({row,path,write,reload}:{row:Statement;path:string;write:boo
  const {send,busy,error,fail}=useAction(reload),permitted=write&&allowed('luxury.write');
  return <div className="designation-signing designation-statement">
   <Figures row={row} proof={path}/>
+  {row.late&&<LateReview key={row.paymentId+row.late.status+row.late.returnedAt} value={row.late} path={path} write={permitted} reload={reload}/>}
   <div className="blind-application-line">
    {row.canAssess&&permitted&&row.performance&&<PrepareUsage row={row} send={(_,b)=>send(path+'/assessment',b)} busy={busy} fail={fail}/>}
    {row.canAssess&&permitted&&!row.performance&&allowed('files.write')&&<Prepare row={row} send={(_,b)=>send(path+'/assessment',b)} busy={busy} fail={fail}/>}

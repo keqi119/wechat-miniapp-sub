@@ -9,6 +9,7 @@ import {assertOfferHolds,designationHoldKind} from './designation-offer-state';
 import {lockOfferVehicles,releaseHeldOffer} from './designation-offer-release';
 import {checkedObligations,issueDesignationRefund} from './designation-refunds';
 import {assessUsage,type PerformanceInput} from './designation-performance';
+import {readDesignationLate} from './designation-late';
 import {performanceFor} from './designation-performance-source';
 import {canReplaceAssessment,measureCancellation,type AssessmentInput,type CustomerInput,type ReviewInput} from './designation-cancellation-policy';
 import {checkEvidence,current,intact,settlementSource,type Fact,type Scope,type Settlement} from './designation-settlement-source';
@@ -108,7 +109,8 @@ export async function recordSettlement(tx:Tx,scope:Scope,actor:string,action:Com
 
 async function view(tx:Tx,v:Settlement,staff:boolean){
  const {p,s,offer,stage,latest,history,revision,unapplied,cash}=v;
- const performance=(await performanceFor(tx,v,new Date()))?.summary;
+ const now=new Date(),usage=await performanceFor(tx,v,now),performance=usage?.summary;
+ const late=usage?await readDesignationLate(tx,v,usage,now):null;
  const rows=await checkedObligations(tx,v);
  const authorizedFen=rows.reduce((a,r)=>a+r.amount,0);
  const obligations=rows.map(r=>{
@@ -120,7 +122,7 @@ async function view(tx:Tx,v:Settlement,staff:boolean){
   revision:e.revision,kind:e.kind,note:a.note,at:a.at,...(a.proposalHash?{proposalHash:a.proposalHash}:{}),
   ...(measure&&a.assessment?{assessment:{...measure,sourceHash:e.sourceHash,cause:a.assessment.cause,basisId:'basisId' in a.assessment?a.assessment.basisId:a.performance!.returnId}}:{}),
  }));
- return {paymentId:p.id,billId:p.billId,offerId:offer.id,revision,transferStarted:!unapplied&&!!v.checkout.transfers.length,...(performance?{performance}:{}),stage,unapplied,amountFen:p.amount,paidAt:p.succeededAt,
+ return {paymentId:p.id,billId:p.billId,offerId:offer.id,revision,transferStarted:!unapplied&&!!v.checkout.transfers.length,...(performance?{performance}:{}),...(late?{late}:{}),stage,unapplied,amountFen:p.amount,paidAt:p.succeededAt,
   reviewRequired:p.reconciliationRequired,startsAt:offer.startsAt,endsAt:offer.endsAt,lines:s.lines,events,obligations,
   canRequest:v.bookable&&stage==='BOOKED',canComment:stage!=='BOOKED',assessment:latest?events[latest.event.revision-1].assessment:null,
   canAssess:staff&&stage!=='REVIEW'&&(v.bookable||unapplied||!!latest||!!performance)&&!cash.hasConflict&&authorizedFen<p.amount,

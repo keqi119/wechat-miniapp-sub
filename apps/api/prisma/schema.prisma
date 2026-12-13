@@ -1035,6 +1035,7 @@ model Contract {
 model Bill {
  designationCheckout LuxuryBlindBoxDesignationCheckout?
  blindBoxRotationSettlement LuxuryBlindBoxRotationSettlement?
+ designationLate LuxuryBlindBoxDesignationLate?
  luxuryCustomerCharge LuxuryCustomerChargeClaim?
  sceneEarlyReturnSettlement LuxurySceneEarlyReturnSettlement?
  segmentReductions LuxurySegmentBillReduction[]
@@ -2600,7 +2601,29 @@ model LuxuryBlindBoxDesignationSettlement {
  @@index([orderId,billId],map:"LBDSet_order_idx")
 }
 
+model LuxuryBlindBoxDesignationLate {
+ id String @id @default(cuid())
+ checkoutId String @unique(map:"LBDL_checkout_unique")
+ returnId String @unique(map:"LBDL_return_unique")
+ orderId String
+ customerId String
+ billId String? @unique(map:"LBDL_bill_unique")
+ amountFen Int
+ source Json
+ sourceHash String
+ reviewedBy String
+ createdAt DateTime
+ checkout LuxuryBlindBoxDesignationCheckout @relation(fields:[checkoutId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LBDL_checkout_fkey")
+ receipt LuxuryBlindBoxDesignationTransfer @relation(fields:[returnId,orderId,customerId],references:[handoverId,orderId,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LBDL_return_fkey")
+ bill Bill? @relation(fields:[billId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LBDL_bill_fkey")
+ @@unique([checkoutId,orderId,customerId],map:"LBDL_checkout_key")
+ @@unique([returnId,orderId,customerId],map:"LBDL_return_key")
+ @@unique([billId,orderId,customerId],map:"LBDL_bill_key")
+ @@index([orderId,customerId,createdAt],map:"LBDL_lookup_idx")
+}
+
 model LuxuryBlindBoxDesignationTransfer {
+ lateReview LuxuryBlindBoxDesignationLate?
  id String @id @default(cuid())
  orderId String
  customerId String
@@ -2622,6 +2645,7 @@ model LuxuryBlindBoxDesignationTransfer {
 }
 
 model LuxuryBlindBoxDesignationCheckout {
+ lateReview LuxuryBlindBoxDesignationLate?
  @@unique([id,orderId,customerId],map:"LBDPay_order_scope_key")
  transfers LuxuryBlindBoxDesignationTransfer[]
  settlements LuxuryBlindBoxDesignationSettlement[]

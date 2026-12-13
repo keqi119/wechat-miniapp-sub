@@ -10,6 +10,37 @@ function money(n){
  return String(Math.floor(n/100)).replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+String(n%100).padStart(2,'0');
 }
 const amount=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647;
+const lateKinds={CUSTOMER:'客户原因',CANNOT_RECEIVE:'无法接收',SUPPLIER:'供方原因',AGREED:'已同意延期',SETTLED:'已结清',UNVERIFIED:'未核实'};
+const lateNotes={AUTHORIZED:'已另列账单，不影响原付款退款。',ZERO:'本次无需支付迟还费。',OVER_LIMIT:'金额超出代收授权范围，请联系平台核对。',EXPIRED:'代收授权已到期，请联系平台核对。',NO_AUTHORITY:'未委托平台代收，本页仅供核对。'};
+const minutes=ms=>Number((ms/60000).toFixed(3));
+function lateView(row){
+ const v=row.late;
+ if(!v)return null;
+ const p=row.performance,a=v.authority,start=Date.parse(row.endsAt),end=Date.parse(v.returnedAt);
+ check(p&&start<end&&Date.parse(v.dueAt)===start&&end===Date.parse(p.returnedAt)&&v.dailyFen===100000&&
+  (!a||typeof a.creditor==='string'&&a.creditor.trim()&&typeof a.agent==='string'&&a.agent.trim()&&
+   amount(a.limitFen)&&a.limitFen>0&&Date.parse(a.endsAt)>start));
+ if(v.status==='PENDING'){
+  check(!v.billId&&v.amountFen===undefined);
+  return {pending:true,note:'正在核对收车时间和原因。未核实或供方造成的等待不计费。'};
+ }
+ let ms=0,t=start;
+ check(v.status==='FINAL'&&Array.isArray(v.spans)&&Object.hasOwn(lateNotes,v.collection)&&typeof v.expired==='boolean');
+ const spans=v.spans.map(r=>{
+  const next=Date.parse(r.endsAt);
+  check(t===Date.parse(r.startsAt)&&next>t&&Object.hasOwn(lateKinds,r.kind));
+  if(r.kind==='CUSTOMER')ms+=next-t;
+  t=next;
+  return {key:r.startsAt,label:lateKinds[r.kind],range:local(r.startsAt)+' 至 '+local(r.endsAt)};
+ });
+ const charged=v.collection==='AUTHORIZED';
+ check(t===end&&ms===v.attributableMs&&v.excludedMs===end-start-ms&&v.graceMs===Math.min(ms,3600000)&&
+  v.billableMs===ms-v.graceMs&&v.amountFen===Math.floor((v.billableMs+432)/864)&&
+  (v.amountFen===0)===(v.collection==='ZERO')&&(charged?a&&a.limitFen>=v.amountFen&&id(v.billId)&&v.billId!==row.billId:!v.billId&&!v.expired));
+ return {pending:false,amount:money(v.amountFen),excluded:minutes(v.excludedMs),grace:minutes(v.graceMs),billable:minutes(v.billableMs),
+  total:minutes(end-start),spans,agent:charged?a.agent:'',creditor:charged?a.creditor:'',billId:charged?v.billId:'',
+  note:lateNotes[v.expired?'EXPIRED':v.collection]};
+}
 function verifyActual(v){
  const p=v.performance;
  if(!p)return;
@@ -86,7 +117,7 @@ function one(v){
  const dates=v.obligations.map((o,i)=>({i,total:money(o.amountFen),paid:money(o.refundedFen),at:local(o.confirmedAt),
   due:o.dueAt?'应退期限 '+local(o.dueAt):'确认后 7 个工作日内退回，待核对工作日历'}));
  const lines=v.lines.map(l=>({label:l.label,key:l.key,total:money(l.amountFen),payer:l.refundPayer,agent:l.refundAgent==='无'?'':l.refundAgent}));
- return {paymentId:v.paymentId,billId:v.billId,revision:v.revision,transferStarted:!!v.transferStarted,performance,
+ return {late:lateView(v),paymentId:v.paymentId,billId:v.billId,revision:v.revision,transferStarted:!!v.transferStarted,performance,
   stageText:v.stage==='BOOKED'&&v.transferStarted?(p?'已归还 · 待结算':'换车交接中'):stages[v.stage],amount:money(v.amountFen),lines,files,
   unapplied:v.unapplied,stage:v.stage,paidAt:local(v.paidAt),start:local(v.startsAt),end:local(v.endsAt),
   hasConfirmedRefund:v.authorizedFen>0,authorized:money(v.authorizedFen),refunded:money(v.refundedFen),pending:money(v.pendingFen),approved:v.stage==='APPROVED',

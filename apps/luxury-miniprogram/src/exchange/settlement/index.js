@@ -69,6 +69,10 @@ Page({
    this.setData({problem:e.message||'提交结果待核对，请刷新。',retry});
   }finally{if(this.fresh(n))this.setData({busy:false});}
  },
+ lateBill(){
+  const id=this.data.row?.late?.billId;
+  if(id&&!this.data.busy&&this.fresh(this.seq))go('/pages/record/index?type=bills&id='+encodeURIComponent(id));
+ },
  points(){
   if(!this.data.busy&&this.fresh(this.seq)&&this.data.row?.performance)go('/pages/points/index');
  },

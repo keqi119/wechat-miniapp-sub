@@ -1040,3 +1040,10 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - 无新增公开写接口或数据库迁移。随机抽卡 R4 订单的指定车通过原 `POST /admin/handovers/:id/complete` 完成真实交付后，积分开关开启时核对 B01、B04、B08、原收款、微信付款人、交车和车辆指派。先付预约、未交车取消、未用于预约的收款均不据此发放积分。未开启时不追溯历史订单。
 - `GET /customer/luxury/points` 沿用现有登录账户、分页与修订号。实收分行使用 `BLIND_BOX_DESIGNATION`、`SWAP_SERVICE` 和 `TRANSPORT`。前两项计入合格消费，代收运输计 0。实际退款按已复核的交还结算差额冲回，按原账单费用行和渠道退款记录去重。已入账部分即使在后续关闭新增积分时也继续核对实际退款。仅有意见、复核、待审批或处理中不扣减。
 - 原路退款和交车不因积分投影失败被撤销。对凭据异常、混合部分退款缺少分项依据等情况，在 `LUXURY_POINTS_SOURCE_REVIEW` 留下复核记录。标准后台按本次核定差额整笔退，每次追加只计新增义务。无依据不推测各行冲减金额。
+
+## 2026-12-13 · 豪车 1.3.13 指定车辆迟还
+
+- 仅限 R4 随机抽卡的付费指定换车。普通迟还依据原签约及 B08 双向实物交接核对。单独计算、单独收款，预付报价及原路退款金额不变，未到约定时间或已真实交还不按继续占用计费。
+- 新签文件可选附 `lateAuthority`，包括 `creditor`、`limitFen`、`endsAt`，限明确委托的收款主体、金额和期限。默认无委托，不用原指定费收款权限代替。旧版签署不补写。无有效委托可留核定结果，平台不据此建应收。
+- `GET /admin/luxury/blind-box/orders/:orderId/designations/:id/settlements` 与对应客户查询的 `late` 显示待核实或核定结果。客户仅查看本人业务的可公开摘要。证据和内部说明保持后台可见。
+- 后台于同一路径追加 `/:paymentId/late-preview`、`/:paymentId/late-confirm`，均用 POST，校验业务权限、可归责区间与证据、供方原因和已处理时段。确认必须携带预览的 `sourceHash` 和 `confirmed: true`，重新验证收款授权及金额并按原业务凭据防重。不计算超出用车段的另行用车价格，不自动认定严重违约。

@@ -110,6 +110,13 @@ test('B05 uses the quoted return time, keeps the draw free and blocks payment wi
 });
 test('only the received binding, all archives and all delegated lines can open an exact B04 bill',async()=>{
  const view=model.readReview({...raw,receiptAt:received},ids);
+ const withLate=paidReady();
+ const extra={creditor:view.lessor,agent:'示例平台',limitFen:15600,endsAt:new Date(Date.parse(view.endsAt)+86400000).toISOString()};
+ withLate.signing.lateAuthority=extra;
+ assert.equal(model.readSigning(withLate,view).late.limit,'156.00');
+ for(const bad of [{creditor:'其他出租方'},{agent:'其他代收方'},{endsAt:view.endsAt},{limitFen:0}]){
+  withLate.signing.lateAuthority={...extra,...bad};assert.throws(()=>model.readSigning(withLate,view));
+ }
  const verified=model.readSigning(paidReady(),view);
  assert.equal(verified.canPay,true);
  const response={...ids,fingerprint,signingId:'doc',billId:'bill',amountFen:389150,expiresAt:raw.expiresAt,status:'AWAITING_PAYMENT'};

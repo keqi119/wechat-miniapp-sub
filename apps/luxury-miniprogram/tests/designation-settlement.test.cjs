@@ -34,6 +34,16 @@ test('B08 blocks cancellation during transfer and binds completed use to both ha
  const performance={handoverHash:'b'.repeat(64),deliveredAt:'2027-02-18T00:00:00Z',returnedAt:'2027-02-20T00:00:00Z',deliveryId:'drive',returnId:'back',
   reservedDays:3,days:3,rentFen:299700,serviceFen:80000,transportCapFen:9450,early:true};
  const lines=[line,{...line,key:'service',label:'服务费',amountFen:80000},{...line,key:'transport',label:'运输',amountFen:9450}];
+ const dueAt=item.endsAt,returnedAt='2027-02-21T02:30:00Z';
+ const late={dueAt,returnedAt,dailyFen:100000,amountFen:6250,excludedMs:0,attributableMs:9000000,graceMs:3600000,billableMs:5400000,
+  spans:[{startsAt:dueAt,endsAt:returnedAt,kind:'CUSTOMER'}],collection:'AUTHORIZED',status:'FINAL',billId:'late',expired:false,
+  authority:{creditor:'换车出租方',agent:'平台',limitFen:9000,endsAt:'2027-02-22T00:00:00Z'}};
+ const after=changes=>single({...active,lines,amountFen:389150,performance:{...performance,returnedAt,early:false},late:{...late,...changes}}).late;
+ assert.equal(after({}).amount,'62.50');assert.equal(after({}).billId,'late');assert.equal(after({}).billable,90);
+ assert.equal(after({billId:null,collection:'NO_AUTHORITY',authority:null}).billId,'');
+ for(const bad of [{billId:'b'},{amountFen:6251},{dailyFen:99900},{status:'PREVIEW'},{collection:'NO_AUTHORITY'},
+  {authority:null},{graceMs:60000},{returnedAt:at},{spans:[]},{spans:[{startsAt:dueAt,endsAt:returnedAt,kind:'AGREED'}]}])
+  assert.throws(()=>after(bad));
  const a={basisId:'back',cause:'CUSTOMER_EARLY',sourceHash:'c'.repeat(64),paidFen:389150,costFen:383900,disputedFen:0,refundFen:5250,
   usage:{...performance,transportEvidenceId:'proof',adjustmentEvidenceId:null,transportFen:4200},costs:[],
   lines:lines.map(l=>({key:l.key,paidFen:l.amountFen,costFen:l.key==='transport'?4200:l.amountFen,refundFen:l.key==='transport'?5250:0,disputedFen:0}))};

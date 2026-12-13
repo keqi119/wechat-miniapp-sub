@@ -28,7 +28,7 @@ export async function prepareRotationCars(h:JourneyHarness,first:Vehicle){
  }});
 }
 
-export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|null=null){
+export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|null=null){
  ctx.mock.timers.enable({apis:['Date'],now:Date.now()});
  const writer=new ContractPdfArtifactWriterService(h.db);
  const expiration=new Date(+startsAt+90*86400000);
@@ -144,7 +144,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  assert.equal(+used.rotationDueAt-+used.noticeDueAt!,72*3600000);
  const pendingDesignation=await designationJourney(h,used,customer,other,archive,exchange,ctx,{sign:drawAndSign,deliver});
  if(exchange){
-  const refunds=exchange==='DELIVER'?2:1;
+  const refunds=exchange==='DELIVER'?2:exchange==='LATE'?0:1;
   assert.equal(h.payment.refunds.size,refunds);
   assert.equal(h.payment.providerCalls,refunds*2); // isolated refunds with synthetic payment queries
   assert.equal(h.esignCalls+h.externalCalls,0);

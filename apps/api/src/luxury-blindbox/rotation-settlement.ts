@@ -161,7 +161,7 @@ export async function customerRotationReviews(tx:Tx,orderId:string,customerId:st
 export function isManualRotationFee(description:string){
  return /迟还|晚还|延迟归还|逾期(?:还车|归还|用车)|超时(?:费|附加|占用|归还|还车)|超期(?:费|附加|占用|用车|归还|还车|违约)|原车留用|轮换(?:超|迟|延|违约|费)/.test(description.replace(/\s/g,''));
 }
-async function assertNoOtherOverdue(tx:Tx,orderId:string){
+export async function assertNoOtherOverdue(tx:Tx,orderId:string){
  const fees=await tx.bill.findMany({where:{orderId,type:{in:['EXTRA_FEE','RETURN_SETTLEMENT']},status:{not:'VOID'}},select:{description:true}});
  ensure(!fees.some(f=>isManualRotationFee(f.description??'')),409,'BLIND_BOX_ROTATION_FEE_MANAGED','存在相近的手工费用，请先核对归还时段，避免重复计费');
 }

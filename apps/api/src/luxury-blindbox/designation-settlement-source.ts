@@ -78,7 +78,7 @@ export async function settlementSource(tx:Tx,scope:Scope){
 }
 export type Settlement=Awaited<ReturnType<typeof settlementSource>>;
 
-const safeFile={customerId:null,purpose:'evidence',assetPrivateFile:null,fieldTaskId:null,vehicleDocumentFile:null,
+export const safeFile={customerId:null,purpose:'evidence',assetPrivateFile:null,fieldTaskId:null,vehicleDocumentFile:null,
  vehicleInspectionFile:null,archiveFiles:{none:{}},electronicSources:{none:{}},electronicFinals:{none:{}},
  electronicQuarantines:{none:{}},electronicChannelEvidence:{none:{}},ownerPlatformAuthorities:{none:{}},
  mimeType:{in:['image/png','image/jpeg','application/pdf']},size:{gt:0}} satisfies Prisma.StoredFileWhereInput;
