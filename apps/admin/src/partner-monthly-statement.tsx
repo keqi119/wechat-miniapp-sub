@@ -5,6 +5,7 @@ import {hasPartnerCapability} from './partner-operations';
 import {FinanceFiles,attachment} from './partner-finance-evidence';
 import {beijingTime,exactTime,yuan,kinds,reasons} from './partner-fixed-rent-model';
 import './partner-monthly-statement.css';
+import {MonthlyTransferActions,TransferTrace,paymentStage} from './statement-transfer-view';
 
 const cap=(name:string)=>hasPartnerCapability(api.session?.user,'partner.'+name);
 const period=(d:Row)=>beijingTime(d.startsAt)+' 至 '+(d.endsAt?beijingTime(d.endsAt):'尚未结束');
@@ -16,9 +17,10 @@ function stage(row:Row){
  if(row.status==='REJECTED')return row.reviewedBy?'已退回':'已撤回';
  if(row.status==='DRAFT')return '草稿';
  if(row.status==='SUBMITTED')return row.c04.confirmation?'待财务复核':'待双方确认';
+ if(paymentStage(row))return paymentStage(row);
  return row.status==='PAID'?'已付清':row.status==='PAYMENT_RECORDED'?'付款凭证待核':'已复核';
 }
-function LineDetail({line,paper}:{line:Row;paper:boolean}){
+function LineDetail({line,paper,payment}:{line:Row;paper:boolean;payment?:Row}){
  const {preview,parties,evidence}=line.sourceSnapshot;
  const {agreement:a,facts,calculation:c}=preview;
  const pending=c.slices.filter((s:Row)=>s.state==='REVIEW');
@@ -50,6 +52,8 @@ function LineDetail({line,paper}:{line:Row;paper:boolean}){
    {pending.map((s:Row,i:number)=><div key={i}>{s.day}　{reasons[s.reason as keyof typeof reasons]}　{[s.deploymentId,...s.sourceIds].join(' · ')}</div>)}</div>}
   <p>{a.taxBasis}　·　每月 {a.statementDay} 日对账　·　{a.paymentTerms}</p>
   <p>开票约定　{a.invoiceTerms}</p>
+  {!paper&&payment&&<p className="c04-paid">该车已付 {yuan(payment.paidFen)}　·　待付 {yuan(payment.unpaidFen)}
+   {payment.dueOn&&'　·　约定付款日 '+payment.dueOn}</p>}
   {paper?factsBlock:<details><summary>核对签约、投放与停供原件</summary>{factsBlock}</details>}
  </section>;
 }
@@ -59,7 +63,7 @@ function Statement({row,paper=false}:{row:Row;paper?:boolean}){
  const pending=row.lines.reduce((n:number,l:Row)=>n+l.sourceSnapshot.preview.calculation.reviewCeilingFen,0);
  const account=row.accountSnapshot;
  const reviewed=row.c04.status==='VERIFIED';
- const paid=row.status==='PAID'?row.payableAmount:0;
+ const paid=row.c04.balance?.paidFen??(row.status==='PAID'?row.payableAmount:0);
  return <article className={paper?'c04-paper':'c04-statement'} aria-label="固定保底月度对账单">
   <header className="c04-cover">
    <div className="c04-pair"><span>C04　/　{row.periodStart.slice(0,7)}　·　固定保底</span><b>{stage(row)}</b></div>
@@ -73,7 +77,8 @@ function Statement({row,paper=false}:{row:Row;paper?:boolean}){
    <div>已核实付款<strong>{yuan(paid)}</strong></div>
    <div>待付余额<strong>{reviewed?yuan(row.payableAmount-paid):'待复核'}</strong></div>
   </div>
-  {row.lines.map((line:Row)=><LineDetail line={line} paper={paper} key={line.id}/>)}
+  {row.lines.map((line:Row)=><LineDetail line={line} paper={paper} key={line.id} payment={row.c04.balance?.lines?.find((l:Row)=>l.lineId===line.id)}/>)}
+  <TransferTrace row={row} paper={paper}/>
   <section className="c04-proof">
    <h4>双方确认</h4>
    {paper&&<p>{row.periodStart.slice(0,7)}　·　{row.id}　·　{parties.ownerName} 与 {parties.platformName}</p>}
@@ -107,6 +112,7 @@ export function MonthlyStatement({row,reload}:{row:Row;reload:()=>Promise<void>}
  const common={revision:row.revision,after:reload};
  return <>
   <Statement row={row}/>
+  <MonthlyTransferActions row={row} path={base+'/payments'} reload={reload}/>
   {createPortal(<Statement row={row} paper/>,document.body)}
   <DetailActions>
    {draft&&record&&<>

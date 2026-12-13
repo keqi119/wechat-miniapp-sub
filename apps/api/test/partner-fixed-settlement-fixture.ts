@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {mock} from 'node:test';
 import {randomUUID} from 'node:crypto';
 import {Db} from '../src/common/db';
+import {verifyTransfers} from './partner-statement-transfer-fixture';
 import {partnerCapabilities} from '../src/partners/capabilities';
 import {PartnerSettlementController} from '../src/partners/settlement-controller';
 import {fixedRentPreview} from '../src/partners/fixed-rent-preview';
@@ -114,5 +115,6 @@ export async function verifyFixedSettlement(db:Db,ownerId:string,scope:any,unaut
   await assert.rejects(controller.record(a,zero.id,{...key(3),amount:1,paidOn:'2030-12-03',reference:'TEST-NEGATIVE',
    evidenceFileIds:[(await file('not-payment','PAYMENT')).id]}),error('SETTLEMENT_PAYMENT_INVALID'));
   assert.equal(await db.partnerSettlementPayment.count({where:{ownerId}}),0);
+  await verifyTransfers(db,controller,checked,a,b,c,actor(same),unauthorized,file,otherOwner);
  }finally{clock.mock.restore();}
 }

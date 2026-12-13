@@ -1,5 +1,19 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 固定保底付款追踪 1.4.5
+
+本节承接下节的已复核 C04 固定保底月结单。只登记线下业务，所有接口均不向银行发起付款。写入口沿用后台身份、CSRF、结算读和付款读权限，均提交当前 `revision` 及唯一的 `idempotencyKey`。金额为整数分，时间使用带秒的北京时间，例如 `2026-12-03T11:26:20+08:00`。路径前缀为 `/admin/partner-settlements/:id/payments`。
+
+| 请求 | 字段与操作 |
+| --- | --- |
+| `POST /requests` | 需付款登记权限。提交申请人 `applicant`、申请时间 `requestedAt`、渠道 `channel`、渠道交易标识 `transactionId`、付款类原件 `evidenceFileIds`、逐车 `allocations[]`。每项含 `lineId, amountFen, dueOn, dueBasis`，即明细、申请额、约定付款日和依据。不得超过对应行待付余额。交易标识去除空白、统一全半角和大小写后防重。 |
+| `POST /:transferId/results` | 需付款登记权限。提交 `queriedAt, queryRef, note, evidenceFileIds, outcome`。结果未知 `UNKNOWN`、未到账 `NOT_CREDITED`、已明确失败 `FAILED` 均不接受实付字段。只有 `PAID` 另传 `paidAt, amountFen, receipt`，须独立回单原件且金额与该笔申请相符。 |
+| `POST /:transferId/reconcile` | 需付款复核权限。传 `observationId` 指向最新明确结果，`decision` 为 `APPROVE` 或 `REJECT`，`reason` 填核对说明。申请经办、银行查询经办及相应凭证上传人员不得自核。退回时保留原请求，仍须回查。核实失败后才能另发申请。成功须复查账户、双方确认、来源材料及回单，写入已核对实付。 |
+
+每张月结单至多一笔在途。提交返回 `transferId, revision, status`，回查与复核另返 `eventId`。在途时单据为 `PAYMENT_RECORDED`，查明失败或部分核付后为 `APPROVED`，累计核付等于应付时为 `PAID`。零应付不发起付款。旧付款记录沿用原核对入口，新月结单不能绕过追踪直接登记整单实付。
+
+结算详情 `c04.balance` 提供 `phase, totalFen, paidFen, unpaidFen, inFlightFen`。待付已包含在途。仅有付款读取权限时另返逐车余额 `balance.lines` 和申请历史 `c04.transfers`。后台列表和已授权的合作商 `/owner-h5/owners/:ownerId/settlements` 列表、详情的 `paymentProgress` 只有 `phase, currentState, paidFen, unpaidFen, inFlightFen`。历史原流程不增加付款摘要。合作商只读，不下发申请单、银行结果明细、凭证及人员。状态 `UNPAID, IN_FLIGHT, IN_REVIEW, FAILED, PARTIAL, PAID, NO_PAYMENT` 分别表示待付、回查中、待复核、已核失败、部分核付、全部核付及无需付款。
+
 ## 固定保底月结 1.4.4
 
 在已结束的自然月，按当时签约双方、合作商、C02 版本、车辆和月份编制 C04 固定保底明细。主驾、抽卡、客户账单、普通人工结算和旧协议规则均保持原状。以下写操作沿用后台登录、CSRF、当前岗位能力、`revision` 和 `idempotencyKey`。以下路径以 `/admin/partner-settlements` 为前缀。
