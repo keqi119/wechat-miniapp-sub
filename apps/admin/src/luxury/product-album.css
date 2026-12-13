@@ -1,0 +1,80 @@
+.luxury-publishing-detail .pa-tabs {
+ display:flex; align-items:center; gap:22px; border-bottom:1px solid #dce4ed; margin:0 0 8px;
+}
+.pa-tabs button {
+ appearance:none; background:none; border:0; border-bottom:2px solid transparent;
+ padding:5px 2px 8px; color:#4b5f78; font:inherit; font-size:13px; cursor:pointer;
+}
+.pa-tabs button[aria-pressed=true] { border-color:#1677ff; color:#095dd1; font-weight:600 }
+.pa-tabs button:disabled {opacity:.55;cursor:not-allowed}
+.pa, .pa-notice {font-size:12px; line-height:1.5; color:#2f4764; container-type:inline-size}
+.pa-notice { padding:14px 0 }
+.pa *,.pa-proof * {box-sizing:border-box}
+.pa .pa-bar,.pa .pa-context,.pa .pa-actions,.pa .pa-guide,.pa .pa-media,.pa .pa-revert {
+ display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+}
+.pa .pa-bar,.pa .pa-guide { justify-content:space-between }
+.pa .pa-context strong { font-size:13px; color:#162c47 }
+.pa .pa-context span { background:#fff5df; color:#9d5311; border-radius:3px; padding:2px 7px }
+.pa .pa-context span.is-live { color:#067155; background:#e1f8ec }
+.pa .pa-context small { color:#526883; font-size:11px }
+.pa .pa-guide { padding:5px 0 8px; color:#586b85 }
+.pa .pa-guide span[role=status] { color:#154f90 }
+.pa [role=alert],.pa-notice[role=alert] { color:#b32b22 }
+.pa .button,.pa .text-button,.pa .pa-media select {
+ min-height:28px; font-size:12px; line-height:18px; padding:4px 10px; white-space:nowrap;
+}
+.pa .text-button { padding:4px 2px; cursor:pointer }
+.pa .text-button:disabled { opacity:.55; cursor:not-allowed }
+.pa-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; align-items:stretch }
+.pa-column { min-width:0; border:1px solid #dce4ed; background:#fff; border-radius:6px; overflow:hidden }
+.pa-art { position:relative; width:100%; min-height:168px; aspect-ratio:2.08; display:grid; place-items:center; background:#111822; color:#d7e0ed; overflow:hidden }
+.pa-art img { display:block; width:100%; height:100%; position:absolute; inset:0; object-fit:cover; object-position:50% 54% }
+.pa-cover .pa-art[data-preset$="/portofino.jpg"] img { object-position:50% 67% }
+.pa-cover .pa-art[data-preset$="/spider.jpg"] img { object-position:50% 61% }
+.pa-cover .pa-art[data-preset$="/urus.jpg"] img { object-position:50% 56% }
+.pa-away .pa-art[data-preset] img { object-position:50% 75% }
+.pa-art>div { display:flex; align-items:center; justify-content:space-between; position:absolute; inset:auto 0 0; padding:32px 12px 9px; background:linear-gradient(transparent,rgba(3,7,15,.88)); color:white }
+.pa-art b { font-size:13px; letter-spacing:.05em; font-weight:500 }
+.pa-art small { color:#fff; font-size:11px }
+.pa fieldset { margin:0; padding:0; min-width:0; border:0 }
+.pa .pa-media { gap:8px; padding:7px 10px; min-height:44px; background:#f8fafd; border-bottom:1px solid #e5ebf3 }
+.pa .pa-media [hidden] { display:none }
+.pa .pa-copy { display:grid; gap:8px; padding:10px }
+.pa .pa-field { display:grid; min-width:0; gap:3px; margin:0; font-size:12px; font-weight:500; color:#263c59 }
+.pa-field>span { display:flex; justify-content:space-between; align-items:baseline }
+.pa-field>span small { color:#62728b; font-size:11px; font-weight:400 }
+.pa .pa-field input,.pa .pa-field textarea {
+ width:100%; min-width:0; border:1px solid #d9e2ef; border-radius:4px; background:white; padding:5px 7px; min-height:29px;
+ color:#162942; font:400 12px/1.48 system-ui,sans-serif; box-shadow:none; margin:0; resize:vertical;
+}
+.pa .pa-field textarea { line-height:1.6; min-height:65px }
+.pa .pa-field input:focus,.pa .pa-field textarea:focus { outline:2px solid #d2e7ff; border-color:#1677ff }
+.pa fieldset:disabled input,.pa fieldset:disabled textarea { background:#f7f9fc; color:#556379 }
+.pa-trio,.pa-pair { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px }
+.pa-pair { grid-template-columns:minmax(0,2fr) minmax(0,3fr) }
+.pa-proof {
+ padding:0; border:1px solid #33404b; border-radius:14px; background:#08090a; color:#f6f7f8;
+ width:min(390px,94vw); max-width:none; max-height:94vh; overflow:hidden; margin:auto; font-family:system-ui,sans-serif;
+}
+.pa-proof::backdrop { background:rgba(6,14,24,.66) }
+.pa-proof>header { display:flex; align-items:center; justify-content:space-between; color:#d7dbdf; font-size:13px; padding:10px 18px; height:44px }
+.pa-proof button { color:white; border:0; padding:5px; background:none; font:inherit; cursor:pointer }
+.pa-scroll { height:min(760px,calc(92vh - 44px)); overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#3b4348 transparent }
+.pa-proof .pa-hero { position:relative; min-height:200px; display:grid; align-items:end; background:#0c0f13 }
+.pa-proof .pa-hero>div { padding:70px 23px 42px; position:absolute; inset:auto 0 0; background:linear-gradient(transparent,#08090acc 85%,#08090a) }
+.pa-proof .pa-hero strong { display:block; margin-top:6px; font-size:26px; font-weight:500 }
+.pa-proof figure { position:relative; margin:0 }
+.pa-proof img { width:100%; display:block; aspect-ratio:1.52; object-fit:cover }
+.pa-proof .pa-hero img { aspect-ratio:9/14 }
+.pa-proof figcaption { text-align:right; color:#b9bdc0; font-size:11px; padding:6px 22px }
+.pa-proof .pa-hero figcaption { position:absolute; top:6px; right:0; color:#fff; text-shadow:0 1px 3px #111 }
+.pa-proof .pa-scroll section { padding:26px 23px; color:#d8dbde; line-height:1.85; font-size:15px }
+.pa-proof .pa-scroll section h3 { color:#f6f7f8; margin:0 0 8px; font-weight:500; color:white; font-size:21px; line-height:1.5 }
+.pa-proof .pa-scroll section p { color:#d8dbde; margin:0; white-space:normal }
+.pa-proof .pa-scroll { overflow-wrap:anywhere }
+.pa-proof .pa-specs span { min-width:0 }
+.pa-proof small { color:#c4c8cd; font-size:12px; letter-spacing:.08em }
+.pa-specs { margin:0 22px; border-block:1px solid #3b4044; display:flex; gap:8px; justify-content:space-between; padding:14px 0; font-size:13px }
+@container(max-width:850px){ .pa-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)} }
+@container(max-width:600px){ .pa-grid{grid-template-columns:minmax(0,1fr)} .pa-art{min-height:182px} .pa .pa-actions{gap:6px} }

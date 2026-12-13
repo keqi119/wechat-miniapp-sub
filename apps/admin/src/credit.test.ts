@@ -6,6 +6,18 @@ import { serializeForm, fieldsForAction } from './form.ts';
 
 const review = { applicationId: 'a1', creditRevision: 2, ruleVersion: 'ZHIMA_MANUAL_V1', status: 'VERIFIED', canConsent: false, canWithdraw: true, canVerify: true, canFinalize: true, depositMultiplier: 1, document: { id: 'doc1', type: 'credit-verification', version: 1, title: '信用核验说明', content: '经批准说明' }, consent: { id: 'consent1', status: 'ACCEPTED', documentId: 'doc1', version: 1, acceptedAt: '2026-10-16T00:00:00Z', withdrawnAt: null }, verification: { id: 'cv1', band: 'B700_749', verifiedBy: 'operator', verifiedAt: '2026-10-16T01:00:00Z', consentId: 'consent1' } };
 
+test('luxury screening requires its own document and never changes the contractual guarantee',()=>{
+  const fixed={...review,depositPolicy:'CONTRACT_FIXED' as const,depositMultiplier:null,document:{...review.document,type:'luxury-credit-verification'}};
+  for(const action of ['verify','finalize'] as const){
+    assert.equal(creditReady(fixed,'a1',action),true);
+    assert.equal(creditReady({...fixed,document:review.document},'a1',action),false);
+    assert.equal(creditReady({...review,document:fixed.document},'a1',action),false);
+  }
+  assert.match(creditReviewMessage(fixed),/履约保证金/);
+  assert.doesNotMatch(creditReviewMessage(fixed),/计算押金|免押/);
+  assert.match(creditReviewMessage(review),/月费计算押金/);
+});
+
 test('credit deposits use approved bands and exact integer cents; manual bands cannot produce a plan', () => {
   assert.equal(creditDeposit(519900, 'GE750'), 0);
   assert.equal(creditDeposit(519900, 'B700_749'), 519900);

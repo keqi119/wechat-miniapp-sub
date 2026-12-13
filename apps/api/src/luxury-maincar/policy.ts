@@ -4,6 +4,7 @@ import {monthlyTermsText} from './monthly-terms';
 import {monthlyBillingPolicy,monthlyTermMonths} from './monthly-version';
 import {ensure} from '../common/errors';
 import {hash} from '../common/data';
+import {sameCatalogModel} from './catalog-name';
 import {canonicalHash} from '../customers/types';
 import {offerModelIds,policyDraft} from './types';
 import {isSegmentedMainCar,segmentedMainCarSchema,monthlyMainCarPolicyVersion,monthlyMainCarDocumentType,segmentedCommercialPolicy,legacySegmentedCommercialPolicy,isCurrentLuxuryCommercialPolicy,currentMonthlyMainCarDocumentType,currentSceneDocumentType,dailyRentSceneDocumentType,dailyRentSegmentedCommercialPolicy,luxuryCommercialRevision,mainCarScenePricingRule} from './segmented-policy';
@@ -134,7 +135,7 @@ export function mainCarVehicleFacts(snapshot:MainCarVehicleCriteria,vehicle:any,
  const actual=vehicle?.conditionAssessment,limits=snapshot.conditionLimits;
  const model=vehicle?.modelDefinition;
  const promised=snapshot.models.find(source=>source.id===vehicle?.modelDefinitionId);
- const modelMatches=promised&&promised.modelYear!=null&&promised.modelYear>=snapshot.yearMin&&promised.modelYear<=snapshot.yearMax&&model?.id===promised.id&&model.modelYear===promised.modelYear&&model.brand===promised.brand&&model.name===promised.name;
+ const modelMatches=promised&&promised.modelYear!=null&&promised.modelYear>=snapshot.yearMin&&promised.modelYear<=snapshot.yearMax&&sameCatalogModel(model,promised);
  const identity=!!(/^[A-HJ-NPR-Z0-9]{17}$/.test(vehicle?.vin||'')&&!vehicle.virtualAcceptanceScopeId&&(!requireOfferInventory||snapshot.vehicleIds.includes(vehicle.id))&&modelMatches);
  const assessed=!!actual&&[actual.fireDamage,actual.floodDamage,actual.structuralDamage].every(flag=>typeof flag==='boolean');
  const withinLimits=assessed&&!!limits&&(!actual.fireDamage||limits.allowFireDamage)&&(!actual.floodDamage||limits.allowFloodDamage)&&(!actual.structuralDamage||limits.allowStructuralDamage);

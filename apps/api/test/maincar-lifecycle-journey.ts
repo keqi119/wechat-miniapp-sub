@@ -34,14 +34,14 @@ export async function mainCarJourney(afterDelivery?:unknown){
   const template=await h.db.legalDocument.create({data:{type:mainCarTemplateType,version:((await h.db.legalDocument.aggregate({where:{type:mainCarTemplateType},_max:{version:true}}))._max.version||0)+1,title:'合成主驾协议',content:JSON.stringify({schema:mainCarTemplateType,requiredSigners:['CUSTOMER','OWNER','PLATFORM'],body:'仅供合成验证，金额及服务约定见本单附件。'}),status:'PUBLISHED',confirmedBy:h.reviewer.id,confirmedAt:now,publishedAt:now}});
   const draft=await h.post('/admin/luxury/maincar-offers',{...command(),...offer});
   const live=await h.post('/admin/luxury/maincar-offers/'+draft.id+'/publish',command(),h.reviewer);
-  const request=await h.post('/customer/luxury/maincar-requests',{...command(),offerVersionId:live.id,requestedStartDate:start,consents:[{documentId:h.docs.application.id,version:h.docs.application.version}]},customer);
+  const request=await h.post('/customer/luxury/maincar-requests',{...command(),offerVersionId:live.id,requestedStartDate:start,consents:[{documentId:h.docs['luxury-application'].id,version:h.docs['luxury-application'].version}]},customer);
   await h.post('/admin/luxury/maincar-requests/'+request.id+'/review',{...command(),decision:'IN_REVIEW',note:'合成核验'});
   const assigned=await h.post('/admin/luxury/maincar-requests/'+request.id+'/confirm-first-vehicle',{...command(1),vehicleId:vehicle.id,vehicleRevision:vehicle.revision,subscriptionPlanId:plan.id});
   const app=await h.db.application.findUniqueOrThrow({where:{id:assigned.applicationId}}),path='/admin/applications/'+app.id;
   const qs=await h.get('/admin/customers/'+customer.id+'/qualifications');
   const q=await h.post('/admin/customers/'+customer.id+'/qualifications',{...command(),profileHash:qs.profileHash,verificationSource:'MANUAL',identityFileIds:[customer.id+'-identityFront',customer.id+'-identityBack'],drivingLicenseFileIds:[customer.id+'-drivingLicense'],identityLongTerm:true,drivingLicenseLongTerm:true});
   await h.post('/admin/customers/'+customer.id+'/qualifications/reviews',{...command(q.revision),qualificationId:q.id,decision:'APPROVED'},h.reviewer);
-  const consent=await h.post('/customer/applications/'+app.id+'/credit-consent',{documentId:h.docs['credit-verification'].id,version:h.docs['credit-verification'].version,decision:'ACCEPT',idempotencyKey:randomUUID()},customer);
+  const consent=await h.post('/customer/applications/'+app.id+'/credit-consent',{documentId:h.docs['luxury-credit-verification'].id,version:h.docs['luxury-credit-verification'].version,decision:'ACCEPT',idempotencyKey:randomUUID()},customer);
   const credit=await h.post(path+'/credit-verifications',{consentId:consent.consent.id,creditRevision:consent.creditRevision,band:'B700_749',customerPresented:true,idempotencyKey:randomUUID()});
   const defaults=await h.get(path+'/final-plan-defaults'),{depositKind,...values}=defaults.values;
   const finalInput={...values,...command(app.revision),creditVerificationId:credit.verification.id,startDate:start,commercialTerms:{...values.commercialTerms,customerAddress:'合成地址',handoverArrangement:'计划'+start+'于合成测试交付中心交付'}};

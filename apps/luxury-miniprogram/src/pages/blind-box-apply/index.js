@@ -2,6 +2,7 @@ const service = require('../../services/index');
 const { go, load, toastError } = require('../../utils/page');
 const { openStatuses, shanghai } = require('../../services/blind-box-requests');
 
+const disclosure = require('../../services/luxury-notice');
 const empty = {
   entry:null, legal:null, monthOptions:[], monthIndex:0, requestedStartDate:'', accepted:false,
   consentsCurrent:false, existing:null, pending:null, formError:'', authenticated:false,
@@ -34,11 +35,10 @@ Page({
       const pending = service.blindBoxPending();
       if (pending && pending.phase !== 'refresh') return {...empty, pending, today, authenticated:true};
       const [entry, legal, loginDocs, context, requests] = await Promise.all([
-        service.getBlindBoxPackage(this.id), service.getLegal('application'),
+        service.getBlindBoxPackage(this.id), disclosure.getNotice(service),
         service.getLoginDocuments(), service.refreshContext(), service.getBlindBoxRequests(),
       ]);
       if (entry.id !== this.id) throw Error('套餐版本已变化，请返回订阅目录。');
-      if (!published(legal, 'application')) throw Error('申请说明暂不可核对，请重新读取。');
       if (loginDocs?.length !== 2 || loginDocs.some((doc, i) => !published(doc, ['terms', 'privacy'][i]))) {
         throw Error('当前用户协议或隐私政策暂不可核对，请重新读取。');
       }
@@ -48,7 +48,7 @@ Page({
       const monthOptions = Array.from({length:entry.validityMonths - entry.minimumSegmentMonths + 1},
         (_, i) => (i + entry.minimumSegmentMonths) + ' 个月');
       const accepted = !pending && this.data.accepted && this.data.entry?.packageHash === entry.packageHash &&
-        this.data.legal?.id === legal.id && this.data.legal.version === legal.version && this.data.legal.content === legal.content;
+        disclosure.unchanged(this.data.legal,legal);
       const existing = requests.items.find(item => openStatuses.includes(item.status)) || null;
       return {entry, legal, monthOptions, accepted, today, consentsCurrent, existing, pending:null,
         monthIndex:this.data.monthIndex < monthOptions.length ? this.data.monthIndex : 0,
@@ -72,7 +72,7 @@ Page({
     }
   },
   accept(event) {
-    if (this.canEdit()) this.setData({accepted:event.detail.value.includes('read'), formError:''});
+    if (this.canEdit() && disclosure.published(this.data.legal)) this.setData({accepted:event.detail.value.includes('read'), formError:''});
   },
   openProfile() { go('/pages/profile/index'); },
   browse() { go('/pages/home/index'); },
@@ -82,14 +82,14 @@ Page({
     go('/pages/blind-box-progress/index' + (id ? '?id=' + encodeURIComponent(id) : ''));
   },
   openLegal() {
-    if (!this.canEdit() || !this.data.legal) return;
-    try { go(service.previewLegalDocument(this.data.legal)); } catch (error) { toastError(error); }
+    if (!this.visible || !this.owner || this.owner!==service.blindBoxRequestOwner()) return;
+    try { go(disclosure.reader(service,this.data.legal)); } catch (error) { toastError(error); }
   },
   async submit() {
     const owner = this.syncOwner();
     const {entry, legal, accepted, requestedStartDate, monthIndex, pending} = this.data;
     if (!owner || !this.visible || this.command || this.data.busy) return;
-    if (pending ? pending.phase === 'refresh' : !this.canEdit() || !accepted || !requestedStartDate || !legal) return;
+    if (pending ? pending.phase === 'refresh' : !this.canEdit() || !accepted || !requestedStartDate || !disclosure.published(legal)) return;
     this.command = true;
     this.setData({busy:true, formError:''});
     try {

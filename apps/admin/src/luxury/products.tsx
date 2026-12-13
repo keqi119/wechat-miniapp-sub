@@ -30,7 +30,8 @@ function SourceWorkbench(){
  const user=api.session?.user,rights=mainCarRights(user),canReadSources=can(user?.permissions||[],'products.read');
  const canDraft=rights.source&&canReadSources;
  const q=useQueue<Offer>(offersPath,'',1,{intentScope:'pricing'});
- const [offerLocked,setOfferLocked]=useState(false),locked=q.locked||offerLocked;
+ const [albumLocked,setAlbumLocked]=useState(false);
+ const [offerLocked,setOfferLocked]=useState(false),locked=q.locked||offerLocked||albumLocked;
  const blindBox=params.get('line')==='blind-box';
  return <section className="luxury-admin luxury-workbench-host">
   <header><div><h1>豪车产品工作台</h1></div><div className="luxury-admin-actions"><button className="button" disabled={locked} onClick={q.refresh}>刷新工作台</button>
@@ -42,7 +43,7 @@ function SourceWorkbench(){
    <a className={'button '+(!blindBox?'primary':'')} href="#luxury-product-workbench" aria-current={!blindBox?'page':undefined} aria-disabled={locked} onClick={event=>{if(locked)event.preventDefault();}}>主驾订阅</a>
    <a className={'button '+(blindBox?'primary':'')} href="#luxury-product-workbench?line=blind-box" aria-current={blindBox?'page':undefined} aria-disabled={locked} onClick={event=>{if(locked)event.preventDefault();}}>盲盒订阅</a>
   </nav>
-  {blindBox?<BlindBoxLaunchReview refreshVersion={q.refreshVersion} write={rights.write} locked={locked} onLockedChange={setOfferLocked}/>:<LuxuryWorkbenchOverview section={section} recordId={editRecordId} refreshVersion={q.refreshVersion} locked={locked} canDraft={canDraft} canOffer={rights.write} onPricingRecord={selectSource} executePricing={q.execute}
+  {blindBox?<BlindBoxLaunchReview refreshVersion={q.refreshVersion} write={rights.write} locked={locked} onLockedChange={setOfferLocked}/>:<LuxuryWorkbenchOverview albumDisabled={q.locked||offerLocked} guardAlbum={setAlbumLocked} section={section} recordId={editRecordId} refreshVersion={q.refreshVersion} locked={locked} canDraft={canDraft} canOffer={rights.write} onPricingRecord={selectSource} executePricing={q.execute}
    savedProductId={q.completedAction?.source&&!q.completedAction.sourcePublication?q.completedResultId:undefined}
    pricing={canDraft?editRecordId?<SourceVersionEditor key={editRecordId+':'+q.refreshVersion} id={editRecordId} execute={q.execute} locked={locked}/>:<SourceEditor key={q.refreshVersion} execute={q.execute} locked={locked}/>:<p>当前账号的权限仅支持查阅所授权的豪车产品资料。</p>}
    offers={(selection,opened)=><Products embedded {...selection} onCommitted={id=>{q.refresh();if(id)opened(id);}} onLockedChange={setOfferLocked}/>}/>}

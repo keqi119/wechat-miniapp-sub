@@ -1,5 +1,6 @@
 import {HttpException} from '@nestjs/common';
 import type {Prisma} from '@prisma/client';
+import {catalogName,sameCatalogModel} from './catalog-name';
 import {publicVehicleMediaStatuses,readPublicVehicleMedia} from '../files/files';
 import {mainCarVehicleFacts,type MainCarSnapshot,type ModelSource} from './policy';
 
@@ -48,7 +49,8 @@ export async function readSceneModelCoverImages(tx:Prisma.TransactionClient,mode
  if(models===undefined)return undefined;
  if(!models.length)return {};
  const rows=await tx.modelDefinition.findMany({
-  where:{OR:models.map(({id,brand,name,modelYear})=>({id,brand,name,modelYear}))},
+  where:{OR:models.map(model=>({id:model.id,brand:model.brand,modelYear:model.modelYear,
+   name:catalogName(model)===model.name?model.name:{in:[model.name,catalogName(model)]}}))},
   select:{id:true,brand:true,name:true,modelYear:true,vehicles:{
    where:{...publicCoverStock,vin:{not:null}},orderBy:{id:'asc'},take:4,select:{vin:true,coverFileId:true},
   }},
@@ -57,7 +59,7 @@ export async function readSceneModelCoverImages(tx:Prisma.TransactionClient,mode
  const checked=new Map<string,Promise<string|null>>();
  const covers=await Promise.all(models.map(async model=>{
   const row=stock.get(model.id);
-  if(row&&row.modelYear===model.modelYear&&row.brand===model.brand&&row.name===model.name){
+  if(row&&sameCatalogModel(row,model)){
    for(const {vin,coverFileId} of row.vehicles){
     if(!coverFileId||!/^[A-HJ-NPR-Z0-9]{17}$/.test(vin??''))continue;
     const pending=checked.get(coverFileId)??publicCover(tx,coverFileId);

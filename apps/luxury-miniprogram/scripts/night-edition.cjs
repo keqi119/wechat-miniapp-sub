@@ -1,12 +1,12 @@
 // Only transform the luxury client's build output. The other mini program keeps its own palette.
 const fs=require('node:fs'),path=require('node:path');
 const stories=require('../src/services/drive-stories');
-const edits=Object.values(stories).flatMap(s=>[s.detail,s.away?.photo]).filter(Boolean);
+const edits=Object.values(stories).flatMap(s=>[s.cover,s.detail,s.away?.photo]).concat('/assets/drive/mystery.jpg').filter(Boolean);
 function omitSourcePlate(file){
  return path.extname(file)==='.webp'&&path.basename(path.dirname(file))==='drive'&&edits.includes('/assets/drive/'+path.basename(file,'.webp')+'.jpg');
 }
 function configureGallery(project,root){
- const files=new Set([...edits,...Object.values(stories).map(s=>s.cover),'/assets/drive/mystery.webp',
+ const files=new Set([...edits,
   '/assets/drive/cabin.jpg','/assets/drive/pass.jpg','/assets/drive/coast.jpg']);
  const included=[];
  for(const relative of files){

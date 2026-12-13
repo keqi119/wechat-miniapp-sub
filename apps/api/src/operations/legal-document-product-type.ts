@@ -1,3 +1,4 @@
+import {luxuryNoticeTypes} from '../luxury-maincar/application-notices';
 import {r4MileageType,r4SegmentType,r4ConfirmationType} from '../luxury-maincar/r4-documents';
 import {z} from 'zod';
 import {simpleCooperationDocumentType} from './simple-cooperation-template';
@@ -12,7 +13,7 @@ const labels:Record<LegalDocumentProductType,string>={EV_SUBSCRIPTION:'纯电订
 // template for a transaction nor replace the signing source/type/hash checks.
 // Never infer from title, content, a type prefix or the vehicle's powertrain.
 const typesByProduct={
- LUXURY_SUBSCRIPTION:[...blindBoxTemplateTypes,r4MileageType,r4SegmentType,r4ConfirmationType,
+ LUXURY_SUBSCRIPTION:[...luxuryNoticeTypes,...blindBoxTemplateTypes,r4MileageType,r4SegmentType,r4ConfirmationType,
   'ELECTRONIC_LUXURY_MAINCAR_SEGMENTED_V3','luxury-scene-policy-v3','ELECTRONIC_LUXURY_SEGMENTED_SCENE_V3',
   'ELECTRONIC_LUXURY_MAINCAR_SEGMENTED_V2','usage-policy-luxury-maincar-monthly-v2','luxury-scene-policy-v2','ELECTRONIC_LUXURY_SEGMENTED_SCENE_V2',
   // luxury-maincar/contracts.ts and policy.ts; luxury-scenarios/scene-template.ts
@@ -46,7 +47,7 @@ const typesByProduct={
   'ELECTRONIC_V31_PRE_DELIVERY_CANCELLATION','ELECTRONIC_V31_EARLY_TERMINATION',
   'OFFLINE_OWNER_COOPERATION','OFFLINE_TERMINATION',
   // auth/consents.ts, luxury-maincar/applications.ts and luxury/controller.ts
-  // share terms/privacy/application. initial-terms.ts shares owner-data-sharing.
+  // share terms/privacy. 'application' remains visible for historical consents.
   // The remaining entries serve platform consent, identity or technical flows.
   'application','privacy','terms','credit-verification',
   'technical-signing-verification','owner-identity','owner-authorization-letter',

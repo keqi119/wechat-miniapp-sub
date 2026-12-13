@@ -5,6 +5,7 @@ import {archiveCommand} from '../offline-documents/command';
 import type {StaffActor} from '../auth/staff.types';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {acceptConsents,requireCurrentConsents} from '../auth/consents';
+import {luxuryApplicationType,requireRequestConsents} from './application-notices';
 import {applicationProfile,captureCustomerProfileSnapshot} from '../customers/profile';
 import {requireBusinessKind} from '../business-scope/policy';
 import type {CustomerBusinessScope} from '../business-scope/types';
@@ -38,7 +39,7 @@ export async function submitMainCarRequest(tx:any,scope:CustomerBusinessScope,ra
   ensure(!await tx.mainCarRequest.count({where:{customerId,status:{in:activeRequestStates}}}),409,'ACTIVE_APPLICATION','已有进行中的主驾申请');
   await noActiveApplication(tx,customerId);
   await requireCurrentConsents(tx,customerId,['terms','privacy']);
-  await acceptConsents(tx,customerId,input.consents,['application'],'MAINCAR_REQUEST');
+  await acceptConsents(tx,customerId,input.consents,[luxuryApplicationType],'MAINCAR_REQUEST');
   const row=await tx.mainCarRequest.create({data:{customerId,originAppId:appId,offerVersionId:offer.id,requestedStartDate:input.requestedStartDate,...(segmented?{requestedMonths:months}:{}),consents:input.consents,offerSnapshot:snapshot}});
   await audit(tx,customerId,'SUBMIT','maincar-requests',row.id,{offerVersionId:offer.id,snapshotHash:snapshot.snapshotHash},'CUSTOMER');
   return requestDto(tx,row);
@@ -89,7 +90,7 @@ export async function confirmMainCarVehicle(tx:any,actor:StaffActor,id:string,ra
   await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id=${input.vehicleId} FOR UPDATE`;
   ensure(row.requestedStartDate>=shanghaiDay(new Date()),409,'INVALID_START_DATE','申请起租日已过，请重新核对起租安排');
   const {plan,vehicle,sourceHash}=await eligibleMainCarStock(tx,snapshot,input.vehicleId,row.requestedStartDate,input,snapshot.billingPolicy?1:row.requestedMonths??undefined);
-  await requireCurrentConsents(tx,row.customerId,['terms','privacy','application']);
+  await requireRequestConsents(tx,row.customerId,row.consents);
   const profile=applicationProfile(await captureCustomerProfileSnapshot(tx,row.customerId,'APPLICATION_SUBMISSION'),null);
   const application=await tx.application.create({data:{businessKind:'LUXURY_MAINCAR',originAppId:row.originAppId,customerId:row.customerId,vehicleId:vehicle.id,subscriptionPlanId:plan.id,profile,consents:row.consents,status:'IN_REVIEW',mainCarSnapshot:snapshot,...(isSegmentedMainCar(snapshot)?{mainCarRequestedMonths:row.requestedMonths}:{}),idempotencyKey:'maincar:'+id,requestHash:hash({requestId:id,snapshotHash:snapshot.snapshotHash,vehicleId:vehicle.id,sourceHash,...(isSegmentedMainCar(snapshot)?{requestedMonths:row.requestedMonths}:{})})}});
   const hold=await claimMainCarHold(tx,application);

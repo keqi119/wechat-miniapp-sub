@@ -28,7 +28,7 @@
     <view class="luxury-card">
       <view class="luxury-card-title">{{entry.name}}</view>
       <view class="luxury-price">{{entry.monthlyFeeText}}<text class="luxury-note"> / 月</text></view>
-      <view class="luxury-row"><text>保证金</text><text>{{entry.depositText}}</text></view>
+      <view class="luxury-row"><text>履约保证金</text><text>{{entry.depositText}}</text></view>
       <view class="luxury-row"><text>最低租金承诺</text><text>{{entry.minimumRentText}} / {{entry.minimumMonths}} 个月</text></view>
       <view class="luxury-note">运营核对资格和档期后提供正式方案。签署和首段款项核验完成后，可首次免费抽取。候选车型和年款以当时可用车源为准。</view>
     </view>
@@ -51,12 +51,14 @@
         <view class="blind-box-field">{{monthOptions[monthIndex]}}</view>
       </picker>
       <view class="luxury-note">每段至少 {{entry.minimumSegmentMonths}} 个完整服务月。最终档期和首段费用以运营发出的方案为准。</view>
-      <button class="luxury-secondary" bindtap="openLegal">阅读《{{legal.title}}》第 {{legal.version}} 版</button>
-      <checkbox-group bindchange="accept">
-        <label class="luxury-check"><checkbox value="read" checked="{{accepted}}" disabled="{{busy}}" color="#675239"/>我已阅读并同意此版申请说明。</label>
+      <button wx:if="{{legal}}" class="luxury-secondary" bindtap="openLegal">阅读《{{legal.title}}》第 {{legal.version}} 版</button>
+      <button wx:else class="luxury-secondary" bindtap="openLegal">预览豪车订阅申请须知</button>
+      <view wx:if="{{!legal}}" class="luxury-note">正式须知尚未发布，暂不能提交申请。</view>
+      <checkbox-group wx:if="{{legal}}" bindchange="accept">
+        <label class="luxury-check"><checkbox value="read" checked="{{accepted}}" disabled="{{busy}}" color="#675239"/>我已阅读并同意此版申请须知。</label>
       </checkbox-group>
       <view wx:if="{{formError}}" class="luxury-error">{{formError}}</view>
-      <button class="luxury-primary" bindtap="submit" disabled="{{busy || !accepted || !requestedStartDate}}">提交申请</button>
+      <button class="luxury-primary" bindtap="submit" disabled="{{busy || !legal || !accepted || !requestedStartDate}}">提交申请</button>
     </view>
   </block>
 </view>

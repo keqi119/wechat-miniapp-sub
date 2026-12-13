@@ -9,6 +9,7 @@ import {audit,hash} from '../common/data';
 import {canonicalHash} from '../customers/types';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {acceptConsents,requireCurrentConsents} from '../auth/consents';
+import {luxuryApplicationType,requireRequestConsents} from '../luxury-maincar/application-notices';
 import {archiveCommand} from '../offline-documents/command';
 import {productVersionInclude} from '../products/types';
 import {productApplies,snapshotProduct,validatePublishedVersion,versionSnapshot} from '../products/snapshot';
@@ -100,7 +101,7 @@ export class LuxuryController {
    ensure((await packageAvailability(tx,row)).ready,409,packageUnavailable.code,packageUnavailable.message);
    ensure(input.preferredVehicleIds.every(id=>row.vehicleIds.includes(id)),400,'LUXURY_PREFERENCE_INVALID','偏好须来自本套餐车型示例');
    ensure(!await tx.luxuryApplication.count({where:{customerId,status:{in:active}}})&&!await hasActiveApplication(tx,customerId,'LUXURY_LEGACY'),409,'ACTIVE_APPLICATION','已有进行中的申请');
-   await requireCurrentConsents(tx,customerId,['terms','privacy']);await acceptConsents(tx,customerId,input.consents,['application'],'LUXURY_APPLICATION');
+   await requireCurrentConsents(tx,customerId,['terms','privacy']);await acceptConsents(tx,customerId,input.consents,[luxuryApplicationType],'LUXURY_APPLICATION');
    const created=await tx.luxuryApplication.create({data:{customerId,packageVersionId:row.id,packageSnapshot:row.snapshot!,preferredVehicleIds:input.preferredVehicleIds,preferencesNonbindingAccepted:true,consents:input.consents}});
    await audit(tx,customerId,'SUBMIT','luxury',created.id,{packageVersionId:row.id,preferencesNonbindingAccepted:true},'CUSTOMER');return applicationDto(tx,created);
   });
@@ -140,7 +141,7 @@ export class LuxuryController {
    ensure(!vehicle.virtualAcceptanceScopeId&&vehicle.status==='PUBLISHED'&&vehicle.catalogPublished&&!vehicle.reservedOrderId&&!vehicle.holdId,409,'VEHICLE_UNAVAILABLE','车辆当前不可安排');await requireVehicleUnrestricted(tx,vehicle.id,'ALLOCATION');
    const plan=await tx.subscriptionPlan.findFirst({where:{id:input.subscriptionPlanId,vehicleId:vehicle.id,productVersionId:snapshot.productVersionId,active:true}});ensure(plan,409,'PLAN_UNAVAILABLE','必须选择实际首车对应的已发布商品');
    await snapshotProduct(tx,plan.id);const product=await readProduct(tx,snapshot.productVersionId);ensure(canonicalHash(versionSnapshot(product))===snapshot.productHash,409,'LUXURY_PRODUCT_CHANGED','套餐产品版本来源已变化');
-   ensure(await applicationCooperationEligible(tx,vehicle.id,snapshot.months),409,'VEHICLE_UNAVAILABLE',applicationUnavailableMessage);await requireCurrentConsents(tx,row.customerId,['terms','privacy','application']);
+   ensure(await applicationCooperationEligible(tx,vehicle.id,snapshot.months),409,'VEHICLE_UNAVAILABLE',applicationUnavailableMessage);await requireRequestConsents(tx,row.customerId,row.consents);
    const profile=applicationProfile(await captureCustomerProfileSnapshot(tx,row.customerId,'APPLICATION_SUBMISSION'),null);
    const application=await tx.application.create({data:{businessKind:'LUXURY_LEGACY',originAppId:'wxc7275031f0e23983',customerId:row.customerId,vehicleId:vehicle.id,subscriptionPlanId:plan.id,status:'IN_REVIEW',profile,consents:row.consents!,idempotencyKey:`luxury:${row.id}`,requestHash:hash({luxuryApplicationId:row.id,vehicleId:vehicle.id,snapshotHash:snapshot.snapshotHash}),luxuryPackageSnapshot:snapshot}});
    await holdLuxuryFirstVehicle(tx,application);

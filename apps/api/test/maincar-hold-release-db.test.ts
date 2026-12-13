@@ -10,7 +10,7 @@ test('审核拒绝已分配首车的主驾申请时释放准确预留，保留�
   const {vehicle,plan,offer}=await mainCarSources(h),customer=await mainCarCustomer(h,'release');
   const draft=await h.post('/admin/luxury/maincar-offers',{...command(),...offer});
   const live=await h.post('/admin/luxury/maincar-offers/'+draft.id+'/publish',command(),h.reviewer);
-  const request=await h.post('/customer/luxury/maincar-requests',{...command(),offerVersionId:live.id,requestedStartDate:new Date(Date.now()+864000000).toISOString().slice(0,10),consents:[{documentId:h.docs.application.id,version:h.docs.application.version}]},customer);
+  const request=await h.post('/customer/luxury/maincar-requests',{...command(),offerVersionId:live.id,requestedStartDate:new Date(Date.now()+864000000).toISOString().slice(0,10),consents:[{documentId:h.docs['luxury-application'].id,version:h.docs['luxury-application'].version}]},customer);
   await h.post('/admin/luxury/maincar-requests/'+request.id+'/review',{...command(),decision:'IN_REVIEW',note:'核验'});
   const allocated=await h.post('/admin/luxury/maincar-requests/'+request.id+'/confirm-first-vehicle',{...command(1),vehicleId:vehicle.id,vehicleRevision:vehicle.revision,subscriptionPlanId:plan.id});
   const hold=await h.db.vehicleHold.findUniqueOrThrow({where:{applicationId:allocated.applicationId}});

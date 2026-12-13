@@ -43,6 +43,9 @@ export class ApiClient {
   private base: string;
   private sessionGeneration = 0;
   constructor(fetcher: typeof fetch = fetch, base = '/api') { this.fetcher = fetcher; this.base = base; }
+  productAlbumImageUrl(versionId:string,id:string):string {
+    return this.base+'/admin/luxury/product-versions/'+encodeURIComponent(versionId)+'/album/images/'+encodeURIComponent(id);
+  }
   fileUrl(id: string): string { return `${this.base}/admin/files/${encodeURIComponent(id)}`; }
   luxuryResponsibilityFileUrl(orderId:string,segmentId:string,fileId?:string):string {
     if(!this.session||!can(this.session.user.permissions,'luxury-settlements.read')||!['ADMIN','OPERATIONS','FINANCE'].includes(this.session.user.role||'')||(!fileId&&!['ADMIN','FINANCE'].includes(this.session.user.role||'')))throw new ApiError('当前岗位无权读取本单退补依据',403,'FORBIDDEN');

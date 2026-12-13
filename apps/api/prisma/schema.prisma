@@ -4867,6 +4867,32 @@ model PricingReferenceCommand {
  @@unique([actorId,resourceId,action,key])
 }
 
+// Editorial material is scoped to exact model definitions, independent of commercial revisions.
+model LuxuryModelAlbum {
+ id String @id
+ modelIds String[]
+ revision Int @default(0)
+ draft Json?
+ published Json?
+ publishedAt DateTime?
+ publishedRevision Int?
+ updatedBy String
+ updatedAt DateTime @updatedAt
+}
+
+model LuxuryAlbumImage {
+ id String @id @default(cuid())
+ scopeKey String
+ sha256 String
+ name String
+ mimeType String
+ size Int
+ storagePath String
+ createdBy String
+ createdAt DateTime @default(now())
+ @@unique([scopeKey,sha256])
+}
+
 model MainCarOfferVersion {
  scenarioBookings LuxuryScenarioBooking[]
  id String @id @default(cuid())

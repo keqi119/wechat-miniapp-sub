@@ -4,7 +4,7 @@ import {canonicalHash} from '../customers/types';
 import {luxuryAppId} from '../business-scope/policy';
 import {NINDA_PLATFORM_LEGAL_ENTITY} from '../common/platform-legal-entity';
 import {lessorIdentityHash} from '../owner-signing/lessor';
-import {requireCurrentConsents} from '../auth/consents';
+import {requireRequestConsents} from '../luxury-maincar/application-notices';
 import {confirmCustomerProfileSnapshot} from '../customers/profile';
 import {requireCurrentQualification} from '../customers/qualifications';
 import type {ElectronicSection} from '../electronic-documents/print';
@@ -81,9 +81,10 @@ async function requireConfirmedBlindBoxQuote(tx:any,order:SourceOrder){
  const {blindBoxQuote:quote,commercialHash}=order.finalPlanSnapshot as any;
  const request=await tx.luxuryBlindBoxRequest.findFirst({
   where:{id:quote.requestId,appId:luxuryAppId,customerId:order.customerId,applicationId:order.applicationId,reservationId:quote.reservationId,status:'CONFIRMED'},
-  select:{quoteHash:true,quote:true},
+  select:{quoteHash:true,quote:true,consents:true},
  });
  ensure(request?.quoteHash===commercialHash&&same(request.quote,quote),409,'BLIND_BOX_ORDER_SOURCE','缺少本单客户已确认的盲盒报价');
+ return request.consents;
 }
 
 export async function readBlindBoxSigningSource(tx:any,order:SourceOrder){
@@ -116,13 +117,13 @@ export async function currentBlindBoxSigningSource(tx:any,order:SourceOrder&{sta
  await store.requireHeldStock(row,now);
  const binding=await tx.partnerAgreementVehicle.findUnique({where:{vehicleId:row.vehicleId},select:{revision:true}});
  ensure(binding?.revision===plan.lessorSnapshot.bindingRevision,409,'OWNER_LESSOR_CHANGED','订阅出租方合作绑定已发生变化');
- await requireConfirmedBlindBoxQuote(tx,order);
+ const requestConsents=await requireConfirmedBlindBoxQuote(tx,order);
  const template=await tx.legalDocument.findUnique({where:{id:source.template.id}});
  const body=blindBoxSubscriptionDocumentBody(template,source.template,now);
  ensure(hash(body)===source.templateHash,409,'BLIND_BOX_SUBSCRIPTION_TEMPLATE_CHANGED','盲盒订阅冻结正文摘要不一致');
  const identity=await tx.wechatIdentity.findUnique({where:{customerId_appId:{customerId:order.customerId,appId:luxuryAppId}},select:{id:true}});
  ensure(identity,409,'BLIND_BOX_ORDER_SOURCE','客户豪车小程序身份绑定已变化');
- await requireCurrentConsents(tx,order.customerId,['terms','privacy','application']);
+ await requireRequestConsents(tx,order.customerId,requestConsents);
  const frozenNotice=plan.lessorSnapshot.sharingNotice;
  const notice=await tx.legalDocument.findUnique({where:{id:frozenNotice.id}});
  ensure(notice?.type==='owner-data-sharing'&&['PUBLISHED','RETIRED'].includes(notice.status)&&notice.version===frozenNotice.version&&

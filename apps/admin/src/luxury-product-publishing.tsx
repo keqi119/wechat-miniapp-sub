@@ -1,4 +1,5 @@
-import {useState,type ReactNode} from 'react';
+import {lazy,Suspense,useState,type ReactNode} from 'react';
+import './luxury/product-album.css';
 import {money} from './core';
 import {GuidanceLink} from './guidance-link';
 import {productWarehouseHref} from './product-business';
@@ -7,6 +8,8 @@ import {currentMainCarPricing,modelSceneDailyRent,type Offer,type Product} from 
 import {termPriceText} from './luxury/term-pricing';
 import type {Execute} from './luxury/workspace';
 import {workbenchProductProgress} from './luxury-product-workbench-model';
+
+const ProductAlbum=lazy(()=>import('./luxury/product-album').then(mod=>({default:mod.ProductAlbum})));
 
 export type PricingVersion=Product&{revision?:number;energyDescription?:string;conditions?:string};
 type ProductProgress=ReturnType<typeof workbenchProductProgress<PricingVersion,Offer>>[number];
@@ -65,7 +68,8 @@ function WorkflowStep({title,status,ready,children}:{title:string;status:string;
  return <li className="luxury-publishing-step"><div className="luxury-publishing-step-title"><h3>{title}</h3><Badge ready={ready}>{status}</Badge></div><div className="luxury-publishing-step-body">{children}</div></li>;
 }
 
-export function ProductPublishingSteps({product,source,mainTemplateReady,upgradeAvailable,refreshVersion,locked,canDraft,canOffer,offersKnown,showStock,toggleStock,chooseSource,openPricing,openOffers,openCalendar,executePricing}:{
+export function ProductPublishingSteps({guardAlbum,albumDisabled,product,source,mainTemplateReady,upgradeAvailable,refreshVersion,locked,canDraft,canOffer,offersKnown,showStock,toggleStock,chooseSource,openPricing,openOffers,openCalendar,executePricing}:{
+ guardAlbum:(value:boolean)=>void;albumDisabled:boolean;
  upgradeAvailable:(offer:Offer)=>boolean;
  product:ProductProgress;source:PricingVersion;mainTemplateReady?:boolean;refreshVersion:number;locked:boolean;canDraft:boolean;canOffer:boolean;offersKnown:boolean;
  showStock:boolean;toggleStock:()=>void;chooseSource:(id:string)=>void;openPricing:()=>void;openOffers:(options:OfferOperation)=>void;openCalendar:()=>void;executePricing:Execute;
@@ -77,6 +81,7 @@ export function ProductPublishingSteps({product,source,mainTemplateReady,upgrade
  const target={productId:product.id,sourceVersionId:source.id};
  const scopedVehicles=[...new Set([...drafts,...live].flatMap(offer=>offer.vehicleIds))];
  const [confirmPrice,setConfirmPrice]=useState(false);
+ const [album,setAlbum]=useState(false);
  const missingScarcity=typeof source.scarceVehicle!=='boolean';
  const canPublishPrice=canDraft&&source.status==='DRAFT'&&source.configurationVersion===3&&source.id===product.latest.id&&Number.isSafeInteger(source.revision)&&source.modelDefinitionIds.length>0&&!missingScarcity;
  const publishPrice=()=>{
@@ -87,7 +92,13 @@ export function ProductPublishingSteps({product,source,mainTemplateReady,upgrade
   <header><div><h2>{source.name}</h2><p>{sourcePrice(source)}{sourceDailyPrice(source)} · {source.mileagePerMonthKm==null?'里程待核定':source.mileagePerMonthKm+' 公里／月'}</p></div>
    <label>定价版本<select aria-label="定价版本" value={source.id} disabled={locked} onChange={event=>chooseSource(event.target.value)}>{product.versions.map(row=><option key={row.id} value={row.id}>第 {row.version} 版 · {sourceLabel(row)}</option>)}</select></label>
   </header>
-  <ol className="luxury-publishing-steps">
+  <nav className="pa-tabs" aria-label="车型详情">
+   <button type="button" aria-pressed={!album} disabled={locked&&album} onClick={()=>setAlbum(false)}>配置与发布</button>
+   <button type="button" aria-pressed={album} disabled={locked&&!album} onClick={()=>setAlbum(true)}>商品图册</button>
+  </nav>
+  {album?<Suspense fallback={<div className="pa-notice" role="status">正在加载图册…</div>}>
+   <ProductAlbum versionId={source.id} write={canOffer} disabled={albumDisabled} guard={guardAlbum}/>
+  </Suspense>:<ol className="luxury-publishing-steps">
    <WorkflowStep title="核定车型定价" status={sourceLabel(source)} ready={readyPrice}>
     <p>核对车型、年款、预约分类、周期月费和里程。保证金按客户所选档月费的两倍计算。</p>
     {typeof source.scarceVehicle==='boolean'?<p>预约分类 · {source.scarceVehicle?'稀缺车型，至少提前 7 个自然日':'普通车型，至少提前 3 个工作日'}</p>:source.configurationVersion===3?<p>请追加定价版本并确认车型与预约分类后发布。</p>:null}
@@ -129,6 +140,6 @@ export function ProductPublishingSteps({product,source,mainTemplateReady,upgrade
     {[...live,...drafts].map(offer=><div key={offer.id} className="luxury-publishing-scene-result"><button className="text-button" disabled={locked} onClick={()=>openOffers({...target,selectedId:offer.id})}>核对换用范围 · {offer.title} · 第 {offer.version} 版</button> <Badge ready={offer.policyDraft.sceneModelDefinitionIds!==undefined}>{sceneScopeLabel(offer)}</Badge></div>)}
     <div className="luxury-workbench-row-actions"><GuidanceLink href="#luxury-inventory">打开豪车库存</GuidanceLink><button className="text-button" disabled={locked} onClick={openCalendar}>核对平台排期日历</button></div>
    </WorkflowStep>
-  </ol>
+  </ol>}
  </section>;
 }

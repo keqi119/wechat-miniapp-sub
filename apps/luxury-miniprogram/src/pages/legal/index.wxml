@@ -1,0 +1,17 @@
+<view class="page notice-reader">
+  <view wx:if="{{loading}}" class="empty">正在读取…</view>
+  <view wx:elif="{{error}}" class="empty"><view>{{error}}</view><button class="secondary" bindtap="reload">重试</button></view>
+  <block wx:else>
+    <view class="reader-intro">{{intro}}</view>
+    <view class="reader-title">{{title}}</view>
+    <block wx:if="{{isNotice}}">
+      <view wx:for="{{chapters}}" wx:key="heading" class="reader-section">
+        <view class="reader-heading">{{item.heading}}</view>
+        <text class="reader-text" user-select="true">{{item.body}}</text>
+      </view>
+    </block>
+    <view wx:else class="reader-section">
+      <text wx:for="{{paragraphs}}" wx:key="index" class="reader-text" user-select="true">{{item}}</text>
+    </view>
+  </block>
+</view>

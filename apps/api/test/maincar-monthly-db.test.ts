@@ -75,7 +75,7 @@ test('主驾三档月费从产品入库、商品发布到客户申请、首车�
 
   const requests='/customer/luxury/maincar-requests';
   const common={offerVersionId:live.id,requestedStartDate:new Date(Date.now()+14*86400000).toISOString().slice(0,10),
-   consents:[{documentId:h.docs.application.id,version:h.docs.application.version}]};
+   consents:[{documentId:h.docs['luxury-application'].id,version:h.docs['luxury-application'].version}]};
   const monthly={...common,billingPolicy:monthlyBillingPolicy,offerSnapshotHash:catalog.snapshotHash};
   await h.reject(requests,{...command(),...common,requestedMonths:1},customer,'MAINCAR_SUBSCRIPTION_TERM_REQUIRED');
   await h.reject(requests,{...command(),...monthly,subscriptionMonths:4},customer,'VALIDATION');

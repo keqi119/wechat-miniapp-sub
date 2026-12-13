@@ -77,14 +77,14 @@ export async function segmentedJourney(clock:any,afterDelivery?:(h:any,order:any
   const live=await h.post('/admin/luxury/maincar-offers/'+draft.id+'/publish',command(),h.reviewer);
   const request=await h.post('/customer/luxury/maincar-requests',{...command(),offerVersionId:live.id,requestedStartDate:start,...(selected?{
    subscriptionMonths:selected,billingPolicy:monthlyBillingPolicy,offerSnapshotHash:(await h.get('/public/luxury/maincar-offers/'+live.id,customer)).snapshotHash
-  }:{requestedMonths:2}),consents:[{documentId:h.docs.application.id,version:h.docs.application.version}]},customer);
+  }:{requestedMonths:2}),consents:[{documentId:h.docs['luxury-application'].id,version:h.docs['luxury-application'].version}]},customer);
   await h.post('/admin/luxury/maincar-requests/'+request.id+'/review',{...command(),decision:'IN_REVIEW',note:'合成核验'});
   const assigned=await h.post('/admin/luxury/maincar-requests/'+request.id+'/confirm-first-vehicle',{...command(1),vehicleId:vehicle.id,vehicleRevision:vehicle.revision,subscriptionPlanId:plan.id});
   const app=await h.db.application.findUniqueOrThrow({where:{id:assigned.applicationId}}),path='/admin/applications/'+app.id;
   const qs=await h.get('/admin/customers/'+customer.id+'/qualifications');
   const q=await h.post('/admin/customers/'+customer.id+'/qualifications',{...command(),profileHash:qs.profileHash,verificationSource:'MANUAL',identityFileIds:[customer.id+'-identityFront',customer.id+'-identityBack'],drivingLicenseFileIds:[customer.id+'-drivingLicense'],identityLongTerm:true,drivingLicenseLongTerm:true});
   await h.post('/admin/customers/'+customer.id+'/qualifications/reviews',{...command(q.revision),qualificationId:q.id,decision:'APPROVED'},h.reviewer);
-  const consent=await h.post('/customer/applications/'+app.id+'/credit-consent',{documentId:h.docs['credit-verification'].id,version:h.docs['credit-verification'].version,decision:'ACCEPT',idempotencyKey:randomUUID()},customer);
+  const consent=await h.post('/customer/applications/'+app.id+'/credit-consent',{documentId:h.docs['luxury-credit-verification'].id,version:h.docs['luxury-credit-verification'].version,decision:'ACCEPT',idempotencyKey:randomUUID()},customer);
   const credit=await h.post(path+'/credit-verifications',{consentId:consent.consent.id,creditRevision:consent.creditRevision,band:'B700_749',customerPresented:true,idempotencyKey:randomUUID()});
   const defaults=await h.get(path+'/final-plan-defaults'),{depositKind,...values}=defaults.values;
   const customerAddress=options.useDefaultContactAddress?buildDefaultCommercialTerms({...app,profile:{...(app.profile as any),contactAddress:'合成测试联系地址'}},productSnapshot).commercialTerms.customerAddress:'合成地址';

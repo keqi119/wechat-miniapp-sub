@@ -94,6 +94,6 @@ test('用车页与订单区分可用余额和已付时长，月付续用没有�
  assert.match(order,/segment\.pauseText/);
  assert.match(order,/monthly\.expiredText/);
  assert.ok(order.indexOf('恢复用车')<order.indexOf('累计用车'));
- assert.ok(order.indexOf('提交用车预约')<order.indexOf('履约保证金'));
+ assert.ok(order.indexOf('提交用车预约')<order.lastIndexOf('履约保证金'));
  assert.match(order,/monthlyPayment\.prepaidRemainingMs \|\| !luxurySubscription\.monthly\.requiredText/);
 });

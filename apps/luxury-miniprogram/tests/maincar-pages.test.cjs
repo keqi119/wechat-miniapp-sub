@@ -27,11 +27,11 @@ test('home reserves the original 77px navigation plus safe inset and monthly for
 });
 function form(){
   let page,owner='one',submitted=0,visited=[];
-  const legal={id:'legal',type:'application',status:'PUBLISHED',title:'申请说明',version:1,content:'当前说明'};
+  const legal={id:'legal',type:'luxury-application',status:'PUBLISHED',confirmedAt:'2026-12-13T00:00:00Z',title:'申请说明',version:1,content:'当前说明'};
   const service={getContext:()=>({authenticated:!!owner}),mainCarPending:()=>null,getMainCarOffer:async()=>({id:'offer',canApply:true}),getLegal:async()=>legal,submitMainCar:async()=>{submitted++;return {id:'r'};}};
   const utils={loadSession:()=>({token:owner,customerId:owner}),sameLoadSession:(a,b)=>!!a&&!!b&&a.token===b.token&&a.customerId===b.customerId,go:url=>visited.push(url),load:async(p,fn)=>{try{p.setData({...await fn(),error:''});}catch(e){p.setData({error:e.message});}}};
   const source=fs.readFileSync(path.join(__dirname,'../src/pages/maincar-application/index.js'),'utf8');
-  vm.runInNewContext(source,{Page:p=>{page=p;},require:id=>id.includes('services')?service:utils});
+  vm.runInNewContext(source,{Page:p=>{page=p;},require:id=>id.endsWith('luxury-notice')?require('../src/services/luxury-notice'):id.includes('services')?service:utils});
   page.setData=v=>Object.assign(page.data,v);page.onLoad({id:'offer'});
   return {page,service,legal,visited,switchTo:v=>{owner=v;},posts:()=>submitted};
 }
@@ -46,9 +46,22 @@ test('source change or account replacement clears form, previous success and con
 });
 test('source document must be the published, readable application agreement',async()=>{
   const h=form();
-  for(const invalid of [{type:'privacy'},{status:'DRAFT'},{content:''}]){
+  for(const invalid of [{type:'application'},{type:'privacy'},{status:'DRAFT'},{confirmedAt:null},{content:''}]){
     h.service.getLegal=async()=>({...h.legal,...invalid});await h.page.onShow();assert.match(h.page.data.error,/申请说明/);
   }
+});
+test('missing publication gives read-only product rules, never the EV agreement or a synthetic consent',async()=>{
+  const h=form(),p=h.page,types=[];
+  h.service.getLegal=async t=>{types.push(t);throw Object.assign(new Error('未发布'),{statusCode:404,code:'NOT_FOUND'});};
+  await p.onShow();
+  assert.deepEqual(types,['luxury-application']);assert.equal(p.data.legal,null);assert.equal(p.data.error,'');
+  p.openLegal();assert.deepEqual(h.visited,['/pages/legal/index?luxuryNoticePreview=1']);
+  p.choose({detail:{value:'2027-01-01'}});p.accept({detail:{value:['yes']}});
+  assert.equal(p.data.accepted,false);p.setData({accepted:true});await p.submit();assert.equal(h.posts(),0);
+  h.service.getLegal=async()=>h.legal;await p.onShow();assert.equal(p.data.accepted,false);
+  p.accept({detail:{value:['yes']}});assert.equal(p.data.accepted,true);
+  h.service.getLegal=async()=>({...h.legal,content:'不同正文'});await p.onShow();assert.equal(p.data.accepted,false);
+  h.service.getLegal=async()=>{throw Error('网络中断');};await p.onShow();assert.match(p.data.error,/网络中断/);
 });
 test('four registered tabs are owned business pages with no standard swap or monthly reset copy',()=>{
   const base=path.join(__dirname,'../src'),tabs=require('../src/app.json').tabBar.list;

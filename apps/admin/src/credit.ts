@@ -1,10 +1,11 @@
 import { prefillHandoverTerms } from './handover-location.ts';
 import { moneyToCents, type Entity } from './core.ts';
 
-export const creditBandLabels: Record<string, string> = { GE750: '750及以上 · 免押金', B700_749: '700–749 · 月费1倍押金', B650_699: '650–699 · 月费2倍押金', LT650: '低于650 · 转人工处理', UNVERIFIABLE: '无法核验 · 转人工处理' };
+export const creditBandLabels: Record<string, string> = { GE750: '750及以上', B700_749: '700–749', B650_699: '650–699', LT650: '低于650 · 转人工处理', UNVERIFIABLE: '无法核验 · 转人工处理' };
 export type AcceptancePricingOffer = { mode: string; monthlyFeeAmount: number; depositAmount: number; months: number; startDate: string; firstDueDate: string; reference: string; description: string };
 export type CreditReview = {
   acceptancePricing?: AcceptancePricingOffer;
+  depositPolicy?: 'CONTRACT_FIXED';
   applicationId: string; creditRevision: number; ruleVersion: string; status: string;
   document: { id: string; type: string; version: number; title: string; content: string } | null;
   consent: { id: string; status: string; documentId: string; version: number; acceptedAt?: string | null; withdrawnAt?: string | null } | null;
@@ -12,10 +13,13 @@ export type CreditReview = {
   canConsent: boolean; canDecline?: boolean; consentRequirementsMet?: boolean; canWithdraw: boolean; canVerify: boolean; canFinalize: boolean; depositMultiplier: number | null;
 };
 export function creditReviewMessage(review: CreditReview): string {
+  const fixed=review.depositPolicy==='CONTRACT_FIXED';
+  if (fixed && review.status==='HISTORICAL') return '已签合同按原约定履行，后续撤回授权不改变历史金额。';
   if (review.status === 'HISTORICAL') return '已确认方案保留当时核验与押金事实；后续撤回不修改历史订单金额。';
   if (review.consentRequirementsMet === false) return '客户需先阅读并同意当前用户协议与隐私政策，再继续本申请信用核验；后台不能代为同意。';
   if (review.consent?.status === 'DECLINED') return '客户暂不授权本申请信用核验，请联系人工处理；不能录入信用档位或发布正式方案。';
   if (review.status === 'MANUAL_REVIEW') return '低于650或无法核验，转人工联系处理，不能发布正式方案。';
+  if (fixed && review.canFinalize) return '资格核验已完成。履约保证金按本单方案列明的固定金额收取，信用档位不调整金额。';
   if (review.canFinalize) return '按当前有效核验与月费计算押金。核验变更或撤回会使未确认的旧方案失效，须刷新并发布新方案。';
   if (review.canVerify) return '客户已独立授权本申请；请在客户主动出示页面后，仅录入信用档位。';
   return '等待客户在本申请中阅读当前信用说明并自行明确授权。后台不能代替客户勾选或录入授权。';
@@ -32,7 +36,7 @@ export function creditReady(value: unknown, applicationId: string, action: 'veri
   const review = value as CreditReview | undefined;
   if (!review || review.applicationId !== applicationId || !Number.isSafeInteger(review.creditRevision) || review.creditRevision < 0 || review.ruleVersion !== 'ZHIMA_MANUAL_V1') return false;
   const { consent, document, verification } = review;
-  if (!document || document.type !== 'credit-verification' || !consent || consent.status !== 'ACCEPTED' || consent.withdrawnAt || consent.documentId !== document.id || consent.version !== document.version) return false;
+  if (!document || document.type !== (review.depositPolicy==='CONTRACT_FIXED'?'luxury-credit-verification':'credit-verification') || !consent || consent.status !== 'ACCEPTED' || consent.withdrawnAt || consent.documentId !== document.id || consent.version !== document.version) return false;
   if (action === 'verify') return review.canVerify === true;
   return review.canFinalize === true && review.status === 'VERIFIED' && !!verification?.id && verification.consentId === consent.id && ['GE750', 'B700_749', 'B650_699'].includes(verification.band);
 }

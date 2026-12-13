@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {currentVehicleLabel} from './model-label';
 import {effectiveVehiclePowertrain} from './powertrain';
 import type {StaffActor} from '../auth/staff.types';
 import {requireCurrentStaff} from '../auth/staff-session';
@@ -22,7 +23,7 @@ const queryInput=z.object({
 }).strict().refine(q=>q.ageMonthsMin===undefined||q.ageMonthsMax===undefined||q.ageMonthsMin<=q.ageMonthsMax,'车龄范围无效')
  .refine(q=>q.mileageKmMin===undefined||q.mileageKmMax===undefined||q.mileageKmMin<=q.mileageKmMax,'里程范围无效');
 const advanced=new Set(['view','brand','model','modelDefinitionId','modelYear','registeredOwnerName','cooperationOwnerId','batteryOwnership','batteryCapacityKwh','ageMonthsMin','ageMonthsMax','mileageKmMin','mileageKmMax','plateNumber','vin']);
-const relations={modelDefinition:{select:{modelYear:true,powertrainType:true}},assetProfile:{select:{registeredOwnerName:true,firstRegistrationDate:true,batteryCapacityKwh:true,batteryOwnership:true}}};
+const relations={modelDefinition:{select:{brand:true,name:true,modelYear:true,powertrainType:true}},assetProfile:{select:{registeredOwnerName:true,firstRegistrationDate:true,batteryCapacityKwh:true,batteryOwnership:true}}};
 const selection={id:true,revision:true,title:true,brand:true,model:true,modelDefinitionId:true,powertrainType:true,year:true,mileageKm:true,vin:true,plateNumber:true,status:true,catalogPublished:true,city:true,...relations};
 type CooperationOwner={id:string;name:string;source:'SIMPLE_AGREEMENT'|'LEGACY_OWNER_BINDING'};
 const shanghaiDay=(now:Date)=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(now);
@@ -70,6 +71,7 @@ async function ownerVehicleIds(tx:any,ownerId:string,asOf:string){
 }
 async function projection(tx:any,row:any,asOf:string,full:boolean,registeredPartners:RegisteredPartner[]=[]){
  const {modelDefinition,assetProfile,ownerBinding,...vehicle}=row;
+ Object.assign(vehicle,currentVehicleLabel(row,modelDefinition));
  vehicle.powertrainType=effectiveVehiclePowertrain(row);
  if(!full)return vehicle;
  const firstRegistrationDate=dateValue(assetProfile?.firstRegistrationDate);
@@ -81,8 +83,15 @@ async function projection(tx:any,row:any,asOf:string,full:boolean,registeredPart
 export async function readAdminVehicles(tx:any,actor:StaffActor,raw:unknown,now=new Date()){
  const full=await operator(tx,actor,raw as Record<string,unknown>),q=queryInput.parse(raw),asOf=shanghaiDay(now),where:any={},and:any[]=[];
  if(q.status)where.status=q.status;
- if(q.keyword)where.OR=['title','brand','model','vin','plateNumber'].map(field=>({[field]:{contains:q.keyword,mode:'insensitive'}}));
- for(const field of ['brand','model','plateNumber','vin'] as const)if(q[field])where[field]={contains:q[field],mode:'insensitive'};
+ const contains=(value:string)=>({contains:value,mode:'insensitive'});
+ const labelFilter=(key:'brand'|'model',value:string)=>({OR:[
+  {modelDefinition:{is:{[key==='model'?'name':'brand']:contains(value)}}},
+  {modelDefinitionId:null,[key]:contains(value)},
+ ]});
+ if(q.keyword)where.OR=[...['title','vin','plateNumber'].map(field=>({[field]:contains(q.keyword!)})),
+  labelFilter('brand',q.keyword),labelFilter('model',q.keyword)];
+ for(const field of ['brand','model'] as const)if(q[field])and.push(labelFilter(field,q[field]!));
+ for(const field of ['plateNumber','vin'] as const)if(q[field])where[field]=contains(q[field]!);
  if(q.modelDefinitionId)where.modelDefinitionId=q.modelDefinitionId;
  if(q.modelYear!==undefined)where.modelDefinition={is:{modelYear:q.modelYear}};
  if(q.mileageKmMin!==undefined||q.mileageKmMax!==undefined)where.mileageKm={...(q.mileageKmMin===undefined?{}:{gte:q.mileageKmMin}),...(q.mileageKmMax===undefined?{}:{lte:q.mileageKmMax})};
@@ -97,7 +106,7 @@ export async function readAdminVehicles(tx:any,actor:StaffActor,raw:unknown,now=
  if(and.length)where.AND=and;
  if(q.cooperationOwnerId)where.id={in:await ownerVehicleIds(tx,q.cooperationOwnerId,asOf)};
  const [rows,total]=await Promise.all([tx.vehicle.findMany({where,skip:(q.page-1)*q.pageSize,take:q.pageSize,orderBy:[{createdAt:'desc'},{id:'desc'}],...(q.view?{select:selection}:full?{include:relations}:{include:{modelDefinition:relations.modelDefinition}})}),tx.vehicle.count({where})]);
- if(q.view==='pricing-selection')return{items:rows.map((row:any)=>({id:row.id,title:row.title,modelDefinitionId:row.modelDefinitionId,powertrainType:effectiveVehiclePowertrain(row),brand:row.brand,model:row.model,
+ if(q.view==='pricing-selection')return{items:rows.map((row:any)=>({id:row.id,...currentVehicleLabel(row,row.modelDefinition),modelDefinitionId:row.modelDefinitionId,powertrainType:effectiveVehiclePowertrain(row),
   modelYear:row.modelDefinition?.modelYear??null,mileageKm:row.mileageKm,plateNumber:row.plateNumber,vin:row.vin,
   registeredOwnerName:row.assetProfile?.registeredOwnerName??null,batteryOwnership:row.assetProfile?.batteryOwnership??'UNKNOWN',
   batteryCapacityKwh:row.assetProfile?.batteryCapacityKwh?.toString()??null,ageMonths:vehicleAgeMonths(dateValue(row.assetProfile?.firstRegistrationDate),asOf)})),total,page:q.page,pageSize:q.pageSize,ageAsOf:asOf};

@@ -35,7 +35,7 @@ test('luxury real HTTP package, ownership, concurrent idempotency, staff permiss
   const publish={...command(draft.revision)};const live=await h.post(`/admin/luxury/packages/${draft.id}/publish`,publish);assert.equal(live.status,'PUBLISHED');
   const publicDto=await h.get(`/public/luxury/packages/${draft.id}`,other);assert.equal(publicDto.depositAmount,6000000);assert.equal(JSON.stringify(publicDto).includes(vehicle.vin!),false);assert.equal(publicDto.vehicleIds,undefined);
   for(const who of [h.finance,h.support,h.field]){await h.reject('/admin/luxury/packages',undefined,who,'FORBIDDEN');await h.reject('/admin/luxury/packages',create,who,'FORBIDDEN');}
-  const submit={packageVersionId:draft.id,preferredVehicleIds:[vehicle.id],preferencesNonbindingAccepted:true,consents:[{documentId:h.docs.application.id,version:h.docs.application.version}],idempotencyKey:randomUUID()};
+  const submit={packageVersionId:draft.id,preferredVehicleIds:[vehicle.id],preferencesNonbindingAccepted:true,consents:[{documentId:h.docs['luxury-application'].id,version:h.docs['luxury-application'].version}],idempotencyKey:randomUUID()};
   const [first,replay]=await Promise.all([h.post('/customer/luxury/applications',submit,customer),h.post('/customer/luxury/applications',submit,customer)]);assert.deepEqual(first,replay);assert.equal(first.applicationId,null);
   assert.equal(await h.db.application.count({where:{customerId:customer.id}}),0);
   await h.reject('/customer/luxury/applications',{...submit,preferredVehicleIds:[]},customer,'IDEMPOTENCY_CONFLICT');

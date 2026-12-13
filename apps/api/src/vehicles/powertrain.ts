@@ -32,7 +32,9 @@ export async function normalizeVehicleDetails(tx:any,previous:Record<string,any>
   powertrain=known(definition.powertrainType);
   ensure(!Object.hasOwn(data,'powertrainType')||data.powertrainType===powertrain,409,'MODEL_POWERTRAIN_CONFLICT','动力形式由所属车型统一维护，请刷新车型后重试');
   data.powertrainType=powertrain;
-  if(!previous||modelDefinitionId!==previous.modelDefinitionId){data.brand=text.parse(definition.brand);data.model=text.parse(definition.name);}
+  if(!previous||modelDefinitionId!==previous.modelDefinitionId||Object.hasOwn(data,'brand')||Object.hasOwn(data,'model')){
+   data.brand=text.parse(definition.brand);data.model=text.parse(definition.name);
+  }
  }else if(!previous){
   data.brand=text.parse(data.brand);
   data.model=text.parse(data.model);

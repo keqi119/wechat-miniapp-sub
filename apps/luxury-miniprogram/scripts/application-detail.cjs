@@ -27,6 +27,25 @@ function patchApplicationDetail(script,template){
         </view>
         <view class="muted">查看本页或确认方案不代表实际收到保险材料，请在交接时另行核对。</view>
       </block><view class="section-title">逐单商业约定</view>`);
+ // Only this app uses a fixed contractual guarantee. Keep the EV page intact.
+ const bandCopy=template.match(/<view class="muted small">750分[^<]+<\/view>/);
+ if(!bandCopy)throw Error('Review shared credit disclosures before packaging');
+ template=replaceOnce(template,bandCopy[0],'<view class="muted small">人工核验仅用于本次申请的资格审核，不改变履约保证金金额。</view>');
+ template=replaceOnce(template,'审核本次申请及确定押金','审核本次申请的资格');
+ template=replaceOnce(template,'已有合同保留当时确认的押金依据。','已签合同仍按原约定履行。');
+ template=template.replaceAll('押金','履约保证金');
+ script=replaceOnce(script,'信用核验授权或押金依据尚未就绪、已变更','本次信用核验授权尚未就绪或已变更');
  return {script,template};
 }
-module.exports={patchApplicationDetail};
+function patchLuxuryCreditApi(source){
+ // An older server can still send the generic credit document. Do not display
+ // or authorize it. Customers can still withdraw their previous consent.
+ let result=replaceOnce(source,"raw.type === 'credit-verification'","raw.type === 'luxury-credit-verification'");
+ const copy=result.match(/depositRuleText: safeVerification [^\r\n]+/);
+ if(!copy)throw Error('Review shared credit result before packaging');
+ result=replaceOnce(result,copy[0],"depositRuleText: '履约保证金按合同列明的固定金额收取。',");
+ result=replaceOnce(result,'核验结果与押金规则不匹配','核验结果与当前审核规则不匹配');
+ result=replaceOnce(result,'canConfirmFinalPlan: Boolean(value.canConfirmFinalPlan','canConfirmFinalPlan: Boolean(document && value.canConfirmFinalPlan');
+ return result;
+}
+module.exports={patchApplicationDetail,patchLuxuryCreditApi};

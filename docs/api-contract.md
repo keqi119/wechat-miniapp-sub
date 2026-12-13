@@ -1047,3 +1047,12 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - 新签文件可选附 `lateAuthority`，包括 `creditor`、`limitFen`、`endsAt`，限明确委托的收款主体、金额和期限。默认无委托，不用原指定费收款权限代替。旧版签署不补写。无有效委托可留核定结果，平台不据此建应收。
 - `GET /admin/luxury/blind-box/orders/:orderId/designations/:id/settlements` 与对应客户查询的 `late` 显示待核实或核定结果。客户仅查看本人业务的可公开摘要。证据和内部说明保持后台可见。
 - 后台于同一路径追加 `/:paymentId/late-preview`、`/:paymentId/late-confirm`，均用 POST，校验业务权限、可归责区间与证据、供方原因和已处理时段。确认必须携带预览的 `sourceHash` 和 `confirmed: true`，重新验证收款授权及金额并按原业务凭据防重。不计算超出用车段的另行用车价格，不自动认定严重违约。
+
+## 豪车商品图册与申请文书（1.3.15）
+
+- `GET /admin/luxury/product-versions/:versionId/album` 按主驾定价版本定位车型，要求有效后台会话、豪车及产品的读取权限。返回 `scopeKey, models, revision, preset, draft, published, publishedRevision, publishedAt`。同一定义集合与年款共用一份图册。品牌、车型或年款的实质变更使用新范围。仅对同标识、品牌和年款的法拉利 Portorfino / Portofino 作同名纠错。车辆档案显示当前定义，旧订单与合同的名称和快照摘要保留。
+- 在上述路径后追加 `/images` 并 POST multipart，包含 `scopeKey` 和单个 `file`。仅接受核验通过的 JPEG 或 PNG，每张最多 5 MiB，同范围按内容摘要复用，返回 `id, name`。管理端凭相同读取权限 GET `/images/:imageId` 预览。
+- 在图册路径后追加 `/draft`、`/publish` 或 `/withdraw` 并 POST，传入 `scopeKey, expectedRevision, idempotencyKey`。所有图册写入另需豪车写权限。仅保存时接收 `content`，包含封面短句、三项亮点、两组正文、本地与下一站短文、`photos.cover/detail/away` 三图的 `fileId` 及来源 `AI/PHOTO/ILLUSTRATION`。内置图标记为 `PRESET` 且来源为 AI。发布须完整、有效，上传图不能重复或跨范围使用。返回 `scopeKey, revision`，版本冲突返回 409。撤回保留草稿。
+- `GET /public/luxury/maincar-offers` 和对应单项响应可含独立的 `album`，只下发线上版。内置图在小程序包内，上传图为 `GET /public/luxury/album-images/:imageId`，只有当前已发布商品引用的已发布图片可读取。图册不改变定价、库存、车况或签约快照。
+- `POST /admin/luxury/application-notices/drafts` 仅接收 `idempotencyKey`，要求豪车读取及法务文书写权限。分别登记或复用 `luxury-application` 与 `luxury-credit-verification`，返回 `items`。该命令不会发布，逐份使用现有文书启用流程核对正文摘要和活动版本。
+- `GET /public/legal/:type` 按上述类型读取已确认的有效版本。新豪车申请只接受专用申请须知，信用核验须另行授权。后台核验对豪车返回 `depositPolicy=CONTRACT_FIXED, depositMultiplier=null`。申请提交、授权和审核均校验原有归属及版本。历史申请按保存的文书引用核对，不更改已签约内容。普通电车继续使用原文书及押金规则。
