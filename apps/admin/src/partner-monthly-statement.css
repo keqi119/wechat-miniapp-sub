@@ -67,6 +67,8 @@
  .c03-periods>div{padding:5px 0;gap:1px 9px}
  .c04-paper .c03-rent p{margin:4px 0}
 }
+.c04-metadata{display:flex;flex-wrap:wrap;column-gap:14px;row-gap:2px}
+.c04-metadata span{max-width:100%}
 .c04-paper{display:none}
 @media print{
  .c04-paper.c04-revenue .c04-cover,.c04-paper.c04-revenue .c04-line,.c04-paper.c04-revenue .c04-proof,.c04-paper.c04-revenue .c04-totals{padding:6px 0}
@@ -82,6 +84,12 @@
  .c04-paper.c04-revenue h3{margin:5px 0;font-size:21px}
  .c04-paper.c04-revenue h5{margin:5px 0 2px}
  .c04-paper.c04-revenue code{font-size:11px}
+ .c04-paper.c04-revenue .c04-source h5{float:left;clear:both;line-height:1.5;margin:0 12px 0 0}
+ .c04-paper.c04-revenue .c04-source p{margin:2px 0}
+ .c04-paper.c04-revenue .c04-source{display:flow-root}
+ .c04-paper.c04-revenue .c04-source h5+p{margin-top:4px}
+ .c04-paper.c04-revenue .c04-source p+p{clear:both}
+ .c04-paper.c04-revenue .c03-extra-fees>div{padding-block:3px}
 }
 @media print{
  body.c04-printing{display:block!important;height:auto!important;background:#fff!important;overflow:visible!important;padding:0!important}

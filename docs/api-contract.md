@@ -1,5 +1,15 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 指定与留用租金分成制单 1.4.13
+
+`GET /admin/partners/:ownerId/additional-rent` 在已核定结果中增加 `result.posting`。按原收款及实际核销的北京时间判断所属自然月。`ELIGIBLE` 和 `OPEN` 带 `month`，分别表示可编制及收款月未结束。`CHECK` 为归属待核，`CLAIMED` 为原租金已被占用。试算不返回原始支付流水和内部结算附件。
+
+`POST /admin/partner-settlements/owners/:ownerId/additional-rent` 需要结算查看与编制、收款账户查看权限。提交 `revision=0`、`idempotencyKey`、本合作商的 `accountVersionId` 和 1 至 20 个 `items`。每项仅传 `kind`（`DESIGNATION` 付费指定或 `RETENTION` 原车留用）、`vehicleId`、`agreementVersionId`、`assignmentId`、`sourceHash`。同单限同一收款月、同一签约双方。返回 `id`、`revision`、`status=DRAFT`、整数分 `payableAmount` 和 `statementHash`。
+
+- `C03_ADDITIONAL` 每张附加账单的租金仅能占用一次，与旧版收款制单互斥。核对原签版本、实际交付及归还、实收及有效核销、已确认结算与原账单。已核减的指定租金不因退款回执再次冲减。服务费、运输费单列，轮换和超期责任不参与分成。
+- 变更、重放、退回、独立复核、双方凭证及收款账户沿用 C04。原依据变化返回 `C04_PREVIEW_CHANGED`，重复占用返回 `C04_DUPLICATE`。无付款查看权限的明细屏蔽收款流水。保留原交接、原费率与核减依据，本单不受理手工改价或前期调整。
+- 先应用 `202612140005_luxury_c04_additional`。如回退到不识别新来源的版本，须先停用入口并处理存量单据，保留已归档快照和数据库约束。
+
 ## 基础月租分成制单 1.4.12
 
 `GET /admin/partners/:ownerId/service-rent` 的已核月份增加 `posting`。按原租金到账和实际保证金核销的北京时间确定收款自然月。`ELIGIBLE` 和 `OPEN` 带 `month`，分别表示可制单和收款月未结束。`CHECK` 表示归属待核，`CLAIMED` 表示本车在该原签约定下的原账单已有草稿或已提交的明细。预约、未完整交接、非租金、跨月分笔未明确分配或部分收款不得直接出单。

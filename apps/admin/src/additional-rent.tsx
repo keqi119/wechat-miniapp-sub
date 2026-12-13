@@ -1,4 +1,5 @@
 import {beijingTime,yuan} from './partner-fixed-rent-model';
+import {RentDraft,validPosting,type Posting} from './rent-draft';
 import {RentRead,type IdentityWithRate,type Focus} from './service-rent';
 
 type Detail={cashFen:number;depositFen:number;billId:string;sourceHash:string;receivedFen:number;reductionFen:number;
@@ -10,7 +11,7 @@ const reasons={
  AGREEMENT:'签署附件另有尾差约定，请按原件核定。',
  NONE:'本次没有计费的留用时段。轮换超期费用不计分成。',
 };
-type Data={kind:'DESIGNATION'|'RETENTION'}&({state:'READY';line:Detail}|{state:keyof typeof reasons;line?:never});
+type Data={kind:'DESIGNATION'|'RETENTION'}&({state:'READY';line:Detail;posting?:Posting}|{state:keyof typeof reasons;line?:never});
 type Result=IdentityWithRate&{orderId:string;assignmentId:string;driveHash:string;result:Data};
 type Drive=Focus&{source:string;deliveredAt:string;returnedAt:string};
 const cents=(n:number)=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647;
@@ -22,12 +23,12 @@ function validated(r:Result,i:IdentityWithRate,f:Drive){
   !r.result||r.result.kind!==(f.source==='DESIGNATED'?'DESIGNATION':'RETENTION'))throw err;
  const d=r.result;
  if(d.state!=='READY'){
-  if(!Object.hasOwn(reasons,d.state)||d.line!==undefined)throw err;
+  if(!Object.hasOwn(reasons,d.state)||d.line!==undefined||'posting' in d)throw err;
   return d;
  }
  const l=d.line;
  const share=(amount:number)=>Math.floor((amount*i.partnerRateBps+5000)/10000);
- if(!l||!l.billId||!(/^[a-f0-9]{64}$/).test(l.sourceHash)||
+ if((d.posting!==undefined&&!validPosting(d.posting))||!l||!l.billId||!(/^[a-f0-9]{64}$/).test(l.sourceHash)||
   ![l.receivedFen,l.cashFen,l.depositFen,l.reductionFen,l.serviceFen,l.transportFen,l.basisFen,l.partnerFen,
    l.platformFen,l.partnerReductionFen].every(cents)||l.receivedFen<=0||
   l.cashFen+l.depositFen!==l.receivedFen+l.serviceFen+l.transportFen||l.receivedFen-l.reductionFen!==l.basisFen||
@@ -48,7 +49,8 @@ function validated(r:Result,i:IdentityWithRate,f:Drive){
  }
  return d;
 }
-function Preview({data,rate}:{data:Data;rate:number}){
+function Preview({data,identity,focus}:{data:Data;identity:IdentityWithRate;focus:Drive}){
+ const {ownerId,vehicleId,agreementVersionId,partnerRateBps:rate}=identity;
  const retained=data.kind==='RETENTION',title=retained?'原车留用':'付费指定';
  if(data.state!=='READY')return <article className="service-month">
   <div className="service-title"><strong>{title}</strong></div>
@@ -77,10 +79,12 @@ function Preview({data,rate}:{data:Data;rate:number}){
   </div>)}
   <footer>{retained?'仅按事前确认的留用期间和实际用车分钟计租。轮换超期费用不计分成。':
    '按已核定的租金净额试算。已计入的冲减在退款到账后不再重复扣减。'}试算不产生付款。</footer>
+  {data.posting&&<RentDraft posting={data.posting} ownerId={ownerId} amount={l.partnerFen}
+   item={{vehicleId,agreementVersionId,assignmentId:focus.assignmentId,kind:data.kind,sourceHash:l.sourceHash}}/>}
  </article>;
 }
 export function AdditionalRent({identity,focus}:{identity:IdentityWithRate;focus:Drive}){
- return <RentRead<Result,Data> identity={identity} focus={focus} path="additional-rent" label="附加租金试算"
+ return <RentRead<Result,Data> key={JSON.stringify([identity,focus])} identity={identity} focus={focus} path="additional-rent" label="附加租金试算"
   action={focus.source==='DRAW'?'试算留用租金':'试算指定租金'} validate={response=>validated(response,identity,focus)}
-  render={data=><Preview data={data} rate={identity.partnerRateBps}/>}/>;
+  render={data=><Preview data={data} identity={identity} focus={focus}/>}/>;
 }

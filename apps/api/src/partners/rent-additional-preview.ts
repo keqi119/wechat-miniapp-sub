@@ -12,6 +12,8 @@ import {retentionBillType} from '../luxury-blindbox/retention';
 import {additionalSource,projectAdditional,retainedIntervals,type SpecialReceipt} from './rent-additional-policy';
 import type {RentDrive} from './rent-performance-policy';
 import {paidBaseRent} from './rent-service-funds';
+import {postingMonth} from './rent-base-claim';
+import {additionalClaimKey} from './rent-additional-claim';
 import {scopedRentDrive} from './rent-service-preview';
 import {verifyReceiptSources} from './rent-service-source';
 
@@ -50,7 +52,15 @@ async function designated(tx:Tx,d:RentDrive,now:Date){
  additionalSource(balance.serviceReductionAmount===limit&&balance.cashRefundDueAmount===limit-v.cash.actualRefunded);
  const line=projectAdditional(d,{kind,billId:bill.id,receiptHash:v.binding,decisionHash:approved.approval.sourceHash,
   lines:approved.measure.lines,cashFen:p.amount,depositFen:0});
- return {kind,state:'READY' as const,line};
+ const payments=[{kind:'CASH' as const,id:p.id,paymentId:p.id,occurredAt:p.succeededAt.toISOString(),amountFen:p.amount,sourceHash:v.binding}];
+ // Keep the approved reduction and original payment separate. Executing
+ // the approved refund does not itself change the signed rental base.
+ const decision={id:approved.approval.id,sourceHash:approved.approval.sourceHash,decidedAt:approved.approval.createdAt.toISOString(),
+  proposalId:approved.proposal.id,sourceId:v.d.id,checkoutId:v.checkout.id,offerId:v.offer.id,
+  lines:approved.measure.lines.map(l=>({key:l.key,paidFen:l.paidFen,refundFen:l.refundFen,costFen:l.costFen})),
+  obligations:debts.map(o=>({id:o.id,sourceHash:o.sourceHash,amountFen:o.amount,confirmedAt:o.amountConfirmedAt.toISOString()}))
+   .sort((a,b)=>a.id.localeCompare(b.id))};
+ return {kind,state:'READY' as const,line,payments,decision} as const;
 }
 
 async function retained(tx:Tx,order:Order,d:RentDrive,now:Date){
@@ -72,10 +82,11 @@ async function retained(tx:Tx,order:Order,d:RentDrive,now:Date){
  if(!funds.verified||funds.cashFen+funds.depositFen!==source.amount||bill.status!=='PAID')return wait(kind,'FUNDS');
  const line=projectAdditional(d,{kind,billId:bill.id,receiptHash:canonicalHash(funds.payments),decisionHash:entry.sourceHash,
   cashFen:funds.cashFen,depositFen:funds.depositFen,minutes:source.actualMinutes,intervals:retainedIntervals(d,source.terms)});
- return {kind,state:'READY' as const,line};
+ const decision={id:entry.id,sourceHash:entry.sourceHash,decidedAt:entry.createdAt.toISOString(),sourceId:c.id};
+ return {kind,state:'READY' as const,line,payments:funds.payments,decision} as const;
 }
 
-export async function previewAdditionalRent(tx:Tx,ownerId:string,raw:unknown){
+export async function reviewedAdditionalRent(tx:Tx,ownerId:string,raw:unknown){
  const {reader,focus,now,identity}=await scopedRentDrive(tx,ownerId,raw);
  const {drive:d,proof}=focus;
  const {order}=await reader.checkedOrder(d.orderId);
@@ -86,5 +97,16 @@ export async function previewAdditionalRent(tx:Tx,ownerId:string,raw:unknown){
  const result=proof.term.mode!=='REVENUE_SHARE'||proof.term.rounding!=='LARGEST_REMAINDER'
   ?wait(d.source==='DESIGNATED'?'DESIGNATION':'RETENTION','AGREEMENT')
   :d.source==='DESIGNATED'?await designated(tx,d,now):await retained(tx,order,d,now);
- return {...identity,driveHash:d.digest,result};
+ return {now,focus,identity,result};
+}
+
+export async function previewAdditionalRent(tx:Tx,ownerId:string,raw:unknown){
+ const {now,identity,focus,result:r}=await reviewedAdditionalRent(tx,ownerId,raw);
+ const view={...identity,driveHash:focus.drive.digest};
+ if(!('line' in r))return {...view,result:r};
+ const {kind,line,state,payments}=r;
+ const claim=additionalClaimKey(line.billId);
+ const existing=await tx.partnerSettlementLine.findFirst({where:{ownerId,rentClaimKey:claim},select:{id:true}});
+ const posting=existing?{state:'CLAIMED'}:postingMonth({...line,grossFen:line.cashFen+line.depositFen},payments,+now);
+ return {...view,result:{kind,state,line,posting}};
 }
