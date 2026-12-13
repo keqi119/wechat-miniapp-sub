@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
+import {checkServiceRent} from './service-rent-fixture.ts';
 import {mkdir} from 'node:fs/promises';
 import {expect,type Page} from '@playwright/test';
 
@@ -14,7 +15,7 @@ export async function checkPerformance(page:Page,out:string,width:number,fit:()=
  const t=(day:string)=>'2026-'+day+':00+08:00';
  const a=drive(1,'MAIN',t('10-28T09:30'),t('11-08T12:30'),t('11-01T00:00'),t('11-08T12:30'));
  const b=drive(2,'DESIGNATED',t('11-17T12:30'),t('11-20T12:30'),t('11-17T12:30'),t('11-20T12:30'));
- const entries=[a,b];
+ const entries=[{...a,canReviewBase:true},b];
  await page.route('**/admin/partners/owner/rent-performance?*',async route=>{
   const req=route.request(),p=new URL(req.url()).searchParams;
   assert.equal(req.method(),'GET');
@@ -39,6 +40,7 @@ export async function checkPerformance(page:Page,out:string,width:number,fit:()=
  await expect(view).toContainText('2026-10-28 09:30');
  await expect(view).toContainText('2026-11-01 00:00');
  await fit();await view.screenshot({path:join(dir,'records-'+width+'.png')});
+ await checkServiceRent(page,view,out,width,fit);
  await input.fill('2026-10');await expect(view).not.toContainText('IN-01');
  await query('2026-10');await expect(view).toContainText('该月没有实车交接记录');
  await fit();await view.screenshot({path:join(dir,'none-'+width+'.png')});

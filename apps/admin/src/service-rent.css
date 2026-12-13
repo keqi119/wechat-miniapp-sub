@@ -1,0 +1,30 @@
+.service-rent{container:service-rent / inline-size;padding-bottom:6px;overflow-wrap:anywhere;font-size:13px}
+.fixed-block .service-rent button{padding:6px 15px;color:#125f9d;border:1px solid #a6c8e8;border-radius:5px;background:white}
+.fixed-block .service-rent button:hover{background:#f4f9fe}
+.service-month{margin:14px 0 0;padding:16px 18px;background:#f7f9fc;border-left:3px solid #3775ad;font-variant-numeric:tabular-nums;color:#354d69}
+.service-title,.service-period,.service-source{display:flex;justify-content:space-between;flex-wrap:wrap;align-items:baseline;gap:6px 14px}
+.service-title{margin-bottom:14px;color:#536c86}
+.service-title strong{font-size:15px;color:var(--lux-ink)}
+.service-figures{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:12px}
+.service-figures strong{display:block;font-weight:600;font-size:17px;color:var(--lux-ink)}
+.service-figures div:first-child strong{color:#125f9d;font-size:21px}
+.service-remainder{color:#354d69;margin:0 0 12px;line-height:1.5}
+.service-source{justify-content:flex-start;margin:12px 0;color:#476480}
+.service-period{padding:11px 0;border-top:1px solid var(--lux-line)}
+.service-period span{display:block}
+.service-period strong{color:var(--lux-ink);font-weight:600}
+.service-period div:last-child{text-align:right}
+.service-month footer{padding-top:10px;border-top:1px solid var(--lux-line);color:#526984}
+@container service-rent (max-width:670px){
+ .service-period,.service-title{display:grid}
+ .service-period div:last-child{text-align:left;display:flex;flex-wrap:wrap;gap:2px 18px}
+ .service-figures{grid-template-columns:1fr 1fr;gap:8px}
+ .service-figures div:first-child{grid-column:1/-1}
+ .service-month{padding:14px}
+ .service-figures strong{font-size:15px}
+}
+@container service-rent (max-width:345px){
+ .service-source,.service-figures{display:grid;grid-template-columns:1fr}
+ .service-figures div:not(:first-child){display:flex;justify-content:space-between;flex-wrap:wrap}
+ .service-rent button{width:100%}
+}
