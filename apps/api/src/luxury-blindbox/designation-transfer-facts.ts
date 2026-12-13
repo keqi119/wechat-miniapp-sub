@@ -93,7 +93,9 @@ export async function exchangeHead(tx:Tx,c:LuxuryBlindBoxCustody,now:Date){
  const leg=await tx.luxuryBlindBoxDesignationTransfer.findFirst({where:{handoverId:c.returnHandoverId!,orderId:c.orderId,leg:'ORIGINAL_RETURN'},
   select:{checkout:{select:{offer:{select:{designationId:true}}}}}});
  validTransfer(leg);
- const {active,v,originalReceipt}=await readTransferFacts(tx,c.orderId,leg.checkout.offer.designationId,now);
+ return verifyExchangeHead(tx,c,await readTransferFacts(tx,c.orderId,leg.checkout.offer.designationId,now));
+}
+export async function verifyExchangeHead(tx:Tx,c:LuxuryBlindBoxCustody,{active,v,originalReceipt}:TransferFacts){
  const [out,drive,back]=active.map(r=>r.handover);
  validTransfer(c.id===v.d.custodyId&&c.contractId===v.d.contractId&&c.customerId===v.d.customerId&&c.vehicleId===v.f.prior.vehicleId&&
   c.vin===v.f.prior.vin&&out?.id===c.returnHandoverId&&out.assignmentId===c.assignmentId&&c.receiptEventId===originalReceipt&&

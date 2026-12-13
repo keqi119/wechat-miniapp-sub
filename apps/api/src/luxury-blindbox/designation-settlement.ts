@@ -8,11 +8,13 @@ import {dueWorkingDay} from '../billing/working-days';
 import {assertOfferHolds,designationHoldKind} from './designation-offer-state';
 import {lockOfferVehicles,releaseHeldOffer} from './designation-offer-release';
 import {checkedObligations,issueDesignationRefund} from './designation-refunds';
+import {assessUsage,type PerformanceInput} from './designation-performance';
+import {performanceFor} from './designation-performance-source';
 import {canReplaceAssessment,measureCancellation,type AssessmentInput,type CustomerInput,type ReviewInput} from './designation-cancellation-policy';
 import {checkEvidence,current,intact,settlementSource,type Fact,type Scope,type Settlement} from './designation-settlement-source';
 
 type Tx=Prisma.TransactionClient;
-type Command={kind:'REQUEST'|'OPINION';body:CustomerInput}|{kind:'ASSESS';body:AssessmentInput}|{kind:'REVIEW';body:ReviewInput};
+type Command={kind:'REQUEST'|'OPINION';body:CustomerInput}|{kind:'ASSESS';body:AssessmentInput|PerformanceInput}|{kind:'REVIEW';body:ReviewInput};
 
 async function cancelBooking(tx:Tx,v:Settlement,staff:string,now:Date){
  const {offer,d,f,s}=v;
@@ -38,27 +40,32 @@ async function cancelBooking(tx:Tx,v:Settlement,staff:string,now:Date){
  await tx.luxuryBlindBoxDesignation.update({where:{id:d.id,status:'CONFIRMED',revision:1},
   data:{status:'CANCELLED',revision:2,closedBy:staff,closedAt:now,closeReason:reason}});
 }
-async function assess(tx:Tx,v:Settlement,actor:string,body:AssessmentInput,now:Date){
+async function assess(tx:Tx,v:Settlement,actor:string,body:AssessmentInput|PerformanceInput,now:Date){
  current(v.unapplied===(body.cause==='UNAPPLIED')&&v.stage!=='REVIEW'&&!v.cash.hasConflict);
- const value=measureCancellation(body,v.s.lines,v.p.amount);
+ const after=await performanceFor(tx,v,now);
+ current(!!after===('handoverHash' in body));
+ const value='handoverHash' in body?assessUsage(body,after!.facts,after!.quote,v.s.quoteHash,v.s.lines,v.p.amount):
+  measureCancellation(body,v.s.lines,v.p.amount);
  if(v.approved)ensure(canReplaceAssessment(v.approved.measure,value),409,'BLIND_BOX_CANCELLATION_ADJUSTMENT',
   '已确认的应退金额不能减少。请核对各行新增退款或争议处理结果');
  const files=await checkEvidence(tx,actor,body);
- if(!v.latest){
+ if(!v.latest&&!after){
   if(v.unapplied){
    current(v.p.reconciliationRequired);
    if(v.offer.status==='HELD'&&v.checkout.status==='REVIEW')
     await releaseHeldOffer(tx,v.offer,now,actor,'收款未确认预约，核实未交车并安排退款');
   }else await cancelBooking(tx,v,actor,now);
  }
- return {note:body.reason,files,assessment:body};
+ return {note:body.reason,files,assessment:body,...(after?{performance:after.facts}:{})};
 }
-async function review(tx:Tx,v:Settlement,actor:string,body:ReviewInput){
+async function review(tx:Tx,v:Settlement,actor:string,body:ReviewInput,now:Date){
  const last=v.latest;
  current(v.stage==='REVIEW'&&last?.fact.assessment&&body.sourceHash===last.event.sourceHash);
  await assertIndependentStaffReview(tx,actor,[last.event.actorId],'DUAL_APPROVAL');
  if(body.decision==='APPROVE'){
-  current(!v.cash.hasConflict&&(v.unapplied?v.p.reconciliationRequired:v.d.status==='CANCELLED'&&v.offer.status==='CANCELLED'));
+  const after=await performanceFor(tx,v,now);
+  current(!v.cash.hasConflict&&(v.unapplied?v.p.reconciliationRequired:after?!!last.fact.performance:
+   v.d.status==='CANCELLED'&&v.offer.status==='CANCELLED'));
   const files=await checkEvidence(tx,last.event.actorId,last.fact.assessment);
   intact(canonicalHash(files)===canonicalHash(last.fact.files));
  }
@@ -85,7 +92,7 @@ export async function recordSettlement(tx:Tx,scope:Scope,actor:string,action:Com
  if(kind==='REQUEST')current(v.bookable&&v.stage==='BOOKED');
  if(kind==='OPINION')current(v.stage!=='BOOKED');
  const extra=action.kind==='ASSESS'?await assess(tx,v,actor,action.body,now):
-  action.kind==='REVIEW'?await review(tx,v,actor,action.body):{note:action.body.note};
+  action.kind==='REVIEW'?await review(tx,v,actor,action.body,now):{note:action.body.note};
  const source:Fact={version:'B07-R4',kind,actor,revision,binding:v.binding,previous:v.history.at(-1)?.event.sourceHash??null,
   commandHash,at:now.toISOString(),...extra};
  const created=await tx.luxuryBlindBoxDesignationSettlement.create({data:{...where,kind,revision,orderId,paymentId,
@@ -101,6 +108,7 @@ export async function recordSettlement(tx:Tx,scope:Scope,actor:string,action:Com
 
 async function view(tx:Tx,v:Settlement,staff:boolean){
  const {p,s,offer,stage,latest,history,revision,unapplied,cash}=v;
+ const performance=(await performanceFor(tx,v,new Date()))?.summary;
  const rows=await checkedObligations(tx,v);
  const authorizedFen=rows.reduce((a,r)=>a+r.amount,0);
  const obligations=rows.map(r=>{
@@ -110,12 +118,12 @@ async function view(tx:Tx,v:Settlement,staff:boolean){
  });
  const events=history.map(({event:e,fact:a,measure})=>({
   revision:e.revision,kind:e.kind,note:a.note,at:a.at,...(a.proposalHash?{proposalHash:a.proposalHash}:{}),
-  ...(measure&&a.assessment?{assessment:{...measure,sourceHash:e.sourceHash,cause:a.assessment.cause,basisId:a.assessment.basisId}}:{}),
+  ...(measure&&a.assessment?{assessment:{...measure,sourceHash:e.sourceHash,cause:a.assessment.cause,basisId:'basisId' in a.assessment?a.assessment.basisId:a.performance!.returnId}}:{}),
  }));
- return {paymentId:p.id,billId:p.billId,offerId:offer.id,revision,stage,unapplied,amountFen:p.amount,paidAt:p.succeededAt,
+ return {paymentId:p.id,billId:p.billId,offerId:offer.id,revision,transferStarted:!unapplied&&!!v.checkout.transfers.length,...(performance?{performance}:{}),stage,unapplied,amountFen:p.amount,paidAt:p.succeededAt,
   reviewRequired:p.reconciliationRequired,startsAt:offer.startsAt,endsAt:offer.endsAt,lines:s.lines,events,obligations,
   canRequest:v.bookable&&stage==='BOOKED',canComment:stage!=='BOOKED',assessment:latest?events[latest.event.revision-1].assessment:null,
-  canAssess:staff&&stage!=='REVIEW'&&(v.bookable||unapplied||!!latest)&&!cash.hasConflict&&authorizedFen<p.amount,
+  canAssess:staff&&stage!=='REVIEW'&&(v.bookable||unapplied||!!latest||!!performance)&&!cash.hasConflict&&authorizedFen<p.amount,
   canReview:staff&&stage==='REVIEW',authorizedFen,refundedFen:cash.normalRefunded,
   pendingFen:p.refunds.filter(r=>r.status==='PENDING_APPROVAL'||r.status==='PROCESSING').reduce((n,r)=>n+r.amount,0)};
 }

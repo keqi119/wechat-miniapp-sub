@@ -1,3 +1,4 @@
+import {performanceJourney} from './luxury-blindbox-performance-fixture';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import type {TestContext} from 'node:test';
@@ -39,7 +40,8 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  assert.equal((await h.get('/customer/handovers/'+original.id,customer)).signingReadiness.stage,'RECEIVED');
  assert.equal((await h.db.luxuryBlindBoxCustody.findUniqueOrThrow({where:{id:used.id}})).returnKind,'EXCHANGE_RETURN');
  assert.equal((await locks()).length,2);
- assert.equal((await h.get(path+'/settlements',customer)).items[0].canRequest,false);
+ const interim=(await h.get(path+'/settlements',customer)).items[0];
+ assert.equal(interim.canRequest,false);assert.equal(interim.transferStarted,true);assert.equal(interim.performance,undefined);
  await h.reject(path+'/settlements/'+paymentId+'/request',{revision:0,idempotencyKey:randomUUID(),note:'已交还'},customer,'BLIND_BOX_CANCELLATION_STATE');
  const second=await head();
  const orig=await h.db.luxuryBlindBoxDesignationTransfer.findUniqueOrThrow({where:{handoverId:original.id}});
@@ -136,7 +138,7 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  await h.reject('/admin/luxury/blind-box/orders/'+orderId+'/handovers',{direction:'DELIVERY',allocationId:ready.id,
   actualAt:new Date().toISOString(),readingKm:611,location:'本地交接场地',inspection:'实际尚未归还',
   fileIds:[await evidence()],idempotencyKey:randomUUID()},h.maker,'BLIND_BOX_RECOVERY_RECEIPT');
- const back={...common,leg:third.nextLeg,readingKm:drive.readingKm+18,actualAt:new Date().toISOString(),
+ const back={...common,leg:third.nextLeg,readingKm:drive.readingKm+18,actualAt:new Date(start+2*86400000).toISOString(),
   fileIds:[await evidence()],version:third.version,idempotencyKey:randomUUID()};
  const last=await h.post(ops,back);
  assert.equal((await order()).currentAssignmentId,null);
@@ -152,10 +154,11 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  assert.deepEqual(scoped.handovers.map((w:any)=>w.id).sort(),[original.id,next.id,last.id].sort());
  assert.equal(scoped.recovery.id,ready.id);
  assert.equal(scoped.recovery.status,'CONFIRMED');
+ const finishRefund=await performanceJourney(h,customer,other,path,paymentId,last.id);
  ctx.mock.timers.tick(60_000);
  const restored=await deliver(ready.id,611);
  assert.equal(restored.vehicleId,used.vehicleId);assert.notEqual(restored.id,used.id);
- assert.equal(+restored.deliveredAt,Date.parse(back.actualAt)+60_000);
+ assert.equal(+restored.deliveredAt,Date.parse(d.endsAt)+60_000);
  assert.equal(restored.segmentReservationId,used.segmentReservationId);
  assert.equal(+restored.rotationDueAt-+restored.deliveredAt,720*3600000);
  assert.equal(await h.db.vehicleAssignment.count({where:{orderId}}),3);
@@ -170,5 +173,7 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  await h.db.luxuryBlindBoxAllocation.update({where:{id:ready.id},data:{readinessSnapshot:{...ready.readinessSnapshot as any,priorModelKey:'changed'}}});
  await assert.rejects(checkChain());
  await h.db.luxuryBlindBoxAllocation.update({where:{id:ready.id},data:{readinessSnapshot:ready.readinessSnapshot as any}});
+ assert.ok((await checkChain()).ready);
+ await finishRefund();
  assert.ok((await checkChain()).ready);
 }

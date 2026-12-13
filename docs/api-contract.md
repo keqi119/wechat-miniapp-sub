@@ -1028,3 +1028,9 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - 客户本人的换车清单在原车交还后仍可查询本次订单。指定预约附 `recovery:{id,status}`。实车返程完成为 `RESTORED`，直接收车为 `RETURNED`。交接进度可返回 `recovery:{id,status,startsAt,endsAt}`。客户配车列表增加 `kind=RETURN` 与本次 `designationId,location`。新配车单仅关联原合同的套餐、用车段及前序实车记录，沿用现有候选、抽取、披露、确认及签署接口。
 - 返程候选 `mechanism` 为 `ORIGINAL_MODEL` 或 `PACKAGE_REDRAW`。优先按原车型组匹配套餐内有档期的年款，无原车型时在原套餐内等概率免费抽取。当次指定 VIN 不参与匹配。首次免费，积分重抽 `POINTS_REDRAW` 继续排除本次已抽中的整个车型组。返程指纹同时绑定实际候选与合作授权，资料有变更先重新读取，返回内容不包含候选 VIN。
 - 返程 B02 记录原预约和交付关联，跨出租方仍须 B03。实际交车核对 B08 两次归还、指定车交付及本次真实凭据，完成后关闭预约、释放相关预留并接续原服务月及里程。单车 720 小时按实际交付重新计算。原合同和其他类型配车的冻结内容不变。
+
+## 2026-12-13 · 豪车 1.3.11 指定换车交还结算
+
+- `GET /{customer|admin}/luxury/blind-box/orders/:orderId/designations/:id/settlements` 的每笔实收增加 `transferStarted`。原车交还后关闭取消入口，交接中仍可看预付明细。指定车实际交还且完成 B08 凭据校验，返回 `performance`，含 `deliveryId,returnId,deliveredAt,returnedAt,handoverHash,early,reservedDays,days,rentFen,serviceFen,transportCapFen`。金额为整数分，起止为 UTC 瞬时，界面按北京时间展示。客户只可访问本人原小程序的记录。
+- 原 `POST /admin/luxury/blind-box/orders/:orderId/designations/:id/settlements/:paymentId/assessment` 同时接受独立的交还核定格式。传 `revision,idempotencyKey,reason,shareEvidence:true,handoverHash,cause,performedTransportFen`。正数运输费必须带独立的 `transportEvidenceId`，上限为签署报价。自愿提前归还选 `CUSTOMER_EARLY`，租金按实际占用向上取整至天，最少 3 天，最多原预付天数，保留一次服务费。按期及之后选 `ORDINARY`，仅结预付部分。供方原因或依法调整选 `SUPPLIER_ADJUSTMENT` 或 `LEGAL_ADJUSTMENT`，额外必传 `adjustedRentFen,adjustedServiceFen,adjustmentEvidenceId`。不得传原取消格式、替换实际时刻或自行输入计费天数。交接凭据、指派、签署档案、付款与报价不符时暂停核定。
+- 核定结果的 `assessment.usage` 记录实交实还、分项核定及补充依据。减免时 `days=null`。此分支的 `basisId` 指向归还交接，通过已有交接详情访问。单独凭证仍走结算凭证接口。原复核、意见、付款和原路退款操作不变，交还退款义务标记 `R4_DESIGNATION_AFTER_DELIVERY`，仅按新增应退金额记一笔。结算确认后 7 个工作日为限。对已归还订单重验交接凭据，保留交车前取消、异常收款各自口径，不改变返程办理，不把超时责任计入本次预付费用。

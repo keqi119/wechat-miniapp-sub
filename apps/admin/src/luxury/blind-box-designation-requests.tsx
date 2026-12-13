@@ -12,7 +12,7 @@ const statuses={CONFIRMED:'已预付 · 待交接',REQUESTED:'待办理',CANCELL
 const when=(v:string)=>beijingField(v).slice(0,16).replace('T',' ');
 export type Designation={
  id:string;orderId:string;custodyId:string;modelId:string;label:string;year:number;
- settlement?:string;paymentReview?:boolean;fromOriginalPool:boolean;revision:number;status:keyof typeof statuses;reason:string|null;
+ settlement?:string;transferStage?:string;paymentReview?:boolean;fromOriginalPool:boolean;revision:number;status:keyof typeof statuses;reason:string|null;
  startsAt:string;endsAt:string;days:number;outboundLocation:string;returnLocation:string;
  offer?:{id:string;revision:number;sourceHash:string;status:'HELD'|'RELEASED'|'EXPIRED'|'CONFIRMED'|'CANCELLED'|'COMPLETED';expiresAt:string;createdAt:string;
   requiresB03:boolean;lessorName:string;transportFen:number;totalFen:number;region:string;distanceMeters:number;canPay:false;
@@ -164,14 +164,14 @@ export function DesignationRequests({orderId,path,rows,write,refreshKey,onTransf
   </div>}
   {pending&&<Pending key={[pending.id,pending.revision,pending.offer?.id,pending.offer?.status].join('-')} path={path} request={pending} row={rows.find(c=>c.id===pending.custodyId&&c.orderId===orderId)} write={write} reload={read.retry}/>}
   {read.value.filter(r=>r.settlement&&(!prior.includes(r)||r.paymentReview||r.settlement!=='APPROVE')).map(r=>
-   <DesignationStatements key={r.id} path={path} id={r.id} orderId={orderId} write={write} label={r.label+' · '+when(r.startsAt)}
+   <DesignationStatements key={r.id+'-'+r.transferStage} started={!!r.transferStage} returned={['RETURN_DUE','RESTORED','RETURNED'].includes(r.transferStage||'')} path={path} id={r.id} orderId={orderId} write={write} label={r.label+' · '+when(r.startsAt)}
     reload={read.retry} attention={!!r.paymentReview||['REQUEST','ASSESS','OPINION','REVISE'].includes(r.settlement!)}/>)}
   {!!prior.length&&<details><summary>历史指定换车申请 · {prior.length} 笔　最近{prior[0].offer?.status==='CANCELLED'?'已取消':statuses[prior[0].status]}</summary>
    {prior.map(v=><div key={v.id} className="blind-application-route"><span>{v.label} · {v.year} 款</span><span>{when(v.startsAt)} · {v.days} 天</span>
     <span>{v.offer?.status==='CANCELLED'?'已取消':statuses[v.status]}　{v.reason}</span>
     {v.offer?.status==='COMPLETED'&&<DesignationTransfers key={v.id} path={path} id={v.id} orderId={orderId} write={false}
      refresh={read.retry} revision={refreshKey} history/>}
-    {v.settlement==='APPROVE'&&!v.paymentReview&&<DesignationStatements path={path} id={v.id} orderId={orderId} write={write}
+    {v.settlement==='APPROVE'&&!v.paymentReview&&<DesignationStatements returned={!!v.transferStage} path={path} id={v.id} orderId={orderId} write={write}
      reload={read.retry} label="已核定" attention={false}/>}</div>)}</details>}
  </section>;
 }

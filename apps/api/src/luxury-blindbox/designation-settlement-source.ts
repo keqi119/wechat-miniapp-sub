@@ -7,6 +7,8 @@ import {designationBillType} from './designation-checkout-policy';
 import type {DesignationSource} from './designation-document-source';
 import {verifyRequestOffer} from './designation-requests';
 import {designationLines} from './designation-sheets';
+import {verifiedOffer} from './designation-offer-state';
+import {assessUsage,performanceInput,type PerformanceFacts,type PerformanceInput} from './designation-performance';
 import {cancellationInput,measureCancellation,type AssessmentInput} from './designation-cancellation-policy';
 
 type Tx=Prisma.TransactionClient;
@@ -14,19 +16,19 @@ export type Scope={orderId:string;designationId:string;paymentId:string};
 export type Entry=LuxuryBlindBoxDesignationSettlement;
 export type Fact={version:'B07-R4';binding:string;previous:string|null;revision:number;kind:string;actor:string;at:string;
  reduction?:{billId:string;paymentId:string;orderId:string;customerId:string;checkoutHash:string;amount:number};
- note:string;commandHash:string;assessment?:AssessmentInput;proposalHash?:string;files?:{id:string;sha256:string}[]};
+ note:string;commandHash:string;assessment?:AssessmentInput|PerformanceInput;performance?:PerformanceFacts;proposalHash?:string;files?:{id:string;sha256:string}[]};
 export function intact(ok:unknown):asserts ok{
  ensure(ok,409,'BLIND_BOX_CANCELLATION_SOURCE','请核对本次换车的预约、合同、实收和结算记录');
 }
 export function current(ok:unknown):asserts ok{
- ensure(ok,409,'BLIND_BOX_CANCELLATION_STATE','办理状态已变化或与取消依据不符，请刷新本次预约');
+ ensure(ok,409,'BLIND_BOX_CANCELLATION_STATE','办理状态或交还依据已变化，请刷新本次预约');
 }
 export async function settlementSource(tx:Tx,scope:Scope){
  const {orderId,designationId,paymentId}=scope;
  const p=await tx.payment.findFirst({where:{id:paymentId,status:'SUCCEEDED',bill:{orderId,type:designationBillType,
   designationCheckout:{offer:{designationId}}}},include:{refunds:true,bill:{include:{
    order:{select:{id:true,customerId:true,originAppId:true,businessKind:true}},
-   designationCheckout:{include:{offer:{include:{designation:true}},signing:true,transfers:{take:1,select:{id:true}},
+   designationCheckout:{include:{offer:{include:{designation:true}},signing:true,transfers:{select:{id:true,leg:true}},
     settlements:{where:{paymentId},orderBy:{revision:'asc'}}}},
   }}}});
  ensure(p?.bill.designationCheckout,404,'NOT_FOUND','未找到这笔换车收款');
@@ -50,14 +52,17 @@ export async function settlementSource(tx:Tx,scope:Scope){
   intact(e.actorId===a?.actor&&e.revision===i+1&&e.revision===a.revision&&e.kind===a.kind&&a.binding===binding&&
    a.commandHash===e.commandHash&&a.at===e.createdAt.toISOString()&&a.version==='B07-R4'&&
    a.previous===(checkout.settlements[i-1]?.sourceHash??null)&&e.sourceHash===canonicalHash(a));
-  const measure=a.assessment?measureCancellation(cancellationInput.parse(a.assessment),s.lines,p.amount):null;
+  const afterDelivery=!!a.assessment&&'handoverHash' in a.assessment;
+  intact(afterDelivery===!!a.performance&&(!afterDelivery||!unapplied&&checkout.transfers.some(t=>t.leg==='DESIGNATED_RETURN')));
+  const measure=a.performance?assessUsage(performanceInput.parse(a.assessment),a.performance,verifiedOffer(offer).quote,s.quoteHash,s.lines,p.amount):
+   a.assessment?measureCancellation(cancellationInput.parse(a.assessment),s.lines,p.amount):null;
   intact((e.kind==='ASSESS')===!!measure);
   return {event:e,fact:a,measure};
  });
  const proposals=history.filter(e=>e.measure),latest=proposals.at(-1),decisions=history.filter(e=>['APPROVE','REVISE'].includes(e.event.kind));
  const approvals=decisions.filter(e=>e.event.kind==='APPROVE').map(v=>{
   const proposal=proposals.find(t=>t.event.sourceHash===v.fact.proposalHash);
-  intact(proposal?.measure&&proposal.event.revision<v.event.revision);
+  intact(proposal?.measure&&proposal.event.revision<v.event.revision&&proposal.event.actorId!==v.event.actorId);
   const reduction=v.fact.reduction;
   intact(reduction&&reduction.orderId===p.bill.orderId&&reduction.customerId===p.customerId&&reduction.paymentId===p.id&&
    reduction.billId===p.billId&&reduction.checkoutHash===checkout.sourceHash&&reduction.amount===(unapplied?0:proposal.measure.refundFen));
@@ -77,11 +82,13 @@ const safeFile={customerId:null,purpose:'evidence',assetPrivateFile:null,fieldTa
  vehicleInspectionFile:null,archiveFiles:{none:{}},electronicSources:{none:{}},electronicFinals:{none:{}},
  electronicQuarantines:{none:{}},electronicChannelEvidence:{none:{}},ownerPlatformAuthorities:{none:{}},
  mimeType:{in:['image/png','image/jpeg','application/pdf']},size:{gt:0}} satisfies Prisma.StoredFileWhereInput;
-export async function checkEvidence(tx:Tx,operator:string,input:AssessmentInput){
- const ids=[input.basisId,...input.costs.map(c=>c.evidenceId)];
+export async function checkEvidence(tx:Tx,operator:string,input:AssessmentInput|PerformanceInput){
+ const ids='handoverHash' in input?[input.transportEvidenceId,input.adjustmentEvidenceId].filter((id):id is string=>!!id):
+  [input.basisId,...input.costs.map(c=>c.evidenceId)];
+ if(!ids.length)return [];
  const files=await tx.storedFile.findMany({where:{...safeFile,adminId:operator,id:{in:ids}},select:{id:true,sha256:true}});
  ensure(files.length===ids.length&&new Set(files.map(v=>v.sha256)).size===ids.length&&files.every(f=>/^[a-f0-9]{64}$/.test(f.sha256)),
-  409,'BLIND_BOX_CANCELLATION_EVIDENCE','请上传本人已脱敏、可提供给客户的取消依据和每笔独立费用凭证');
+  409,'BLIND_BOX_CANCELLATION_EVIDENCE','请上传本人已脱敏、可提供给客户的独立结算凭证');
  return ids.map(id=>files.find(f=>f.id===id)!);
 }
 export async function settlementFile(tx:Tx,scope:Scope,fileId:string){

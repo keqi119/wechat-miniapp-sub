@@ -1,3 +1,4 @@
+import {designationUsageRefundKind} from '../luxury-blindbox/designation-performance';
 import {designationRefundKind} from '../luxury-blindbox/designation-cancellation-policy';
 import {designationBillType} from '../luxury-blindbox/designation-checkout-policy';
 import {refundCashState} from './refund-proof';
@@ -35,8 +36,9 @@ export async function refundObligationGuard(tx:any,payment:any,amount:number,obl
   ensure(!payment.reconciliationRequired,409,'PAYMENT_RECONCILIATION_REQUIRED');return null;}
  const o=await tx.refundObligation.findUnique({where:{id:obligationId}});
  ensure(o&&o.paymentId===payment.id&&o.customerId===payment.customerId&&o.orderId===bill.orderId&&bill.customerId===o.customerId&&canonicalHash(o.source)===o.sourceHash&&o.source.originalPaymentAmount===payment.amount&&payment.status==='SUCCEEDED'&&payment.providerTransactionId&&payment.succeededAt,409,'REFUND_OBLIGATION_SOURCE');
- if(bill.type===designationBillType||o.sourceKind===designationRefundKind){
-  ensure(bill.type===designationBillType&&o.sourceKind===designationRefundKind,409,'BLIND_BOX_DESIGNATION_REFUND_REQUIRED');
+ const designationRefund=o.sourceKind===designationRefundKind||o.sourceKind===designationUsageRefundKind;
+ if(bill.type===designationBillType||designationRefund){
+  ensure(bill.type===designationBillType&&designationRefund,409,'BLIND_BOX_DESIGNATION_REFUND_REQUIRED');
   // Load only for this product. Importing the document stack while the shared file service loads would cycle.
   const {authorizeDesignationRefund}=await import('../luxury-blindbox/designation-refunds');
   await authorizeDesignationRefund(tx,o,payment.id,execution?.method??'WECHAT_ORIGINAL');
