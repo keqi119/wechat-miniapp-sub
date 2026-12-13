@@ -1,0 +1,58 @@
+const {local,id}=require('../request/model');
+const stages={BOOKED:'预约已确认',UNAPPLIED:'收款待核对',REQUESTED:'取消申请已提交',REVIEW:'费用复核中',REVISION:'费用待更正',APPROVED:'费用已核定'};
+const actions={ASSESS:'提交结算明细',REQUEST:'申请取消',OPINION:'我的意见',APPROVE:'复核通过',REVISE:'退回更正'};
+const causes={CUSTOMER:'客户原因取消',SUPPLIER:'供方原因取消',UNAPPLIED:'未用于预约的收款'};
+const types={PREPARATION:'整备',TRANSPORT:'运输',THIRD_PARTY:'第三方'};
+function check(v){if(!v)throw Error('结算记录有变化，请重新读取。');}
+function money(n){
+ check(Number.isSafeInteger(n)&&n>=0&&n<=2147483647);
+ return String(Math.floor(n/100)).replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+String(n%100).padStart(2,'0');
+}
+function detail(a,v){
+ check(Object.hasOwn(causes,a.cause)&&id(a.basisId)&&/^[a-f0-9]{64}$/.test(a.sourceHash)&&Array.isArray(a.lines)&&
+  a.lines.length===v.lines.length&&Array.isArray(a.costs)&&a.paidFen===v.amountFen&&a.disputedFen<=a.costFen&&
+  a.costFen+a.refundFen===v.amountFen&&(a.cause==='CUSTOMER'||!a.costs.length)&&v.unapplied===(a.cause==='UNAPPLIED'));
+ const rows=a.costs.map(c=>{
+  check(Object.hasOwn(types,c.kind)&&id(c.evidenceId)&&v.lines.some(l=>l.key===c.line)&&c.disputedFen<=c.netFen&&
+   c.netFen+c.avoidedFen+c.returnedFen===c.incurredFen);
+  return {file:c.evidenceId,title:types[c.kind],text:c.detail,actual:money(c.incurredFen),net:money(c.netFen),returned:money(c.returnedFen),
+   saved:money(c.avoidedFen),disputed:c.disputedFen?money(c.disputedFen):''};
+ });
+ const lines=a.lines.map((r,i)=>{
+  const orig=v.lines[i],costs=a.costs.filter(c=>c.line===r.key);
+  check(r.key===orig.key&&r.paidFen===orig.amountFen&&r.refundFen+r.costFen===r.paidFen&&
+   costs.reduce((n,c)=>n+c.netFen,0)===r.costFen&&costs.reduce((n,c)=>n+c.disputedFen,0)===r.disputedFen);
+  return {key:r.key,label:orig.label,refund:money(r.refundFen)};
+ });
+ check(a.lines.reduce((n,r)=>n+r.refundFen,0)===a.refundFen&&a.lines.reduce((n,r)=>n+r.disputedFen,0)===a.disputedFen);
+ return {basis:a.basisId,cause:causes[a.cause],rows,lines,cost:money(a.costFen),disputed:money(a.disputedFen),refund:money(a.refundFen)};
+}
+function one(v){
+ check(id(v?.paymentId)&&id(v.billId)&&id(v.offerId)&&Object.hasOwn(stages,v.stage)&&typeof v.unapplied==='boolean'&&
+  typeof v.canRequest==='boolean'&&typeof v.canComment==='boolean'&&v.canRequest===(v.stage==='BOOKED'&&!v.unapplied)&&
+  Array.isArray(v.lines)&&v.amountFen>0&&v.lines.reduce((n,l)=>n+l.amountFen,0)===v.amountFen&&
+  v.events.length===v.revision&&v.refundedFen+v.pendingFen<=v.authorizedFen&&v.authorizedFen<=v.amountFen&&
+  v.obligations.reduce((n,o)=>n+o.amountFen,0)===v.authorizedFen&&v.obligations.reduce((n,o)=>n+o.refundedFen,0)===v.refundedFen);
+ const files=[],events=v.events.map((e,i)=>{
+  check(e.revision===i+1&&Object.hasOwn(actions,e.kind)&&!!e.assessment===(e.kind==='ASSESS'));
+  const d=e.assessment?detail(e.assessment,v):null;
+  if(d)files.push(d.basis,...d.rows.map(r=>r.file));
+  return {revision:e.revision,title:actions[e.kind],at:local(e.at),note:e.note,detail:d};
+ });
+ const last=events.filter(e=>e.detail).pop();
+ const current=v.assessment?detail(v.assessment,v):null;
+ check(JSON.stringify(last?.detail||null)===JSON.stringify(current));
+ const dates=v.obligations.map((o,i)=>({i,total:money(o.amountFen),paid:money(o.refundedFen),at:local(o.confirmedAt),
+  due:o.dueAt?'应退期限 '+local(o.dueAt):'确认后 7 个工作日内退回，待核对工作日历'}));
+ const lines=v.lines.map(l=>({label:l.label,key:l.key,total:money(l.amountFen),payer:l.refundPayer,agent:l.refundAgent==='无'?'':l.refundAgent}));
+ return {paymentId:v.paymentId,billId:v.billId,revision:v.revision,stageText:stages[v.stage],amount:money(v.amountFen),lines,files,
+  unapplied:v.unapplied,stage:v.stage,paidAt:local(v.paidAt),start:local(v.startsAt),end:local(v.endsAt),
+  authorized:money(v.authorizedFen),refunded:money(v.refundedFen),pending:money(v.pendingFen),approved:v.stage==='APPROVED',
+  canRequest:v.canRequest,canComment:v.canComment,events:events.reverse(),dates,detail:current,lastDetail:last?.revision||0};
+}
+function read(data,scope){
+ check(id(scope?.orderId)&&id(scope.designationId)&&scope.orderId===data?.orderId&&scope.designationId===data.designationId&&
+  Array.isArray(data.items)&&data.items.length&&new Set(data.items.map(r=>r.paymentId)).size===data.items.length);
+ return data.items.map(one);
+}
+module.exports={read};

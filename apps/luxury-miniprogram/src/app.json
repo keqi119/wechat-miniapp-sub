@@ -37,7 +37,7 @@
   "subPackages": [
     {
       "root": "exchange",
-      "pages": ["request/index", "review/index"]
+      "pages": ["request/index", "review/index", "settlement/index"]
     },
     {
       "root": "pagesFace",

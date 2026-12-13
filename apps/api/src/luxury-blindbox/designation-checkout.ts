@@ -73,7 +73,10 @@ export async function startDesignationCheckout(tx:Tx,scope:DesignationScope,acto
   const s=verifiedCheckout(prior);
   unchangedSource(prior.orderId===orderId&&prior.customerId===customerId&&prior.appId===appId&&prior.signingId===signingId&&
    s.designationId===scope.designationId&&s.fingerprint===cmd.fingerprint);
-  if(prior.status==='CONFIRMED')return summary(prior);
+  if(prior.status==='CONFIRMED'){
+   const live=await tx.luxuryBlindBoxDesignationOffer.findUnique({where:{id:prior.offerId},select:{status:true}});
+   return {...summary(prior),status:live?.status==='CANCELLED'?'CANCELLED':prior.status};
+  }
   intact(prior.status==='AWAITING_PAYMENT');
   const bill=await tx.bill.findUniqueOrThrow({where:{id:prior.billId},include:{order:true}});
   await guardDesignationBill(tx,bill,bill.order,now);

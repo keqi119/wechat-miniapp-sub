@@ -1,0 +1,76 @@
+<view class="luxury-page exchange statement">
+  <view class="road">
+    <image class="road-art" src="/assets/drive/openair.webp" mode="aspectFill" aria-hidden="true"/>
+    <view class="road-scrim"></view>
+    <view class="road-caption">
+      <text class="luxury-tag">指定换车　 /　{{row ? row.stageText : '结算记录'}}</text>
+      <view class="luxury-title">{{row ? (row.unapplied ? '收款核对' : row.stage == 'BOOKED' ? '本次预约' : '取消与退款') : '换车结算'}}</view>
+    </view>
+  </view>
+  <view class="request-body">
+    <view wx:if="{{loading}}" class="luxury-empty">正在核对预约和收付款…</view>
+    <view wx:if="{{choices.length > 1}}" class="choices">
+      <button wx:for="{{choices}}" wx:key="id" data-id="{{item.id}}" class="quiet {{item.id == row.paymentId ? 'on' : ''}}" bindtap="choose">{{item.label}}</button>
+    </view>
+    <view wx:if="{{notice}}" class="feedback" role="status">{{notice}}</view>
+    <block wx:if="{{row}}">
+      <view class="kicker">原定换车时间</view>
+      <view class="range">{{row.start}}　至　{{row.end}}</view>
+      <view wx:if="{{row.unapplied}}" class="luxury-note">这笔款项未用于确认预约，请勿重复付款。其他已确认的预约不受影响。</view>
+      <view class="detail sum"><text>原付款</text><text>¥{{row.amount}}</text></view>
+      <view class="kicker">{{row.paidAt}}　微信支付</view>
+      <block wx:if="{{row.detail}}">
+        <view class="detail"><text>核对成本（含争议款）</text><text>¥{{row.detail.cost}}</text></view>
+        <view class="detail" wx:if="{{row.detail.disputed != '0.00'}}"><text>其中仍有争议</text><text>¥{{row.detail.disputed}}</text></view>
+        <view wx:if="{{!row.approved}}" class="detail"><text>{{row.stage == 'REVISION' ? '待更正金额' : '本次拟退'}}</text><text>¥{{row.detail.refund}}</text></view>
+        <view class="detail balance"><text>已核定应退</text><text>¥{{row.authorized}}</text></view>
+        <view class="detail"><text>退款处理中</text><text>¥{{row.pending}}</text></view>
+        <view class="detail"><text>已退回原支付渠道</text><text>¥{{row.refunded}}</text></view>
+        <view wx:for="{{row.dates}}" wx:key="i" class="kicker">¥{{item.total}}　{{item.due}}</view>
+        <view wx:if="{{!row.dates.length && !row.approved}}" class="luxury-note">无争议的应退金额在结算确认后 7 个工作日内退回。</view>
+        <view class="section">费用依据</view>
+        <view class="detail proof"><text>{{row.detail.cause}}</text><button class="quiet" bindtap="open" data-id="{{row.detail.basis}}">查看办理凭证 ↗</button></view>
+        <view wx:for="{{row.detail.rows}}" wx:key="file" class="cost">
+          <view class="detail"><text>{{item.title}} · {{item.text}}</text><text>¥{{item.net}}</text></view>
+          <view class="kicker">发生 ¥{{item.actual}}　已避免 ¥{{item.saved}}　已退回 ¥{{item.returned}}</view>
+          <view class="detail proof"><text>{{item.disputed ? '其中争议 ¥' + item.disputed : ''}}</text><button class="quiet" bindtap="open" data-id="{{item.file}}">查看费用凭证 ↗</button></view>
+        </view>
+        <view wx:if="{{!row.detail.rows.length}}" class="luxury-note">本次未扣除取消费用。</view>
+      </block>
+      <view wx:elif="{{!row.unapplied}}" class="luxury-note">{{row.canRequest ? '如需取消本次换车，请在交车前提出。' : '已收到申请。平台核实未交车后，再释放预约车辆。'}}只结算有凭证且无法避免的实际净成本。原订阅继续。</view>
+      <view class="section">原付款明细</view>
+      <view class="component" wx:for="{{row.lines}}" wx:key="key">
+        <view class="detail"><text>{{item.label}}</text><text>¥{{item.total}}</text></view>
+        <view class="kicker">退款方 · {{item.payer}}{{item.agent ? '　代退 · ' + item.agent : ''}}</view>
+        <view class="kicker" wx:if="{{row.detail}}">{{row.approved ? '应退' : '拟退'}} ¥{{row.detail.lines[index].refund}}</view>
+      </view>
+      <block wx:if="{{!editor}}">
+        <button wx:if="{{row.canRequest}}" class="luxury-secondary" data-kind="request" bindtap="edit">申请取消本次预约</button>
+        <button wx:if="{{row.canComment}}" class="luxury-secondary" data-kind="opinion" bindtap="edit">提出意见</button>
+      </block>
+      <block wx:else>
+        <view class="section">{{editor == 'request' ? '取消原因' : '我的意见'}}</view>
+        <textarea maxlength="240" value="{{note}}" disabled="{{busy || retry}}" placeholder="请填写具体情况，最多 240 字" bindinput="type"/>
+        <button class="luxury-primary" bindtap="send" loading="{{busy}}" disabled="{{busy}}">{{retry ? '重试同一笔提交' : editor == 'request' ? '提交取消申请' : '提交意见'}}</button>
+        <button class="quiet" bindtap="edit" disabled="{{busy}}">收起</button>
+      </block>
+    </block>
+    <view wx:if="{{problem}}" class="luxury-error" role="alert">{{problem}}</view>
+    <button wx:if="{{login}}" class="luxury-primary" bindtap="login">前往登录</button>
+    <view wx:if="{{!loading}}" class="tools">
+      <button wx:if="{{row.events.length}}" class="quiet" bindtap="history">{{showHistory ? '收起' : '办理记录'}} · {{row.events.length}}</button>
+      <button class="quiet" bindtap="reload" disabled="{{busy}}">刷新进度</button>
+    </view>
+    <block wx:if="{{showHistory}}">
+      <view wx:for="{{row.events}}" wx:key="revision" class="past">
+        <view class="detail"><text>{{item.title}}</text><text>{{item.at}}</text></view>
+        <view class="luxury-note">{{item.note}}</view>
+        <block wx:if="{{item.detail && item.revision != row.lastDetail}}">
+          <view class="kicker">当时拟退 ¥{{item.detail.refund}}　另有争议款 ¥{{item.detail.disputed}}</view>
+          <button class="quiet" data-id="{{item.detail.basis}}" bindtap="open">查看当时依据 ↗</button>
+          <button wx:for="{{item.detail.rows}}" wx:for-item="prior" wx:key="file" class="quiet" data-id="{{prior.file}}" bindtap="open">{{prior.title}} ¥{{prior.net}} · 查看当时凭证 ↗</button>
+        </block>
+      </view>
+    </block>
+  </view>
+</view>

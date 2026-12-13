@@ -58,6 +58,10 @@ function readOptions(raw,orderId,query){
 function heldFees(v){
  const o=v.offer;
  const booked=v.status==='CONFIRMED';
+ if(o?.status==='CANCELLED'){
+  check(v.status==='CANCELLED'&&v.revision===2&&o.revision===2&&v.locked===false&&o.canPay===false&&id(o.id));
+  return {held:false,paidCancellation:true};
+ }
  if(!o){check(!booked&&v.locked===false);return {held:false};}
  check(id(o.id)&&Number.isSafeInteger(o.revision)&&o.revision>=0&&/^[a-f0-9]{64}$/.test(o.sourceHash)&&
   o.canPay===false&&['HELD','RELEASED','EXPIRED','CONFIRMED'].includes(o.status)&&booked===(o.status==='CONFIRMED')&&v.locked===(o.status==='HELD'||booked)&&
@@ -81,7 +85,7 @@ function readRecord(v,orderId){
  check(v?.orderId===orderId&&id(v.id)&&id(v.custodyId)&&Object.hasOwn(states,v.status)&&
   Number.isSafeInteger(v.revision)&&v.revision>=0&&line(v.outboundLocation,160)&&line(v.returnLocation,160));
  const quote=heldFees(v);
- return {...vehicle(v),...fees(v,quote.held),...quote,id:v.id,revision:v.revision,status:v.status,statusText:quote.held&&!quote.booked?'车源已预留':states[v.status],
+ return {...vehicle(v),...fees(v,quote.held),...quote,id:v.id,revision:v.revision,status:v.status,settlement:id(v.settlement)?v.settlement:'',statusText:quote.paidCancellation?'已取消':quote.held&&!quote.booked?'车源已预留':states[v.status],
   created:local(v.createdAt),outboundLocation:v.outboundLocation,returnLocation:v.returnLocation,reason:v.reason||''};
 }
 function readList(raw,orderId){
@@ -97,6 +101,9 @@ function readList(raw,orderId){
  check(requests.length<=1&&!(requests.length&&c));
  if(c)check(id(c.custodyId)&&time(c.latestStartAt)>now&&time(c.latestStartAt)<=time(c.rotationDueAt)&&
   time(c.latestStartAt)+3*day<=time(c.segmentEndAt));
- return {paymentReview:raw.items.some(r=>r.paymentReview===true),checkedAt:raw.checkedAt,current:c||null,pending:requests[0]||null,items,message:raw.message||''};
+ const records=items.filter(i=>i.settlement);
+ const first=records.find(i=>i.settlement!=='APPROVE')||records[0];
+ const followup=first?{id:first.id,label:first.label,more:records.length-1}:null;
+ return {followup,paymentReview:raw.items.some(r=>r.paymentReview===true),checkedAt:raw.checkedAt,current:c||null,pending:requests[0]||null,items,message:raw.message||''};
 }
 module.exports={costs,fees,id,instant,local,selection,readList,readOptions,readRecord,line};

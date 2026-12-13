@@ -3,6 +3,7 @@ import {api,money} from '../core';
 import {ErrorNotice} from '../ui';
 import {useRead} from './workspace';
 import {beijingField,type Custody} from './blind-box-custody-model';
+import {DesignationStatements} from './blind-box-designation-settlements';
 import {DesignationSigning} from './blind-box-designation-signing';
 import {DesignatedPrecheck} from './blind-box-designated';
 
@@ -10,9 +11,9 @@ const statuses={CONFIRMED:'已预付 · 待交接',REQUESTED:'待办理',CANCELL
 const when=(v:string)=>beijingField(v).slice(0,16).replace('T',' ');
 export type Designation={
  id:string;orderId:string;custodyId:string;modelId:string;label:string;year:number;
- paymentReview?:boolean;fromOriginalPool:boolean;revision:number;status:keyof typeof statuses;reason:string|null;
+ settlement?:string;paymentReview?:boolean;fromOriginalPool:boolean;revision:number;status:keyof typeof statuses;reason:string|null;
  startsAt:string;endsAt:string;days:number;outboundLocation:string;returnLocation:string;
- offer?:{id:string;revision:number;sourceHash:string;status:'HELD'|'RELEASED'|'EXPIRED'|'CONFIRMED';expiresAt:string;createdAt:string;
+ offer?:{id:string;revision:number;sourceHash:string;status:'HELD'|'RELEASED'|'EXPIRED'|'CONFIRMED'|'CANCELLED';expiresAt:string;createdAt:string;
   requiresB03:boolean;lessorName:string;transportFen:number;totalFen:number;region:string;distanceMeters:number;canPay:false;
   returnKind:'END_SEGMENT'|'ORIGINAL_MODEL'|'PACKAGE_REDRAW';reason?:string};
  locked:boolean;canPay:false;dailyFen:number;designatedFeeFen:number;serviceFeeFen:number;subtotalFen:number;
@@ -26,7 +27,7 @@ export function verifyDesignation(v:Designation,orderId:string){
   throw Error('换车申请内容与本单或计费规则不一致，请刷新核对。');
  const o=v.offer;
  if(o&&(!o.id||!/^[0-9a-f]{64}$/.test(o.sourceHash)||!Number.isSafeInteger(o.revision)||o.revision<0||
-   !['HELD','EXPIRED','RELEASED','CONFIRMED'].includes(o.status)||o.canPay!==false||!o.lessorName||typeof o.requiresB03!=='boolean'||
+   !['HELD','EXPIRED','RELEASED','CONFIRMED','CANCELLED'].includes(o.status)||(o.status==='CANCELLED'&&(v.status!=='CANCELLED'||v.revision!==2||o.revision!==2))||o.canPay!==false||!o.lessorName||typeof o.requiresB03!=='boolean'||
    !(Date.parse(o.expiresAt)>Date.parse(o.createdAt)&&Date.parse(o.expiresAt)<=Date.parse(v.startsAt))||
    (v.locked&&v.status!=='REQUESTED'&&(v.status!=='CONFIRMED'||v.revision!==1||o.revision!==1))||!['END_SEGMENT','ORIGINAL_MODEL','PACKAGE_REDRAW'].includes(o.returnKind)||
    !Number.isSafeInteger(o.distanceMeters)||o.distanceMeters<0||o.distanceMeters>2147483647||
@@ -153,8 +154,13 @@ export function DesignationRequests({orderId,path,rows,write,refreshKey}:{orderI
     <span>待实际交接 · 原车仍在用</span></div>
   </div>}
   {pending&&<Pending key={[pending.id,pending.revision,pending.offer?.id,pending.offer?.status].join('-')} path={path} request={pending} row={rows.find(c=>c.id===pending.custodyId&&c.orderId===orderId)} write={write} reload={read.retry}/>}
-  {!!prior.length&&<details><summary>历史指定换车申请 · {prior.length} 笔　最近{statuses[prior[0].status]}</summary>
+  {read.value.filter(r=>r.settlement&&(!prior.includes(r)||r.paymentReview||r.settlement!=='APPROVE')).map(r=>
+   <DesignationStatements key={r.id} path={path} id={r.id} orderId={orderId} write={write} label={r.label+' · '+when(r.startsAt)}
+    reload={read.retry} attention={!!r.paymentReview||['REQUEST','ASSESS','OPINION','REVISE'].includes(r.settlement!)}/>)}
+  {!!prior.length&&<details><summary>历史指定换车申请 · {prior.length} 笔　最近{prior[0].offer?.status==='CANCELLED'?'已取消':statuses[prior[0].status]}</summary>
    {prior.map(v=><div key={v.id} className="blind-application-route"><span>{v.label} · {v.year} 款</span><span>{when(v.startsAt)} · {v.days} 天</span>
-    <span>{statuses[v.status]}　{v.reason}</span></div>)}</details>}
+    <span>{v.offer?.status==='CANCELLED'?'已取消':statuses[v.status]}　{v.reason}</span>
+    {v.settlement==='APPROVE'&&!v.paymentReview&&<DesignationStatements path={path} id={v.id} orderId={orderId} write={write}
+     reload={read.retry} label="已核定" attention={false}/>}</div>)}</details>}
  </section>;
 }
