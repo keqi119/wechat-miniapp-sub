@@ -50,5 +50,5 @@ export async function reviewRentPerformance(tx:Prisma.TransactionClient,ownerId:
   for(const c of custody)if(ids.has(c.id))retained.add(c.assignmentId);
  }
  return {...report,entries:report.entries.map(e=>({...e,canReviewBase:monthly.has(e.orderId),
-  canReviewAdditional:e.source==='DESIGNATED'||retained.has(e.assignmentId)}))};
+  canReviewScene:e.source==='SCENE',canReviewAdditional:e.source==='DESIGNATED'||retained.has(e.assignmentId)}))};
 }

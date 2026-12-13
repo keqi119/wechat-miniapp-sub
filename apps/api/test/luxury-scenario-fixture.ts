@@ -6,12 +6,20 @@ import {command,type JourneyHarness,type Login} from './seven-module-journey-fix
 import {isCurrentLuxuryCommercialPolicy} from '../src/luxury-maincar/segmented-policy';
 
 const DAY=86400000;
-export async function sceneSources(h:JourneyHarness,mainOwnerId?:string,segmented=false,commercialV2=false,targetModelId?:string){
+export async function sceneSources(h:JourneyHarness,mainOwnerId?:string,segmented=false,commercialV2=false,targetModelId?:string,signedOrderId?:string){
  const extra=Object.create(h);Object.defineProperty(extra,'prefix',{value:randomUUID()});
- const {offer,vehicle,plan}=await mainCarSources(extra,targetModelId);
+ const {offer,vehicle,plan}=await mainCarSources(extra,targetModelId,!!signedOrderId);
  await h.db.modelDefinition.update({where:{id:vehicle.modelDefinitionId!},data:{name:'GT Touring'}});
  await h.db.vehicle.update({where:{id:vehicle.id},data:{model:'GT Touring',title:'本地测试 GT Touring'}});
- if(mainOwnerId){
+ if(mainOwnerId&&signedOrderId){
+  const task=await h.db.electronicSigningTask.findFirstOrThrow({where:{orderId:signedOrderId,kind:'SUBSCRIPTION'}});
+  const owner=await h.db.ownerESignAccount.findUniqueOrThrow({where:{ownerId:mainOwnerId}});
+  const platform=await h.db.ownerESignAccount.findUniqueOrThrow({where:{ownerId:task.platformSubjectId!}});
+  await h.db.ownerSeal.updateMany({where:{ownerId:{in:[mainOwnerId,platform.ownerId]}},data:{checkedAt:new Date()}});
+  const {signJourneyRevenue}=await import('./partner-rent-journey-fixture');
+  await signJourneyRevenue(h,vehicle.id,mainOwnerId,owner.managerCustomerId!,platform.ownerId,platform.managerCustomerId!,
+   '沪·场景测试','ACTUAL_VIN');
+ }else if(mainOwnerId){
   const createdBy=h.maker.id,proof=await h.proof(h.maker),ownerId=mainOwnerId;
   const agreement=await h.db.partnerAgreement.create({data:{ownerId,status:'ACTIVE',createdBy}});
   const av=await h.db.partnerAgreementVersion.create({data:{agreementId:agreement.id,ownerId,version:1,status:'ACTIVE',title:'合成场景实车授权',fileIds:[proof.id],vehicleIds:[vehicle.id],partnerRateBps:8000,contentHash:canonicalHash({vehicleId:vehicle.id,ownerId,proof:proof.id}),createdBy}});
@@ -52,11 +60,11 @@ export async function alternateMainCar(h:JourneyHarness,main:any,ownerId:string,
  await sceneInsurance(h,vehicle.id);
  return vehicle;
 }
-export async function confirmedSceneFixture(h:JourneyHarness,order:any,customer:Login,mainVehicle:any,options:{reason:'PROVIDER_REPLACEMENT'|'CUSTOMER_SCENE';disposition:'RESTORE_MAINCAR'|'END_SUBSCRIPTION'|'END_SEGMENT';alternateReturn?:boolean;nearServiceEnd?:boolean;sceneDays?:number}){
+export async function confirmedSceneFixture(h:JourneyHarness,order:any,customer:Login,mainVehicle:any,options:{reason:'PROVIDER_REPLACEMENT'|'CUSTOMER_SCENE';disposition:'RESTORE_MAINCAR'|'END_SUBSCRIPTION'|'END_SEGMENT';alternateReturn?:boolean;nearServiceEnd?:boolean;sceneDays?:number;signedScene?:boolean}){
  const old=process.env.LUXURY_SCENE_TRANSACTIONS_ENABLED;
  try{
   process.env.LUXURY_SCENE_TRANSACTIONS_ENABLED='true';
-  const {draft,vehicle:sceneVehicle}=await sceneSources(h,order.finalPlanSnapshot.mainCarContractSource.ownerId,order.finalPlanSnapshot.mainCarSnapshot.schema==='LUXURY_MAINCAR_SEGMENTED_V1',isCurrentLuxuryCommercialPolicy(order),order.finalPlanSnapshot.mainCarSnapshot.sceneModelDefinitionIds?.[0]);
+  const {draft,vehicle:sceneVehicle}=await sceneSources(h,order.finalPlanSnapshot.mainCarContractSource.ownerId,order.finalPlanSnapshot.mainCarSnapshot.schema==='LUXURY_MAINCAR_SEGMENTED_V1',isCurrentLuxuryCommercialPolicy(order),order.finalPlanSnapshot.mainCarSnapshot.sceneModelDefinitionIds?.[0],options.signedScene?order.id:undefined);
   await sceneInsurance(h,sceneVehicle.id);
   const stage=await (order.finalPlanSnapshot.mainCarSnapshot.schema==='LUXURY_MAINCAR_SEGMENTED_V1'?h.db.luxuryServiceSegment:h.db.orderServiceStage).findFirstOrThrow({where:{orderId:order.id,status:'ACTIVE'}});
   const serviceEnd=new Date(stage.endDate.toISOString().slice(0,10)+'T00:00:00+08:00').getTime();

@@ -41,7 +41,7 @@ test('逐车履约查询沿用合作商运营读入口，授权不能由其他�
  for(const role of ['SUPPORT','FIELD','FINANCE'])await assert.rejects(guard(role,['partner.cooperation.read'],url),forbidden);
  await assert.rejects(guard('OPERATIONS',[],url,'POST'),forbidden);
 });
-for(const kind of ['service-rent','additional-rent'])test(kind+' 逐笔查询原租金需要合作商管理权限，不能向试算接口写入金额',async()=>{
+for(const kind of ['service-rent','additional-rent','scene-rent'])test(kind+' 逐笔查询原租金需要合作商管理权限，不能向试算接口写入金额',async()=>{
  const url='/admin/partners/p/'+kind;
  for(const role of ['ADMIN','OPERATIONS'])assert.equal(await guard(role,[],url),true);
  for(const role of ['SUPPORT','FIELD','FINANCE'])await assert.rejects(guard(role,['partner.cooperation.read'],url),forbidden);

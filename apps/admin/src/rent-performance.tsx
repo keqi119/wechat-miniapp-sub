@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {api} from './core';
+import {SceneRent} from './scene-rent';
 import {AdditionalRent} from './additional-rent';
 import {ServiceRent} from './service-rent';
 import {ErrorNotice} from './ui';
@@ -7,7 +8,7 @@ import {beijingTime,exactTime,localMonth,type Identity} from './partner-fixed-re
 import './rent-performance.css';
 
 const sourceText={MAIN:'主驾',SCENE:'场景换出',RESTORE:'换回主驾',DRAW:'抽卡配车',DESIGNATED:'付费指定'};
-type Drive={canReviewBase?:boolean;canReviewAdditional?:boolean;
+type Drive={canReviewScene?:boolean;canReviewBase?:boolean;canReviewAdditional?:boolean;
  source:keyof typeof sourceText;orderId:string;assignmentId:string;receiptId:string;deliveryId:string;returnId:string;
  durationMs:number;from:string;to:string;deliveredAt:string;returnedAt:string;digest:string;
 };
@@ -53,6 +54,8 @@ function Result({r,rate}:{r:Report;rate:number}){
     ['交还单',d.returnId],['收车凭证',d.receiptId],['实车分配记录',d.assignmentId],['核验摘要',d.digest]].map(([label,value])=>
      <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
    {d.canReviewBase===true&&<ServiceRent identity={{ownerId:r.ownerId,vehicleId:r.vehicleId,vin:r.vin,
+    agreementVersionId:r.agreementVersionId,partnerRateBps:rate}} focus={d}/>}
+   {d.canReviewScene===true&&d.source==='SCENE'&&<SceneRent identity={{ownerId:r.ownerId,vehicleId:r.vehicleId,vin:r.vin,
     agreementVersionId:r.agreementVersionId,partnerRateBps:rate}} focus={d}/>}
    {d.canReviewAdditional===true&&['DRAW','DESIGNATED'].includes(d.source)&&
     <AdditionalRent identity={{ownerId:r.ownerId,vehicleId:r.vehicleId,vin:r.vin,

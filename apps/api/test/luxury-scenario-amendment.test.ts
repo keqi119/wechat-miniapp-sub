@@ -2,6 +2,20 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DAY_MS} from '../src/luxury-scenarios/pricing-types';
 
+test('R4 proposal and replay both extend the exclusive authority instant without rewriting the original or a historical lease',async()=>{
+ const {amendedSceneLessor}=await import('../src/luxury-scenarios/amendment-policy');
+ const through=Date.parse('2026-12-10T00:00:00+08:00');
+ const historical={leaseRange:{startDate:'2026-12-03',endDate:'2026-12-06'},ownerId:'synthetic'};
+ const signed={...historical,authorityPeriod:{startsAt:'2026-12-03T00:00:00+08:00',endsAt:'2026-12-07T00:00:00+08:00'},
+  luxuryTerm:{number:'C03',endsAt:'2027-01-01T00:00:00+08:00'}};
+ const original=structuredClone(signed);
+ const updated=amendedSceneLessor(signed,through);
+ assert.deepEqual(updated,{...signed,authorityPeriod:{...signed.authorityPeriod,endsAt:'2026-12-09T16:00:00.000Z'},
+  leaseRange:{...historical.leaseRange,endDate:'2026-12-09'}});
+ assert.deepEqual(signed,original);
+ assert.deepEqual(amendedSceneLessor(historical,through+1),{...historical,leaseRange:{...historical.leaseRange,endDate:'2026-12-10'}});
+});
+
 test('a signed extension keeps the agreed start and calculates only additional approved days',async()=>{
  const {extensionCharge}=await import('../src/luxury-scenarios/amendment-policy');
  const start=Date.parse('2026-10-01T00:00:00Z'),due=start+3*DAY_MS,end=due+2*DAY_MS;

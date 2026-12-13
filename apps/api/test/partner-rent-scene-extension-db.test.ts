@@ -1,0 +1,48 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {runScenarioJourney} from './luxury-scenario-fulfillment-fixture';
+import {command} from './seven-module-journey-fixtures';
+import {prepareElectronicDocument} from '../src/electronic-documents/prepare';
+import {ContractPdfArtifactWriterService} from '../src/contract/contract-pdf-artifact-writer.service';
+import {finishVirtualTask} from './v31-virtual-fixture';
+import {randomUUID} from 'node:crypto';
+import {BillingService} from '../src/billing/billing';
+
+test('R4 signed extension keeps a dedicated upgrade bill and never pays the service fee twice',{skip:process.env.NODE_ENV!=='test'},async t=>{
+ await runScenarioJourney(t,'RESTORE_MAINCAR',async({h,db,order,customer,scene,ret,out,booking,owner,platform,physical,refreshTestIdentity,endAt})=>{
+   const path='/luxury/scenarios/'+booking.id+'/amendments';
+   const b=await db.luxuryScenarioBooking.findUniqueOrThrow({where:{id:booking.id}});
+   const returnAt=+endAt+2*86400000;
+   const proposed=await h.post('/admin'+path,{...command(b.revision),reason:'客户协商延期两天',kind:'RETURN_EXTENSION',returnAt:new Date(returnAt).toISOString()});
+   const confirmed=await h.post('/customer'+path+'/'+proposed.id+'/confirm',{...command(proposed.revision),quoteId:proposed.quoteId,commercialHash:proposed.commercialHash},customer);
+   const prepared=await db.serial((tx:any)=>prepareElectronicDocument(tx,{kind:'VEHICLE_SWAP',resourceId:proposed.id,...command(confirmed.changeRevision)},h.reviewer.id,new ContractPdfArtifactWriterService(db),{fontPath:process.env.CONTRACT_CJK_FONT_PATH}));
+   const doc=await db.electronicSigningTask.findUniqueOrThrow({where:{id:prepared.taskId}});
+   await finishVirtualTask(h,doc,[{kind:'CUSTOMER',id:customer.id},{kind:'OWNER',id:owner.managerCustomerId,ownerId:owner.ownerId},{kind:'OWNER',id:platform.managerCustomerId,ownerId:platform.ownerId}]);
+   const bill=await db.bill.findUniqueOrThrow({where:{orderId_idempotencyKey:{orderId:order.id,idempotencyKey:'luxury-extension:'+proposed.quoteId}}});
+   assert.equal(bill.amount,160006);
+    const finance=await h.staff('FINANCE','延期收款复核');
+    await h.post('/admin/bills/'+bill.id+'/review',{decision:'APPROVED',note:'签署来源及报价核验'},finance);
+    await h.post('/admin/bills/'+bill.id+'/publish',{},finance);
+    const billing=new BillingService(db,h.payment),payer=await db.customer.findUniqueOrThrow({where:{id:customer.id}});
+    const pay=await billing.pay(payer,bill.id,randomUUID());h.payment.capture(pay.paymentId);
+    const callback={...await h.payment.query(pay.paymentId),succeededAt:new Date().toISOString()};
+    await billing.settle(pay.paymentId,callback);await billing.settle(pay.paymentId,callback);
+   const updated=await db.luxuryScenarioBooking.findUniqueOrThrow({where:{id:b.id}});
+   const next=await db.orderChange.findUniqueOrThrow({where:{id:ret.id}});
+    const quote=await db.delayQuote.findUniqueOrThrow({where:{id:next.activeQuoteId}});
+    await h.post('/customer/luxury/scenarios/'+b.id+'/confirm-return',{...command(updated.revision),quoteId:quote.id,commercialHash:quote.commercialHash},customer);
+    t.mock.timers.setTime(returnAt+60000);await refreshTestIdentity();
+    await physical('SWAP_RETURN',ret.id,8350);await physical('SWAP_DELIVERY',ret.id,625);
+   const row=await db.partnerAgreementVehicle.findUniqueOrThrow({where:{vehicleId:scene.vehicleId}});
+   const query=new URLSearchParams({agreementVersionId:row.agreementVersionId,vehicleId:scene.vehicleId,assignmentId:scene.id});
+   const load=async()=>(await h.get('/admin/partners/'+row.ownerId+'/scene-rent?'+query)).result;
+   const result=await load();assert.equal(result.state,'READY');assert.equal(result.lines.length,2);
+   const [first,last]=result.lines;
+   assert.equal(first.quoteId,out.activeQuoteId);assert.equal(first.basisFen,240009);assert.equal(first.serviceFen,80000);
+   assert.equal(last.kind,'EXTENSION');assert.equal(last.quoteId,proposed.quoteId);assert.equal(last.billId,bill.id);
+   assert.equal(last.basisFen,160006);assert.equal(last.partnerFen,121605);assert.equal(last.platformFen,38401);
+   assert.equal(last.serviceFen,0);assert.equal(last.transportFen,0);assert.notEqual(first.sourceHash,last.sourceHash);
+   await db.payment.update({where:{id:pay.paymentId},data:{reconciliationRequired:true}});
+   assert.deepEqual(await load(),{state:'FUNDS'});
+ },'CUSTOMER_SCENE',false,3,true,false,{dailyRent:true,signedScene:true});
+});

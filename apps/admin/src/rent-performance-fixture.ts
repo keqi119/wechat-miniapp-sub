@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
+import {checkSceneRent} from './scene-rent-fixture.ts';
 import {checkAdditionalRent} from './additional-rent-fixture.ts';
 import {checkServiceRent} from './service-rent-fixture.ts';
 import {mkdir} from 'node:fs/promises';
@@ -17,6 +18,7 @@ export async function checkPerformance(page:Page,out:string,width:number,fit:()=
  const a=drive(1,'MAIN',t('10-28T09:30'),t('11-08T12:30'),t('11-01T00:00'),t('11-08T12:30'));
  const b=drive(2,'DESIGNATED',t('11-17T12:30'),t('11-20T12:30'),t('11-17T12:30'),t('11-20T12:30'));
  const c=drive(3,'DRAW',t('06-01T09:00'),t('07-01T11:00'),t('07-01T00:00'),t('07-01T11:00'));
+ const d=drive(4,'SCENE',t('06-01T12:30'),t('06-06T12:30'),t('06-01T12:30'),t('06-06T12:30'));
  const entries=[{...a,canReviewBase:true},{...b,canReviewBase:true,canReviewAdditional:true}];
  await page.route('**/admin/partners/owner/rent-performance?*',async route=>{
   const req=route.request(),p=new URL(req.url()).searchParams;
@@ -26,7 +28,7 @@ export async function checkPerformance(page:Page,out:string,width:number,fit:()=
   const none=month==='2026-10';
   return route.fulfill({json:{ownerId:month==='2026-09'?'other':'owner',vehicleId:'v2',agreementVersionId:'version-id',
    vin:'TEST0000000000002',plateNumber:'沪·示例02',month,number:'ND-03-B',version:'1.0',
-   confirmedMs:month==='2026-07'?c.durationMs:none?0:a.durationMs+b.durationMs,entries:month==='2026-07'?[{...c,canReviewBase:true,canReviewAdditional:true}]:none?[]:month==='2026-08'?[a,{...b,receiptId:a.receiptId}]:entries,asOf:t('12-13T15:00'),
+   confirmedMs:month==='2026-06'?d.durationMs:month==='2026-07'?c.durationMs:none?0:a.durationMs+b.durationMs,entries:month==='2026-06'?[{...d,canReviewScene:true}]:month==='2026-07'?[{...c,canReviewBase:true,canReviewAdditional:true}]:none?[]:month==='2026-08'?[a,{...b,receiptId:a.receiptId}]:entries,asOf:t('12-13T15:00'),
    pendingCount:none?0:3,open:none?0:1,conflicts:none?0:1}});
  });
  const button=page.getByRole('button',{name:'核对履约',exact:true});
@@ -44,6 +46,7 @@ export async function checkPerformance(page:Page,out:string,width:number,fit:()=
  await fit();await view.screenshot({path:join(dir,'records-'+width+'.png')});
  await checkServiceRent(page,view,out,width,fit);
  await checkAdditionalRent(page,view,out,width,fit,query);
+ await checkSceneRent(page,view,out,width,fit,query);
  await input.fill('2026-10');await expect(view).not.toContainText('IN-01');
  await query('2026-10');await expect(view).toContainText('该月没有实车交接记录');
  await fit();await view.screenshot({path:join(dir,'none-'+width+'.png')});
@@ -54,5 +57,5 @@ export async function checkPerformance(page:Page,out:string,width:number,fit:()=
  await query('2026-11');await expect(view).toContainText('ORDER-01');
  await page.evaluate(()=>window.dispatchEvent(new Event('admin-session-change')));
  await expect(view).toHaveCount(0);
- assert.deepEqual(requests,['2026-11','2026-07','2026-10','2026-08','2026-09','2026-11']);
+ assert.deepEqual(requests,['2026-11','2026-07','2026-06','2026-10','2026-08','2026-09','2026-11']);
 }

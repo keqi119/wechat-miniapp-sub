@@ -14,12 +14,12 @@ import {requireElectronicSwapChain} from '../src/vehicle-changes/electronic-sour
 import {mainCarJourney} from './maincar-lifecycle-journey';
 import {segmentedJourney} from './segmented-lifecycle-journey';
 
-export async function runScenarioJourney(tctx:TestContext,disposition:'RESTORE_MAINCAR'|'END_SUBSCRIPTION'|'END_SEGMENT',afterOutbound?:(context:any)=>Promise<void>,reason:'CUSTOMER_SCENE'|'PROVIDER_REPLACEMENT'='PROVIDER_REPLACEMENT',nearServiceEnd=false,sceneDays?:number,segmented=false,reviseFirstDelivery=false,options:{commercialV2?:boolean;dailyRent?:boolean}={}){
+export async function runScenarioJourney(tctx:TestContext,disposition:'RESTORE_MAINCAR'|'END_SUBSCRIPTION'|'END_SEGMENT',afterOutbound?:(context:any)=>Promise<void>,reason:'CUSTOMER_SCENE'|'PROVIDER_REPLACEMENT'='PROVIDER_REPLACEMENT',nearServiceEnd=false,sceneDays?:number,segmented=false,reviseFirstDelivery=false,options:{commercialV2?:boolean;dailyRent?:boolean;signedScene?:boolean}={}){
   if(segmented)tctx.mock.timers.enable({apis:['Date'],now:new Date('2026-12-03T10:00:00+08:00')});
   const journey=segmented?(fn:any)=>segmentedJourney(tctx.mock.timers,fn,undefined,options):mainCarJourney;
   await journey(async(h:any,order:any,customer:any,main:any)=>{
    const db=h.db,where={orderId:order.id},before=await db.serviceObligation.findMany({where,orderBy:{id:'asc'}});
-   const {booking,returnVehicle,startAt,endAt}=await confirmedSceneFixture(h,order,customer,main,{reason,disposition,alternateReturn:disposition==='RESTORE_MAINCAR',nearServiceEnd,sceneDays});
+   const {booking,returnVehicle,startAt,endAt}=await confirmedSceneFixture(h,order,customer,main,{reason,disposition,alternateReturn:disposition==='RESTORE_MAINCAR',nearServiceEnd,sceneDays,signedScene:options.signedScene});
    if(segmented){assert.equal(booking.returnDisposition,disposition);assert.equal(await db.orderServiceStage.count({where}),0);}
    assert.equal(await db.orderChange.count({where:{...where,leg:'RETURN'}}),0);
    const out=await db.orderChange.findUniqueOrThrow({where:{id:booking.outboundChangeId}});
