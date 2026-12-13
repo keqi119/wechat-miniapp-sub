@@ -53,8 +53,11 @@
     <block wx:if="{{active.feature}}">
      <view class="chapter">{{active.feature.sections[0].heading}}</view>
      <view class="prose">{{active.feature.sections[0].body}}</view>
-     <image wx:if="{{!broken[active.feature.detail]}}" class="feature-image" src="{{active.feature.detail}}" mode="aspectFill" webp="{{true}}" data-src="{{active.feature.detail}}" binderror="artError" aria-label="{{active.name}} 设计细节示意"/>
-     <view class="caption"><text>{{active.feature.city}}</text><text>AI 生成 · 车型示意</text></view>
+     <view class="plate-frame">
+      <image wx:if="{{plates.detail}}" class="feature-image" mode="aspectFill" src="{{plates.detail}}" data-key="{{active.key}}" data-slot="detail" data-src="{{plates.detail}}" binderror="articleError" aria-label="{{plates.detail === active.feature.cover ? active.name + ' 车型示意' : active.name + ' 设计细节示意'}}"/>
+      <button wx:else class="plate-retry" data-slot="detail" bindtap="retryPlate">重新加载图片</button>
+     </view>
+     <view class="caption"><text>{{plates.detail === active.feature.detail ? active.feature.city : active.name}}</text><text wx:if="{{plates.detail}}">AI 生成 · 车型示意</text></view>
      <view class="chapter">{{active.feature.sections[1].heading}}</view>
      <view class="prose">{{active.feature.sections[1].body}}</view>
      <view class="facts"><text wx:for="{{active.feature.features}}" wx:key="*this">{{item}}</text></view>
@@ -64,9 +67,12 @@
       <view class="walk-note">{{active.feature.walkNote}}</view>
      </view>
      <block wx:if="{{active.feature.away}}">
-      <image wx:if="{{!broken[active.feature.away.photo]}}" class="feature-image travel-photo" src="{{active.feature.away.photo}}" mode="aspectFill" webp="{{true}}" lazy-load="{{true}}" data-src="{{active.feature.away.photo}}" binderror="artError" aria-label="{{active.name}}在{{active.feature.away.city}}的场景示意"/>
+      <view class="plate-frame travel-frame">
+      <image wx:if="{{plates.away}}" class="feature-image travel-photo" mode="aspectFill" src="{{plates.away}}" data-key="{{active.key}}" data-slot="away" data-src="{{plates.away}}" binderror="articleError" aria-label="{{plates.away === active.feature.cover ? active.name + ' 车型示意' : active.name + '在' + active.feature.away.city + '的场景示意'}}"/>
+      <button wx:else class="plate-retry" data-slot="away" bindtap="retryPlate">重新加载图片</button>
+     </view>
       <view class="stroll">
-       <view class="caption"><text>下一站　/　{{active.feature.away.city}}</text><text>AI 生成</text></view>
+       <view class="caption"><text>下一站　/　{{active.feature.away.city}}</text><text wx:if="{{plates.away}}">{{plates.away === active.feature.cover ? 'AI 生成 · 封面' : 'AI 生成'}}</text></view>
        <view class="walk-route">{{active.feature.away.walk}}</view>
        <view class="walk-note">{{active.feature.away.caption}}</view>
       </view>

@@ -70,7 +70,7 @@ test('街区图只随已发布车池、匹配车型和精确年款展示，未�
     assert.equal(item.canApply,false);
     assert.ok(item.editorial.walk && item.editorial.caption);
     assert.deepEqual((await f.api.getBlindBoxPackage(item.id)).editorial,item.editorial);
-    assert.equal(fs.readFileSync(path.join(__dirname,'../src',item.editorial.photo)).toString('ascii',8,12),'WEBP');
+    assert.equal(fs.readFileSync(path.join(__dirname,'../src',item.editorial.photo)).readUInt16BE(0),0xffd8);
   }
   for(const other of [sample('PERFORMANCE','PORTOFINO',2021),sample('BUSINESS','CONTINENTAL_GT',2022),
     sample('BUSINESS','PORTOFINO',2018),sample('PERFORMANCE','CONTINENTAL_GT',2020)]){

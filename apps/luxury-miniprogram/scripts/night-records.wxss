@@ -1,0 +1,16 @@
+.page{padding:32rpx 40rpx calc(52rpx + env(safe-area-inset-bottom))}
+.record-lead .edition-lead{height:398rpx}
+.record-lead .edition-shade{background:linear-gradient(180deg,#070809 0%,rgba(7,8,9,.15) 32%,rgba(7,8,9,.04) 60%,#070809 100%)}
+.record-lead .edition-image{height:128vw;top:-16vw}
+.record-lead.compact .edition-lead{height:220rpx}
+.record-lead.compact .edition-image{top:-24vw}
+.record-lead .signing-link{width:100%;display:flex;align-items:center;justify-content:space-between;padding:18rpx 0;min-height:50px;border-bottom:1rpx solid #343639;border-radius:0;background:transparent;color:#f4f4f2;font-size:max(15px,30rpx);text-align:left;letter-spacing:.02em}
+.signing-link text+text{font-size:22px;color:#e4d3b9}
+.page .empty{padding:0}
+.ledger-empty{text-align:left;padding:5vh 0 7vh}
+.ledger-title{color:#f7f7f4}
+.page .ledger-empty .secondary{display:inline-block;width:auto;min-width:144px;padding:11px 26px;min-height:44px;margin-top:28px;border-radius:30px;color:#eeefef}
+.page .record-card{padding:30rpx 0;border-radius:0;background:transparent;border-top:1rpx solid #35383a;border-right:0;border-left:0;border-bottom:0;margin:0}
+.page .record-title{font-size:max(16px,32rpx);font-weight:500}
+.page .record-amount{font-variant-numeric:tabular-nums;color:#f5f5f2}
+.page .record-count{margin-top:24rpx}

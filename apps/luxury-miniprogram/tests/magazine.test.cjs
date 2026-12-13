@@ -15,7 +15,8 @@ test('only matching published products get an illustrated feature and live price
   assert.equal(feature.sections.length,2);assert.equal(feature.features.length,3);
   assert.equal(slides[i].price,'¥9,800.00');
   assert.ok(feature.away.city && feature.away.walk && feature.away.caption);
-  for(const file of [feature.cover,feature.detail,feature.away.photo])assert.equal(fs.readFileSync(path.join(__dirname,'../src',file)).toString('ascii',8,12),'WEBP');
+  assert.equal(fs.readFileSync(path.join(__dirname,'../src',feature.cover)).toString('ascii',8,12),'WEBP');
+  for(const file of [feature.detail,feature.away.photo])assert.equal(fs.readFileSync(path.join(__dirname,'../src',file)).readUInt16BE(0),0xffd8);
  }
  assert.equal(slides.at(-1).poster,'/assets/drive/mystery.webp');
  assert.equal(showroomSlides([],[]).length,1);

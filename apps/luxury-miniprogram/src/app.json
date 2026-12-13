@@ -48,18 +48,18 @@
     }
   ],
   "window": {
-    "navigationBarBackgroundColor": "#FFFFFF",
-    "navigationBarTextStyle": "black",
+    "navigationBarBackgroundColor": "#070809",
+    "navigationBarTextStyle": "white",
     "navigationBarTitleText": "豪车订阅",
-    "backgroundColor": "#F5F6F7",
-    "backgroundTextStyle": "dark"
+    "backgroundColor": "#070809",
+    "backgroundTextStyle": "light"
   },
   "tabBar": {
     "custom": true,
-    "color": "#65615C",
-    "selectedColor": "#231815",
-    "backgroundColor": "#FFFFFF",
-    "borderStyle": "white",
+    "color": "#A5A7A8",
+    "selectedColor": "#FFFFFF",
+    "backgroundColor": "#070809",
+    "borderStyle": "black",
     "list": [
       {
         "pagePath": "pages/home/index",

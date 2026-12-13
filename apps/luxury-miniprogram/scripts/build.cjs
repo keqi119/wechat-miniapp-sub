@@ -1,4 +1,5 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {applyNight,configureGallery,omitSourcePlate}=require('./night-edition.cjs');
 const {validateConfig}=require('./config.cjs');
 const ROOT=path.resolve(__dirname,'..'),BASE=path.resolve(ROOT,'../miniprogram');
 function files(root){return fs.readdirSync(root,{withFileTypes:true}).flatMap(e=>e.isDirectory()?files(path.join(root,e.name)).map(f=>e.name+'/'+f):[e.name]);}
@@ -16,7 +17,7 @@ function build(options={}){
  const sharedImages=['assets/car-placeholder.png',...tabBar.list.flatMap(tab=>[tab.iconPath,tab.selectedIconPath])];
  const shared=['app.js','app.wxss','sitemap.json',...sharedImages,'pagesFace','custom-tab-bar',...sharedPages.map(p=>'pages/'+p),...sharedServices.map(n=>'services/'+n+'.js'),...sharedUtils.map(n=>'utils/'+n+'.js')];
  for(const file of shared) fs.cpSync(path.join(BASE,'src',file),path.join(destination,file),{recursive:true});
- fs.cpSync(path.join(ROOT,'src'),destination,{recursive:true,filter:file=>file!==path.join(ROOT,'src/assets/showroom')});
+ fs.cpSync(path.join(ROOT,'src'),destination,{recursive:true,filter:file=>file!==path.join(ROOT,'src/assets/showroom')&&!omitSourcePlate(file)});
  const mediaDir=path.join(destination,'assets/showroom');
  const indexed=require('./showroom-media.cjs').packageMedia(mediaDir,!!options.reviewMedia);
  // The offline catalogue has all reference angles in addition to the magazine.
@@ -34,10 +35,10 @@ function build(options={}){
   const stories=require('../src/services/drive-stories');
   const secondary=new Set(Object.values(stories).flatMap(item=>[item.detail,item.away?.photo]).filter(Boolean));
   for(const relative of secondary){
-   if(!/^\/assets\/drive\/[a-z]+\.webp$/.test(relative))throw Error('Invalid secondary artwork path');
+   if(!/^\/assets\/drive\/[a-z]+\.jpg$/.test(relative))throw Error('Invalid secondary artwork path');
    const file=path.join(destination,relative);
    const copy=execFileSync('ffmpeg',['-v','error','-i',file,'-vf','scale=480:-2','-frames:v','1',
-    '-c:v','libwebp','-quality','65','-f','image2pipe','pipe:1'],{windowsHide:true});
+    '-c:v','mjpeg','-q:v','9','-f','image2pipe','pipe:1'],{windowsHide:true});
    fs.writeFileSync(file,copy);
   }
  }
@@ -68,19 +69,24 @@ function build(options={}){
  const tabs=fs.readFileSync(tabsPath,'utf8').replace(/text: '(首页|选车|用车|我的)'/g,()=>`text: '${labels.shift()}'`);
  if(labels.length)throw Error('Shared tab navigation changed');
  fs.writeFileSync(tabsPath,tabs);
+ applyNight(destination,sharedPages);
  const project=JSON.parse(fs.readFileSync(path.join(BASE,'project.config.json'),'utf8'));Object.assign(project,{appid:config.appId,projectname:'豪车订阅独立小程序',description:'独立豪车订阅入口'});
+ configureGallery(project,destination);
  if(options.reviewMedia)project.projectname='豪车展厅 · 仅本地审阅';
  fs.writeFileSync(path.join(output,'project.config.json'),JSON.stringify(project,null,2));
  const sources=files(destination);for(const file of sources){if(/(^|\/)(mock|fixtures)(\.|\/)|private\.config|config\.local/i.test(file))throw Error('Forbidden source: '+file);if(/\.(js|json|wxml|wxss)$/.test(file)&&/setScenario|setFault|resetDemo|INTEGRATION_PENDING|mode\s*:\s*['"]mock['"]/.test(fs.readFileSync(path.join(destination,file),'utf8')))throw Error('Forbidden demo code: '+file);}
  // wcsc omits standalone imported styles from its table. Inline shared page
  // styles in the generated package so every requested WXSS file is verified.
+ // Load the common controls once, not once per secondary page.
+ const common=path.join(destination,'styles/luxury.wxss');
+ fs.appendFileSync(path.join(destination,'app.wxss'),'\n'+fs.readFileSync(common,'utf8'));
  for(const name of ['luxury','product-detail','draw-art','drive','rotation']){
   const source='styles/'+name+'.wxss';
   const stylesheet=fs.readFileSync(path.join(destination,source),'utf8');
   const importLine='@import "../../'+source+'";';
   for(const file of sources.filter(file=>file.endsWith('.wxss')&&file!==source)){
    const target=path.join(destination,file),content=fs.readFileSync(target,'utf8');
-   if(content.includes(importLine))fs.writeFileSync(target,content.replace(importLine,()=>stylesheet));
+   if(content.includes(importLine))fs.writeFileSync(target,content.replace(importLine,()=>name==='luxury'?'':stylesheet));
   }
   fs.rmSync(path.join(destination,source));sources.splice(sources.indexOf(source),1);
  }

@@ -5,8 +5,11 @@ const {showroomSlides}=require('../../services/showroom');
 const drawCopy={open:'选择车池，抽取座驾',browse:'可浏览 · 暂未开放申请',loading:'正在读取车池…',
  failed:'车池暂时无法读取',empty:'暂无在售套餐',unopened:'随机抽卡暂未开放'};
 
+function articlePlates(slide){
+ return {detail:slide?.feature?.detail||'',away:slide?.feature?.away?.photo||''};
+}
 Page({
- data:{hasRotation:false,items:[],blindBoxItems:[],drawState:'loading',drawCopy,slides:[],current:0,totalText:'',loading:true,error:'',choices:[],top:64,active:null,anchor:'',broken:{}},
+ data:{hasRotation:false,items:[],blindBoxItems:[],drawState:'loading',drawCopy,slides:[],current:0,totalText:'',loading:true,error:'',choices:[],top:64,active:null,plates:articlePlates(),anchor:'',broken:{}},
  onLoad(){
   let bottom=0,status=24;
   try{bottom=wx.getMenuButtonBoundingClientRect?.()?.bottom||0;}catch(_){}
@@ -38,7 +41,7 @@ Page({
  refresh(){return this.onShow();},
  showSlide(index){
   const active=this.data.slides[index];
-  if(active)this.setData({current:index,active,choices:[],anchor:''});
+  if(active)this.setData({current:index,active,plates:articlePlates(active),choices:[],anchor:''});
  },
  jump(e){this.showSlide(Number(e.currentTarget.dataset.index));},
  readStory(){this.scrollToSection('article');},
@@ -50,12 +53,25 @@ Page({
   const {src}=e.currentTarget.dataset;
   if(src)this.setData({broken:{...this.data.broken,[src]:true}});
  },
+ articleError(e){
+  const {key,slot,src}=e.currentTarget.dataset;
+  const {active,plates}=this.data;
+  if(active?.key!==key||!['detail','away'].includes(slot)||!src||plates[slot]!==src)return;
+  // A delayed error from the previous car must never clear the new spread.
+  const cover=active.feature?.cover;
+  this.setData({plates:{...plates,[slot]:cover&&cover!==src&&!this.data.broken[cover]?cover:''}});
+ },
+ retryPlate(e){
+  const {slot}=e.currentTarget.dataset;
+  if(!['detail','away'].includes(slot))return;
+  this.setData({plates:{...this.data.plates,[slot]:articlePlates(this.data.active)[slot]}});
+ },
  rebuild(){
   const previous=this.data.slides[this.data.current]?.key;
   const slides=showroomSlides(this.data.items,this.data.blindBoxItems);
   const index=previous&&this.hasReadCars?slides.findIndex(s=>s.key===previous):-1;
   const current=Math.max(0,index);
-  this.setData({slides,current,active:slides[current],totalText:String(slides.length).padStart(2,'0'),
+  this.setData({slides,current,active:slides[current],plates:articlePlates(slides[current]),totalText:String(slides.length).padStart(2,'0'),
    ...(index<0 && previous && previous!==slides[current].key ? {anchor:'exhibit',choices:[]} : {})});
  },
  async loadCars(generation){

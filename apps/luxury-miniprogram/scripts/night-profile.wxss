@@ -1,0 +1,15 @@
+.page.profile-page{padding:32rpx 40rpx calc(56rpx + env(safe-area-inset-bottom))}
+.profile-page .edition-lead{height:276rpx}
+.profile-page .edition-image{top:-18vw}
+.page.profile-page>.muted{margin-top:10rpx;font-size:max(13px,26rpx);line-height:1.65}
+.page.profile-page .card{border:0;border-top:1rpx solid #323539;border-radius:0;background:transparent;padding:32rpx 0 0;margin:32rpx 0 0}
+.page.profile-page .section-title{font-size:max(17px,34rpx);font-weight:500}
+.page.profile-page .profile-card .identity-verified{background:#182b26;color:#bde6d4;border:0;border-radius:8rpx;letter-spacing:.04em}
+.profile-page .profile-identity-footer,.profile-page .document-slot{border-color:#282c30}
+.page.profile-page .profile-card .identity-refresh,.page.profile-page .consent-link{color:#e6d2b1;min-height:44px}
+.page.profile-page .profile-card .document-actions .text-button{color:#c4c8cc;font-size:max(13px,26rpx)}
+.page.profile-page .profile-card .document-upload.secondary{border:1rpx solid #4b5156;background:#16191c;border-radius:50rpx;padding:10rpx 24rpx;color:#f7f7f5;min-height:44px}
+.page.profile-page .document-ready{color:#b1cfc3}
+.profile-page .profile-feedback{background:#202327;color:#fff}
+.profile-page .login-method.is-selected{border-bottom-color:#e6d2b1}
+@media(max-width:350px){.page.profile-page{padding-left:32rpx;padding-right:32rpx}.profile-page .edition-lead{margin-left:-32rpx;margin-right:-32rpx}.profile-page .edition-caption{left:32rpx}.page.profile-page .document-actions{gap:6rpx}}
