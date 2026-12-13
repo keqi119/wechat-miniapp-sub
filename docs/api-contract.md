@@ -1034,3 +1034,9 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - `GET /{customer|admin}/luxury/blind-box/orders/:orderId/designations/:id/settlements` 的每笔实收增加 `transferStarted`。原车交还后关闭取消入口，交接中仍可看预付明细。指定车实际交还且完成 B08 凭据校验，返回 `performance`，含 `deliveryId,returnId,deliveredAt,returnedAt,handoverHash,early,reservedDays,days,rentFen,serviceFen,transportCapFen`。金额为整数分，起止为 UTC 瞬时，界面按北京时间展示。客户只可访问本人原小程序的记录。
 - 原 `POST /admin/luxury/blind-box/orders/:orderId/designations/:id/settlements/:paymentId/assessment` 同时接受独立的交还核定格式。传 `revision,idempotencyKey,reason,shareEvidence:true,handoverHash,cause,performedTransportFen`。正数运输费必须带独立的 `transportEvidenceId`，上限为签署报价。自愿提前归还选 `CUSTOMER_EARLY`，租金按实际占用向上取整至天，最少 3 天，最多原预付天数，保留一次服务费。按期及之后选 `ORDINARY`，仅结预付部分。供方原因或依法调整选 `SUPPLIER_ADJUSTMENT` 或 `LEGAL_ADJUSTMENT`，额外必传 `adjustedRentFen,adjustedServiceFen,adjustmentEvidenceId`。不得传原取消格式、替换实际时刻或自行输入计费天数。交接凭据、指派、签署档案、付款与报价不符时暂停核定。
 - 核定结果的 `assessment.usage` 记录实交实还、分项核定及补充依据。减免时 `days=null`。此分支的 `basisId` 指向归还交接，通过已有交接详情访问。单独凭证仍走结算凭证接口。原复核、意见、付款和原路退款操作不变，交还退款义务标记 `R4_DESIGNATION_AFTER_DELIVERY`，仅按新增应退金额记一笔。结算确认后 7 个工作日为限。对已归还订单重验交接凭据，保留交车前取消、异常收款各自口径，不改变返程办理，不把超时责任计入本次预付费用。
+
+## 2026-12-13 · 豪车 1.3.12 指定换车积分
+
+- 无新增公开写接口或数据库迁移。随机抽卡 R4 订单的指定车通过原 `POST /admin/handovers/:id/complete` 完成真实交付后，积分开关开启时核对 B01、B04、B08、原收款、微信付款人、交车和车辆指派。先付预约、未交车取消、未用于预约的收款均不据此发放积分。未开启时不追溯历史订单。
+- `GET /customer/luxury/points` 沿用现有登录账户、分页与修订号。实收分行使用 `BLIND_BOX_DESIGNATION`、`SWAP_SERVICE` 和 `TRANSPORT`。前两项计入合格消费，代收运输计 0。实际退款按已复核的交还结算差额冲回，按原账单费用行和渠道退款记录去重。已入账部分即使在后续关闭新增积分时也继续核对实际退款。仅有意见、复核、待审批或处理中不扣减。
+- 原路退款和交车不因积分投影失败被撤销。对凭据异常、混合部分退款缺少分项依据等情况，在 `LUXURY_POINTS_SOURCE_REVIEW` 留下复核记录。标准后台按本次核定差额整笔退，每次追加只计新增义务。无依据不推测各行冲减金额。

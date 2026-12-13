@@ -14,6 +14,7 @@ const eventLabels={
 const feeLabels={
   SUBSCRIPTION_RENT:'订阅租金',MAINCAR_SCENE_UPGRADE:'场景换用补差',BLIND_BOX_DESIGNATION:'车型指定费',
   SWAP_SERVICE:'换用服务费',DEPOSIT:'保证金',TRANSPORT:'运输费',
+  BLIND_BOX_RETENTION_RENT:'原车留用附加租金',BLIND_BOX_ROTATION_OVERDUE:'轮换超期责任款',
   PENALTY:'违约金',COMPENSATION:'赔偿款',UNUSED_MINIMUM_RENT:'未使用月份最低承诺租金',
 };
 

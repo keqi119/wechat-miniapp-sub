@@ -69,6 +69,9 @@ Page({
    this.setData({problem:e.message||'提交结果待核对，请刷新。',retry});
   }finally{if(this.fresh(n))this.setData({busy:false});}
  },
+ points(){
+  if(!this.data.busy&&this.fresh(this.seq)&&this.data.row?.performance)go('/pages/points/index');
+ },
  handover(e){
   if(this.data.busy||!this.fresh(this.seq))return;
   const id=e.currentTarget.dataset.id,p=this.data.row?.performance;

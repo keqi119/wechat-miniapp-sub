@@ -50,6 +50,17 @@ test('reads only the authenticated points endpoint and formats Beijing expiry an
   assert.equal(view.events[1].feeLabel,'保证金');
 });
 
+test('fee history names designated and retention rents and separates transportation refunds',async()=>{
+ const types=['BLIND_BOX_DESIGNATION','SWAP_SERVICE','BLIND_BOX_RETENTION_RENT','TRANSPORT','BLIND_BOX_ROTATION_OVERDUE'];
+ const f=apiFixture(req=>req.success({statusCode:200,data:raw({events:types.map((feeKind,i)=>({
+  ...event('line-'+i,3,i===3?'REFUND':'SETTLEMENT'),feeKind,points:0,amountFen:[299700,80000,99900,0,0][i],
+ }))})}));
+ const list=(await f.api.getLuxuryPoints()).events;
+ assert.deepEqual(list.map(e=>e.feeLabel),['车型指定费','换用服务费','原车留用附加租金','运输费','轮换超期责任款']);
+ assert.equal(list[0].change,'+¥2,997.00');
+ assert.equal(list[3].label,'本笔退款未影响积分');
+ assert.equal(list[4].label,'本笔结算未计入积分');
+});
 test('rejects bad cursors, mismatched query pagination, duplicates and inconsistent account totals',async()=>{
   for(const malformed of [
     raw({nextBeforeRevision:4}),raw({events:[event('duplicate',3),event('duplicate',3)]}),

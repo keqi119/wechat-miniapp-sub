@@ -57,6 +57,10 @@
         <view class="kicker">退款方 · {{item.payer}}{{item.agent ? '　代退 · ' + item.agent : ''}}</view>
         <view class="kicker" wx:if="{{row.detail}}"><text wx:if="{{row.performance}}">{{row.approved ? '应收' : '拟收'}} ¥{{row.detail.lines[index].cost}}　</text>{{row.approved ? '应退' : '拟退'}} ¥{{row.detail.lines[index].refund}}</view>
       </view>
+      <view wx:if="{{row.performance}}" class="component">
+        <view class="detail proof"><text>积分累计</text><button class="quiet" bindtap="points">我的积分 ↗</button></view>
+        <view class="kicker">已结清的指定费和换用服务费计入累计消费。实际退回这些费用后会扣减相应金额，运输费不影响积分。</view>
+      </view>
       <block wx:if="{{!editor}}">
         <button wx:if="{{row.canRequest}}" class="luxury-secondary" data-kind="request" bindtap="edit">申请取消本次预约</button>
         <button wx:if="{{row.canComment}}" class="luxury-secondary" data-kind="opinion" bindtap="edit">提出意见</button>

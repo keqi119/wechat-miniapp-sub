@@ -58,6 +58,8 @@ export async function performanceJourney(h:JourneyHarness,customer:any,other:any
   await tamper('1'.repeat(64));
   await assert.rejects(h.db.serial(tx=>refundObligationGuard(tx,pay,due.amount,due.id)));
   await tamper(record.sourceHash);
+  const net=async()=>((await h.db.luxuryPointsAccount.findUniqueOrThrow({where:{customerId:pay.customerId}})).state as any).netConsumptionFen;
+  const before=await net();
   const reviewer=await h.staff('FINANCE','指定换车结算退款复核');
   const local=h.payment.refund.bind(h.payment);
   h.payment.refund=async input=>{
@@ -76,5 +78,24 @@ export async function performanceJourney(h:JourneyHarness,customer:any,other:any
   assert.equal((await read()).refundedFen,5250);assert.equal((await read()).pendingFen,0);
   assert.equal((await readBillBalance(h.db,pay.billId)).cashRefundDueAmount,0);
   assert.equal(await h.db.refundObligation.count({where:{paymentId}}),1);
+  assert.equal(await net(),before); // transport only
+  const adjustment={...proposal,revision:2,cause:'SUPPLIER_ADJUSTMENT',reason:'依据核实的减免约定调整租金及服务费',
+   adjustedRentFen:199800,adjustedServiceFen:0,adjustmentEvidenceId:(await h.proof(h.maker)).id,idempotencyKey:randomUUID()};
+  await h.post(submit,adjustment);
+  const pending=await read();
+  await h.post(finance+'/designation/review',{...review,idempotencyKey:randomUUID(),revision:pending.revision,
+   sourceHash:pending.assessment.sourceHash},h.finance);
+  const second=await h.db.refundObligation.findFirstOrThrow({where:{paymentId,id:{not:due.id}}});
+  assert.equal(second.amount,179900);
+  const money=await h.post('/admin/refunds',{...body,amount:second.amount,obligationId:second.id,idempotencyKey:randomUUID()},h.finance);
+  assert.equal(await net(),before); // approval is not a receipt
+  process.env.LUXURY_POINTS_ACCRUAL_ENABLED='false';
+  await h.post('/admin/refunds/'+money.id+'/approve',{},reviewer);
+  assert.equal((await read()).refundedFen,185150);
+  assert.equal(await net(),before-179900);
+  const {recordLuxuryPointsRefund}=await import('../src/luxury-points/financial-sources');
+  for(const id of [r.id,money.id])await h.db.serial(tx=>recordLuxuryPointsRefund(tx,id,new Date()));
+  assert.equal(await net(),before-179900);
+  assert.equal(await h.db.auditLog.count({where:{resourceId:{in:[r.id,money.id,pay.billId]},action:'LUXURY_POINTS_SOURCE_REVIEW'}}),0);
  };
 }

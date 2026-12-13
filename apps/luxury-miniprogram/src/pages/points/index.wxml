@@ -1,53 +1,56 @@
 <view class="luxury-page points-page">
-  <view wx:if="{{loading}}" class="luxury-empty">正在读取积分…</view>
-  <view wx:elif="{{authRequired}}" class="luxury-card">
-    <view class="luxury-card-title">登录后查看积分</view>
-    <button class="luxury-primary" bindtap="openProfile">登录</button>
+  <view wx:if="{{loading}}" class="account-info" role="status">正在读取积分…</view>
+  <view wx:elif="{{authRequired}}" class="account-info">
+    <view class="section">登录后查看积分</view>
+    <button class="points-action" bindtap="openProfile">去登录</button>
   </view>
-  <view wx:elif="{{error}}" class="luxury-error">
+  <view wx:elif="{{error}}" class="account-info">
     <view>{{error}}</view>
-    <button class="luxury-secondary" bindtap="reload">重新读取</button>
+    <button class="points-action" bindtap="reload">重新读取</button>
   </view>
   <block wx:elif="{{points}}">
-    <view class="luxury-card points-summary">
-      <view class="luxury-card-title">可用积分</view>
-      <view class="luxury-price">{{points.summary.availablePoints}}<text class="points-unit"> 分</text></view>
-      <view wx:if="{{points.summary.expiring.length}}" class="luxury-note">
-        最早到期 {{points.summary.expiring[0].expiresText}} · {{points.summary.expiring[0].points}} 分
-      </view>
-      <button wx:if="{{points.summary.expiring.length > 1}}" class="points-disclosure" bindtap="toggleExpiry">
-        {{showAllExpiry ? '收起到期明细' : '查看全部到期日期'}}
-      </button>
-      <block wx:if="{{showAllExpiry}}">
-        <view wx:for="{{points.summary.expiring}}" wx:key="expiresAt" class="luxury-row points-expiry">
-          <text>{{item.expiresText}}</text><text>{{item.points}} 分</text>
+    <view class="points-banner">
+      <image src="/assets/drive/cabin.jpg" class="points-art" mode="aspectFill" aria-hidden="true"/>
+      <view class="shade"></view>
+      <view class="balance">
+        <view class="balance-label">可用积分</view>
+        <view class="balance-figure">{{points.summary.availablePoints}}<text class="points-unit">分</text></view>
+        <view wx:if="{{points.summary.expiring.length}}" class="expiry">
+          <text wx:if="{{showAllExpiry}}">到期明细　·　北京时间</text>
+          <text wx:else>最早到期 {{points.summary.expiring[0].expiresText}}　{{points.summary.expiring[0].points}} 分</text>
+          <button wx:if="{{points.summary.expiring.length > 1}}" class="disclosure" aria-expanded="{{showAllExpiry}}" bindtap="toggleExpiry">{{showAllExpiry ? '收起' : '全部日期'}}</button>
         </view>
-      </block>
-      <view wx:if="{{points.summary.pendingReversalPoints > 0}}" class="points-debt">
-        <view>待冲回积分 {{points.summary.pendingReversalPoints}} 分</view>
-        <view class="luxury-note">退款后已使用的积分由后续获得的积分优先抵扣。</view>
-      </view>
-      <view class="points-progress">
-        <view>下 1 分累计进度</view>
-        <progress percent="{{points.summary.progressPercent}}" activeColor="#76644c" backgroundColor="#eee8dc" stroke-width="6"/>
-        <view class="luxury-note">已累计 {{points.summary.progressAmount}} · 还差 {{points.summary.remainingAmount}}</view>
-        <view class="luxury-note">合格消费每满 ¥10,000 获得 1 分</view>
+        <view wx:else class="expiry">每笔积分自获得起有效 12 个月</view>
       </view>
     </view>
-    <view class="luxury-card">
-      <view class="luxury-card-title">积分流水</view>
-      <view wx:if="{{!points.events.length}}" class="points-history-empty">暂无积分流水</view>
-      <view wx:for="{{points.events}}" wx:key="id" class="points-event">
-        <view class="points-event-source">
-          <view>{{item.label}}</view>
-          <view class="luxury-note">{{item.time}}{{item.feeLabel ? ' · ' + item.feeLabel : ''}}</view>
+    <view class="points-body">
+      <view wx:if="{{showAllExpiry}}" class="expiry-list">
+        <view wx:for="{{points.summary.expiring}}" wx:key="expiresAt" class="spread">
+          <text>{{item.expiresText}}</text><text>{{item.points}} 分</text>
         </view>
-        <text class="points-event-change">{{item.change}}</text>
       </view>
-      <view wx:if="{{historyError}}" class="luxury-error">{{historyError}}</view>
-      <button wx:if="{{points.nextBeforeRevision !== null}}" class="luxury-secondary"
-        disabled="{{loadingMore}}" bindtap="loadMore">{{loadingMore ? '正在读取…' : (historyError ? '重试加载' : '查看更多流水')}}</button>
-      <view wx:if="{{points.events.length}}" class="luxury-footnote">到期日期和流水时间均为北京时间</view>
+      <view wx:if="{{points.summary.pendingReversalPoints > 0}}" class="debt">
+        <view class="section">待冲回 {{points.summary.pendingReversalPoints}} 分</view>
+        <view class="note">已使用的积分将在下次获得积分时优先抵扣。</view>
+      </view>
+      <view class="meter">
+        <view class="spread"><text class="section">下一积分</text><text class="accent">还差 {{points.summary.remainingAmount}}</text></view>
+        <view class="track"><view class="fill" style="width:{{points.summary.progressPercent}}%"></view></view>
+        <view class="spread note"><text>已累计 {{points.summary.progressAmount}}</text><text>¥10,000 / 分</text></view>
+        <view class="note">两种订阅的合格消费合并累计。每次成功重抽使用 1 分，优先使用最早到期的积分。</view>
+      </view>
+      <view class="spread history"><view class="section">积分流水</view><text class="note">北京时间</text></view>
+      <view wx:if="{{!points.events.length}}" class="empty">暂无积分流水</view>
+      <view wx:for="{{points.events}}" wx:key="id" class="spread record">
+        <view class="source">
+          <view>{{item.label}}</view>
+          <view class="note">{{item.time}}{{item.feeLabel ? ' · ' + item.feeLabel : ''}}</view>
+        </view>
+        <text wx:if="{{item.change}}" class="amount">{{item.change}}</text>
+      </view>
+      <view wx:if="{{historyError}}" class="feedback">{{historyError}}</view>
+      <button wx:if="{{points.nextBeforeRevision !== null}}" class="points-action" disabled="{{loadingMore}}"
+        bindtap="loadMore">{{loadingMore ? '正在读取…' : (historyError ? '重试加载' : '查看更多流水')}}</button>
     </view>
   </block>
 </view>
