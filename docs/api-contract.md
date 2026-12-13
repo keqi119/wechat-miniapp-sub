@@ -963,3 +963,12 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - 两程分别以 `VehicleHold` 的 `LUXURY_BLIND_BOX_DESIGNATION` 类型及 `OUTBOUND`、`RETURN` 角色关联。库存日历显示 `DESIGNATION_OUTBOUND` 和 `DESIGNATION_RETURN`，展示各自履约窗口，实际预留期间沿用车辆独占保护。客户接口不返回实车编号、内部凭据、合作协议编号或候选池。
 - 申请撤回或退回、已核实原车交还、安排正常轮换、确认原车留用、运营释放和到期回收均按原预留逐一比对。指针不符整笔回滚，保留异常供核对。单独释放保留待办申请，预留过期不自动取消客户申请。若预约开始时间已经过去，申请按既有规则过期。
 - 开启预留需同时启用 `LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED` 与 `LUXURY_BLIND_BOX_RESERVATION_EXPIRY_ENABLED`，并让清理任务实际运行。定时任务约每分钟巡检，每批 40 笔，逐单隔离。新预留和申请也会复核本单已到期预留。客户只读查询按服务器时间显示到期，实际释放以数据库事务提交为准。已签历史合同和其他车源锁类型保留既有规则。
+
+## 豪车随机抽卡 1.3.4　指定换车签前资料
+
+限定当前已签 R4 的有效用车订单。在下列路径中 `{source}` 为 `customer` 或 `admin`，`{base}` 为 `/{source}/luxury/blind-box/orders/:orderId/designations/:id/offers/:offerId/disclosure`。客户端始终校验客户和来源应用，后台要求 `luxury.read`。
+
+- `GET {base}` 复核原合同、当前实际交车记录、申请、指定车型年款、有效预留、往返实车占用、合作协议、车况、保险和运输证明。返回实际车牌与 VIN、出租方、跨方标志、交接安排、逐项报价（整数分）、保单附件摘要、预留截止时间、资料指纹 `fingerprint`、`presentedAt`、`receiptAt`、`checkedAt`。后台查询不登记客户展示。只向本人展示当前换出车辆，不泄露返程兜底车、其他客户资料或文件存储路径。
+- `GET {base}/files/:fileId?fingerprint=...` 仅本人，重新读取当前签前资料，校验资料指纹、保单对本车的单车附件绑定、文件用途与摘要，流式输出。
+- `POST {base}/receipt` 仅本人，写入开关与初始抽卡一致。严格接收 `{acknowledged:true,reviewedQuote:true,fingerprint}`，本订单加锁，保存展示依据、完整资料快照、版本指纹和查收时间。同一预留同一资料重试返回原回执。此操作不签署、不支付、不确认预约、不发消息，也不启动新的用车或里程周期。
+- 预留过期或已释放返回 `BLIND_BOX_DESIGNATION_CLOSED`。未展示返回 `BLIND_BOX_DESIGNATION_NOT_SHOWN`。旧指纹返回 `BLIND_BOX_DESIGNATION_DISCLOSURE_CHANGED`，需要重新读取并核对。身份和订单不匹配返回 404。此阶段 `canPay=false`。

@@ -53,6 +53,14 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
   if(path.endsWith('/booking'))return route.fulfill({json:booking});
   const scope={orderId:'box',custodyId:'active',startsAt:'2031-02-01T00:00:00.000Z',endsAt:'2031-02-04T00:00:00.000Z',checkedAt:'2031-01-30T00:00:00Z',locked:false,canPay:false};
   const choice={modelId:'chosen',year:2018,label:'跨包车型',availabilityHash:'a'.repeat(64)};
+  if(path.endsWith('/designations/d1/offers/o1/disclosure')){
+   assert.equal(request.method(),'GET');
+   return route.fulfill({json:{...scope,designationId:'d1',offerId:'o1',offerHash:'c'.repeat(64),offerRevision:0,totalFen:379700,
+    model:choice.label,year:choice.year,plate:'合成车牌',vin:'TEST-VEHICLE-001',condition:'合成车况',
+    lessorName:'另一出租方',requiresB03:true,policies:[{insurer:'测试保险',files:[{name:'本车附件'}]}],
+    expiresAt:writes[0].expiresAt,receiptAt:'2031-01-30T01:02:00Z',presentedAt:'2031-01-30T01:00:00Z',
+    checkedAt:'2031-01-30T01:05:00Z',fingerprint:'a'.repeat(64)}});
+  }
   if(path.endsWith('/designations/d1/decline')||path.endsWith('/designations')||path.endsWith('/d1/offer')||path.endsWith('/o1/release')){
    const decline=path.endsWith('/decline');
    if(decline||!path.endsWith('/designations')){assert.equal(request.method(),'POST');writes.push(request.postDataJSON());}
@@ -256,7 +264,12 @@ test('a reviewed request holds only after explicit staff action and can be relea
   await expect(panel).toContainText('2031-02-01 07:55');await expect(panel).toContainText('跨出租方');
   assert.equal(writes[0].previewHash,'b'.repeat(64));assert.equal(writes[0].expiresAt,'2031-01-31T23:55:00.000Z');
   assert.equal(writes[0].distanceEvidenceId,'proof');assert.ok(writes[0].idempotencyKey);assert.ok(!('totalFen' in writes[0]));
+  await panel.getByRole('button',{name:'核对签前资料'}).click();
+  await expect(panel).toContainText('TEST-VEHICLE-001',{timeout:2500});await expect(panel).toContainText('合成车况');
+  await expect(panel).toContainText('客户已查收');await expect(panel).toContainText('2031-01-30 09:02');
+  await expect(panel).toContainText('保单 1 份');assert.equal(writes.length,1);
   await panel.getByRole('button',{name:'释放预留'}).click();
+  await expect(panel).not.toContainText('TEST-VEHICLE-001');
   await expect(panel.getByRole('button',{name:'确认释放'})).toBeDisabled();
   await panel.getByLabel('告知客户的原因').fill('车辆整备，稍后重新核对');
   await panel.getByRole('button',{name:'确认释放'}).click();

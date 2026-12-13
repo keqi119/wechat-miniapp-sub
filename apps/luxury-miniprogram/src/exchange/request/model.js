@@ -63,12 +63,16 @@ function heldFees(v){
   time(o.createdAt)<time(o.expiresAt)&&time(o.expiresAt)<=time(v.startsAt));
  if(!v.locked)return {held:false,note:o.status==='EXPIRED'?'预留已到期，平台将重新核对车源。':
   '预留已释放。'+(line(o.reason,240)?o.reason:'请等待平台重新核对。')};
+ check(v.status==='REQUESTED');
+ return {held:true,offerId:o.id,...costs(o,v.subtotalFen)};
+}
+function costs(o,subtotalFen){
  const inside=o.region==='INSIDE_OUTER_RING',meters=o.distanceMeters;
- check(v.status==='REQUESTED'&&line(o.lessorName,250)&&typeof o.requiresB03==='boolean'&&Object.hasOwn(returns,o.returnKind)&&
+ check(line(o.lessorName,250)&&typeof o.requiresB03==='boolean'&&Object.hasOwn(returns,o.returnKind)&&
   (inside||o.region==='OUTSIDE_OUTER_RING'&&meters>0)&&Number.isSafeInteger(meters)&&meters>=0&&meters<=2147483647&&
-  o.transportFen===(inside?0:Math.floor((meters*750+500)/1000))&&o.totalFen===v.subtotalFen+o.transportFen);
+  o.transportFen===(inside?0:Math.floor((meters*750+500)/1000))&&o.totalFen===subtotalFen+o.transportFen);
  const amount=n=>yuan(n)+(n%100===0?'':n%10===0?'0':'');
- return {held:true,inside,expires:shortTime(o.expiresAt),expiresAt:o.expiresAt,lessor:o.lessorName,cross:o.requiresB03,
+ return {inside,expires:shortTime(o.expiresAt),expiresAt:o.expiresAt,lessor:o.lessorName,cross:o.requiresB03,
   transport:amount(o.transportFen),total:amount(o.totalFen),back:returns[o.returnKind],
   distance:inside?'上海外环内':'外环外 · 单程 '+(meters/1000)+' 公里'};
 }
@@ -93,4 +97,4 @@ function readList(raw,orderId){
   time(c.latestStartAt)+3*day<=time(c.segmentEndAt));
  return {checkedAt:raw.checkedAt,current:c||null,pending:requests[0]||null,items,message:raw.message||''};
 }
-module.exports={instant,local,selection,readList,readOptions,readRecord,line};
+module.exports={costs,fees,id,instant,local,selection,readList,readOptions,readRecord,line};

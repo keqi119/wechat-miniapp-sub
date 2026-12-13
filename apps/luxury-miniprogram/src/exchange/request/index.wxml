@@ -90,6 +90,7 @@
     </block>
     <view wx:if="{{error}}" class="luxury-error" role="alert">{{error}}</view>
     <button wx:if="{{chosen}}" class="luxury-primary" loading="{{busy}}" disabled="{{busy}}" bindtap="send">{{unknown ? '重试同一笔申请' : '提交换车申请'}}</button>
+    <button wx:if="{{pending.held}}" class="luxury-primary" disabled="{{busy}}" bindtap="review">核对实车与报价</button>
     <button wx:if="{{pending}}" class="luxury-secondary" loading="{{busy}}" disabled="{{busy}}" bindtap="cancel">撤回申请</button>
     <button wx:if="{{signIn}}" class="luxury-primary" bindtap="signIn">前往登录</button>
     <view class="tools">

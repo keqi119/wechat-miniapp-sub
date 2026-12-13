@@ -58,6 +58,11 @@ Page({
    if(this.visible&&this.seq===seq)this.setData({loading:false,failed:true,message:e.message||'读取失败，请重试。',signIn:!service.blindBoxRequestOwner()});
   }
  },
+ review(){
+  const p=this.data.pending;
+  if(this.data.busy||!this.current()||!p?.held||!p.offerId)return;
+  go('/exchange/review/index?orderId='+this.orderId+'&designationId='+p.id+'&offerId='+p.offerId);
+ },
  signIn(){go('/pages/profile/index');},
  history(){if(this.current())this.setData({history:!this.data.history});},
  change(e){

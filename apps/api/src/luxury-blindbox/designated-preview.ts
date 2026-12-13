@@ -48,7 +48,7 @@ export function designatedDeadline(dueAt:Date,startsAt:Date,rotationStatus:strin
 }
 
 /** Only an actual, open R4 delivery can originate a paid designation. No draw, vesting or extension is performed. */
-async function readSource(tx:Tx,orderId:string,custodyId:string,startsAt:Date,now:Date):Promise<DesignatedSource>{
+export async function readDesignationSource(tx:Tx,orderId:string,custodyId:string,startsAt:Date,now:Date):Promise<DesignatedSource>{
  const signed=await requireSignedBlindBoxR4(tx,orderId);
  const order=await tx.order.findUniqueOrThrow({where:{id:orderId}});
  const c=await tx.luxuryBlindBoxCustody.findFirst({
@@ -126,7 +126,7 @@ export async function designatedAvailability(source:DesignatedSource,query:Query
 }
 
 export async function readDesignatedAvailability(tx:Tx,orderId:string,custodyId:string,query:Query,now:Date){
- const source=await readSource(tx,orderId,custodyId,query.startsAt,now);
+ const source=await readDesignationSource(tx,orderId,custodyId,query.startsAt,now);
  return designatedAvailability(source,query,now,w=>readBlindBoxWindowStock(tx,w,now,{requireInsurance:true}));
 }
 
