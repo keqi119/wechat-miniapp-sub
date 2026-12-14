@@ -7,15 +7,14 @@ page { background: #070809; }
 .inline-link, .date-row, .field-heading, .charge { display: flex; justify-content: space-between; align-items: center; gap: 16rpx; }
 .inline-link { font-size: max(13px,25rpx); line-height: 1.5; min-height: 44px; text-align: left; color: #c6c9cd; padding: 0; margin: 0; width: 100%; background: transparent; font-weight: 400; }
 .inline-link text { flex-shrink: 0; color: #f7f7f5; }
-.inline-link::after, .period::after, .enrollment button::after { border: 0; }
+.inline-link::after, .enrollment button::after { border: 0; }
 .field-heading { margin: 22rpx 0 16rpx; font-weight: 550; font-size: max(14px,30rpx); }
 .field-hint, .days { font-weight: 400; font-size: max(12px,24rpx); color: #b6bbc0; }
 .period .days { font-size: clamp(11px,3.1vw,15px); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .periods { display: flex; gap: 14rpx; }
-.period { flex: 1; min-width: 0; min-height: 52px; font-size: max(14px,30rpx); line-height: 1.55; padding: 16rpx 0; font-weight: 550; border: 1px solid #43474b; background: #111315; border-radius: 12rpx; color: #f7f7f5; }
+.period { text-align: center; flex: 1; min-width: 0; min-height: 52px; font-size: max(14px,30rpx); line-height: 1.55; padding: 16rpx 0; font-weight: 550; border: 1px solid #43474b; background: #111315; border-radius: 12rpx; color: #f7f7f5; }
 .period.selected { background: #f7f7f5; color: #111315; border-color: #f7f7f5; }
 .selected .days { color: #393e43; }
-.period[disabled] { opacity: .8; }
 .date-row { font-weight: 500; min-height: 48px; border-bottom: 1px solid #323539; padding: 10rpx 0; }
 .date-row text + text { font-weight: 400; color: #d1d4d7; }
 .payment { margin: 20rpx 0; }

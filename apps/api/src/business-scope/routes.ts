@@ -81,6 +81,9 @@ function financialRecord(scope:CustomerBusinessScope,category:string){
 }
 async function visibleNotification(tx:any,scope:CustomerBusinessScope,row:any){
  const type=row.resourceType,id=row.resourceId;
+ if(type==='luxury-blind-box-pause'&&id)return scope.appId===luxuryAppId&&!!await tx.order.findFirst({
+  where:{id,customerId:scope.customerId,originAppId:scope.appId,businessKind:'LUXURY_BLIND_BOX'},select:{id:true},
+ });
  if(!type||!id||!['orders','applications','payments','refunds',...Object.keys(models)].includes(type))return false;
  try{await checkResource(tx,scope,type,id,financialRecord(scope,type)||type==='handovers'&&await blindBoxHandoverVisible(tx,scope,id));return true;}
  catch(error:any){if(error.getStatus?.()===404)return false;throw error;}

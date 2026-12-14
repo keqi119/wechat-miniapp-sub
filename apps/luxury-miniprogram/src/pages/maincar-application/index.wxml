@@ -14,11 +14,11 @@
     <view wx:if="{{showScope}}" class="policy-copy">{{entry.sceneScopeText}}</view>
     <block wx:if="{{entry.segmented}}">
       <view class="field-heading"><text>订阅周期</text><text class="field-hint">每月 30 天 · 共 {{subscriptionMonths * 30}} 天</text></view>
-      <view class="periods">
-        <button wx:for="{{monthOptions}}" wx:key="*this" class="period {{subscriptionMonths === item ? 'selected' : ''}}" data-months="{{item}}" bindtap="chooseMonths" disabled="{{busy}}" aria-role="radio" aria-checked="{{subscriptionMonths === item}}">
+      <view class="periods" aria-role="radiogroup" aria-label="订阅周期">
+        <view wx:for="{{monthOptions}}" wx:key="*this" class="period {{subscriptionMonths === item ? 'selected' : ''}}" data-months="{{item}}" bindtap="chooseMonths" aria-disabled="{{busy}}" aria-role="radio" aria-checked="{{subscriptionMonths === item}}">
           <view>{{item}} 个月</view><view class="days" wx:if="{{entry.termPrices.length}}">{{entry.termPrices[index].compactText}}/月</view>
           <view class="days" wx:else>{{item * 30}} 天</view>
-        </button>
+        </view>
       </view>
     </block>
     <picker mode="date" value="{{requestedStartDate}}" disabled="{{busy}}" bindchange="choose">

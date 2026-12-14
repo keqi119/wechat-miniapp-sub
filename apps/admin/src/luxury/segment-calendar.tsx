@@ -3,6 +3,9 @@ import {api} from '../core';
 import {ErrorNotice} from '../ui';
 import {useRead} from './workspace';
 import './segment-calendar.css';
+import {PauseReview} from './pause-review';
+
+type CalendarProps={orderId:string;refreshKey:number;write?:boolean;onChanged?:()=>void};
 
 const heading={
  NOT_DELIVERED:'待交车',IN_USE:'使用中',BETWEEN_CARS:'交接中',EARLY_RETURN:'提前还车待核对',RETURNED:'本段归还待核对',
@@ -52,7 +55,7 @@ function MonthList({row,sequence,expired}:{row:Segment;sequence:number;expired:b
  </article>;
 }
 
-function LedgerContent({orderId,refreshKey}:{orderId:string;refreshKey:number}){
+function LedgerContent({orderId,refreshKey,write=false,onChanged}:CalendarProps){
  const load=useCallback(async(signal?:AbortSignal)=>{
   const data=await api.request<Ledger>('/admin/luxury/blind-box/orders/'+encodeURIComponent(orderId)+'/segments',
    {signal,permission:'luxury.read'});
@@ -72,14 +75,15 @@ function LedgerContent({orderId,refreshKey}:{orderId:string;refreshKey:number}){
   {v.expired&&<p className="draw-ledger-warning">已过有效期，请核对未用时长、供车责任与应结费用。</p>}
   {v.segments.map((s,i)=><MonthList key={s.id} sequence={i+1} row={s} expired={v.expired}/>)}
   <p>按本段首次实际交车时间划分服务月，换车共用当月额度。每台车的 720 小时轮换另行计算。</p>
-  <p>此处仅供核对，不办理暂停、扣减时长或出账。里程以月界和交还读数核验为准。</p>
+  <p>里程以月界和交还读数核验为准。仅查看服务月不会扣减时长或出账。</p>
+  <PauseReview orderId={orderId} write={write} onChanged={onChanged}/>
  </>;
 }
 
-export function SegmentCalendar({orderId,refreshKey}:{orderId:string;refreshKey:number}){
+export function SegmentCalendar({orderId,refreshKey,write,onChanged}:CalendarProps){
  const [open,toggle]=useState(false);
  return <div className="draw-ledger">
   <button type="button" className="button" aria-expanded={open} onClick={()=>toggle(!open)}>{open?'收起服务月':'核对服务月'}</button>
-  {open&&<section className="draw-ledger-body"><LedgerContent key={orderId} orderId={orderId} refreshKey={refreshKey}/></section>}
+  {open&&<section className="draw-ledger-body"><LedgerContent key={orderId} orderId={orderId} refreshKey={refreshKey} write={write} onChanged={onChanged}/></section>}
  </div>;
 }

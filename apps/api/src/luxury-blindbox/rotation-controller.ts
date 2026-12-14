@@ -10,6 +10,7 @@ import {initialId} from './initial-input';
 import {customerRotationInbox,rotationQueue} from './rotation-queue';
 import {publishRotationNotice,receiveRotationNotice} from './rotation-notices';
 import {blindBoxKind} from './reservations';
+import {readPause,changePause} from './pause-service';
 import {readSegmentLedger} from './segment-source';
 import {blindBoxDrawStore} from './store';
 import {publicCandidates} from './draw';
@@ -52,6 +53,34 @@ export class LuxuryBlindBoxRotationController{
    if(prepared.status==='READY')await publishRotationNotice(tx,orderId,prepared.id,new Date());
    return prepared;
   });
+ }
+
+ @Get('admin/luxury/blind-box/orders/:id/pause')
+ pauseStatus(@Param('id') id:string,@Req() request:unknown){
+  return this.db.serial(async tx=>{
+   await staffActor(tx,request,false);
+   return readPause(tx,initialId.parse(id));
+  });
+ }
+
+ @Get('customer/luxury/blind-box/orders/:id/pause')
+ myPause(@Param('id') id:string,@Req() request:unknown){
+  return this.db.serial(async tx=>readPause(tx,initialId.parse(id),await customerScope(tx,request)));
+ }
+
+ @Post('admin/luxury/blind-box/orders/:id/pause')
+ pauseReview(@Param('id') id:string,@Body() body:unknown,@Req() request:unknown){
+  requireDrawOpen();
+  return this.db.serial(async tx=>{
+   const staff=await staffActor(tx,request,true);
+   return changePause(tx,initialId.parse(id),{staffId:staff.id},body);
+  });
+ }
+
+ @Post('customer/luxury/blind-box/orders/:id/pause')
+ pauseChoice(@Param('id') id:string,@Body() body:unknown,@Req() request:unknown){
+  requireDrawOpen();
+  return this.db.serial(async tx=>changePause(tx,initialId.parse(id),{customer:await customerScope(tx,request)},body));
  }
 
  @Get('admin/luxury/blind-box/orders/:id/segments')

@@ -1,0 +1,18 @@
+.draw-pause{margin-top:18px;padding-top:16px;border-top:1px solid #dbe4ef;min-width:0}
+.draw-pause .pause-body{margin-top:16px;container:pause-body / inline-size}
+.draw-pause .draw-ledger-line>span,.pause-figures span,.pause-history time{font-size:13px;color:#506a85}
+.pause-figures{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px;padding:16px 18px;background:#f2f6fa;margin:12px 0;border-radius:6px}
+.pause-figures strong,.pause-figures span{display:block}
+.pause-figures strong{font-size:18px;color:#153651;font-weight:600}
+.draw-pause p.pause-statement{border-left:3px solid #7597b6;color:#233f5b;padding-left:12px;margin:16px 0}
+.pause-history{margin:12px 0}
+.pause-history summary{cursor:pointer;font-weight:500;color:#185e95}
+.pause-form label{display:block;margin-top:14px}
+.pause-form textarea{display:block;resize:vertical;font:inherit;padding:8px 10px;border-radius:5px;border:1px solid #bdcddd;box-sizing:border-box;margin-top:6px;background:#fff;color:inherit;width:100%;min-height:64px}
+.pause-form .pause-confirm{display:flex;align-items:flex-start;gap:9px;margin-top:10px;cursor:pointer}
+.pause-confirm input[type=checkbox]{flex:none;width:16px;height:16px;margin:4px 0 0;accent-color:#105da1}
+.pause-buttons{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:16px}
+.pause-buttons .button{min-height:34px}
+@container pause-body (min-width:790px){.pause-figures{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@container pause-body (max-width:400px){.pause-figures{grid-template-columns:1fr}}
+@media(max-width:480px){.pause-figures{padding:12px 14px;gap:10px}.pause-buttons .button{width:100%}}

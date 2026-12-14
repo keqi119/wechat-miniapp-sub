@@ -75,7 +75,7 @@ export function BlindBoxCustodyPanel({orderId,write,disabled,refreshKey,onChange
  const refreshed=()=>{bumpRetention(n=>n+1);read.retry();onChanged?.();};
  return <section className="blind-custody-panel">
   <header><h3>随机抽卡 · 实车交还与轮换</h3><button className="button" onClick={read.retry}>刷新</button></header>
-  {read.value&&!disabled&&<SegmentCalendar key={orderId} orderId={orderId} refreshKey={refreshKey+retentionRevision}/>}
+  {read.value&&!disabled&&<SegmentCalendar key={orderId} orderId={orderId} write={write} onChanged={onChanged} refreshKey={refreshKey+retentionRevision}/>}
   {read.error instanceof ApiError&&read.error.code==='BLIND_BOX_R4_CONTRACT_REQUIRED'?<p>本单尚无已归档生效的 R4 随机抽卡合同。</p>:
    read.error?<ErrorNotice error={read.error} retry={read.retry}/>:!read.value?<p>正在读取实车记录…</p>:
    !read.value.items.length?<p>暂无已核实的实车交付。完成客户交接后，按实际交车时刻起算轮换周期。</p>:
