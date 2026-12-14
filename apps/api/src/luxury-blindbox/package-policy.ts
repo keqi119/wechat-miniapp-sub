@@ -5,8 +5,10 @@ import {legalContentHash} from '../operations/legal-template';
 import {poolScopeSchema,type PoolModel} from './candidates';
 import {designatedPricingRule} from './designated-price';
 import {buildBlindBoxLaunchReview} from './launch';
-import {blindBoxDocumentTypes} from './package-documents';
-import {blindBoxR4RuleVersion,matchesBlindBoxR4Document,matchesBlindBoxR4Ref} from './r4-documents';
+import {blindBoxDocumentTypes,blindBoxTemplateTypes} from './package-documents';
+import {drawRelease,releaseByType} from './draw-release';
+import {flexRule,flexTerms} from './flex-policy';
+import {blindBoxR4RuleVersion} from './r4-documents';
 export {blindBoxDocumentTypes} from './package-documents';
 
 export const blindBoxPackageKey=z.enum(['PERFORMANCE','BUSINESS']);
@@ -25,6 +27,7 @@ const monthlyFen=z.number().int().positive().max(Math.floor(2_147_483_647/3));
 const kilometersPerMonth=z.number().int().positive().max(999_999);
 const poolMapping=z.object({reference:z.number().int().min(1).max(26),modelId:id}).strict();
 export const blindBoxPackageConfiguration=z.object({
+ ruleVersionId:z.enum([blindBoxR4RuleVersion,flexRule]).optional(),
  name:z.string().trim().min(1).max(100),
  monthlyFen,kilometersPerMonth,
  poolMappings:z.array(poolMapping).max(26),
@@ -58,7 +61,7 @@ export function packageFees(monthlyFen:number){
 
 const contentHash=z.string().regex(/^[a-f0-9]{64}$/);
 const documentRef=z.object({
- id,type:z.enum(Object.values(blindBoxDocumentTypes)),version:z.number().int().positive(),contentHash,
+ id,type:z.enum(blindBoxTemplateTypes),version:z.number().int().positive(),contentHash,
 }).strict();
 const resolvedMapping=poolMapping.extend({
  sourceYear:yearSchema,year:yearSchema,groupKey:id,brand:id,label:id,scarce:z.boolean(),
@@ -68,7 +71,9 @@ const snapshotSchema=z.object({
  monthlyFen,depositFen:z.number().int().positive(),minimumRentFen:z.number().int().positive(),
  validityMonths:z.literal(12),minimumMonths:z.literal(3),minimumSegmentMonths:z.literal(1),
  kilometersPerMonth,excessMileageFen:z.literal(1500),
- ruleVersionId:z.enum([legacyRuleVersion,blindBoxR4RuleVersion]),designatedPricingRule:z.literal(designatedPricingRule),
+ ruleVersionId:z.enum([legacyRuleVersion,blindBoxR4RuleVersion,flexRule]),
+ tiers:z.array(z.object({subscriptionMonths:z.number(),entitlementDays:z.number(),validityMonths:z.number(),
+  minimumMonths:z.literal(3),daysPerMonth:z.literal(30),payment:z.literal('MONTHLY_ADVANCE'),pauseNoticeHours:z.literal(72),minimumPauseDays:z.literal(7)}).strict()).length(3).optional(),designatedPricingRule:z.literal(designatedPricingRule),
  scope:poolScopeSchema,poolMappings:z.array(resolvedMapping).min(1).max(26),
  designatedScope:z.array(z.object({modelId:id,year:yearSchema,label:z.string().min(1).max(1001)}).strict()).max(100),
  documents:z.object({subscription:documentRef,allocation:documentRef,crossLessor:documentRef,designated:documentRef,return:documentRef,
@@ -82,9 +87,11 @@ export function parseBlindBoxPackageSnapshot(raw:unknown):BlindBoxPackageSnapsho
  ensure(parsed.success,409,'BLIND_BOX_PACKAGE_SOURCE_INVALID','盲盒包冻结来源不完整，请联系运营核对');
  const {snapshotHash,...snapshot}=parsed.data;
  const fees=packageFees(snapshot.monthlyFen);
+ const release=snapshot.ruleVersionId===legacyRuleVersion?null:drawRelease(snapshot.ruleVersionId);
  ensure(canonicalHash(snapshot)===snapshotHash&&snapshot.depositFen===fees.depositFen&&snapshot.minimumRentFen===fees.minimumRentFen&&
-  Object.entries(snapshot.documents).every(([role,ref])=>ref.type===blindBoxDocumentTypes[role as DocumentRole])&&
-  (snapshot.ruleVersionId===legacyRuleVersion||blindBoxDocumentRoles.every(role=>matchesBlindBoxR4Ref(role,snapshot.documents[role]))),
+  Object.entries(snapshot.documents).every(([role,ref])=>ref.type===(release?.types??blindBoxDocumentTypes)[role as DocumentRole])&&
+  (snapshot.ruleVersionId===flexRule?!!snapshot.tiers&&canonicalHash(snapshot.tiers)===canonicalHash([3,6,12].map(flexTerms)):!snapshot.tiers)&&
+  (!release||blindBoxDocumentRoles.every(role=>release.matchesRef(role,snapshot.documents[role]))),
   409,'BLIND_BOX_PACKAGE_SOURCE_INVALID','盲盒包冻结来源不一致，请联系运营核对');
  return parsed.data;
 }
@@ -129,11 +136,12 @@ export function blindBoxDesignatedOptions(sources:BlindBoxPackageSources){
 }
 
 export function approvedBlindBoxDocument(document:PackageDocument|undefined,role:DocumentRole,at:Date){
- if(!document||document.status!=='PUBLISHED'||document.type!==blindBoxDocumentTypes[role]||
+ const release=releaseByType(role,document?.type);
+ if(!release||!document||document.status!=='PUBLISHED'||
   !document.confirmedBy?.trim()||!document.confirmedAt||!document.publishedAt||
   !(document.confirmedAt<=document.publishedAt&&document.publishedAt<=at)||
   !document.content.trim()||/待补齐|待填写|\{\{|\}\}/.test(document.content)||!document.title.trim()||document.version<1)return undefined;
- return {id:document.id,type:blindBoxDocumentTypes[role],version:document.version,contentHash:legalContentHash(document)};
+ return {id:document.id,type:release.types[role],version:document.version,contentHash:legalContentHash(document)};
 }
 
 function mappingBlocker(code:string,row:LaunchModel,text:string):BlindBoxPackageBlocker{
@@ -160,8 +168,13 @@ export function buildBlindBoxPackagePublication(
  const launch=buildBlindBoxLaunchReview(sources.models).find(pkg=>pkg.key===packageKey)!;
  const references=new Set<number>(launch.models.map(row=>row.reference));
  const blockers:BlindBoxPackageBlocker[]=[];
+ const rule=config.ruleVersionId??blindBoxR4RuleVersion;
+ const release=drawRelease(rule);
+ if(rule===flexRule&&config.kilometersPerMonth!==launch.kilometersPerMonth){
+  blockers.push({code:'DRAW_MILEAGE',message:'每累计计费月里程须与本版订阅合同一致'});
+ }
  if(config.monthlyFen!==launch.monthlyFen){
-  blockers.push({code:'LAUNCH_PRICE_MISMATCH',message:'本版 R4 合同载明固定月费和保证金，请核对套餐金额或选用已审定的新合同版本'});
+  blockers.push({code:'LAUNCH_PRICE_MISMATCH',message:'本版合同载明固定月费和保证金，请核对套餐金额或选用已审定的新合同版本'});
  }
  for(const {reference} of config.poolMappings){
   if(!references.has(reference))blockers.push({code:'POOL_REFERENCE_INVALID',reference,message:'该原表行不属于当前盲盒包'});
@@ -190,13 +203,14 @@ export function buildBlindBoxPackagePublication(
  for(const role of blindBoxDocumentRoles){
   const record=sources.documents.find(item=>item.id===config.documents[role]);
   const doc=approvedBlindBoxDocument(record,role,at);
-  if(record&&doc&&matchesBlindBoxR4Document(role,record))documents[role]=doc;
-  else blockers.push({code:'DOCUMENT_APPROVAL_REQUIRED',documentRole:role,message:`请关联已核定发布的 R4 ${documentLabels[role]}`});
+  if(record&&doc&&doc.type===release.types[role]&&release.matches(role,record))documents[role]=doc;
+  else blockers.push({code:'DOCUMENT_APPROVAL_REQUIRED',documentRole:role,message:`请关联已核定发布的 ${rule===flexRule?'R5':'R4'} ${documentLabels[role]}`});
  }
  if(blockers.length)return {snapshot:null,blockers};
  const source={
   packageKey,version,name:config.name,...packageFees(config.monthlyFen),validityMonths:12,minimumMonths:3,minimumSegmentMonths:1,
-  kilometersPerMonth:config.kilometersPerMonth,excessMileageFen:1500,ruleVersionId:blindBoxR4RuleVersion,designatedPricingRule,
+  kilometersPerMonth:config.kilometersPerMonth,excessMileageFen:1500,ruleVersionId:rule,designatedPricingRule,
+  ...(rule===flexRule?{tiers:[3,6,12].map(flexTerms)}:{}),
   scope:[...grouped.values()],poolMappings,designatedScope,documents,
  };
  return {snapshot:parseBlindBoxPackageSnapshot({...source,snapshotHash:canonicalHash(source)}),blockers};

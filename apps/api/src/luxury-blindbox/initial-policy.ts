@@ -54,7 +54,7 @@ export type BlindBoxInitialQuote=ReturnType<typeof buildBlindBoxInitialQuote>;
 
 export function blindBoxInitialBills(quote:BlindBoxInitialQuote){
  const dueDate=dateOnly(shanghaiDay(new Date(quote.expiresAt)));
- const flex=String(quote.ruleVersionId)===flexRule;
+ const flex=quote.ruleVersionId===flexRule;
  const firstMonths=Array.from({length:initialMonths(quote,quote.segmentMonths)},(_,i)=>({
   type:'SUBSCRIPTION',sequence:i+1,amount:quote.monthlyFen,description:flex?'随机抽卡首月订阅费（预付 30 天）':`首段第${i+1}月盲盒订阅费（本段交付前全部付清）`,
  }));

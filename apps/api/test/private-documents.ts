@@ -1,6 +1,7 @@
 import {statSync} from 'node:fs';
 
 const files={
+ drawFlex:'../src/luxury-blindbox/r5-texts.json',
  launch:'../src/luxury-blindbox/approved-launch.json',
  maincar:'../src/luxury-maincar/r4-texts.json',
  blindbox:'../src/luxury-blindbox/r4-texts.json',

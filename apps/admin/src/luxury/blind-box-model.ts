@@ -10,9 +10,15 @@ export const blindBoxDocuments={
 } as const;
 export type DocumentRole=keyof typeof blindBoxDocuments;
 export const blindBoxDocumentRoles=Object.keys(blindBoxDocuments) as DocumentRole[];
+export const drawFlexRule='BLIND_BOX_FLEX_30D_V1' as const;
+export const drawFlexDocuments=Object.fromEntries(blindBoxDocumentRoles.map(role=>{
+ const document=blindBoxDocuments[role];
+ return [role,{type:document.type.replace(/_(V1|R4)$/,'_R5'),label:document.label}];
+})) as Record<DocumentRole,{type:string;label:string}>;
 export const blindBoxPackagesPath='/admin/luxury/blind-box/packages';
 export type PackageKey='PERFORMANCE'|'BUSINESS';
 export type PackageConfiguration={
+ ruleVersionId?:'BLIND_BOX_R4'|typeof drawFlexRule;
  name:string;monthlyFen:number;kilometersPerMonth:number;
  poolMappings:{reference:number;modelId:string}[];designatedModelIds:string[];documents:Partial<Record<DocumentRole,string>>;
 };
@@ -23,14 +29,23 @@ export type PackageDetail={
  modelOptions:{reference:number;options:{modelId:string;brand:string;name:string;year:number}[]}[];
  designatedOptions:{modelId:string;year:number;label:string}[];
  stockCoverage:{reference:number;modelId:string;registeredVehicleCount:number;catalogVehicleCount:number}[];
- documentOptions:Partial<Record<DocumentRole,{id:string;version:number;title:string}[]>>;
+ documentOptions:Partial<Record<DocumentRole,{id:string;type:string;version:number;title:string}[]>>;
  publishChecks:{canPublish:boolean;blockers:{code:string;message:string;reference?:number;documentRole?:DocumentRole}[]};
 };
-export type PackageWriteReadback={key:PackageKey;id?:string;version:number;revision:number;status:'DRAFT'|'PUBLISHED';configuration?:PackageConfiguration};
+export type PoolEntry={reference:number;brand:string;name:string;year:number;modelId:string|null};
+export function reviewPool(detail:PackageDetail):PoolEntry[]{
+ const used=new Set(detail.selectedVersion?.configuration.poolMappings.map(item=>item.reference));
+ return detail.launch.models.flatMap(({reference,brand,label:name,year})=>{
+  const options=detail.modelOptions.find(item=>item.reference===reference)?.options;
+  if(used.has(reference)||!options||options.length>1)return [];
+  return [{reference,brand,name,year,modelId:options[0]?.modelId??null}];
+ });
+}
+export type PackageWriteReadback={key:PackageKey;entries?:PoolEntry[];id?:string;version:number;revision:number;status:'DRAFT'|'PUBLISHED';configuration?:PackageConfiguration};
 
 function configurationKey(config:PackageConfiguration){
  return JSON.stringify([
-  config.name,config.monthlyFen,config.kilometersPerMonth,
+  config.ruleVersionId??'BLIND_BOX_R4',config.name,config.monthlyFen,config.kilometersPerMonth,
   [...config.poolMappings].sort((a,b)=>a.reference-b.reference).map(row=>[row.reference,row.modelId]),
   [...config.designatedModelIds].sort(),blindBoxDocumentRoles.map(role=>config.documents[role]??null),
  ]);
@@ -42,6 +57,7 @@ export function verifyPackageWrite(result:unknown,expected:PackageWriteReadback)
  if(key!==expected.key||!row||expected.id&&row.id!==expected.id||!row.id||row.version!==expected.version||
    row.status!==expected.status||!Number.isInteger(row.revision)||row.revision<expected.revision||
    expected.status==='PUBLISHED'&&!/^[a-f0-9]{64}$/.test(row.snapshotHash??'')||
+   expected.entries?.some(entry=>!row.configuration?.poolMappings.some(link=>link.reference===entry.reference&&link.modelId&&(!entry.modelId||entry.modelId===link.modelId)))||
    expected.configuration&&(!row.configuration||!samePackageConfiguration(row.configuration,expected.configuration))){
   throw Error('订阅包版本的保存结果待核对，请重新读取。');
  }

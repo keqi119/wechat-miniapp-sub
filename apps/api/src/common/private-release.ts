@@ -8,14 +8,14 @@ export const releaseReader=(directory:string)=>()=>readFileSync(join(directory,'
 
 // Public builds may omit business documents. Validate the entire private release
 // on first use, before exposing a single entry to any signing or publishing flow.
-export function privateRelease<K extends string>(keys:readonly K[],digest:string,read:()=>string){
+export function privateRelease<K extends string>(keys:readonly K[],digest:string,read:()=>string,version:'R4'|'R5'='R4'){
  let verified:Record<K,Text>|undefined;
  function load(key:K){
   if(!verified){
    let data:Record<K,Text>|undefined;
    try{data=JSON.parse(read());}catch{/* Keep contents and filesystem paths out of the error. */}
    ensure(data&&hash(data)===digest&&keys.every(k=>data[k]?.content&&data[k]?.docxSha256),
-    409,'LUXURY_R4_UNAVAILABLE','本环境缺少完整的核定文书或版本不符，请先核对 R4 文件包');
+    409,`LUXURY_${version}_UNAVAILABLE`,`本环境缺少完整的核定文书或版本不符，请先核对 ${version} 文件包`);
    for(const role of keys)Object.freeze(data[role]);
    verified=data;
   }

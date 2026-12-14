@@ -18,7 +18,9 @@ import {validateVirtualPrintProof,VIRTUAL_PRECEDENCE,VIRTUAL_WRAPPER_VERSION,typ
 import {VIRTUAL_NOTICE} from '../virtual-acceptance/scope';
 import {blindBoxDocumentTypes} from '../luxury-blindbox/package-documents';
 import {fillBlindBoxSubscription,type BlindBoxR4PrintFacts} from '../luxury-blindbox/r4-order-terms';
-import {blindBoxR4Texts,matchesBlindBoxR4Document,matchesBlindBoxR4Ref} from '../luxury-blindbox/r4-documents';
+import {matchesBlindBoxR4Document} from '../luxury-blindbox/r4-documents';
+import {releaseByType} from '../luxury-blindbox/draw-release';
+import {flexRule} from '../luxury-blindbox/flex-policy';
 import {blindBoxSubscriptionDocumentBody,type BlindBoxSubscriptionTemplate} from '../luxury-blindbox/initial-signing-source';
 
 import {designationKind,designationLabels} from '../luxury-blindbox/designation-document-kinds';
@@ -64,7 +66,7 @@ export function approvedElectronicBody(template:any,kind:ElectronicDocumentKind,
   return template.content as string;
  }
  if(template?.type===blindBoxDocumentTypes.designated)return retentionBody(template,kind,retention);
- if(template?.type===blindBoxDocumentTypes.subscription){
+ if(releaseByType('subscription',template?.type)){
   ensure(kind==='SUBSCRIPTION',409,'BLIND_BOX_SUBSCRIPTION_TEMPLATE_CHANGED','盲盒订阅正文仅用于订阅协议');
   return blindBoxSubscriptionDocumentBody(template,blindBoxTemplate);
  }
@@ -88,20 +90,24 @@ export function buildElectronicPrintModel(input:ElectronicPrintInput){
  const variables={...input.variables,contractNumber:input.number,customerName:roles.includes('CUSTOMER')?byRole('CUSTOMER'):'',ownerName:byRole('OWNER'),lessorName:byRole('OWNER'),platformName:byRole('PLATFORM')};
  const v31=input.template?.type?.startsWith('ELECTRONIC_V31_')?buildV31Document({kind:input.kind},input.v31Snapshot??{values:{}},input.template):null;
  const templateBody=v31?paragraphs(v31.sections).map(p=>p.runs.map(r=>r.text).join('')).join('\n'):approvedElectronicBody(input.template,input.kind,input.mainCarTemplate,input.sceneTemplate,input.blindBoxTemplate,input.retention).replace(/\{\{(\w+)\}\}/g,(match,key)=>variables[key as keyof typeof variables]??match);
- const isR4=input.template?.type===blindBoxDocumentTypes.subscription&&matchesBlindBoxR4Document('subscription',input.template);
+ const release=releaseByType('subscription',input.template?.type);
+ const isDraw=!!release?.matches('subscription',input.template);
+ if(release?.rule===flexRule||input.blindBoxPrintFacts?.ruleVersionId===flexRule){
+  ensure(isDraw&&release?.rule===flexRule&&input.blindBoxPrintFacts?.ruleVersionId===flexRule,409,'DRAW_CONTRACT_EDITION','抽卡订阅版本、文书和订单字段不一致');
+ }
  const allocation=allocationDocumentKind(input.kind);
  ensure(!allocation||input.allocationFacts,409,'BLIND_BOX_ALLOCATION_DOCUMENT_SOURCE','本次配车文书缺少冻结来源');
  const designation=designationKind(input.kind);
  ensure(!designation||input.designationFacts,409,'BLIND_BOX_DESIGNATION_FIELDS','缺少本次指定换用资料');
- const body=designationKind(input.kind)?fillDesignationDocument(input.kind,templateBody,input.designationFacts!,input.number,input.parties):allocationDocumentKind(input.kind)?fillAllocationDocument(input.kind,templateBody,input.allocationFacts!,input.number,input.parties):isR4?fillBlindBoxSubscription(templateBody,input.blindBoxPrintFacts,input.number,input.parties):mainCarSigningBody(input.template,templateBody,input.number,Number(input.variables.contractDepositFen),input.parties,input.mainCarR4Form,input.otherMainCarScene);
- ensure(!isR4||input.blindBoxBaseAttachments,409,'BLIND_BOX_R4_ATTACHMENTS','R4 主合同须附本版抽取及实际交还规则');
+ const body=designationKind(input.kind)?fillDesignationDocument(input.kind,templateBody,input.designationFacts!,input.number,input.parties):allocationDocumentKind(input.kind)?fillAllocationDocument(input.kind,templateBody,input.allocationFacts!,input.number,input.parties):isDraw?fillBlindBoxSubscription(templateBody,input.blindBoxPrintFacts,input.number,input.parties):mainCarSigningBody(input.template,templateBody,input.number,Number(input.variables.contractDepositFen),input.parties,input.mainCarR4Form,input.otherMainCarScene);
+ ensure(!isDraw||input.blindBoxBaseAttachments,409,'BLIND_BOX_R4_ATTACHMENTS','抽卡主合同须附本版抽取及实际交还规则');
  if(input.blindBoxBaseAttachments){
-  ensure(input.kind==='SUBSCRIPTION'&&input.blindBoxTemplate&&matchesBlindBoxR4Document('subscription',input.template)&&
-   matchesBlindBoxR4Ref('drawRules',input.blindBoxBaseAttachments.drawRules)&&matchesBlindBoxR4Ref('handoverRules',input.blindBoxBaseAttachments.handoverRules),
+  ensure(input.kind==='SUBSCRIPTION'&&input.blindBoxTemplate&&isDraw&&release&&
+   release.matchesRef('drawRules',input.blindBoxBaseAttachments.drawRules)&&release.matchesRef('handoverRules',input.blindBoxBaseAttachments.handoverRules),
    409,'BLIND_BOX_R4_ATTACHMENTS','随机抽卡基础合同附件与签约版本不一致');
  }
  const ownerName=input.parties.find(p=>p.role==='OWNER')?.name;
- const checkedText=designation||allocation?input.parties.reduce((s,p)=>p.name?s.split(p.name).join(''):s,body+JSON.stringify(input.sections)):(virtualAcceptance||isR4||input.retention||input.mainCarR4Form)&&ownerName?(body+JSON.stringify(input.sections)).split(ownerName).join(''):body+JSON.stringify(input.sections);
+ const checkedText=designation||allocation?input.parties.reduce((s,p)=>p.name?s.split(p.name).join(''):s,body+JSON.stringify(input.sections)):(virtualAcceptance||isDraw||input.retention||input.mainCarR4Form)&&ownerName?(body+JSON.stringify(input.sections)).split(ownerName).join(''):body+JSON.stringify(input.sections);
  ensure(!/\{\{|\}\}/.test(body)&&!/晓浪/.test(checkedText),409,'ELECTRONIC_TEMPLATE_INCOMPLETE','电子协议含未填内容或不符的业务主体');
  ensure(input.number&&input.number.length<=100&&Number.isInteger(input.version)&&input.version>0&&/^[a-f0-9]{64}$/.test(input.businessHash),409,'ELECTRONIC_DOCUMENT_INVALID','电子协议编号或冻结版本不完整');
  const labels:Record<string,string>={CUSTOMER:'承租人',OWNER:input.kind.startsWith('COOPERATION')?'合作方':input.blindBoxTemplate||allocation||designation||input.kind==='BLIND_BOX_CROSS_RETENTION'?'订阅出租方':'实际出租方',ACTUAL_OWNER:'本次实际出租方',PLATFORM:'平台服务方'};
@@ -144,10 +150,12 @@ export async function renderElectronicDocument(input:ElectronicPrintInput,fontPa
  for(const section of model.sections){heading(section.title);for(const row of section.rows)doc.fontSize(10).fillColor('#222222').text(`${row.label}：${row.value}`,{width,lineGap:4,paragraphGap:7});}
  heading('协议正文');prose(model.body);
  if(model.blindBoxBaseAttachments){
+  const release=releaseByType('subscription',model.blindBoxTemplate?.type);
+  ensure(release,409,'DRAW_CONTRACT_EDITION','抽卡附件版本与合同不一致');
   for(const role of ['drawRules','handoverRules'] as const){
    doc.addPage();
-   heading(`签约附件 ${blindBoxR4Texts[role].code} · 第 ${model.blindBoxBaseAttachments[role].version} 版`);
-   prose(blindBoxR4Texts[role].content);
+   heading(`签约附件 ${release.texts[role].code} · 第 ${model.blindBoxBaseAttachments[role].version} 版`);
+   prose(release.texts[role].content);
   }
  }
  if(model.usageAppendix){heading('里程使用规则附件');prose(model.usageAppendix);}

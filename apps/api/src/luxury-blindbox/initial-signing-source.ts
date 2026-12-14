@@ -11,6 +11,7 @@ import type {ElectronicSection} from '../electronic-documents/print';
 import {approvedBlindBoxDocument,parseBlindBoxPackageSnapshot,type BlindBoxPackageSnapshot} from './package-policy';
 import {blindBoxKind,blindBoxReservationOrderSource,type BlindBoxReservation} from './reservations';
 import {buildBlindBoxInitialQuote} from './initial-policy';
+import {flexRule,flexTerms} from './flex-policy';
 import {blindBoxR4RuleVersion} from './r4-documents';
 import type {SigningContext} from '../electronic-documents/types';
 
@@ -67,7 +68,7 @@ export function frozenBlindBoxSigningSource(order:SourceOrder,reservation:BlindB
   reservationId:reservation.id,poolVersionId:reservation.poolVersionId,packageHash:pkg.snapshotHash,ruleVersionId:pkg.ruleVersionId,
   startsAt:reservationSource.startsAt,endsAt:reservationSource.endsAt,expiresAt:quote.expiresAt,segmentMonths:reservation.segmentMonths,
   lessorHash:quote.lessorHash as string,partiesHash:quote.partiesHash as string,template,templateHash:lessor.templateHash as string,
-  ...(pkg.ruleVersionId===blindBoxR4RuleVersion?{printFacts:{
+  ...(pkg.ruleVersionId===blindBoxR4RuleVersion||pkg.ruleVersionId===flexRule?{printFacts:{
    terms:reconstructed.orderTerms!,orderId:order.id,ruleVersionId:pkg.ruleVersionId,poolVersionId:reservation.poolVersionId,packageName:pkg.name,packageVersion:pkg.version,
    depositFen:pkg.depositFen,segmentRentFen:reconstructed.segmentRentFen,segmentMonths:quote.segmentMonths,kilometersPerMonth:pkg.kilometersPerMonth,
    startsAt:quote.startsAt,expiresAt:quote.expiresAt,ownerAddress:lessor.address,ownerContact:lessor.phone,
@@ -177,16 +178,26 @@ const shanghai=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',dateSty
 export function blindBoxSubscriptionSections(
  snapshot:BlindBoxPackageSnapshot,window:{startsAt:string;endsAt:string;segmentMonths:number},
 ):ElectronicSection[]{
+ const flex=snapshot.ruleVersionId===flexRule?flexTerms(window.segmentMonths):null;
  const scarce=new Set(snapshot.poolMappings.filter(row=>row.scarce).map(row=>row.groupKey));
  return [
-  {title:'订阅价格与首段档期',rows:[
+  {title:flex?'抽卡订阅周期与首期费用':'订阅价格与首段档期',rows:[
    {label:'订阅包',value:`${snapshot.name}（第 ${snapshot.version} 版）`},
    {label:'包月费',value:yuan(snapshot.monthlyFen)},
    {label:'保证金',value:yuan(snapshot.depositFen)},
+   ...(flex?[
+    {label:'订阅周期',value:`${flex.subscriptionMonths} 个月，共 ${flex.entitlementDays} 天`},
+    {label:'使用有效期',value:`首次实际交付起 ${flex.validityMonths} 个月，暂停不顺延`},
+    {label:'首车预留（北京时间）',value:`${shanghai.format(new Date(window.startsAt))} 至 ${shanghai.format(new Date(window.endsAt))}`},
+    {label:'签约应付',value:`首月 ${yuan(snapshot.monthlyFen)}，含保证金合计 ${yuan(snapshot.monthlyFen+snapshot.depositFen)}`},
+    {label:'最低付费承诺',value:`3 个累计计费月，合计 ${yuan(snapshot.minimumRentFen)}`},
+    {label:'续付与暂停',value:'每累计使用 30 天为一个月。连续启用满 30 天可暂停，至少提前 72 小时申请，经平台同意并实际收车后暂停至少 7 天。恢复先用已付余额及原月剩余里程，再用下一月前预付。'},
+   ]:[
    {label:'最低付费承诺',value:`${snapshot.minimumMonths} 个完整服务月，合计 ${yuan(snapshot.minimumRentFen)}`},
    {label:'合同有效期',value:`生效后 ${snapshot.validityMonths} 个月，每段启用至少 ${snapshot.minimumSegmentMonths} 个完整服务月`},
    {label:'首段档期（北京时间）',value:`${shanghai.format(new Date(window.startsAt))} 至 ${shanghai.format(new Date(window.endsAt))}`},
    {label:'首段月租',value:`${window.segmentMonths} 个完整服务月，合计 ${yuan(snapshot.monthlyFen*window.segmentMonths)}`},
+   ]),
    {label:'保证金结算',value:'暂停期间保留，到期先冲抵未付的最低承诺租金，余额按约定结算。'},
    {label:'每服务月里程',value:`${snapshot.kilometersPerMonth} 公里，同月各车合计，月末清零`},
    {label:'普通车型超里程',value:yuan(snapshot.excessMileageFen)+'/公里，特殊车型差异单价须在用车确认前另行确认。'},
@@ -199,7 +210,7 @@ export function blindBoxSubscriptionSections(
    {label:'配车机制',value:'同车型的不同年款和实车合并为一个抽取项。当次有 N 项时每项概率为 1/N，库存变化时刷新并重新确认。'},
    {label:'确认车辆前重抽',value:'每张配车单最多成功重抽一次，扣 1 积分并排除刚抽中的车型及其全部年款。'},
    {label:'交付确认',value:'开盒后另行确认车型、年款、实车、实际出租方及交付窗口，再按相应文书办理签署和交接。'},
-   ...(snapshot.ruleVersionId===blindBoxR4RuleVersion?[
+   ...(snapshot.ruleVersionId===blindBoxR4RuleVersion||flex?[
     {label:'正常轮换',value:'同一实车按实际交付起算，套餐价连续使用最长 720 小时。至少提前 72 小时送达轮换通知。正常轮换首抽免费，只排除当前实车。'},
     {label:'原车留用',value:'须另行确认可用期间。每 24 小时加收 999 元，按实际分钟计，原用车段及合同届满日仍按签约约定执行。'},
    ]:[]),

@@ -1,10 +1,12 @@
 import test from 'node:test';
+import {missingDocuments} from './private-documents';
 import assert from 'node:assert/strict';
+import {blindBoxR5Texts} from '../src/luxury-blindbox/draw-release';
 import {flexRule} from '../src/luxury-blindbox/flex-policy';
 import {drawNotice,requireDrawNotice} from '../src/luxury-blindbox/draw-notice';
 import {blindBoxCatalogView} from '../src/luxury-blindbox/catalog';
 
-test('new subscription requires exactly its own latest confirmed notice and the same customer',async()=>{
+test('new subscription requires exactly its own latest confirmed notice and the same customer',{skip:missingDocuments('drawFlex')},async()=>{
  const type=drawNotice(flexRule);
  assert.equal(type,'luxury-draw-application');
  assert.equal(drawNotice('BLIND_BOX_R4'),'luxury-application');
@@ -12,6 +14,7 @@ test('new subscription requires exactly its own latest confirmed notice and the 
  let latest='draw5';
  const tx:any={
   legalDocument:{findFirst:async({where}:{where:{type:string}})=>({
+   ...blindBoxR5Texts.notice,confirmedBy:'test',confirmedAt:new Date(1),publishedAt:new Date(2),
    id:where.type===type?latest:where.type,version:5,type:where.type,
   })},
   customerConsent:{count:async({where}:{where:{customerId:string}})=>where.customerId==='u'?1:0},
