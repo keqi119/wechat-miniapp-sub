@@ -4,7 +4,7 @@
   <block wx:else>
     <view wx:if="{{authenticated && submission}}" class="luxury-card">
       <view class="luxury-card-title">上次申请待核对</view>
-      <view class="luxury-note">期望起租 {{submission.body.requestedStartDate}} · 首段 {{submission.body.segmentMonths}} 个月</view>
+      <view class="luxury-note">期望起租 {{submission.body.requestedStartDate}} · {{submission.body.subscriptionMonths ? '订阅' : '首段'}} {{submission.body.subscriptionMonths || submission.body.segmentMonths}} 个月</view>
       <button class="luxury-primary" bindtap="resumeSubmission">继续核对</button>
     </view>
     <view wx:if="{{error}}" class="luxury-error">
@@ -27,11 +27,11 @@
         <text class="luxury-tag">{{entry.statusText}}</text>
         <view class="luxury-card-title">{{entry.packageName}}</view>
         <view class="luxury-row"><text>期望起租日</text><text>{{entry.requestedStartDate}}</text></view>
-        <view class="luxury-row"><text>首段用车月数</text><text>{{entry.segmentMonths}} 个月</text></view>
+        <view class="luxury-row"><text>{{entry.flex ? '订阅周期' : '首段用车月数'}}</text><text>{{entry.segmentMonths}} 个月</text></view>
         <view class="luxury-note">更新于 {{entry.updatedAtText}}（北京时间）</view>
         <view wx:if="{{entry.note}}" class="luxury-note">{{entry.note}}</view>
         <button wx:if="{{entry.status === 'NEEDS_INFO' && !pending}}" class="luxury-secondary" bindtap="openProfile">查看和完善个人资料</button>
-        <view wx:if="{{entry.status === 'CONFIRMED'}}" class="luxury-note">已生成订阅订单。签署、首段款项和抽卡安排以本单后续核验进度为准。</view>
+        <view wx:if="{{entry.status === 'CONFIRMED'}}" class="luxury-note">已生成订阅订单。签署、首期款项和抽卡安排以本单后续核验进度为准。</view>
         <view wx:if="{{handoffError}}" class="luxury-error">{{handoffError}}</view>
         <button wx:if="{{entry.status === 'CONFIRMED' && !pending}}" data-order-id="{{entry.orderId}}" class="luxury-secondary" bindtap="openAllocation" disabled="{{busy}}">本单抽卡与轮换</button>
         <button wx:if="{{entry.actions.electronicWorkspace && !pending}}" class="luxury-primary" bindtap="openElectronicWorkspace" disabled="{{busy}}">查看本单电子合同</button>
@@ -59,19 +59,19 @@
         </block>
       </view>
       <view wx:if="{{entry.quote}}" class="luxury-card">
-        <view class="luxury-card-title">首段用车方案</view>
-        <view class="luxury-row"><text>用车开始</text><text>{{entry.quote.startsAtText}}</text></view>
-        <view class="luxury-row"><text>用车结束</text><text>{{entry.quote.endsAtText}}</text></view>
+        <view class="luxury-card-title">{{entry.flex ? '订阅方案' : '首段用车方案'}}</view>
+        <view class="luxury-row"><text>{{entry.flex ? '预计首次交车' : '用车开始'}}</text><text>{{entry.quote.startsAtText}}</text></view>
+        <view class="luxury-row"><text>{{entry.flex ? '首台车预留至' : '用车结束'}}</text><text>{{entry.quote.endsAtText}}</text></view>
         <view class="luxury-row"><text>方案有效至</text><text>{{entry.quote.expiresAtText}}</text></view>
-        <view class="luxury-note">以上时间均为北京时间。</view>
+        <view class="luxury-note">以上时间均为北京时间。{{entry.flex ? '轮换从实际交付时起算，首车预留结束不影响剩余订阅时长。' : ''}}</view>
         <view class="luxury-row"><text>每服务月租金</text><text>{{entry.quote.monthlyFeeText}}</text></view>
-        <view class="luxury-row"><text>首段租金</text><text>{{entry.quote.segmentRentText}} / {{entry.quote.segmentMonths}} 个月</text></view>
+        <view class="luxury-row"><text>{{entry.flex ? '首月订阅费' : '首段租金'}}</text><text>{{entry.quote.segmentRentText}} / {{entry.flex ? 1 : entry.quote.segmentMonths}} 个月</text></view>
         <view class="luxury-row"><text>保证金</text><text>{{entry.quote.depositText}}</text></view>
-        <view class="luxury-row blind-box-quote-total"><text>首段费用合计</text><text>{{entry.quote.totalText}}</text></view>
+        <view class="luxury-row blind-box-quote-total"><text>首期费用合计</text><text>{{entry.quote.totalText}}</text></view>
         <view class="luxury-row"><text>最低租金承诺</text><text>{{entry.quote.minimumRentText}} / {{entry.quote.minimumMonths}} 个月</text></view>
-        <view class="luxury-row"><text>分段使用期限</text><text>{{entry.quote.validityMonths}} 个月</text></view>
+        <view class="luxury-row"><text>{{entry.flex ? '首次交付后有效期' : '分段使用期限'}}</text><text>{{entry.quote.validityMonths}} 个月</text></view>
         <block wx:if="{{entry.quote.orderTerms}}">
-          <view class="luxury-row"><text>总可用时长</text><text>{{entry.quote.orderTerms.totalMonths}} 个服务月</text></view>
+          <view class="luxury-row"><text>总可用时长</text><text>{{entry.flex ? entry.days + ' 天' : entry.quote.orderTerms.totalMonths + ' 个服务月'}}</text></view>
           <view class="luxury-row"><text>交付地点</text><text>{{entry.quote.orderTerms.handoverLocation}}</text></view>
           <view class="luxury-row"><text>联系地址</text><text>{{entry.quote.orderTerms.customerAddress}}</text></view>
           <view class="luxury-row"><text>收款权利人 / 代收主体</text><text>{{entry.quote.orderTerms.payee}} / {{entry.quote.orderTerms.collectionAgent}}</text></view>
@@ -79,19 +79,20 @@
           <view class="luxury-row"><text>收退款渠道</text><text>{{entry.quote.orderTerms.channel}}</text></view>
           <view class="luxury-row"><text>平台服务联系方式</text><text>{{entry.quote.orderTerms.platformContact}}</text></view>
         </block>
+        <view wx:if="{{entry.flex}}" class="luxury-note">自首次交付起 {{entry.validity}} 个月内使用。每累计使用 30 天为一个订阅月，继续用车前预付下月。暂停后保留已付时长及当月剩余里程。</view>
         <view class="luxury-row"><text>每服务月里程</text><text>{{entry.quote.kilometersPerMonth}} 公里</text></view>
         <view class="luxury-row"><text>普通车型超里程</text><text>{{entry.quote.excessText}} / 公里</text></view>
         <view class="luxury-row"><text>订阅合同出租方</text><text>{{entry.quote.lessorName}}</text></view>
         <view class="luxury-row"><text>服务平台</text><text>{{entry.quote.platformName}}</text></view>
         <view class="luxury-row"><text>订阅协议版本</text><text>第 {{entry.quote.subscriptionVersion}} 版</text></view>
-        <view wx:if="{{entry.status === 'QUOTED'}}" class="luxury-note">签署及首段款项核验完成后可首次免费抽取。抽取前请核对候选车型、年款及概率。</view>
+        <view wx:if="{{entry.status === 'QUOTED'}}" class="luxury-note">签署及首期款项核验完成后可首次免费抽取。抽取前请核对候选车型、年款及概率。</view>
         <view wx:if="{{entry.status === 'QUOTED' && !entry.actions.confirm}}" class="luxury-note">{{entry.quote.expired ? '本方案已过期，请联系运营重新核对档期。' : '当前方案待运营核对，请稍后重新读取。'}}</view>
         <block wx:if="{{entry.actions.confirm && !pending}}">
           <button class="luxury-secondary" bindtap="openSharing">阅读《{{entry.quote.sharingNotice.title}}》第 {{entry.quote.sharingNotice.version}} 版</button>
           <checkbox-group bindchange="acceptOffer">
             <label class="luxury-check"><checkbox value="confirm" checked="{{accepted}}" disabled="{{busy}}" color="#675239"/>我已核对这版方案，同意按告知向订阅合同出租方提供必要信息。</label>
           </checkbox-group>
-          <button class="luxury-primary" bindtap="confirmOffer" disabled="{{busy || !accepted}}">确认首段方案</button>
+          <button class="luxury-primary" bindtap="confirmOffer" disabled="{{busy || !accepted}}">确认{{entry.flex ? '订阅' : '首段'}}方案</button>
         </block>
       </view>
       <view wx:if="{{formError && !pending}}" class="luxury-error">{{formError}}</view>
@@ -111,7 +112,7 @@
       <view wx:for="{{items}}" wx:key="id" class="luxury-card">
         <text class="luxury-tag">{{item.statusText}}</text>
         <view class="luxury-card-title">{{item.packageName}}</view>
-        <view class="luxury-note">期望起租 {{item.requestedStartDate}} · 首段 {{item.segmentMonths}} 个月</view>
+        <view class="luxury-note">期望起租 {{item.requestedStartDate}} · {{item.flex ? '订阅' : '首段'}} {{item.segmentMonths}} 个月</view>
         <button class="luxury-secondary" data-id="{{item.id}}" bindtap="open">查看进度</button>
         <button wx:if="{{item.status === 'CONFIRMED'}}" class="luxury-secondary" data-order-id="{{item.orderId}}" bindtap="openAllocation">抽卡与轮换</button>
       </view>

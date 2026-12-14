@@ -49,7 +49,7 @@
         <button wx:if="{{!current.redrawCount && !candidates}}" class="luxury-secondary" bindtap="redrawCandidates" disabled="{{busy}}">查看积分重抽候选</button>
       </block>
     </block>
-    <view wx:elif="{{!listError && !message}}" class="luxury-empty">本单暂无配车安排。签约及首段款项核验完成后，可在此查看配车。</view>
+    <view wx:elif="{{!listError && !message}}" class="luxury-empty">本单暂无配车安排。签约及首期款项核验完成后，可在此查看配车。</view>
     <button wx:if="{{outdated}}" class="luxury-primary" bindtap="backToUse">查看最新用车安排</button>
     <button wx:if="{{!outdated && current.ruleVersionId === 'BLIND_BOX_R4' && current.status === 'CONFIRMED' && (current.kind !== 'RETURN' || current.delivered)}}" class="luxury-secondary" bindtap="openDesignation">指定车型换车</button>
     <button wx:if="{{!outdated && current.hasServiceCalendar}}" disabled="{{busy}}" class="luxury-secondary" bindtap="openMonths">服务月与里程额度</button>

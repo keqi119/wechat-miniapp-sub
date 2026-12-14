@@ -300,3 +300,56 @@ test('the luxury signing page returns a blind-box document to the dedicated requ
     '/pages/record/index?type=orders&id=order-1',
   ]);
 });
+
+const flexVersion='BLIND_BOX_FLEX_30D_V1';
+const selectedTier={subscriptionMonths:12,entitlementDays:360,validityMonths:15,daysPerMonth:30,
+  minimumMonths:3,payment:'MONTHLY_ADVANCE',pauseNoticeHours:72,minimumPauseDays:7};
+test('flex does not reuse the maincar notice and preserves selection across preview',async()=>{
+ let doc={...legal,type:'luxury-draw-application'},body;
+ const services={
+  blindBoxRequestOwner:()=> 'current', blindBoxPending:()=> null,clearBlindBoxRefresh:()=>{},
+  getLoginDocuments:async()=>loginDocs,refreshContext:async()=>loginContext,
+  getBlindBoxRequests:async()=>({items:[]}),
+  getBlindBoxPackage:async id=>({id,packageHash:hash,canApply:true,flex:true,ruleVersionId:flexVersion,tiers:[3,6,12]}),
+  getLegal:async type=>{assert.equal(type,doc.type);return doc;},
+  submitBlindBoxRequest:async input=>{body=input;return submitted;},
+ };
+ const {page}=pageFixture('blind-box-apply',services);
+ page.onLoad({id:poolVersionId});await page.onShow();
+ assert.equal(page.data.error,'');
+ page.chooseTier({currentTarget:{dataset:{index:2}}});
+ page.chooseDate({detail:{value:requestInput.requestedStartDate}});
+ page.accept({detail:{value:['read']}});
+ page.onHide();await page.onShow();
+ assert.equal(page.data.monthIndex,2);
+ assert.equal(page.data.subscriptionMonths,12);
+ assert.equal(page.data.accepted,true);
+ doc={...doc,version:4};await page.onShow();
+ assert.equal(page.data.accepted,false);
+ page.accept({detail:{value:['read']}});await page.submit();
+ assert.equal(body.subscriptionMonths,12);assert.equal(body.ruleVersionId,flexVersion);
+ assert.equal(body.segmentMonths,undefined);assert.equal(body.consents[0].version,4);
+});
+test('flex replay keeps signed tier and rejects conflicting quotes or duplicate month inputs',async()=>{
+ const current={...submitted,segmentMonths:12,ruleVersionId:flexVersion};
+ const {api,commands}=apiFixture([current,current]);
+ const {segmentMonths,...input}=requestInput;
+ const flex={...input,ruleVersionId:flexVersion,subscriptionMonths:12};
+ await assert.rejects(async()=>api.submitBlindBoxRequest({...flex,segmentMonths}));
+ assert.equal(commands.length,0);
+ const saved=await api.submitBlindBoxRequest(flex);
+ assert.equal(saved.flex,true);assert.equal(commands[0].body.segmentMonths,undefined);
+ assert.equal(commands[0].body.subscriptionMonths,12);
+ const documents={...quote.documents};
+ for(const role of ['drawRules','settlement','handoverRules'])documents[role]={...documents.subscription,id:role,type:role};
+ const terms={totalMonths:12};
+ for(const k of ['customerAddress','handoverLocation','payee','refundPayer','collectionAgent','refundAgent','channel','platformContact','authorityReference'])terms[k]='已核定';
+ const offered={...quote,ruleVersionId:flexVersion,segmentMonths:12,subscription:selectedTier,validityMonths:15,
+  segmentRentFen:quote.monthlyFen,totalFen:quote.monthlyFen+quote.depositFen,documents,orderTerms:terms,endsAt:'2090-07-09T02:00:00.000Z'};
+ const q={...quoted,ruleVersionId:flexVersion,segmentMonths:12,quote:offered};
+ assert.equal((await apiFixture([q]).api.getBlindBoxRequest(q.id)).quote.validityMonths,15);
+ for(const change of [{validityMonths:12},{segmentRentFen:quote.monthlyFen*12},{ruleVersionId:'BLIND_BOX_R4'},
+  {subscription:{...selectedTier,entitlementDays:350}},{orderTerms:{...terms,totalMonths:6}},{documents:quote.documents}]){
+  await assert.rejects(apiFixture([{...q,quote:{...offered,...change}}]).api.getBlindBoxRequest(q.id));
+ }
+});

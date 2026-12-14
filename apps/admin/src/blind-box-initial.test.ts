@@ -56,3 +56,15 @@ test('an approved candidate can be regenerated if the server rejects publication
  assert.equal(initialPlanActions({...row,candidate:{...row.candidate,reviewStatus:'DRAFT'}},true,now).publish,false);
  assert.equal(initialPlanActions(row,false,now).prepare,false);
 });
+test('a flex request fixes its tier and only reserves the first VIN for 720 hours',()=>{
+ const flex={...request,ruleVersionId:'BLIND_BOX_FLEX_30D_V1',segmentMonths:12};
+ const result=mod.exports.drawTierSummary(flex);
+ assert.equal(result.days,360);
+ assert.equal(result.validity,15);
+ assert.equal(mod.exports.drawTierSummary(request),null);
+ assert.throws(()=>mod.exports.drawTierSummary({...flex,segmentMonths:2}));
+ const held={...reservation,segmentMonths:12};
+ assert.throws(()=>requireMatchingReservation(held,flex,held.id,now));
+ const endsAt=new Date(Date.parse(held.startsAt)+720*3600000).toISOString();
+ assert.equal(requireMatchingReservation({...held,endsAt},flex,held.id,now).endsAt,endsAt);
+});

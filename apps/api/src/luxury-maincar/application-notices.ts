@@ -10,7 +10,8 @@ import notices from './application-notices.json';
 
 export const luxuryApplicationType=notices.application.type;
 export const luxuryCreditType=notices.credit.type;
-export const luxuryNoticeTypes=[luxuryApplicationType,luxuryCreditType];
+export const luxuryDrawApplicationType='luxury-draw-application';
+export const luxuryNoticeTypes=[luxuryApplicationType,luxuryCreditType,luxuryDrawApplicationType];
 
 export function creditDocumentType(app:{businessKind?:string|null}){
  return ['LUXURY_LEGACY','LUXURY_MAINCAR','LUXURY_BLIND_BOX'].includes(app.businessKind??'')
