@@ -121,6 +121,13 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   }
  }
  await drawAndSign(allocation.id,false);
+ const calendarUrl='/luxury/blind-box/orders/'+order.id+'/segments';
+ const staffCalendar=()=>h.get('/admin'+calendarUrl);
+ const userCalendar=()=>h.get('/customer'+calendarUrl,customer);
+ const pre=await staffCalendar();
+ assert.equal(pre.total,3);assert.equal(pre.minimum,3);
+ assert.equal(pre.segments[0].state,'NOT_DELIVERED');assert.deepEqual(pre.segments[0].months,[]);
+ await h.reject('/customer'+calendarUrl,undefined,other,'NOT_FOUND');
  assert.equal(await h.db.luxuryBlindBoxCustody.count({where:{orderId:order.id}}),0);
  ctx.mock.timers.setTime(+startsAt+(exchange==='RETAIN'?0:60_000));
  const physical='/admin/luxury/blind-box/orders/'+order.id+'/handovers';
@@ -243,6 +250,18 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   assert.notEqual(first.cross,second.cross);
   ctx.mock.timers.setTime(+next.rotationDueAt+30*60_000);
   await receive(rotation.id,'SEGMENT_RETURN',710);
+  const usage=await userCalendar(),segment=usage.segments[0];
+  assert.ok(!JSON.stringify(usage).includes(used.vin)&&!JSON.stringify(usage).includes(used.assignmentId));
+  assert.equal(segment.id,undefined);assert.equal(segment.state,'EARLY_RETURN');
+  assert.equal(segment.first,+used.deliveredAt);assert.equal(segment.returned,Date.now());
+  assert.equal(segment.months.length,3);assert.equal(usage.expiresAt,pre.expiresAt);
+  assert.equal(segment.months[0].from,+startsAt);
+  assert.deepEqual(segment.flags,[]);
+  assert.equal(segment.voluntary.balance,3-segment.voluntary.used);
+  assert.equal(segment.months.find((m:any)=>m.state==='PARTIAL').allowance,null);
+  const verify=await staffCalendar();assert.equal(verify.segments[0].id,used.segmentReservationId);
+  assert.deepEqual(verify.segments[0].months,segment.months);
+  assert.equal(await h.db.luxuryBlindBoxCustody.count({where:{orderId:order.id}}),2);
   await second.settle(30,2081);
   const {checkDrawMonths}=await import('./partner-draw-month-fixture');
   await checkDrawMonths(h,used,next,startsAt);
@@ -435,6 +454,11 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  assert.deepEqual(await h.db.usagePeriod.findMany({where:{orderId:order.id},orderBy:{sequence:'asc'},select:{id:true,startDate:true,endDate:true}}),originalPeriods);
  ctx.mock.timers.tick(3600000);
  await receive(back.id,'SEGMENT_RETURN',810);
+ const ended=await userCalendar();assert.equal(ended.segments[0].first,+startsAt+60_000);
+ assert.equal(ended.segments[0].state,'EARLY_RETURN');
+ assert.ok(ended.segments[0].flags.includes('SHORT_WINDOW')&&ended.segments[0].flags.includes('GAP'));
+ assert.equal(ended.segments[0].voluntary,null);
+ assert.equal(ended.expiresAt,pre.expiresAt);
  assert.equal((await checkChain()).ready,true);
  assert.equal(await h.db.usageAccount.count({where:{orderId:order.id}}),1);
  for(const kind of ['BLIND_BOX_ALLOCATION','BLIND_BOX_CROSS_ALLOCATION','BLIND_BOX_CROSS_LESSOR']){

@@ -1,0 +1,27 @@
+.draw-ledger{min-width:0;max-width:100%;margin:8px 0 14px;font:14px/1.65 system-ui,"Microsoft YaHei",sans-serif;color:#172d47}
+.draw-ledger-body{margin:10px 0;padding:16px 20px;background:white;border:1px solid #d9e2ec;border-radius:8px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.draw-ledger .draw-ledger-line,.draw-ledger-overview,.draw-ledger-foot{display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap}
+.draw-ledger .draw-ledger-line{justify-content:space-between}
+.draw-ledger h4{font-size:18px;margin:0;font-weight:650}
+.draw-ledger-overview{margin:8px 0 0}
+.draw-ledger p{font-size:13px;line-height:1.65;color:#4b627a;margin:4px 0}
+.draw-ledger-dates{display:flex;flex-wrap:wrap;gap:1px 14px}
+.draw-ledger article{border-top:1px solid #d9e2ec;margin:14px 0 12px;padding:12px 0 0}
+.draw-ledger .draw-ledger-warning{color:#8b4804}
+.draw-ledger .draw-months{list-style:none;padding:0;margin:12px 0}
+.draw-months li{display:grid;grid-template-columns:1fr 2fr 1fr 1fr;gap:4px 16px;padding:10px 12px;border-bottom:1px solid #e4eaf2;background:#f7f9fc}
+.draw-months li>div{min-width:0;display:flex;flex-direction:column}
+.draw-months li span,.draw-months time{font-size:13px;color:#475f79}
+.draw-months li>div:last-child{text-align:right}
+.draw-months li.draw-month-ACTIVE{background:#edf5ff}
+.draw-months li.draw-month-REVIEW,.draw-months li.draw-month-PARTIAL{background:#fdf6eb}
+.draw-ledger-foot{margin-top:10px;padding:10px 14px;border-left:3px solid #426f9b;background:#f0f6fc}
+.draw-ledger-foot p{width:100%;margin:0}
+.draw-ledger-body{container-type:inline-size}
+@container (max-width:740px){
+ .draw-months li{grid-template-columns:.9fr 1.1fr;gap:8px;padding:12px}
+ .draw-months li>div:first-child,.draw-months li>div:nth-child(2){grid-column:1/-1}
+ .draw-months li>div:first-child{flex-direction:row;justify-content:space-between}
+ .draw-months li>div:nth-child(2){padding-bottom:6px;border-bottom:1px solid #dee6ed}
+}
+@media (max-width:520px){.draw-ledger-body{padding:12px}.draw-ledger-foot{padding:10px}.draw-ledger .draw-ledger-line{align-items:flex-start}}
