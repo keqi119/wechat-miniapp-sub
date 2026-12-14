@@ -7,7 +7,6 @@
     "pages/points/index",
     "pages/application-detail/index",
     "pages/records/index",
-    "pages/record/index",
     "pages/contract-plan/index",
     "pages/order-detail/index",
     "pages/profile/index",
@@ -34,7 +33,15 @@
     "pages/luxury-apply/index",
     "pages/luxury-progress/index"
   ],
+  "preloadRule": {
+    "pages/records/index": {"network": "all", "packages": ["recordDetails"]}
+  },
   "subPackages": [
+    {
+      "root": "pages/record",
+      "name": "recordDetails",
+      "pages": ["index"]
+    },
     {
       "root": "exchange",
       "pages": ["request/index", "review/index", "settlement/index", "months/index", "guide/index", "stay/index"]

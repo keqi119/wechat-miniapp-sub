@@ -6,6 +6,14 @@ const {createNavigation,tabs}=require('../src/utils/tab-navigation');
 const src=path.resolve(__dirname,'../src');
 const app=require('../src/app.json');
 
+test('record details keep the original URL and can load after the records list without bloating the shell',()=>{
+ const detail='pages/record/index',name='recordDetails';
+ assert.equal(app.pages.includes(detail),false);
+ const bundle=app.subPackages.find(p=>p.name===name);
+ assert.deepEqual(bundle.pages.map(page=>bundle.root+'/'+page),[detail]);
+ assert.deepEqual(app.preloadRule['pages/records/index'],{network:'all',packages:[name]});
+ assert.ok(app.tabBar.list.every(link=>app.pages.includes(link.pagePath)));
+});
 function stageFiles(t){
  const out=path.resolve(__dirname,'../.artifacts');
  fs.mkdirSync(out,{recursive:true});

@@ -18,6 +18,25 @@ test('B08 renders only the supplied customer bill, verified minutes and Beijing 
  const zero=rotationRow({...row,events:[{...row.events[0],attributableMinutes:0,excludedMinutes:180,graceMinutes:0,billableMinutes:0,amountFen:0}],billId:null,amountFen:0},'ord');
  assert.equal(zero.amount,'0.00');assert.equal(zero.billId,null);
 });
+test('B08 separates verified notice and physical return, shows excluded intervals without internal notes',()=>{
+ const at=n=>new Date(dueAt+n*60000).toISOString();
+ const proof={deadlineAt:at(0),receivedAt:at(-72*60),exchangeAt:at(0),endsAt:at(200),timely:true,receiptHash:'private'};
+ const span={kind:'CANNOT_RECEIVE',startsAt:at(30),endsAt:at(90),reason:'private'};
+ const detail={...row,notices:[proof],exclusions:[span]};
+ const v=rotationRow(detail,'ord');
+ assert.match(v.returned,/11:00:00/);
+ assert.equal(v.events[0].notices[0].timely,true);
+ assert.match(v.events[0].notices[0].received,/2026-12-29 08:00:00/);
+ assert.match(v.events[0].exclusions[0].label,/无法接车/);
+ assert.doesNotMatch(JSON.stringify(v),/private/);
+ for(const invalid of [
+  {exclusions:[{...span,endsAt:at(181)}]},
+  {exclusions:[{...span,kind:'CUSTOMER'}]},
+  {notices:[{...proof,receivedAt:at(-71*60)}]},
+  {notices:[]},{notices:[{...proof,timely:false}]},
+  {events:[{...row.events[0],amountFen:4869}],amountFen:4869}
+ ])assert.throws(()=>rotationRow({...detail,...invalid},'ord'));
+});
 function fixture(){
  let page,owner='customer-1';const nav=[];
  const services={blindBoxRequestOwner:()=>owner,getRetentionOffers:async()=>[{id:'retention'}],getRotationSettlements:async()=>[row]};

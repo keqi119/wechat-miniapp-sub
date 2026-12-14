@@ -31,11 +31,11 @@ export async function prepareRotationCars(h:JourneyHarness,first:Vehicle,deferAg
 }
 
 import {flexRule,flexMillis} from '../src/luxury-blindbox/flex-policy';
-export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|'RETAIN'|'PAUSE'|'FINAL'|null=null,adjustRent=false){
+export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|'RETAIN'|'PAUSE'|'FINAL'|'OVERDUE'|null=null,adjustRent=false,renewalFleet:readonly string[]=[]){
  ctx.mock.timers.enable({apis:['Date'],now:Date.now()});
  const writer=new ContractPdfArtifactWriterService(h.db);
  // The 90 days of use plus a 15-day pause outlast the original 90-day fixture session.
- const expiration=new Date(+startsAt+120*86400000);
+ const expiration=new Date(+startsAt+(exchange==='OVERDUE'?460:120)*86400000);
  const plan=order.finalPlanSnapshot;
  const flex=plan.blindBoxPackageSnapshot.ruleVersionId===flexRule;
  await h.db.adminSession.updateMany({where:{adminId:{in:[h.maker.id,h.finance.id,h.reviewer.id]}},data:{expiresAt:expiration}});
@@ -323,6 +323,74 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    }
    return {end,cross,settle};
  }
+ async function checkOverdue(base:string,deadline:Date){
+  const context=await h.get(base,h.reviewer);
+  assert.equal(context.settled,false);
+  assert.equal(context.events[0].excludedMinutes,180);
+  assert.equal(context.notices.length,1);
+  assert.equal(context.notices[0].timely,true);
+  const evidenceFileId=(await h.proof(h.reviewer,'evidence',true)).id;
+  const minute=(n:number)=>new Date(+deadline+n*60000).toISOString();
+  const invoiced={startsAt:minute(0),endsAt:minute(180),kind:'CUSTOMER',reason:'确认候选和交接有效且客户未依约还车',evidenceFileId};
+  const unavailable={...invoiced,startsAt:minute(30),endsAt:minute(90),kind:'CANNOT_RECEIVE',reason:'供方暂时无法接车'};
+  const facts={intervals:[invoiced,unavailable]};
+  await h.reject(base+'/preview',{...facts,amountFen:1},h.reviewer);
+  await h.reject(base+'/preview',{intervals:[{...invoiced,evidenceFileId:randomUUID()}]},h.reviewer,'BLIND_BOX_ROTATION_EVIDENCE');
+  await h.reject(base+'/preview',{intervals:[{...invoiced,startsAt:minute(-1)}]},h.reviewer,'BLIND_BOX_OVERDUE_PERIOD');
+  const preview=await h.post(base+'/preview',facts,h.reviewer);
+  assert.equal(preview.amountFen,4163);
+  assert.equal(preview.events[0].graceMinutes,60);
+  assert.equal(preview.events[0].billableMinutes,60);
+  assert.equal(preview.events[0].excludedMinutes,60);
+  const approval={...facts,confirmed:true,sourceHash:preview.sourceHash};
+  await h.reject(base+'/settle',{...approval,intervals:[invoiced]},h.reviewer,'BLIND_BOX_ROTATION_SOURCE_CHANGED');
+  await h.reject(base+'/settle',approval,h.finance,'FORBIDDEN');
+  await h.reject(base+'/settle',approval,h.maker,'FORBIDDEN');
+  await h.reject(base+'/settle',{...approval,confirmed:false},h.reviewer);
+  const approve=()=>h.post(base+'/settle',approval,h.reviewer);
+  const [one,two]=await Promise.all([approve(),approve()]);
+  assert.deepEqual(one,two);
+  assert.equal(one.amountFen,4163);assert.ok(one.billId&&one.settled);
+  assert.equal((await h.get(base,h.reviewer)).billId,one.billId);
+  const overdueWhere={orderId:order.id,type:'BLIND_BOX_ROTATION_OVERDUE'};
+  const [overdueBill]=await h.db.bill.findMany({where:overdueWhere});
+  assert.equal(await h.db.bill.count({where:overdueWhere}),1);
+  assert.equal(overdueBill.id,one.billId);assert.equal(overdueBill.amount,4163);assert.equal(overdueBill.status,'PENDING');
+  const {guardRotationOverdueBill}=await import('../src/luxury-blindbox/rotation-settlement');
+  await h.db.serial(tx=>guardRotationOverdueBill(tx,overdueBill,order,new Date()));
+  await assert.rejects(h.db.serial(tx=>guardRotationOverdueBill(tx,{...overdueBill,amount:4164},order,new Date())));
+  const path='/customer/luxury/blind-box/orders/'+order.id+'/rotation-settlements';
+  await h.reject(path,undefined,other,'NOT_FOUND');
+  const summary=await h.get(path,customer);
+  assert.equal(summary.items.length,1);
+  assert.equal(summary.items[0].orderId,order.id);
+  assert.equal(summary.items[0].billId,one.billId);assert.equal(summary.items[0].amountFen,4163);
+  assert.deepEqual(summary.items[0].events,preview.events);
+  assert.deepEqual(summary.items[0].notices,preview.notices);
+  assert.deepEqual(summary.items[0].exclusions,[{startsAt:minute(30),endsAt:minute(90),kind:'CANNOT_RECEIVE'}]);
+  assert.doesNotMatch(JSON.stringify(summary),/candidateFingerprint|allocationId|vehicleId|供方暂时无法接车/);
+  assert.doesNotMatch(JSON.stringify(summary),/customerId|sourceHash|evidenceFileId|reviewedBy|通知原件|reason|receiptHash/);
+  // Local callback facts only. No gateway method or live account is invoked.
+  const {BillingService}=await import('../src/billing/billing');
+  const service=new BillingService(h.db,h.payment,()=>new Date());
+  const customerKey={appId:order.originAppId,payerOpenId:identity.openId,merchantId:'synthetic-merchant'};
+  const receipt=await h.db.payment.create({data:{billId:one.billId,customerId:customer.id,amount:4163,status:'PENDING',
+   idempotencyKey:randomUUID(),...customerKey}});
+  const factsPaid={...customerKey,amount:4163,transactionId:'b08-synthetic-'+randomUUID(),status:'SUCCEEDED' as const,succeededAt:new Date().toISOString()};
+  const postings=await h.db.luxuryPointsJournal.count({where:{customerId:customer.id}});
+  await assert.rejects(service.settle(receipt.id,{...factsPaid,amount:4164}));
+  await assert.rejects(service.settle(receipt.id,{...factsPaid,payerOpenId:'not-this-customer'}));
+  const recorded=await service.settle(receipt.id,factsPaid);
+  assert.equal(recorded.reconciliationRequired,false,recorded.reconciliationReason??'');
+  await service.settle(receipt.id,factsPaid);
+  const paid=await h.db.bill.findUniqueOrThrow({where:{id:one.billId}});
+  assert.equal(paid.status,'PAID');assert.equal(paid.paidAmount,4163);
+  assert.equal(await h.db.partnerRevenueEvent.count({where:{paymentId:receipt.id}}),0);
+  assert.equal(await h.db.luxuryPointsJournal.count({where:{customerId:customer.id}}),postings);
+  await h.reject('/admin/bills',{orderId:order.id,type:'EXTRA_FEE',description:'同一时段迟还附加费',amount:10000,dueDate:minute(180).slice(0,10),
+   fileIds:[evidenceFileId],idempotencyKey:randomUUID()},h.reviewer,'BLIND_BOX_ROTATION_FEE_MANAGED');
+  return overdueWhere;
+ }
  if(flex){
   assert.equal(currentMonths.length,1);
   assert.equal(firstClock.end,+used.deliveredAt+flexMillis.period);
@@ -418,7 +486,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
       schema:'LUXURY_SCENE_SCHEDULING_V1',scarcityByOfferVersion:{fixture:false},calendar:{
        fromDate:'2025-01-01',throughDate:'2040-12-31',workingDates:[],closedDates:[]}})}});
    }
-   const plannedAt=returned+15*flexMillis.day;
+   const plannedAt=returned+(exchange==='OVERDUE'?340:15)*flexMillis.day;
    const fresh=await get();
    assert.equal(fresh.state,'AVAILABLE');
    assert.deepEqual(fresh.actions,['REQUEST']);
@@ -458,6 +526,13 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    const ok={action:'APPROVE',sourceHash:review.sourceHash,revision:review.revision,receiver:'隔离交接人员',
     returnLocation:'本地交还场地',idempotencyKey:randomUUID()};
    await h.reject(staff,{...ok,sourceHash:'f'.repeat(64)},h.maker,'DRAW_RESUME_CHANGED');
+   if(exchange==='OVERDUE'){
+    // Original annual policies will not cover month 13. The failed approval
+    // leaves the reservation unconfirmed until the correct fleet is insured.
+    await h.reject(staff,ok,h.maker,'DRAW_RESUME_NO_STOCK');
+    ctx.mock.timers.setTime(plannedAt-10*flexMillis.day);
+    for(const car of renewalFleet)await sceneInsurance(h,car);
+   }
    const approved=await h.post(staff,ok);
    assert.deepEqual(await h.post(staff,ok),approved);
    assert.equal(approved.state,'APPROVED');
@@ -558,6 +633,19 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    assert.equal(afterRestart.balance.paidLeftMs,flexMillis.period);
    assert.equal(afterRestart.balance.expiresAt,after.balance.expiresAt);
    assert.equal(afterRestart.segments[0].months[1].from,+restarted.deliveredAt);
+   if(exchange==='OVERDUE'){
+    // This car was delivered in month 13. It is inside the signed 15 months
+    // and outside both the initial reservation horizon and R4 calendar term.
+    assert.ok(+restarted.deliveredAt>+used.deliveredAt+366*flexMillis.day);
+    assert.equal(+restarted.segmentEndAt,after.balance.expiresAt);
+    const item=await h.post('/admin/luxury/blind-box/orders/'+order.id+'/rotations',
+     {custodyId:restarted.id,exchangeAt:restarted.rotationDueAt.toISOString(),handoverLocation:'隔离轮换场地'});
+    await drawAndSign(item.id,true);
+    ctx.mock.timers.setTime(+restarted.rotationDueAt+180*60_000);
+    await receive(back.id,'ROTATION_RETURN',990);
+    await checkOverdue('/admin/luxury/blind-box/orders/'+order.id+'/custodies/'+restarted.id+'/rotation-settlement',restarted.rotationDueAt);
+    assert.equal(h.payment.providerCalls+h.esignCalls+h.externalCalls,0);
+   }
    return;
   }
   const createRotation='/admin/luxury/blind-box/orders/'+order.id+'/rotations';
@@ -933,6 +1021,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   assert.equal(h.esignCalls+h.externalCalls+h.payment.providerCalls,0);
   return;
  }
+ if(exchange==='OVERDUE')throw new Error('Overdue scenario requires a flex order');
  const pendingDesignation=await designationJourney(h,used,customer,other,archive,exchange,ctx,{sign:drawAndSign,deliver,adjustRent});
  if(exchange){
   const refunds=exchange==='DELIVER'?2:exchange==='LATE'?0:1;
@@ -1023,68 +1112,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  ctx.mock.timers.tick(180*60000);
  await receive(allocation.id,'ROTATION_RETURN',640);
  assert.equal((await h.db.luxuryBlindBoxDesignation.findUniqueOrThrow({where:{id:pendingDesignation}})).status,'EXPIRED');
- const context=await h.get(base,h.reviewer);
- assert.equal(context.settled,false);
- assert.equal(context.events[0].excludedMinutes,180);
- assert.equal(context.notices.length,1);
- assert.equal(context.notices[0].timely,true);
- const evidenceFileId=(await h.proof(h.reviewer,'evidence',true)).id;
- const minute=(n:number)=>new Date(+used.rotationDueAt+n*60000).toISOString();
- const invoiced={startsAt:minute(0),endsAt:minute(180),kind:'CUSTOMER',reason:'确认候选和交接有效且客户未依约还车',evidenceFileId};
- const unavailable={...invoiced,startsAt:minute(30),endsAt:minute(90),kind:'CANNOT_RECEIVE',reason:'供方暂时无法接车'};
- const facts={intervals:[invoiced,unavailable]};
- await h.reject(base+'/preview',{...facts,amountFen:1},h.reviewer);
- await h.reject(base+'/preview',{intervals:[{...invoiced,evidenceFileId:randomUUID()}]},h.reviewer,'BLIND_BOX_ROTATION_EVIDENCE');
- await h.reject(base+'/preview',{intervals:[{...invoiced,startsAt:minute(-1)}]},h.reviewer,'BLIND_BOX_OVERDUE_PERIOD');
- const preview=await h.post(base+'/preview',facts,h.reviewer);
- assert.equal(preview.amountFen,4163);
- assert.equal(preview.events[0].graceMinutes,60);
- assert.equal(preview.events[0].billableMinutes,60);
- assert.equal(preview.events[0].excludedMinutes,60);
- const approval={...facts,confirmed:true,sourceHash:preview.sourceHash};
- await h.reject(base+'/settle',{...approval,intervals:[invoiced]},h.reviewer,'BLIND_BOX_ROTATION_SOURCE_CHANGED');
- await h.reject(base+'/settle',approval,h.finance,'FORBIDDEN');
- await h.reject(base+'/settle',approval,h.maker,'FORBIDDEN');
- await h.reject(base+'/settle',{...approval,confirmed:false},h.reviewer);
- const approve=()=>h.post(base+'/settle',approval,h.reviewer);
- const [one,two]=await Promise.all([approve(),approve()]);
- assert.deepEqual(one,two);
- assert.equal(one.amountFen,4163);assert.ok(one.billId&&one.settled);
- assert.equal((await h.get(base,h.reviewer)).billId,one.billId);
- const overdueWhere={orderId:order.id,type:'BLIND_BOX_ROTATION_OVERDUE'};
- const [overdueBill]=await h.db.bill.findMany({where:overdueWhere});
- assert.equal(await h.db.bill.count({where:overdueWhere}),1);
- assert.equal(overdueBill.id,one.billId);assert.equal(overdueBill.amount,4163);assert.equal(overdueBill.status,'PENDING');
- const {guardRotationOverdueBill}=await import('../src/luxury-blindbox/rotation-settlement');
- await h.db.serial(tx=>guardRotationOverdueBill(tx,overdueBill,order,new Date()));
- await assert.rejects(h.db.serial(tx=>guardRotationOverdueBill(tx,{...overdueBill,amount:4164},order,new Date())));
- const path='/customer/luxury/blind-box/orders/'+order.id+'/rotation-settlements';
- await h.reject(path,undefined,other,'NOT_FOUND');
- const summary=await h.get(path,customer);
- assert.equal(summary.items.length,1);
- assert.equal(summary.items[0].orderId,order.id);
- assert.equal(summary.items[0].billId,one.billId);assert.equal(summary.items[0].amountFen,4163);
- assert.deepEqual(summary.items[0].events,preview.events);
- assert.doesNotMatch(JSON.stringify(summary),/customerId|sourceHash|evidenceFileId|reviewedBy|通知原件|reason|receiptHash/);
- // Local callback facts only. No gateway method or live account is invoked.
- const {BillingService}=await import('../src/billing/billing');
- const service=new BillingService(h.db,h.payment,()=>new Date());
- const customerKey={appId:order.originAppId,payerOpenId:identity.openId,merchantId:'synthetic-merchant'};
- const receipt=await h.db.payment.create({data:{billId:one.billId,customerId:customer.id,amount:4163,status:'PENDING',
-  idempotencyKey:randomUUID(),...customerKey}});
- const factsPaid={...customerKey,amount:4163,transactionId:'b08-synthetic-'+randomUUID(),status:'SUCCEEDED' as const,succeededAt:new Date().toISOString()};
- const postings=await h.db.luxuryPointsJournal.count({where:{customerId:customer.id}});
- await assert.rejects(service.settle(receipt.id,{...factsPaid,amount:4164}));
- await assert.rejects(service.settle(receipt.id,{...factsPaid,payerOpenId:'not-this-customer'}));
- const recorded=await service.settle(receipt.id,factsPaid);
- assert.equal(recorded.reconciliationRequired,false,recorded.reconciliationReason??'');
- await service.settle(receipt.id,factsPaid);
- const paid=await h.db.bill.findUniqueOrThrow({where:{id:one.billId}});
- assert.equal(paid.status,'PAID');assert.equal(paid.paidAmount,4163);
- assert.equal(await h.db.partnerRevenueEvent.count({where:{paymentId:receipt.id}}),0);
- assert.equal(await h.db.luxuryPointsJournal.count({where:{customerId:customer.id}}),postings);
- await h.reject('/admin/bills',{orderId:order.id,type:'EXTRA_FEE',description:'同一时段迟还附加费',amount:10000,dueDate:minute(180).slice(0,10),
-  fileIds:[evidenceFileId],idempotencyKey:randomUUID()},h.reviewer,'BLIND_BOX_ROTATION_FEE_MANAGED');
+ const overdueWhere=await checkOverdue(base,used.rotationDueAt);
  assert.equal(await task(),undefined);
  ctx.mock.timers.tick(60000);
  const replacement=await deliver(rotation.id,700);

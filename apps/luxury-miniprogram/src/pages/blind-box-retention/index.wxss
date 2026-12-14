@@ -15,6 +15,12 @@
 .retention-parties view{display:flex;gap:24rpx;justify-content:space-between;line-height:1.6;padding:8rpx 0;font-size:max(14px,27rpx)}
 .retention-parties text:first-child{flex:none;color:#bec4cb}
 .retention-parties text+text{text-align:right;min-width:0;word-break:break-all}
+.retention-page .receipt{font-size:max(13px,25rpx);margin-top:12rpx}
+.retention-page .notice-block{margin:0 0 20rpx}
+.retention-page .exclusion{margin:18rpx 0 4rpx;border-left:3rpx solid #aac3ba;padding-left:20rpx;color:#e6e8e8}
+.retention-page .receipt-note,.retention-page .exclusion view{color:#bec4cb;font-size:max(12px,24rpx);line-height:1.65}
+.retention-page .receipt-note{text-align:right}
+.retention-page .period,.retention-page .minutes{font-variant-numeric:tabular-nums}
 .rotation-span{margin-top:20rpx;border-top:1px solid #303339;padding-top:20rpx;font-size:max(13px,25rpx);line-height:1.6}
 .fee-summary,.period,.minutes{display:flex;align-items:center;justify-content:space-between;gap:8rpx}
 .fee-summary{font-size:max(17px,34rpx);padding-top:10rpx}

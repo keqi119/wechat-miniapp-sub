@@ -97,7 +97,8 @@ function requestView(row) {
   check(row.quote == null ? row.quoteHash == null && !['QUOTED', 'CONFIRMED'].includes(row.status) : sha256(row.quoteHash));
   const quote = row.quote == null ? null : quoteView(row.quote, row);
   return {
-    id:row.id, revision:row.revision, status:row.status, statusText:labels[row.status],
+    id:row.id, revision:row.revision, status:row.status,
+    statusText:row.ruleVersionId===term.rule?labels[row.status].replace('首段方案','订阅方案'):labels[row.status],
     packageKey:row.packageKey, packageName:row.packageName, poolVersionId:row.poolVersionId, packageHash:row.packageHash,
     ...(row.ruleVersionId===term.rule?{flex:true,days:row.segmentMonths*30,validity:row.segmentMonths===12?15:12}:{}),
     requestedStartDate:row.requestedStartDate, segmentMonths:row.segmentMonths, note:row.note || '',
@@ -115,7 +116,7 @@ function submitBody(input) {
       (flex?(!term.months.includes(input.subscriptionMonths)||input.segmentMonths!==undefined):
         (!positive(input.segmentMonths)||input.segmentMonths>12||input.subscriptionMonths!==undefined||input.ruleVersionId!==undefined)) ||
       !Array.isArray(input.consents) || input.consents.length !== 1 || !id(consent?.documentId) || !positive(consent.version)) {
-    throw failure('VALIDATION', '请选择有效的起租日和首段月数，并同意当前申请说明。');
+    throw failure('VALIDATION', flex?'请选择期望交车日期和订阅周期，并同意当前申请说明。':'请选择有效的起租日和首段月数，并同意当前申请说明。');
   }
   return {poolVersionId:input.poolVersionId, packageHash:input.packageHash, requestedStartDate:input.requestedStartDate,
     ...(flex?{ruleVersionId:term.rule,subscriptionMonths:input.subscriptionMonths}:{segmentMonths:input.segmentMonths}), consents:[{documentId:consent.documentId, version:consent.version}]};

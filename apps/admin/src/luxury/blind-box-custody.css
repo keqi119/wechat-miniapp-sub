@@ -1,6 +1,16 @@
 .blind-custody-panel{min-width:0}
 .blind-b08{margin:8px 0;padding:10px 12px;border:1px solid #dce6f3;border-radius:6px;background:#f7faff;font-size:13px;color:#162e50}
-.blind-b08 header{justify-content:flex-start}.blind-b08 header button{margin-left:auto}
+.blind-b08 header,.b08-schedule>div,.b08-excluded>div,.b08-final{display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 16px}
+.blind-b08{line-height:1.65;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.blind-b08 header{justify-content:flex-start;padding-bottom:6px}
+.b08-schedule,.b08-excluded{padding:9px 0;color:#435975;border-top:1px solid #dae4ee}
+.b08-schedule>div span:first-child,.b08-excluded>div span:first-child{min-width:136px}
+.blind-b08 time{display:inline-block}
+.blind-b08 .b08-range{flex-basis:100%;color:#435975}
+.blind-b08 .b08-event{border-top:1px solid #dae4ee}
+.blind-b08 .b08-final{justify-content:space-between;border-top:1px solid #dae4ee;padding-top:8px}
+.blind-b08 .b08-final strong{font-size:18px;color:#12365a}
+@media (max-width:580px){.b08-schedule>div,.b08-excluded>div{gap:0 10px}.b08-schedule>div+div,.b08-excluded>div+div{margin-top:7px}.b08-schedule>div span:first-child{flex-basis:100%}}.blind-b08 header button{margin-left:auto}
 .blind-b08 small{color:#486180;line-height:1.7}
 .blind-b08 .b08-event,.blind-b08 .b08-total{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;padding:6px 0}
 .blind-b08 .b08-event strong,.blind-b08 .b08-total strong{color:#0958d9}
