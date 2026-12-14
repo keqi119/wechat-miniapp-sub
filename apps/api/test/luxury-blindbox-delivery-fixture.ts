@@ -29,7 +29,7 @@ export async function prepareRotationCars(h:JourneyHarness,first:Vehicle,deferAg
  return {owner,second};
 }
 
-export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|'RETAIN'|null=null,adjustRent=false){
+export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|'RETAIN'|'PAUSE'|null=null,adjustRent=false){
  ctx.mock.timers.enable({apis:['Date'],now:Date.now()});
  const writer=new ContractPdfArtifactWriterService(h.db);
  const expiration=new Date(+startsAt+90*86400000);
@@ -134,7 +134,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  assert.equal(pre.segments[0].state,'NOT_DELIVERED');assert.deepEqual(pre.segments[0].months,[]);
  await h.reject('/customer'+calendarUrl,undefined,other,'NOT_FOUND');
  assert.equal(await h.db.luxuryBlindBoxCustody.count({where:{orderId:order.id}}),0);
- ctx.mock.timers.setTime(+startsAt+(exchange==='RETAIN'?0:60_000));
+ ctx.mock.timers.setTime(+startsAt+(exchange==='RETAIN'||exchange==='PAUSE'?0:60_000));
  const physical='/admin/luxury/blind-box/orders/'+order.id+'/handovers';
  async function deliver(allocationId:string,readingKm:number){
   await h.db.eSignAccount.update({where:{customerId:customer.id},data:{checkedAt:new Date()}});
@@ -170,6 +170,90 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  const windows=await h.db.usageSegment.findMany({where:{assignmentId:used.assignmentId},orderBy:{startAt:'asc'}});
  assert.deepEqual(windows.map(s=>+s.startAt),currentMonths.map(p=>drawUsageBoundary(p)!.start));
  assert.equal(drawUsageBoundary(currentMonths[2])!.end,+used.segmentEndAt);
+ if(exchange==='PAUSE'){
+  const route='/luxury/blind-box/orders/'+order.id+'/pause';
+  const user='/customer'+route,staff='/admin'+route;
+  const get=()=>h.get(user,customer);
+  const act=(s:any,action:string,extras={})=>({action,revision:s.revision,sourceHash:s.sourceHash,idempotencyKey:randomUUID(),...extras});
+  await h.reject(user,undefined,other,'NOT_FOUND');
+  await h.reject(staff,undefined,h.finance,'FORBIDDEN');
+  const before=await get();
+  assert.equal(before.state,'NONE');assert.deepEqual(before.actions,['REQUEST']);
+  assert.equal(before.policy,'R4_B08_PAUSE_V1');assert.equal(before.enabled,true);
+  assert.equal(before.consent,null);
+  const opened=process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED;
+  try{
+   process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED='false';
+   const disabled=await get();assert.equal(disabled.enabled,false);assert.deepEqual(disabled.actions,[]);
+   await assert.rejects(h.post(user,act(before,'REQUEST'),customer),/503 .*BLIND_BOX_TRANSACTIONS_DISABLED/);
+  }finally{process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED=opened;}assert.equal(before.preview,null);
+  await h.reject(user,act(before,'CONFIRM',{voluntary:true}),customer,'BLIND_BOX_PAUSE_STATE');
+  const request=act(before,'REQUEST');
+  const [first,twice]=await Promise.all([h.post(user,request,customer),h.post(user,request,customer)]);
+  assert.deepEqual(first,twice);assert.equal(first.state,'REQUESTED');
+  await h.reject(user,{...request,revision:9},customer,'IDEMPOTENCY_CONFLICT');
+  await h.reject(user,act(before,'REQUEST'),customer,'REVISION_CONFLICT');
+  await h.reject(user,request,other,'NOT_FOUND');
+  await h.reject(staff,act(first,'APPROVE',{reason:'尚未归还'}),h.reviewer,'BLIND_BOX_PAUSE_STATE');
+  const arranged=await h.post(staff,act(first,'ARRANGE',{reason:'已约定交接地点'}),h.reviewer);
+  assert.equal(arranged.state,'ARRANGED');
+  assert.equal((await h.db.order.findUniqueOrThrow({where:{id:order.id}})).currentAssignmentId,used.assignmentId);
+  const cancelled=await h.post(user,act(arranged,'WITHDRAW'),customer);
+  assert.equal(cancelled.state,'WITHDRAWN');
+  const next=await h.post(user,act(cancelled,'REQUEST'),customer);
+  ctx.mock.timers.tick(10*86400000);
+  await receive(allocation.id,'SEGMENT_RETURN',633);
+  await h.reject(user,act(next,'CONFIRM',{voluntary:true}),customer,'BLIND_BOX_PAUSE_CHANGED');
+  const returned=await get();
+  assert.match(returned.consent,/自愿.*不足.*整月/);
+  assert.equal((await h.get(staff,h.reviewer)).orderId,order.id);
+  assert.equal(returned.preview.used,1);assert.equal(returned.preview.balance,2);
+  assert.equal(returned.preview.allowance,Math.ceil(15000/returned.preview.monthDays));
+  assert.equal(returned.preview.heldRentFen,2*plan.monthlyFeeAmount);
+  assert.equal(returned.preview.depositReview,false);
+  assert.equal(returned.preview.expiresAt,pre.expiresAt);
+  for(const secret of [order.id,used.id,used.vin,used.receiptEventId,used.vehicleId,used.assignmentId,customer.id,allocation.id].filter(Boolean))
+   assert.ok(!JSON.stringify(returned).includes(String(secret)));
+  const submit=act(returned,'CONFIRM',{voluntary:true});
+  await h.reject(user,{...submit,voluntary:false},customer,'VALIDATION');
+  const pending=await h.post(user,submit,customer);assert.equal(pending.state,'SUBMITTED');
+  assert.deepEqual(await h.post(user,submit,customer),pending);
+  const approve=act(pending,'APPROVE',{reason:'已核对客户保留资格选择、实收和实际交还凭据'});
+  await h.reject(user,approve,customer,'VALIDATION');
+  await h.reject(staff,approve,h.finance,'FORBIDDEN');
+  const deposit=order.bills.find((x:any)=>x.type==='DEPOSIT');
+  const paid=await h.db.payment.findFirstOrThrow({where:{billId:deposit.id}});
+  await h.db.payment.update({where:{id:paid.id},data:{reconciliationRequired:true}});
+  try{
+   await h.reject(staff,approve,h.reviewer,'BLIND_BOX_PAUSE_FUNDS');
+   assert.equal(await h.db.luxuryBlindBoxPauseEvent.count({where:{orderId:order.id,state:'APPROVED'}}),0);
+  }finally{await h.db.payment.update({where:{id:paid.id},data:{reconciliationRequired:false}});}
+  await h.db.payment.update({where:{id:paid.id},data:{providerTransactionId:randomUUID()}});
+  try{
+   const changed=await get();assert.equal(changed.blocked,'CHANGED');
+   await h.reject(staff,approve,h.reviewer,'BLIND_BOX_PAUSE_CHANGED');
+  }finally{await h.db.payment.update({where:{id:paid.id},data:{providerTransactionId:paid.providerTransactionId}});}
+  const declined=await h.post(staff,act(pending,'DECLINE',{reason:'请再次核对暂停意愿'}),h.reviewer);
+  assert.equal(declined.state,'DECLINED');
+  const verified=await h.post(user,act(declined,'CONFIRM',{voluntary:true}),customer);
+  await h.reject(staff,approve,h.reviewer,'REVISION_CONFLICT');
+  const command=act(verified,'APPROVE',{reason:approve.reason});
+  const [a,b]=await Promise.all([h.post(staff,command,h.reviewer),h.post(staff,command,h.reviewer)]);
+  assert.deepEqual(a,b);assert.equal(a.state,'APPROVED');assert.equal(a.effectiveAt,returned.preview.returnedAt);
+  assert.deepEqual((await get()).actions,[]);
+  assert.deepEqual(await h.post(user,submit,customer),pending);
+  const trace=await h.db.luxuryBlindBoxPauseEvent.findMany({where:{orderId:order.id},orderBy:{revision:'asc'}});
+  assert.equal((trace[6].source as any).consent,returned.consent);
+  assert.deepEqual(trace.map(x=>x.state),['REQUESTED','ARRANGED','WITHDRAWN','REQUESTED','SUBMITTED','DECLINED','SUBMITTED','APPROVED']);
+  await assert.rejects(h.db.luxuryBlindBoxPauseEvent.update({where:{id:trace[0].id},data:{reason:'篡改'}}));
+  const after=await h.db.usagePeriod.findMany({where:{orderId:order.id},orderBy:{sequence:'asc'}});
+  assert.deepEqual(after.map(row=>row.status),['AWAITING_READING','CANCELLED','CANCELLED']);
+  assert.equal(await h.db.bill.count({where:{orderId:order.id}}),order.bills.length);
+  assert.equal(await h.db.payment.count({where:{bill:{orderId:order.id}}}),order.bills.length);
+  assert.equal(await h.db.luxuryBlindBoxAllocation.count({where:{orderId:order.id}}),1);
+  assert.equal(h.payment.providerCalls+h.esignCalls+h.externalCalls,0);
+  return;
+ }
  if(exchange==='RETAIN'){
   const base='/admin/luxury/blind-box/orders/'+order.id;
   const customerOffers='/customer/luxury/blind-box/orders/'+order.id+'/retentions';

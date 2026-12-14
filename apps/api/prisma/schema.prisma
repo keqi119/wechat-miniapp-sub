@@ -2424,7 +2424,32 @@ model LuxuryBlindBoxPackageVersion {
  @@unique([packageKey,version],map:"LuxuryBlindBoxPackageVersion_package_version_key")
 }
 
+// R4 B08 records customer intent, actual-receipt acceptance and operational review independently.
+model LuxuryBlindBoxPauseEvent {
+ id String @id @default(cuid())
+ reservationId String
+ orderId String
+ customerId String
+ appId String
+ reservation LuxuryBlindBoxReservation @relation(fields:[reservationId,orderId,customerId,appId],references:[id,orderId,customerId,appId],onDelete:Restrict,onUpdate:Restrict,map:"LBBPause_reservation_fkey")
+ revision Int
+ actorType String
+ actorId String
+ action String
+ state String
+ reason String
+ source Json
+ sourceHash String
+ previousHash String?
+ eventHash String @unique
+ occurredAt DateTime @db.Timestamp(3)
+ @@unique([reservationId,revision],map:"LBBPause_version_key")
+ @@index([orderId,customerId,revision],map:"LBBPause_customer_idx")
+}
+
 model LuxuryBlindBoxReservation {
+ pauseEvents LuxuryBlindBoxPauseEvent[]
+ @@unique([id,orderId,customerId,appId],map:"LBBReservation_pause_key")
  custodies LuxuryBlindBoxCustody[]
  request LuxuryBlindBoxRequest?
  id String @id @default(cuid())

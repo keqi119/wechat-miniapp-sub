@@ -11,8 +11,8 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
  import {api} from '/src/core';
  import '/src/style.css';
  import {SegmentCalendar} from '/src/luxury/segment-calendar';
- api.setSession({user:{id:'staff',username:'测试',role:'OPERATIONS',permissions:['luxury.read']},csrfToken:'test'});
- createRoot(document.getElementById('root')).render(<SegmentCalendar orderId="demo" refreshKey={0}/>);`;
+ api.setSession({user:{id:'staff',username:'测试',role:'OPERATIONS',permissions:['luxury.read','luxury.write']},csrfToken:'test'});
+ createRoot(document.getElementById('root')).render(<SegmentCalendar orderId="demo" refreshKey={0} write={!location.search}/>);`;
  const built=await build({configFile:false,root:fileURLToPath(new URL('..',import.meta.url)),logLevel:'silent',
   define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api')},
   plugins:[{name:'usage',resolveId:id=>id==='virtual:ledger.tsx'?id:undefined,load:id=>id==='virtual:ledger.tsx'?entry:undefined}],
@@ -24,6 +24,20 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
  const month=[at('2027-01-31'),at('2027-02-28'),at('2027-03-31'),at('2027-04-30')];
  let scenario='early',reads=0;
  const errors:string[]=[];
+ let readsPause=0,paused=false,flaky=true;
+ const commands:Array<{action:string;reason:string;idempotencyKey:string;revision:number;sourceHash:string}>=[];
+ function pause(){
+  const blocked=scenario==='stale',custody=scenario==='arrange',closed=scenario==='closed';
+  return {orderId:scenario==='confused'?'foreign':'demo',policy:'R4_B08_PAUSE_V1',revision:paused?3:2,sourceHash:'b'.repeat(64),
+   state:paused?'APPROVED':custody?'REQUESTED':'SUBMITTED',enabled:!closed,hasReturned:!custody,
+   actions:paused?[]:custody?['ARRANGE','DECLINE']:blocked?['DECLINE']:['APPROVE','DECLINE'],blocked:blocked?'CHANGED':null,
+   effectiveAt:paused?at('2027-03-10'):null,expiresAt:at('2028-01-28'),total:6,depositFen:custody?null:8000000,
+   consent:custody?null:'我自愿提前结束本段用车并保留剩余订阅资格。不足一个服务月按整月计算。',
+   preview:custody?null:{used:2,balance:4,paidUnusedMonths:1,monthlyFen:4000000,paidFen:12000000,consumedRentFen:8000000,heldRentFen:4000000,
+    depositReview:false,returnedAt:at('2027-03-10'),expiresAt:at('2028-01-28'),usedDays:10,monthDays:31,partial:true,allowance:484},
+   history:[{action:'REQUEST',at:at('2027-03-03'),reason:''},...custody?[]:[{action:'CONFIRM',at:at('2027-03-11'),reason:''}],
+    ...paused?[{action:'APPROVE',at:at('2027-03-12'),reason:'收车和预付款已核对。'}]:[]]};
+ }
  function fixture(){
   const gap=scenario==='review',empty=scenario==='empty',using=scenario==='using';
   return {orderId:scenario==='wrong'?'foreign':'demo',total:6,minimum:3,kilometers:1500,
@@ -49,6 +63,14 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
    if(p==='/api/admin/luxury/blind-box/orders/demo/segments'&&req.method()==='GET'){
     reads++;return route.fulfill({json:fixture()});
    }
+   if(p==='/api/admin/luxury/blind-box/orders/demo/pause'){
+    if(req.method()==='GET'){readsPause++;return route.fulfill({json:pause()});}
+    if(req.method()==='POST'){
+     commands.push(req.postDataJSON());paused=true;
+     if(flaky){flaky=false;return route.abort();}
+     return route.fulfill({json:pause()});
+    }
+   }
    errors.push(p);return route.abort();
   });
   await page.goto('https://segment.test/');
@@ -73,5 +95,54 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
   }
   assert.equal(reads,5);assert.deepEqual(errors,[]);
   await page.getByRole('button',{name:'收起服务月'}).click();await expect(opener).toBeVisible();
+   assert.equal(readsPause,0);
+   const panel=page.locator('.draw-pause');
+   const btn=(name:string)=>panel.getByRole('button',{name,exact:true});
+   async function open(mode:string,readOnly=false){
+    scenario=mode;
+    await page.goto('https://segment.test/'+(readOnly?'?read=1':''));
+    await opener.click();
+    await page.getByRole('button',{name:'查看暂停办理'}).click({timeout:2500});
+   }
+   async function capture(tag:string){
+    for(const width of [1440,768,390,320]){
+     await page.setViewportSize({width,height:844});
+     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+     await panel.screenshot({path:dir+'/'+tag+'-'+width+'.png'});
+    }
+   }
+   await open('early',true);
+   await expect(panel).toContainText('已预付未用');
+   await expect(panel.getByRole('textbox')).toHaveCount(0);
+   await open('arrange');
+   await expect(btn('确认交接安排')).toBeDisabled();
+   await expect(btn('同意暂停')).toHaveCount(0);
+   await capture('arrange');
+   await open('closed');await expect(panel).toContainText('当前仅供查看');
+   await expect(panel.getByRole('textbox')).toHaveCount(0);
+   await open('stale');await expect(panel).toContainText('依据已变化');
+   await expect(btn('同意暂停')).toHaveCount(0);
+   await capture('stale');
+   await open('confused');await expect(panel).toContainText('与当前订单不一致');
+   await expect(panel).not.toContainText('已预付未用');
+   await open('early');
+   await expect(panel).toContainText('40,000.00');
+   await expect(panel).toContainText('剩余 4 个月');
+   await expect(btn('同意暂停')).toBeDisabled();
+   await panel.getByRole('textbox').fill('收车和预付款已核对。');
+   await expect(btn('同意暂停')).toBeDisabled();
+   await panel.getByRole('checkbox').check();
+   await capture('pause');
+   await btn('同意暂停').click();
+   await expect(btn('重试原操作')).toBeVisible();
+   await expect(panel.getByRole('textbox')).toBeDisabled();
+   await btn('重试原操作').click();
+   await expect(panel).toContainText('暂停已生效');
+   await expect(panel).toContainText('2027-03-10 09:00:00');
+   assert.equal(commands.length,2);assert.deepEqual(commands[0],commands[1]);
+   assert.equal(commands[0].sourceHash,'b'.repeat(64));assert.equal(commands[0].action,'APPROVE');
+   assert.ok(commands[0].idempotencyKey.length>=8);
+   assert.deepEqual(errors,[]);
+   await panel.locator('summary').click();await capture('approved');
  }finally{await b.close();}
 });

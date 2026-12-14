@@ -1,5 +1,14 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## R4 抽卡订阅的暂停办理 1.4.21
+
+仅限可核验原签 R4、按服务月对应日及整段预付的首段。新签和存量均按适用的抽卡合同执行，不套用主驾的 30 天月付规则。客户在本人豪车应用内读写 `/customer/luxury/blind-box/orders/:id/pause`，后台在 `/admin/luxury/blind-box/orders/:id/pause` 查询和办理，分别需要 `luxury.read` 和 `luxury.write`。
+
+- GET 返回 `policy=R4_B08_PAUSE_V1`、`enabled`、`revision`、`sourceHash`、`state`、`actions`、`blocked`、`hasReturned`、`preview`、`consent`、`effectiveAt`、`total`、`expiresAt`、`depositFen` 及 `history`。交易关闭时仍可查记录，动作列表为空。客户不返回操作人员 ID、订单 ID、VIN、支付流水和原始凭据。
+- POST 只接受 `action`、`revision`、`sourceHash`、`idempotencyKey` 与动作所需的附加字段。客户可发起 REQUEST、WITHDRAW 或在实际收车后 CONFIRM，确认必须带 `voluntary=true`。后台 ARRANGE、DECLINE、APPROVE 必须附带 `reason`，1 至 400 字，客户可见。不同意或撤回均不改变已发生的实车交接。
+- `preview` 包括本段计租月数、剩余资格、未开始的预付月数、末月天数与里程额度，以及已付、已用和保留金额。金额为整数分，时间为 Unix 毫秒。未经核实不提供肯定结论。自愿确认的依据包含文案、原签条款、实际收车、里程及实收凭证摘要。依据变化须重新核对。
+- 批准只按实收车时间记录暂停，在同一事务内撤销本段未使用的未来里程预排，保留既有读数、账单、保证金与历史。此操作不执行扣款、退款、重新签署或恢复交车。按订单加锁，版本冲突与幂等键内容冲突返回 409。审计、通知和不可覆盖的办理记录随事务写入。
+
 ## 随机抽卡的客户用车指南与服务月入口 1.4.20
 
 首页的随机抽卡入口在套餐未开放时提供三篇只读说明。指南不读取客户信息，不触发库存、签约、抽卡、预约或支付。
