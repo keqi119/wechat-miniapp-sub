@@ -10,6 +10,7 @@ import {initialId} from './initial-input';
 import {customerRotationInbox,rotationQueue} from './rotation-queue';
 import {publishRotationNotice,receiveRotationNotice} from './rotation-notices';
 import {blindBoxKind} from './reservations';
+import {readSegmentLedger} from './segment-source';
 import {blindBoxDrawStore} from './store';
 import {publicCandidates} from './draw';
 import {readEffectiveRotationDeadline} from './retention-policy';
@@ -50,6 +51,22 @@ export class LuxuryBlindBoxRotationController{
    const prepared=await prepareBlindBoxRotation(tx,orderId,command,current.id,new Date());
    if(prepared.status==='READY')await publishRotationNotice(tx,orderId,prepared.id,new Date());
    return prepared;
+  });
+ }
+
+ @Get('admin/luxury/blind-box/orders/:id/segments')
+ staffSegments(@Param('id') orderId:string,@Req() request:unknown){
+  return this.db.serial(async tx=>{
+   await staffActor(tx,request,false);
+   return readSegmentLedger(tx,initialId.parse(orderId));
+  });
+ }
+
+ @Get('customer/luxury/blind-box/orders/:id/segments')
+ customerSegments(@Param('id') orderId:string,@Req() request:unknown){
+  return this.db.serial(async tx=>{
+   const owner=await customerScope(tx,request);
+   return readSegmentLedger(tx,initialId.parse(orderId),owner);
   });
  }
 

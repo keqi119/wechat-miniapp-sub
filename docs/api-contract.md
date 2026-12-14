@@ -1,5 +1,13 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 随机抽卡服务月核对 1.4.18
+
+`GET /admin/luxury/blind-box/orders/:id/segments` 需要 `luxury.read`。`GET /customer/luxury/blind-box/orders/:id/segments` 仅返回当前客户及当前豪车小程序自己的合同，省略内部订单号和预约编号。只接受已签归档的原 R4 抽卡订单，校验 B01 原签总月数、B02/B03 档案、指定用车和各次实车交还。未交付不开始计月。无写操作、无自动收费、无库存或积分变更。
+
+返回 `effective`、`expiresAt`、`expired`、`total`、`minimum`、`kilometers` 与 `segments`。所有时点为 UTC 毫秒，业务月按北京时间原始交付日划分，缺日取月末，起含止不含。每段有预约起止 `reservedFrom/limit`、原订月数、实际首次交车 `first`、段末实际收车 `returned`、状态、`flags` 和 `months`。每服务月记录边界、日数、交接区段数、状态及可核对里程额度。720 小时轮换独立计算。
+
+`voluntary` 只表示客户自愿归还并保留资格时的试算，不推定责任。尚未归还、交接有空档、实际起租导致服务月超出预约、段后占用等情况不提供余额试算。首尾不满整天时不代选天数，折算里程显示待核。已届满不得以试算余量自动续用。本版从原签首次用车段读取，未开通暂停确认、再次预约和费用结算。
+
 ## 主驾场景补差制单 1.4.17
 
 `POST /admin/partner-settlements/owners/:ownerId/scene-rent` 需要结算编制、查看和已复核收款账户的查看权限。提交 `revision=0`、`idempotencyKey`、`accountVersionId` 与 1 至 20 项 `items`。每项仅传 `vehicleId`、`assignmentId`、`agreementVersionId`、`quoteId` 和原试算 `sourceHash`。不接受金额、比例、账期、客户身份、付款流水和费用类型。
