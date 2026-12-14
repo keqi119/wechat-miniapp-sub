@@ -14,7 +14,7 @@ export function blindBoxAllocationSections(f:AllocationFacts){
 }
 export function fillAllocationDocument(kind:AllocationDocumentKind,body:string,f:AllocationFacts,number:string,parties:ArchiveParty[]){
  const first=f.draws[0],last=f.draws[f.draws.length-1],pool=last.snapshot,redrawn=f.draws.length>1;
- const rot=f.rotation,reason=rot?'正常轮换':f.recovery?'指定换用返程（'+
+ const rot=f.rotation,reason=f.resume?'暂停后再次启用，免费首次抽取':rot?'正常轮换':f.recovery?'指定换用返程（'+
   (f.recovery.mechanism==='ORIGINAL_MODEL'?'优先安排原确认车型':'原套餐免费抽卡')+'），关联预约 '+f.recovery.designationId:'初次配车',period=f.startsAt+' 至 '+f.endsAt;
  const coverage=f.policies.map(p=>p.insurer+' / '+p.number+' / '+p.start+' 至 '+p.end).join('；');
  const owner=parties.find(p=>p.role==='OWNER')!,customer=parties.find(p=>p.role==='CUSTOMER')!;
@@ -23,7 +23,7 @@ export function fillAllocationDocument(kind:AllocationDocumentKind,body:string,f
  const authority='基础订单 '+f.orderId+'，收退授权依据 '+f.terms.authorityReference;
  const pendingHandover='待实际办理，以对应B08实车交接记录为准';
  const fields:Record<string,string[]>=allocationDocumentLabels[kind].role==='allocation'?{
-  '关联及事由':[f.orderId,f.mainNumber,f.segmentId,f.allocationId,reason,rot?.allocationId??f.recovery?.allocationId??'无前序配车单',rot?.oldVin??f.recovery?.oldVin??'本单尚未交付'],
+  '关联及事由':[f.orderId,f.mainNumber,f.segmentId,f.allocationId,reason,rot?.allocationId??f.resume?.allocationId??f.recovery?.allocationId??'无前序配车单',rot?.oldVin??f.resume?.oldVin??f.recovery?.oldVin??'本单尚未交付'],
   '套餐及版本':[f.packageName,f.poolVersionId+' / '+f.packageVersion,f.ruleVersionId,'R4，随原签约版本 '+f.packageHash],
   '本次单车供给区间':[f.startsAt,f.endsAt,f.segmentEndAt,pendingHandover,f.location,pool.checkedAt],
   '本次候选':[pool.fingerprint,String(pool.items.length),'1/'+pool.items.length,last.id],
@@ -63,7 +63,7 @@ export function fillAllocationDocument(kind:AllocationDocumentKind,body:string,f
  };
  if(f.term){
   const t=f.term;
-  ensure((!rot&&!f.recovery)||f.position,409,'DRAW_BALANCE_SOURCE','换车及恢复配车须先核对已付时长和实际交还记录');
+  ensure((!rot&&!f.resume&&!f.recovery)||f.position,409,'DRAW_BALANCE_SOURCE','换车及恢复配车须先核对已付时长和实际交还记录');
   const {balance,paid,use,active,mileage}=f.position?positionText(f.position,f.kilometersPerMonth):{
    balance:t.entitlementDays+' 天，自首次实际交付起 '+t.validityMonths+' 个月内有效',
    paid:'首月已付 30 天，尚未交付',use:'第 1 个月，已用 0 天',active:'尚未启用',mileage:f.kilometersPerMonth+' / 0 / '+f.kilometersPerMonth+' 公里',
@@ -73,11 +73,13 @@ export function fillAllocationDocument(kind:AllocationDocumentKind,body:string,f
    fields['本次单车供给区间'][2]=balance;
    fields['轮换通知与选择']=rot?[rot.oldVin,rot.deadline,rot.notice?.receivedAt??'尚无客户签收记录',
     rot.notice?String((Date.parse(rot.deadline)-Date.parse(rot.notice.receivedAt))/3600000):'尚未证实','免费换车',
-    f.poolVersionId+' / 本人配车单 '+f.allocationId,f.location+' / '+f.startsAt,'正常轮换，实际交还见B08']:Array(8).fill('首配不适用');
-   fields['余量、里程与费用']=[balance,paid,use,active,mileage,'无'];
+    f.poolVersionId+' / 本人配车单 '+f.allocationId,f.location+' / '+f.startsAt,'正常轮换，实际交还见B08']:Array(8).fill(f.resume?'再次启用不适用':'首配不适用');
+   fields['余量、里程与费用']=[balance,paid,use,f.resume?'重新实际交付后起算':active,mileage,
+    f.resume?'恢复首抽免费，接收方 '+f.resume.receiver+'，交还地点 '+f.resume.returnLocation:'无'];
   }else{
+   if(f.resume)fields['原车归还']=['原配车单 '+f.resume.allocationId,f.resume.oldVin,'已交还',f.resume.receivedAt,f.resume.receiptId];
    fields['本次用车'][2]=pendingHandover;
-   fields['本次用车'][5]=[use,paid,f.position?'本次连续启用'+active:'首次启用待实际交付'].join('，');
+   fields['本次用车'][5]=[use,paid,f.resume?'重新实际交付后起算':f.position?'本次连续启用'+active:'首次启用待实际交付'].join('，');
    fields['返程安排'][0]='原套餐抽卡、有效留用或符合条件时归还暂停、订阅结束';
   }
  }

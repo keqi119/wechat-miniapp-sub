@@ -18,7 +18,8 @@ function time(value) {
 }
 function allocation(row, orderId) {
   check(row && row.orderId===orderId && pathId(row.id) && Object.hasOwn(statuses,row.status) &&
-    ['INITIAL','ROTATION','RETURN'].includes(row.kind) && revision(row.revision) && [0,1].includes(row.redrawCount));
+    ['INITIAL','ROTATION','RETURN','RESUME'].includes(row.kind) && revision(row.revision) && [0,1].includes(row.redrawCount));
+  if(row.kind==='RESUME')check(row.ruleVersionId===flexRule&&text(row.location));
   if(row.kind==='RETURN')check(row.ruleVersionId==='BLIND_BOX_R4'&&text(row.location)&&text(row.designationId)&&/^[\w-]{1,128}$/.test(row.designationId));
   if (['DRAWN','CONFIRMED'].includes(row.status)) check(text(row.selected?.modelLabel) && year(row.selected.modelYear) && text(row.selected.lessorName));
   const deliveryLabels={PUBLISHED:'核对本次交付凭据',CUSTOMER_CONFIRMED:'查看已确认交付凭据',COMPLETED:'查看实际交付记录',OBJECTION_SUBMITTED:'查看交付异议'};
@@ -158,6 +159,15 @@ function createBlindBoxAllocationApi(config, request, platform) {
       (action==='WITHDRAW'||action==='REQUEST'&&Number.isSafeInteger(plannedAt)));
     return call('POST',path,{action,revision:r,sourceHash,idempotencyKey,...(action==='REQUEST'?{plannedAt}:{})});
   }
-  return {getDrawServiceMonths,drawAdvance,drawPause,designationOrders,designationRequest,getRotationNotices:inbox,getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
+  async function drawResume(id,input){
+    check(typeof id==='string'&&/^[\w-]{1,128}$/.test(id));
+    const path=base+'orders/'+pathId(id)+'/flex-resume';
+    if(input===undefined)return call('GET',path);
+    const {action,revision:r,sourceHash,idempotencyKey,plannedAt,location,scarce}=input;
+    check(revision(r)&&sha256(sourceHash)&&text(idempotencyKey)&&
+      (action==='WITHDRAW'||action==='REQUEST'&&Number.isSafeInteger(plannedAt)&&text(location)&&typeof scarce==='boolean'));
+    return call('POST',path,{action,revision:r,sourceHash,idempotencyKey,...(action==='REQUEST'?{plannedAt,location,scarce}:{})});
+  }
+  return {getDrawServiceMonths,drawResume,drawAdvance,drawPause,designationOrders,designationRequest,getRotationNotices:inbox,getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
 }
 module.exports={createBlindBoxAllocationApi};

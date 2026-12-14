@@ -123,3 +123,69 @@ test('R5 pause binds the signed session and revision, withdrawal is a separate a
  p.change();await p.page.changePause(req);
  assert.equal(commands.length,2);assert.equal(p.page.data.view,null);
 });
+
+function atRest(){
+ const order=drawLedger(),b=order.balance;
+ Object.assign(b,{state:'PAUSED',earliestPauseAt:null,earliestResumeAt:b.asOf+7*86400000,rotationAt:null,noticeBy:null});
+ order.segments[0].state=b.state;
+ const raw={asOf:b.asOf,enabled:true,state:'AVAILABLE',actions:['REQUEST'],revision:2,sourceHash:'9'.repeat(64),
+  window:{from:b.earliestResumeAt,through:b.expiresAt-1,scarce:false,excused:false},
+  rareWindow:{from:b.earliestResumeAt+10000,through:b.expiresAt-1,scarce:true,excused:false},
+  expiresAt:b.expiresAt,paidLeftMs:b.paidLeftMs,totalLeftMs:b.totalLeftMs,earliestResumeAt:b.earliestResumeAt};
+ return {order,b,raw};
+}
+test('resume validates the same balance and the confirmed pickup before opening a new free draw',async()=>{
+ const {order,b,raw}=atRest(),{page,nav,service,change}=instance();
+ service.getDrawServiceMonths=async()=>order;
+ const view=model.calendar(order);
+ assert.throws(()=>model.resumeView({...raw,paidLeftMs:0},view));
+ assert.throws(()=>model.resumeView({...raw,actions:['APPROVE']},view));
+ assert.equal(model.resumeView(raw,view).request,true);
+ const posted=[];
+ service.drawResume=async(id,input)=>{
+  if(!input)return raw;
+  posted.push(input);
+  return {...raw,state:'REQUESTED',actions:['WITHDRAW'],revision:3,location:input.location,scarce:input.scarce,
+   plannedAt:input.plannedAt,requestedAt:b.asOf};
+ };
+ await page.onShow();
+ assert.equal(page.data.resume.request,true);
+ const submit={currentTarget:{dataset:{action:'REQUEST'}}};
+ await page.changeResume(submit);
+ assert.equal(posted.length,0);
+ page.pickResume({currentTarget:{dataset:{field:'location'}},detail:{value:' 测试交车点 '}});
+ await Promise.all([page.changeResume(submit),page.changeResume(submit)]);
+ assert.equal(posted.length,1);assert.equal(posted[0].location,'测试交车点');
+ assert.equal(posted[0].revision,raw.revision);
+ assert.equal(posted[0].fee,undefined);
+ assert.equal(posted[0].plannedAt>=b.earliestResumeAt,true);
+ assert.equal(page.data.resume.withdraw,true);
+ page.openResume();
+ assert.equal(nav.length,0);
+ const approved={...raw,state:'APPROVED',actions:[],allocationStatus:'READY',allocationId:'back-in-use',
+  receiver:'服务点',returnLocation:'测试交还点',location:'测试交车点',scarce:false,requestedAt:b.asOf,
+  plannedAt:posted[0].plannedAt,endsAt:posted[0].plannedAt+30*86400000};
+ service.drawResume=async()=>approved;
+ await page.reload();page.openResume();
+ assert.deepEqual(nav,['/pages/blind-box-allocation/index?orderId=sub-01&allocationId=back-in-use&resume=1']);
+ change();page.openResume();
+ assert.equal(nav.length,1);
+ assert.throws(()=>model.resumeView({...approved,allocationId:'../bad'},view));
+});
+test('resume requires the new signed rule and a verified customer session',async()=>{
+ const calls=[],session={token:'test',customer:{id:'a'},expiresAt:'2099-01-01'};
+ const sample={id:'test-car',orderId:'sub-01',kind:'RESUME',location:'提车点',status:'READY',revision:1,redrawCount:0,
+  startsAt:'2027-01-31T01:00:00.000Z',endsAt:'2027-03-02T01:00:00.000Z',ruleVersionId:'BLIND_BOX_FLEX_30D_V1'};
+ const api=createBlindBoxAllocationApi({apiBase:'https://test.invalid',storageKey:'luxury'},
+  req=>{calls.push(req.url);req.success({statusCode:200,data:{items:[sample],serviceCalendarVersion:1}});},{getStorageSync:()=>session});
+ assert.equal((await api.getBlindBoxAllocations('sub-01'))[0].kind,'RESUME');
+ sample.ruleVersionId='BLIND_BOX_R4';
+ await assert.rejects(api.getBlindBoxAllocations('sub-01'));
+ await api.drawResume('sub-01');
+ assert.match(calls.at(-1),/orders\/sub-01\/flex-resume$/);
+ await assert.rejects(api.drawResume('../bad'));
+ await assert.rejects(api.drawResume('sub-01',{action:'APPROVE'}));
+ session.token='';
+ await assert.rejects(api.drawResume('sub-01'));
+ assert.equal(calls.length,3);
+});

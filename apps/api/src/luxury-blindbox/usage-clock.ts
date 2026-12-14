@@ -1,3 +1,4 @@
+import {gapWindow,type Gap} from './flex-gaps';
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {day,periods,shanghaiDay} from '../usage/rules';
@@ -8,7 +9,7 @@ import {serviceBounds,voluntaryKilometers} from './segment-policy';
 
 type Source={id:string;startsAt:Date;endsAt:Date;segmentMonths:number};
 type Delivery={deliveryHandoverId:string;deliveredAt:Date};
-type Row={drawPauseEventId?:string|null;drawPauseAllowanceKm?:number|null;drawPauseAt?:Date|null;status?:string;sequence?:number;pricingSnapshot?:unknown;startDate?:Date;endDate?:Date;effectiveEndDate?:Date};
+type Row={drawGaps?:unknown;drawPauseEventId?:string|null;drawPauseAllowanceKm?:number|null;drawPauseAt?:Date|null;status?:string;sequence?:number;pricingSnapshot?:unknown;startDate?:Date;endDate?:Date;effectiveEndDate?:Date};
 function valid(ok:unknown):asserts ok{
  ensure(ok,409,'BLIND_BOX_CLOCK_SOURCE','请核对抽卡服务月与本段实际交付、约定时段和用量记录');
 }
@@ -46,6 +47,7 @@ export function flexClockRow(reservationId:string,deliveryId:string,anchor:numbe
 
 export function drawUsageBoundary(p:Row){
  const pricing=p.pricingSnapshot as {policyVersion?:string;drawClock?:any;baseAllowanceKm?:number}|null;
+ valid(p.drawGaps==null||pricing?.policyVersion===flexRule&&Object.hasOwn(pricing,'drawClock'));
  const hasPause=p.drawPauseEventId!=null||p.drawPauseAt!=null||p.drawPauseAllowanceKm!=null;
  if(!pricing||!Object.hasOwn(pricing,'drawClock')){
   valid(!hasPause);return null;
@@ -54,9 +56,11 @@ export function drawUsageBoundary(p:Row){
  if(pricing.policyVersion===flexRule){
   valid(c?.schema==='PAID_USAGE_30D_V1'&&typeof c.deliveryId==='string'&&typeof c.reservationId==='string'&&!hasPause);
   const slot=flexClockRow(c.reservationId,c.deliveryId,c.anchor,c.month,{policyVersion:flexRule});
-  valid(p.sequence===slot.sequence&&p.startDate&&+p.startDate===+slot.startDate&&p.endDate&&+p.endDate===+slot.endDate&&
-   p.effectiveEndDate&&+p.effectiveEndDate===+slot.endDate&&c.limit===slot.pricingSnapshot.drawClock.limit);
-  return {start:c.anchor as number,end:c.limit as number,nominalEnd:c.limit as number,limited:false,pause:undefined,
+  const {gaps,until}=gapWindow(p.drawGaps,c.anchor);
+  const endDate=new Date(shanghaiDay(new Date(until)));
+  valid(p.sequence===slot.sequence&&p.startDate&&+p.startDate===+slot.startDate&&p.endDate&&+p.endDate===+endDate&&
+   p.effectiveEndDate&&+p.effectiveEndDate===+endDate&&c.limit===slot.pricingSnapshot.drawClock.limit);
+  return {start:c.anchor as number,end:until,nominalEnd:c.limit as number,limited:false,pause:undefined,gaps,
    anchor:c.anchor as number,deliveryId:c.deliveryId as string,reservationId:c.reservationId as string};
  }
  valid(pricing.policyVersion===blindBoxR4RuleVersion&&c?.schema==='ACTUAL_DELIVERY_V1'&&
@@ -109,17 +113,24 @@ export function drawSlotSource(rows:Row[],s:Source,h:Delivery,pricing:{policyVer
  return {anchor:legacy?+s.startsAt:+h.deliveredAt,legacy};
 }
 
-type Reading={status:string;startAt:Date;endAt:Date|null;endReadingKm:number|null;readingId?:string|null};
+type Reading={assignmentId?:string;status:string;startAt:Date;endAt:Date|null;endReadingKm:number|null;readingId?:string|null};
 export function drawReceiptReady(p:Row,rows:Reading[]){
  const b=drawUsageBoundary(p);
  if(!b||b.limited||!rows.length)return false;
- let cursor=b.start;
+ const gaps:Gap[]='gaps' in b&&b.gaps?b.gaps:[];
+ let cursor=b.start,used=0,prior:string|undefined;
  for(const r of rows){
+  const gap=gaps[used];
+  if(gap&&gap.from===cursor){
+   if(gap.out!==prior||gap.back!==r.assignmentId)return false;
+   cursor=gap.to;used++;
+  }
+  prior=r.assignmentId;
   if(r.status!=='READY'||!Number.isSafeInteger(r.endReadingKm)||r.endReadingKm!<0||+r.startAt!==cursor)return false;
   // An independently approved boundary reading closes a through-going car.
   const stop=r.endAt?+r.endAt:r.readingId?b.end:NaN;
   if(!Number.isSafeInteger(stop)||stop<=cursor||stop>b.end)return false;
   cursor=stop;
  }
- return cursor===b.end;
+ return cursor===b.end&&used===gaps.length;
 }

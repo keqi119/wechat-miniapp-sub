@@ -26,6 +26,12 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
  const errors:string[]=[];
  let readsPause=0,paused=false,flaky=true;
  const flexCommands:any[]=[];
+ const resumes:any[]=[];
+ const getResume=()=>({orderId:'demo',revision:1+resumes.length,enabled:true,sourceHash:'c'.repeat(64),
+  state:resumes.length?'APPROVED':'REQUESTED',location:'本地交接点',requestedAt:at('2027-03-14'),plannedAt:at('2027-03-27'),
+  asOf:at('2027-03-15'),earliestResumeAt:at('2027-03-19'),expiresAt:at('2028-01-31'),scarce:false,
+  ...(resumes.length?{endsAt:at('2027-04-26'),returnLocation:resumes[0].returnLocation,receiver:resumes[0].receiver,allocationStatus:'READY',allocationId:'resume-car'}:
+   {availableVehicles:2}),actions:resumes.length?['CANCEL']:['APPROVE','DECLINE']});
  const flexApproval=()=>({orderId:'demo',state:flexCommands.length?'APPROVED':'REQUESTED',
    asOf:at('2027-03-12'),enabled:true,revision:flexCommands.length+1,sourceHash:'e'.repeat(64),
    requestedAt:at('2027-03-11'),plannedAt:at('2027-03-14'),actions:flexCommands.length?[]:['APPROVE','DECLINE'],
@@ -56,6 +62,12 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
   balance,segments:[{state:balance.state,delivered:first,reservedFrom:first-60_000,months}]};
 }
  function fixture(){
+  if(scenario==='resume'){
+   const row=drawLedger();
+   Object.assign(row.balance,{asOf:at('2027-03-15'),state:'PAUSED',earliestPauseAt:null,earliestResumeAt:at('2027-03-19'),rotationAt:null,noticeBy:null});
+   row.segments[0].state='PAUSED';
+   return {...row,orderId:'demo'};
+  }
   if(scenario==='flex')return {orderId:'demo',...drawLedger()};
   const gap=scenario==='review',empty=scenario==='empty',using=scenario==='using';
   return {orderId:scenario==='wrong'?'foreign':'demo',total:6,minimum:3,kilometers:1500,
@@ -81,7 +93,13 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
    if(p==='/api/admin/luxury/blind-box/orders/demo/segments'&&req.method()==='GET'){
     reads++;return route.fulfill({json:fixture()});
    }
+   if(p==='/api/admin/luxury/blind-box/orders/demo/flex-resume'){
+    if(req.method()==='POST')resumes.push(req.postDataJSON());
+    return route.fulfill({json:getResume()});
+   }
    if(p==='/api/admin/luxury/blind-box/orders/demo/flex-pause'){
+    if(scenario==='resume')return route.fulfill({json:{...flexApproval(),state:'PAUSED',effectiveAt:at('2027-03-12'),
+     requestedAt:at('2027-03-09'),plannedAt:at('2027-03-12'),earliestResumeAt:at('2027-03-19'),actions:[]}});
     if(req.method()==='POST')flexCommands.push(req.postDataJSON());
     return route.fulfill({json:flexApproval()});
    }
@@ -99,7 +117,7 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
   assert.equal(reads,0);
   const opener=page.getByRole('button',{name:'核对服务月'});
   await opener.click();
-  for(const [key,label] of [['early','预计剩余 4 个月'],['review','交接之间存在空档'],['using','使用中'],['empty','尚未实际交车'],['flex','已付可用'],['wrong','与当前订单不一致']]){
+  for(const [key,label] of [['early','预计剩余 4 个月'],['review','交接之间存在空档'],['using','使用中'],['empty','尚未实际交车'],['flex','已付可用'],['resume','待安排恢复'],['wrong','与当前订单不一致']]){
    scenario=key;
    if(key!=='early')await page.getByRole('button',{name:'刷新服务月'}).click();
    const panel=page.locator('.draw-ledger');
@@ -138,6 +156,32 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
     assert.equal(input.action,'APPROVE');assert.equal(input.receiver,'合成服务点');assert.ok(input.idempotencyKey.length>=8);
 
    }
+   if(key==='resume'){
+    const restore=panel.locator('.draw-resume');
+    await expect(panel.getByRole('button',{name:/刷新/})).toHaveCount(1);
+    await expect(panel.locator('.draw-flex-pause').first()).toHaveClass(/draw-resume/);
+    await expect(panel.getByText('上次交还记录')).toBeVisible();
+    await expect(restore).toContainText('可用实车');
+    await expect(restore).toContainText('2 台');
+    await expect(restore).toContainText('2027-03-27');
+    const accept=restore.getByRole('button',{name:'确认安排并预留实车'});
+    await expect(accept).toBeDisabled();
+    await restore.getByLabel('交接服务点或人员').fill('本地交接站');
+    await restore.getByLabel('计划交还地点').fill('本地交还点');
+    await expect(accept).toBeEnabled();
+    for(const width of [1440,768,390,320]){
+     await page.setViewportSize({width,height:820});
+     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+     await restore.screenshot({path:dir+'/resuming-'+width+'.png'});
+    }
+    await accept.click();
+    await expect(restore).toContainText('待客户免费首抽');
+    await expect(restore).toContainText('本地交还点');
+    assert.equal(resumes.length,1);assert.equal(resumes[0].sourceHash,'c'.repeat(64));
+    assert.equal(resumes[0].action,'APPROVE');assert.equal(resumes[0].receiver,'本地交接站');
+    await restore.getByText('取消本次预约',{exact:true}).click();
+    await expect(restore.getByRole('button',{name:'确认取消预约'})).toBeDisabled();
+   }
    if(key==='wrong')continue;
    for(const width of [1440,768,390,320]){
     await page.setViewportSize({width,height:844});
@@ -145,7 +189,7 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
     await panel.screenshot({path:dir+'/'+key+'-'+width+'.png'});
    }
   }
-  assert.equal(reads,6);assert.deepEqual(errors,[]);
+  assert.equal(reads,7);assert.deepEqual(errors,[]);
   await page.getByRole('button',{name:'收起服务月'}).click();await expect(opener).toBeVisible();
    assert.equal(readsPause,0);
    const panel=page.locator('.draw-pause');

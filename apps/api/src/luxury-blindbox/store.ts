@@ -31,9 +31,10 @@ const requiredFacts=z.object({
  reservationId:id,packageHash:z.string().regex(/^[a-f0-9]{64}$/),contractId:id,signedFileId:id,archiveVersionId:id,
  paidBillIds:z.array(id).min(2).max(13),paymentIds:z.array(id).min(2),
 }).strict();
-type Readiness=({status:string;reservation:BlindBoxReservation;proof:BlindBoxPromotionProof;rotation?:undefined}|
+type Readiness=({status:string;reservation:BlindBoxReservation;rotation?:undefined;recovery?:undefined;
+ resume:Awaited<ReturnType<typeof import('./flex-resume-events').liveResume>>})|({resume?:undefined}&(({status:string;reservation:BlindBoxReservation;proof:BlindBoxPromotionProof;rotation?:undefined}|
  {status:string;reservation:BlindBoxReservation;rotation:{proof:RotationProof;source:Awaited<ReturnType<typeof rotationSource>>}})&{recovery?:undefined}|{
- status:string;reservation:BlindBoxReservation;rotation?:undefined;recovery:Awaited<ReturnType<typeof import('./designation-recovery').readRecovery>>};
+ status:string;reservation:BlindBoxReservation;rotation?:undefined;recovery:Awaited<ReturnType<typeof import('./designation-recovery').readRecovery>>}));
 
 export function blindBoxDrawStore(tx:Tx,points?:BlindBoxPoints):DrawStore{
  const reservations=blindBoxReservationStore(tx);
@@ -55,7 +56,10 @@ export function blindBoxDrawStore(tx:Tx,points?:BlindBoxPoints):DrawStore{
    if(!order)return null;
    const pool=poolScopeSchema.safeParse(row.poolSnapshot),status=states.safeParse(row.status);
    ensure(pool.success&&status.success,409,'BLIND_BOX_SOURCE_INVALID','配车单的冻结来源不完整，请联系运营核对');
-   if(row.sourceKey.startsWith('recovery:')){
+   if(row.sourceKey.startsWith('resume:')){
+    const resume=await (await import('./flex-resume-events')).liveResume(tx,row,new Date());
+    facts={status:order.status,reservation:resume.reservation,resume};
+   }else if(row.sourceKey.startsWith('recovery:')){
     const recovery=await (await import('./designation-recovery')).readRecovery(tx,row,new Date());
     facts={status:order.status,reservation:recovery.source.reservation,recovery};
    }else if(row.sourceKey.startsWith('rotation:')){
@@ -103,6 +107,12 @@ export function blindBoxDrawStore(tx:Tx,points?:BlindBoxPoints):DrawStore{
    return allocation;
   },
   async verifyReady(allocation,at){
+   if(facts?.resume){
+    ensure(allocation.current&&at<allocation.endsAt&&facts.status==='ACTIVE',
+     409,'DRAW_RESUME_CHANGED','恢复预约或实车占用已变化，请重新核对');
+    verifiedAt=at;
+    return;
+   }
    if(facts?.recovery){
     ensure(allocation.current&&at<allocation.endsAt,409,'BLIND_BOX_RETURN_WINDOW','返程档期或车源占用已失效，请联系运营核对');
     await (await import('./designation-recovery')).requireLiveRecovery(tx,facts.recovery.source);
@@ -144,8 +154,8 @@ export function blindBoxDrawStore(tx:Tx,points?:BlindBoxPoints):DrawStore{
   async eligibleStock(allocation){
    ensure(facts&&verifiedAt,409,'BLIND_BOX_ORDER_NOT_READY','订单尚未满足开盒条件');
    const held=await requireOwnedBlindBoxHold(tx,allocation);
-   const frozen=facts.recovery?.proof.fallback??facts.rotation?.proof.fallback??facts.reservation.supplySnapshot;
-   if(!facts.recovery&&!facts.rotation&&isDrawRule(allocation.ruleVersionId)){
+   const frozen=facts.resume?.proof.fallback??facts.recovery?.proof.fallback??facts.rotation?.proof.fallback??facts.reservation.supplySnapshot;
+   if(!facts.resume&&!facts.recovery&&!facts.rotation&&isDrawRule(allocation.ruleVersionId)){
     const segment={...allocation,endsAt:facts.reservation.endsAt};
     const ownHold=held?{id:held.id,vehicleId:held.vehicleId}:undefined;
     verifiedCandidates=(await readBlindBoxSegmentCapacity(tx,segment,allocation.ruleVersionId,verifiedAt,{ownHold})).vehicles;
@@ -223,8 +233,9 @@ export function blindBoxDrawStore(tx:Tx,points?:BlindBoxPoints):DrawStore{
    ensure(source&&fresh&&source.vehicleId===fresh.id&&source.vehicleModelId===fresh.modelId&&source.agreementVersionId===fresh.agreementVersionId&&
     source.holdId===allocation.current?.holdId&&source.revision===allocation.revision,
     409,'BLIND_BOX_CONFIRMED_STOCK_CHANGED','车辆或合作协议来源已更新，请联系运营核对');
-   const snapshot=facts?.rotation&&verifiedAt&&allocation.ruleVersionId===flexRule?
-    {...facts.rotation.proof,position:await freezeDrawPosition(tx,allocation.orderId,verifiedAt)}:null;
+   const continuing=facts?.resume??facts?.rotation;
+   const snapshot=continuing&&verifiedAt&&allocation.ruleVersionId===flexRule?
+    {...continuing.proof,position:await freezeDrawPosition(tx,allocation.orderId,verifiedAt)}:null;
    const result=await tx.luxuryBlindBoxAllocation.updateMany({
     where:{id:allocation.id,status:'DRAWN',revision:allocation.revision,currentHoldId:allocation.current?.holdId},
     data:{status:'CONFIRMED',revision:{increment:1},...(snapshot?{readinessSnapshot:snapshot,updatedAt:verifiedAt}:{})},

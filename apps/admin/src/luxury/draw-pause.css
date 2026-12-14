@@ -1,3 +1,6 @@
+.draw-pause-history{border-top:1px solid #dce5ef;margin-top:8px;padding:12px 0 2px}
+.draw-pause-history>summary{cursor:pointer;color:#33577f}
+.draw-pause-history .draw-flex-pause{margin-top:4px;border:0}
 .draw-flex-pause{margin-top:14px;padding-top:12px;border-top:1px solid #d2dde7;overflow-wrap:anywhere}
 .draw-flex-pause .draw-ledger-line strong{font-size:13px;color:#835408}
 .draw-flex-pause .flex-appointments{display:flex;align-items:end;flex-wrap:wrap;gap:12px;margin-top:12px}

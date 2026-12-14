@@ -10,6 +10,8 @@ import {initialId} from './initial-input';
 import {customerRotationInbox,rotationQueue} from './rotation-queue';
 import {publishRotationNotice,receiveRotationNotice} from './rotation-notices';
 import {blindBoxKind} from './reservations';
+import {readResume,changeResume} from './flex-resume-service';
+import {resumeProof} from './flex-resume-policy';
 import {readFlexPause,changeFlexPause} from './flex-pause-service';
 import {readPause,changePause} from './pause-service';
 import {advanceView,requestAdvance} from './flex-advance';
@@ -55,6 +57,29 @@ export class LuxuryBlindBoxRotationController{
    if(prepared.status==='READY')await publishRotationNotice(tx,orderId,prepared.id,new Date());
    return prepared;
   });
+ }
+
+ @Get('admin/luxury/blind-box/orders/:id/flex-resume')
+ inspectResume(@Param('id') id:string,@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   await staffActor(tx,req,false);
+   return readResume(tx,initialId.parse(id));
+  });
+ }
+
+ @Get('customer/luxury/blind-box/orders/:id/flex-resume')
+ myResume(@Param('id') id:string,@Req() req:unknown){
+  return this.db.serial(async tx=>readResume(tx,initialId.parse(id),await customerScope(tx,req)));
+ }
+
+ @Post('admin/luxury/blind-box/orders/:id/flex-resume')
+ decideResume(@Param('id') id:string,@Body() value:unknown,@Req() req:unknown){
+  return this.db.serial(async tx=>changeResume(tx,initialId.parse(id),{staffId:(await staffActor(tx,req,true)).id},value));
+ }
+
+ @Post('customer/luxury/blind-box/orders/:id/flex-resume')
+ askResume(@Param('id') id:string,@Body() value:unknown,@Req() req:unknown){
+  return this.db.serial(async tx=>changeResume(tx,initialId.parse(id),{customer:await customerScope(tx,req)},value));
  }
 
  @Get('admin/luxury/blind-box/orders/:id/flex-pause')
@@ -162,6 +187,8 @@ export class LuxuryBlindBoxRotationController{
    for(const row of rows){
     const parsed=rotationProof.safeParse(row.readinessSnapshot);
     const rotation=row.sourceKey.startsWith('rotation:');
+    const resumed=row.sourceKey.startsWith('resume:')?resumeProof.safeParse(row.readinessSnapshot):null;
+    if(resumed&&(!resumed.success||row.sourceKey!=='resume:'+resumed.data.approvalHash))continue;
     const returning=row.sourceKey.startsWith('recovery:');
     const proof=returning?recoveryProof.safeParse(row.readinessSnapshot):null;
     if(returning&&(!proof?.success||row.sourceKey!=='recovery:'+proof.data.custodyId))continue;
@@ -170,7 +197,7 @@ export class LuxuryBlindBoxRotationController{
      id:parsed.data.custodyId,contractId:row.contractId,orderId,customerId:owner.customerId,
     }}):null;
     if(rotation&&!current)continue;
-    if(row.status!=='CONFIRMED'&&(row.endsAt<=now||(returning?order.status!=='ACTIVE':rotation?
+    if(row.status!=='CONFIRMED'&&(row.endsAt<=now||(resumed?order.status!=='ACTIVE'||!!order.currentAssignmentId:returning?order.status!=='ACTIVE':rotation?
      order.status!=='ACTIVE'||(current?.returnedAt?current.returnKind!=='ROTATION'||order.currentAssignmentId!==null:order.currentAssignmentId!==current?.assignmentId):
      order.status!=='AWAITING_HANDOVER')))continue;
     const draw=row.draws[0];
@@ -184,7 +211,8 @@ export class LuxuryBlindBoxRotationController{
      orderId,customerId:owner.customerId,archiveVersion:{archive:{subjectType:'BLIND_BOX_ALLOCATION',subjectId:row.id}},
     },select:{id:true,kind:true,status:true}}):[];
     items.push({
-     id:row.id,orderId,ruleVersionId:row.ruleVersionId,kind:returning?'RETURN':rotation?'ROTATION':'INITIAL',status:row.status,revision:row.revision,redrawCount:row.redrawCount,handovers:row.handovers,documents:docs,
+     id:row.id,orderId,ruleVersionId:row.ruleVersionId,kind:resumed?'RESUME':returning?'RETURN':rotation?'ROTATION':'INITIAL',status:row.status,revision:row.revision,redrawCount:row.redrawCount,handovers:row.handovers,documents:docs,
+     ...(resumed?.success?{location:resumed.data.handoverLocation}:{}),
      ...(proof?.success?{location:proof.data.handoverLocation,designationId:proof.data.designationId}:{}),
      startsAt:row.startsAt,endsAt:row.endsAt,...(current&&parsed.success?{
       location:parsed.data.handoverLocation,deadlineAt:deadline,noticeDueAt:deadline&&new Date(+deadline-72*3600000),

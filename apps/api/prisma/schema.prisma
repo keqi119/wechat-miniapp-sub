@@ -1303,6 +1303,7 @@ model UsageAccount {
 }
 model UsagePeriod {
  luxurySegmentId String?
+ drawGaps Json?
  drawPauseEventId String? @unique(map:"UsagePeriod_drawPause_key")
  drawPauseAt DateTime?
  drawPauseAllowanceKm Int?
@@ -2472,6 +2473,25 @@ model LuxuryDrawPause {
  @@index([orderId,revision],map:"LDPause_order_idx")
 }
 
+model LuxuryDrawResume {
+ id String @id @default(cuid())
+ reservationId String
+ orderId String
+ customerId String
+ appId String
+ reservation LuxuryBlindBoxReservation @relation(fields:[reservationId,orderId,customerId,appId],references:[id,orderId,customerId,appId],onDelete:Restrict,onUpdate:Restrict,map:"LDResume_reservation_fkey")
+ revision Int
+ actorType String
+ actorId String
+ action String
+ occurredAt DateTime @db.Timestamp(3)
+ priorHash String?
+ eventHash String @unique
+ source Json
+ @@unique([reservationId,revision],map:"LDResume_revision_key")
+ @@index([orderId,revision],map:"LDResume_order_idx")
+}
+
 model LuxuryDrawAdvance {
  billId String @id
  orderId String
@@ -2492,6 +2512,7 @@ model LuxuryDrawAdvance {
 }
 model LuxuryBlindBoxReservation {
  flexPauses LuxuryDrawPause[]
+ flexResumes LuxuryDrawResume[]
  advances LuxuryDrawAdvance[]
  pauseEvents LuxuryBlindBoxPauseEvent[]
  @@unique([id,orderId,customerId,appId],map:"LBBReservation_pause_key")

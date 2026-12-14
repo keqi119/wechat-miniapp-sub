@@ -35,20 +35,24 @@ async function continuedUse(tx:Tx,p:DrawUse,s:FlexBalance):Promise<NextUse|null>
   return {kind:'ACTIVE',proof:c.deliveryHandoverId,allocationId:c.allocationId,
    from,until:Math.min(+c.rotationDueAt,+c.segmentEndAt,from+flexMillis.period)};
  }
- if(s.state!=='RETURNED'||order.currentAssignmentId||c.returnKind!=='ROTATION'||!c.receiptEventId||!c.returnedAt)return null;
- const row=await tx.luxuryBlindBoxAllocation.findFirst({where:{sourceKey:'rotation:'+c.id,orderId:order.id,status:'CONFIRMED',
+ const resume=s.state==='PAUSED'&&c.returnKind==='SEGMENT_RETURN';
+ if((!resume&&(s.state!=='RETURNED'||c.returnKind!=='ROTATION'))||order.currentAssignmentId||!c.receiptEventId||!c.returnedAt)return null;
+ const row=await tx.luxuryBlindBoxAllocation.findFirst({where:{
+  sourceKey:resume?{startsWith:'resume:'}:'rotation:'+c.id,...(resume?{custodies:{none:{}},startsAt:{gte:c.returnedAt}}:{}),
+  orderId:order.id,status:'CONFIRMED',
   customerId:signed.customerId,appId:signed.appId,contractId:signed.contractId,ruleVersionId:flexRule,poolVersionId:r.poolVersionId}});
  const at=new Date(s.asOf);
- if(!row?.currentVehicleId||!row.currentHoldId||row.currentVehicleId===c.vehicleId||row.updatedAt>at||
+ if(!row?.currentVehicleId||!row.currentHoldId||(!resume&&row.currentVehicleId===c.vehicleId)||row.updatedAt>at||
   row.startsAt>at||row.endsAt<=at||!await tx.vehicleHold.count({where:{id:row.currentHoldId,orderId:order.id,
    vehicleId:row.currentVehicleId,blindBoxAllocationId:row.id,status:'HELD',kind:blindBoxKind}}))return null;
+ if(resume)await (await import('./flex-resume-events')).resumeEvidence(tx,row,c);
  const pkg=parseBlindBoxPackageSnapshot(r.packageSnapshot);
  const stock=await readBlindBoxWindowStock(tx,{startsAt:at,
   endsAt:new Date(Math.min(s.expiresAt,s.asOf+s.totalLeftMs,s.asOf+flexMillis.period)),scope:pkg.scope},at,
   {vehicleId:row.currentVehicleId,ownHold:{id:row.currentHoldId,vehicleId:row.currentVehicleId},requireInsurance:true});
  if(!stock.some(car=>car.id===row.currentVehicleId))return null;
  const docs=await requireBlindBoxDeliveryDocuments(tx,row.id,order.id,row.currentVehicleId,at);
- return {kind:'ROTATION',proof:canonicalHash({receipt:c.receiptEventId,returnedAt:+c.returnedAt,
+ return {kind:resume?'RESUME':'ROTATION',proof:canonicalHash({receipt:c.receiptEventId,returnedAt:+c.returnedAt,
   hold:row.currentHoldId,vehicle:row.currentVehicleId,revision:row.revision,docs}),
   allocationId:row.id,from:Math.max(+c.returnedAt,+row.startsAt,+row.updatedAt),until:+row.endsAt};
 }

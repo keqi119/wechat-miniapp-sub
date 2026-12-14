@@ -52,8 +52,9 @@ export async function readAllocationSigningSource(tx:Tx,allocationId:string){
   signedParties.push({role:'ACTUAL_OWNER',partyId:owner.id,name:owner.name,subjectType:owner.subjectType,creditCode:owner.creditCode??undefined});
  }
  const rot=row.sourceKey.startsWith('rotation:')?rotationProof.parse(row.readinessSnapshot):null;
+ const resumed=row.sourceKey.startsWith('resume:')?await (await import('./flex-resume-events')).signedResume(tx,row):null;
  const restored=row.sourceKey.startsWith('recovery:')?await (await import('./designation-recovery')).readRecovery(tx,row,new Date()):null;
- const segmentId=restored?.proof.segmentReservationId??rot?.segmentReservationId??plan.blindBoxReservation.id;
+ const segmentId=resumed?.proof.segmentReservationId??restored?.proof.segmentReservationId??rot?.segmentReservationId??plan.blindBoxReservation.id;
  const segment=await tx.luxuryBlindBoxReservation.findFirstOrThrow({where:{id:segmentId,orderId:row.orderId,customerId:row.customerId,status:'PROMOTED'}});
  const prior=rot?await tx.luxuryBlindBoxCustody.findFirstOrThrow({where:{id:rot.custodyId,contractId:row.contractId,orderId:row.orderId},}):null;
  const terms=parseBlindBoxR4Terms(plan.blindBoxQuote?.orderTerms,plan.months);
@@ -69,12 +70,15 @@ export async function readAllocationSigningSource(tx:Tx,allocationId:string){
  const depositAvailable=depositPayments.reduce((sum,p)=>sum+depositPaymentCapacity(p,p.depositApplications),0);
  const deadline=prior?await readEffectiveRotationDeadline(tx,prior):null;
  const flex=pkg.ruleVersionId===flexRule;
+ const position=resumed?.proof.position??rot?.position;
+ if(resumed)ensure(position&&resumed.prior.returnedAt,409,'DRAW_BALANCE_SOURCE','请先核对再次启用时的余额和交还凭据');
  const facts={
-  ...(flex?{term:flexTerms(plan.months),...(rot?.position?{position:rot.position}:{})}:{}),
+  ...(flex?{term:flexTerms(plan.months),...(position?{position}:{})}:{}),
   orderId:row.orderId,customerId:row.customerId,allocationId:row.id,allocationRevision:row.revision,mainContractId:row.contractId,mainNumber:base.archiveVersion.contractNumber,
   packageName:pkg.name,packageVersion:pkg.version,poolVersionId:row.poolVersionId,packageHash:pkg.snapshotHash,ruleVersionId:pkg.ruleVersionId,
-  segmentId,segmentEndAt:(flex&&prior?prior.segmentEndAt:segment.endsAt).toISOString(),startsAt:row.startsAt.toISOString(),endsAt:row.endsAt.toISOString(),confirmedAt:row.updatedAt.toISOString(),
-  location:restored?.proof.handoverLocation??rot?.handoverLocation??terms.handoverLocation,
+  segmentId,segmentEndAt:(resumed?new Date(resumed.proof.segmentEndAt):flex&&prior?prior.segmentEndAt:segment.endsAt).toISOString(),startsAt:row.startsAt.toISOString(),endsAt:row.endsAt.toISOString(),confirmedAt:row.updatedAt.toISOString(),
+  ...(resumed?(await import('./flex-resume-events')).resumeArchive(resumed):{}),
+  location:resumed?.proof.handoverLocation??restored?.proof.handoverLocation??rot?.handoverLocation??terms.handoverLocation,
   ...(restored?{recovery:{allocationId:restored.proof.priorAllocationId,designationId:restored.proof.designationId,
    oldVin:restored.source.s.v.f.manifest.vin,offerHash:restored.proof.offerHash,transferHash:restored.proof.transferHash,
    mechanism:(row.draws[0].candidateSnapshot as {mechanism:string}).mechanism}}:{}),
@@ -125,7 +129,7 @@ type FrozenTemplate=BlindBoxPackageSnapshot['documents']['allocation'];
 type FrozenVersion={templateId:string|null;templateVersion:number|null;scopeSnapshot:unknown;partiesSnapshot:unknown;businessSnapshotHash:string|null};
 const bindingFields=['allocationId','allocationRevision','orderId','mainContractId','customerId','packageHash','vehicleId','vin',
  'originalLessorId','actualLessorId','agreementVersionId','agreementHash','disclosureHash'] as const;
-type DeliveryBinding=Pick<AllocationFacts,typeof bindingFields[number]>;
+type DeliveryBinding=Pick<AllocationFacts,typeof bindingFields[number]>&Partial<Pick<AllocationFacts,'resume'|'position'>>;
 
 export function assertFrozenAllocationDocument(kind:AllocationDocumentKind,ref:FrozenTemplate,version:FrozenVersion,identity:DeliveryBinding){
  const role=allocationDocumentLabels[kind].role;
@@ -135,6 +139,8 @@ export function assertFrozenAllocationDocument(kind:AllocationDocumentKind,ref:F
  ensure(release?.matchesRef(role,ref)&&(facts?.ruleVersionId===release.rule||(!facts?.ruleVersionId&&release.rule!==flexRule))&&version.templateId===ref.id&&version.templateVersion===ref.version&&
   scope?.templateHash===hash(release.texts[role].content)&&document?.kind===kind&&document.allocationId===identity.allocationId&&
   canonicalHash(document.template??null)===canonicalHash(ref)&&facts&&bindingFields.every(field=>facts[field]===identity[field])&&
+  canonicalHash(facts.resume??null)===canonicalHash(identity.resume??null)&&
+  (!identity.resume||canonicalHash(facts.position??null)===canonicalHash(identity.position??null))&&
   Array.isArray(version.partiesSnapshot)&&canonicalHash({kind,ref,facts,parties:version.partiesSnapshot})===version.businessSnapshotHash,
   409,'BLIND_BOX_DELIVERY_DOCUMENT_SOURCE','签署时冻结的文书、实车、保险披露或出租方与本次交付不一致');
 }
