@@ -41,7 +41,7 @@
         <view class="detail-row"><text class="detail-key">普通车型超里程</text><text class="detail-value">{{entry.excessText}} / 公里</text></view>
       </view>
       <view class="detail-section">
-        <view class="detail-heading">套餐内车型<text class="detail-count">{{entry.models.length}} 款</text></view>
+        <view class="detail-heading">{{entry.randomYearCount ? '随机抽取范围' : '套餐内车型'}}<text class="detail-count">{{entry.models.length}} 款{{entry.randomYearCount ? ' · '+entry.randomYearCount+' 条年款' : ''}}</text></view>
         <view class="detail-copy">同款车型的不同年款合并为一项。图片仅作车型示意，抽取时以当期可用车型和公示概率为准。</view>
         <view class="package-model" wx:for="{{entry.models}}" wx:key="key">
           <image wx:if="{{item.poster}}" class="package-thumb" src="{{item.poster}}" webp="{{true}}" lazy-load="{{true}}" mode="aspectFit" data-key="{{item.key}}" data-src="{{item.poster}}" binderror="imageFailed" aria-label="{{item.label}}车型示意"/>
@@ -50,6 +50,11 @@
           <view class="detail-small">{{item.yearsText}}<text wx:if="{{item.scarce}}"> · 稀缺，视档期开放</text></view>
           </view>
         </view>
+      </view>
+      <view class="detail-section" wx:if="{{entry.designatedModels.length}}">
+        <view class="detail-heading">付费指定范围<text class="detail-count">{{entry.designatedModels.length}} 条年款</text></view>
+        <view class="detail-copy">可跨包指定以下车型，每次 3 至 14 天，另付 ¥999/日及 ¥800/次换用服务费。须提前预约并付款。</view>
+        <view class="package-model" wx:for="{{entry.designatedModels}}" wx:key="*this">{{item}}</view>
       </view>
       <view class="detail-section">
         <view class="detail-heading">抽卡与取消</view>

@@ -1,0 +1,33 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readTermDeposits,pricingRows,termsFor,startingRate} from './luxury/term-pricing.ts';
+import {prepaidTerms} from './luxury/maincar-prepaid.ts';
+import {sourceDraft} from './luxury/models.ts';
+const fees={3:4512300,6:4112300,12:3712300},deposits={3:7200000,6:6800001,12:5500000};
+const legacy=(version:number,months:3|6|12)=>({id:'v'+version,productId:'gt',version,months,status:'PUBLISHED',modelDefinitionIds:['gt20'],businessKind:'LUXURY_MAINCAR',configurationVersion:3,monthlyFeeAmount:fees[months]});
+test('current family table and pricing editor retain the actual period and ignore unrelated or unavailable rows',()=>{
+ const head=legacy(4,12),first=legacy(1,3),six=legacy(2,6),withdrawn={...legacy(3,12),status:'SUSPENDED',monthlyFeeAmount:4112300};
+ assert.deepEqual(pricingRows(withdrawn,[first,six,withdrawn]).map(t=>t.months),[3,6]);
+ assert.deepEqual(pricingRows({...withdrawn,termMonthlyFees:fees},[first,six,withdrawn]).map(t=>t.months),[3,6]);
+ const terms=pricingRows(head,[six,first,withdrawn,head,{...six,productId:'other',version:9}]);
+ assert.deepEqual(terms.map(t=>[t.months,t.monthlyFeeAmount,t.depositAmount]),[[3,4512300,9024600],[6,4112300,8224600],[12,3712300,7424600]]);
+ assert.deepEqual(startingRate(terms),{monthlyFeeAmount:3712300,from:true});
+ assert.equal(pricingRows(head,[{...six,modelDefinitionIds:['other']},head]).length,1);
+ assert.equal(pricingRows(head,[six,{...first,status:'DRAFT'},head]).length,2);
+ assert.deepEqual(termsFor({publishedTerms:terms,...head}),terms);
+ assert.deepEqual(startingRate(termsFor(head)),{monthlyFeeAmount:3712300,from:false});
+ assert.equal(pricingRows(first,[head,first]).length,1);
+ assert.deepEqual(pricingRows({...head,months:3,monthlyFeeAmount:fees[3],termMonthlyFees:fees,termDepositAmounts:deposits},[head]).map(t=>t.depositAmount),[7200000,6800001,5500000]);
+});
+test('amounts entered in yuan lock to their own term in fen and validate throughout confirmation',()=>{
+ const entry={3:'72000',6:'68000.01',12:'55000'};
+ assert.deepEqual(readTermDeposits(fees,entry),deposits);
+ for(const six of ['','0','-1','0.123','21474836.47','abc'])assert.throws(()=>readTermDeposits(fees,{...entry,6:six}));
+ const draft=sourceDraft({name:'GT',monthlyYuan:'45123',sixMonthlyYuan:'41123',twelveMonthlyYuan:'37123',depositYuan:entry,excessYuan:'15',mileagePerMonthKm:'2000',energyDescription:'自理',conditions:'适用',modelDefinitionIds:['gt20'],scarceVehicle:false});
+ assert.deepEqual(draft.termDepositAmounts,deposits);
+ const s={schema:'LUXURY_MAINCAR_SEGMENTED_V1',months:6,minimumTermMonths:3,monthlyFeeAmount:fees[6],firstMonthRentFen:fees[6],termMonthlyFees:fees,depositAmount:deposits[6],depositKind:'FIXED',termDepositAmounts:deposits,billingPolicy:'MAINCAR_30D_PREPAID_V1'};
+ assert.equal(prepaidTerms(s,6)?.ok,true);
+ assert.equal(prepaidTerms({...s,depositAmount:fees[6]*2},6)?.ok,false);
+ assert.equal(prepaidTerms({...s,termDepositAmounts:undefined},6)?.ok,false);
+ assert.equal(prepaidTerms({...s,termDepositAmounts:undefined,depositAmount:fees[6]*2,depositKind:'TWO_MONTHS'},6)?.ok,true);
+});

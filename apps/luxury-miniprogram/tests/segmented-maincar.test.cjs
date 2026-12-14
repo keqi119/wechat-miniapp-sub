@@ -6,6 +6,27 @@ const terms={schema:'LUXURY_MAINCAR_SEGMENTED_V1',offerId:'offer',offerVersionId
 const offer={...terms,id:'v',revision:1,status:'PUBLISHED',canApply:true,applicationReadiness:ready,orderReadiness:ready};
 const row={id:'r',revision:0,status:'SUBMITTED',requestedStartDate:'2027-01-01',requestedMonths:1,offerSnapshot:terms,canCancel:true,applicationId:null,application:null,orderReadiness:ready};
 
+test('GT live tiers retain the starting price label and expose exact fees without manufacturing a payable order',()=>{
+ const {showroomSlides}=require('../src/services/showroom');
+ const publishedTerms=[3,6,12].map((months,i)=>({months,monthlyFeeAmount:4512300-i*400000,depositAmount:9024600-i*800000}));
+ const legacy={...offer,months:12,monthlyFeeAmount:3712300,depositAmount:7424600,publishedTerms};
+ const v=offerView(legacy),slide=showroomSlides([v],[])[0];
+ assert.equal(slide.price,'¥37,123.00');assert.equal(slide.hasPriceRange,true);
+ assert.equal(slide.offers[0].starting,true);assert.equal(v.monthlyApplication,false);
+ assert.deepEqual(v.termPrices.map(t=>t.monthlyFeeAmount),[4512300,4112300,3712300]);
+ assert.equal(v.termPrices[1].totalText,'¥123,369.00');
+ assert.equal(showroomSlides([offerView(offer)],[])[0].hasPriceRange,false);
+ assert.throws(()=>offerView({...legacy,publishedTerms:[publishedTerms[0],publishedTerms[0],publishedTerms[2]]}));
+ assert.throws(()=>offerView({...legacy,publishedTerms:publishedTerms.slice(0,2)}));
+ assert.throws(()=>offerView({...legacy,applicationBillingPolicy:'MAINCAR_30D_PREPAID_V1',publishedTerms,termMonthlyFees:{3:4512300,6:4112300,12:3712300}}));
+ const fixed={...offer,months:3,monthlyFeeAmount:4512300,termMonthlyFees:{3:4512300,6:4112300,12:3712300},
+  termDepositAmounts:{3:7500000,6:6000001,12:5500000},depositKind:'FIXED',depositAmount:7500000,applicationBillingPolicy:'MAINCAR_30D_PREPAID_V1'};
+ const live=offerView(fixed);
+ assert.equal(live.monthlyApplication,true);assert.equal(live.termPrices[1].depositText,'¥60,000.01');
+ assert.equal(live.termPrices[1].totalText,'¥101,123.01');
+ for(const values of [{3:7500000},{...fixed.termDepositAmounts,3:1},{...fixed.termDepositAmounts,6:'1'},{...fixed.termDepositAmounts,6:2147483647}])
+  assert.throws(()=>offerView({...fixed,termDepositAmounts:values}));
+});
 test('showroom pricing only accepts complete decreasing periods and uses the lowest tier for display',()=>{
  const current={...offer,months:3,applicationBillingPolicy:'MAINCAR_30D_PREPAID_V1',termMonthlyFees:{3:2000000,6:1900000,12:1800000}};
  const v=offerView(current);

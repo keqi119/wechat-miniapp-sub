@@ -1,7 +1,7 @@
 import {Controller,Get,Inject,Req} from '@nestjs/common';
 import {Db} from '../common/db';
 import {staffActor} from '../luxury-maincar/controller';
-import {blindBoxLaunchBrands,buildBlindBoxLaunchReview} from './launch';
+import {packageOverview} from './pool-workspace';
 
 @Controller('admin/luxury/blind-box')
 export class LuxuryBlindBoxLaunchController{
@@ -11,11 +11,7 @@ export class LuxuryBlindBoxLaunchController{
  review(@Req() request:unknown){
   return this.db.serial(async tx=>{
    await staffActor(tx,request,false);
-   const models=await tx.modelDefinition.findMany({
-    where:{brand:{in:blindBoxLaunchBrands,mode:'insensitive'}},
-    select:{id:true,brand:true,name:true,modelYear:true},
-   });
-   return {items:buildBlindBoxLaunchReview(models)};
+   return {items:await packageOverview(tx)};
   });
  }
 }

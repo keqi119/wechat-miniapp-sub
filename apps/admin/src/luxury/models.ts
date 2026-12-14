@@ -1,5 +1,5 @@
 import {can,moneyToCents} from '../core.ts';
-import {maximumMainCarMonthlyFee,readTermFees,type TermMonthlyFees} from './term-pricing.ts';
+import {maximumMainCarMonthlyFee,readTermFees,readTermDeposits,type DepositInputs,type DisplayTerm,type TermMonthlyFees} from './term-pricing.ts';
 import type {PrepaidSource} from './maincar-prepaid.ts';
 
 export const offersPath='/admin/luxury/maincar-offers';
@@ -8,12 +8,12 @@ export const itemPath=(path:string,id:string)=>path+'/'+encodeURIComponent(id);
 export type Model={id:string;brand:string;name:string;modelYear:number|null};
 export type Car={id:string;title:string;vin?:string;plateNumber?:string;modelDefinitionId:string;virtualAcceptanceScopeId?:string|null;revision:number};
 type Scope={vehicleIds:string[];modelDefinitionIds:string[]};
-export type Product=Scope&{id:string;productId:string;version:number;name:string;status:string;businessKind:string;configurationVersion?:number;months?:number;minimumTermMonths?:number;mileagePerMonthKm?:number;publishedBy?:string;publishedAt?:string;monthlyFeeAmount:number;termMonthlyFees?:TermMonthlyFees|null;excessMileagePriceAmount:number;scarceVehicle?:boolean|null;luxuryPricingModelId?:string|null;currentPricingVersionId?:string|null};
+export type Product=Scope&{id:string;productId:string;version:number;name:string;status:string;businessKind:string;configurationVersion?:number;months?:number;minimumTermMonths?:number;mileagePerMonthKm?:number;publishedBy?:string;publishedAt?:string;monthlyFeeAmount:number;termMonthlyFees?:TermMonthlyFees|null;termDepositAmounts?:TermMonthlyFees|null;excessMileagePriceAmount:number;scarceVehicle?:boolean|null;luxuryPricingModelId?:string|null;currentPricingVersionId?:string|null};
 export type Limits={allowFireDamage:boolean;allowFloodDamage:boolean;allowStructuralDamage:boolean};
 export type Policy={commercialRevision?:string;scarce?:boolean;quarterPolicyDocumentId?:string;monthlyPolicyDocumentId?:string;scenePolicyDocumentId?:string;sceneModelDefinitionIds?:string[];conditionLimits?:Limits;specialRestrictions?:string};
 export type Document={id:string;type:string;title:string;status:string;version:number;confirmedBy?:string|null;confirmedAt?:string|null};
 export type Snapshot=PrepaidSource&{scenePolicy?:{pricingRule?:string};offerVersionId:string;title:string;models:Model[];yearMin:number;yearMax:number;conditionStandard:string;specialRestrictions:string;excessMileagePriceAmount:number;mileagePolicy:{policyVersion?:string;quarterMonths?:number;quarterAllowanceKm?:number;monthlyAllowanceKm?:number}};
-export type Offer=Scope&Partial<Snapshot>&{id:string;revision:number;version:number;title:string;description:string;status:string;category:string;yearMin:number;yearMax:number;conditionStandard:string;productVersionId:string;policyDraft:Policy;canApply:boolean};
+export type Offer=Scope&Partial<Snapshot>&{publishedTerms?:DisplayTerm[];availableVehicleIds?:string[];id:string;revision:number;version:number;title:string;description:string;status:string;category:string;yearMin:number;yearMax:number;conditionStandard:string;productVersionId:string;policyDraft:Policy;canApply:boolean};
 export type MainRequest={id:string;revision:number;status:string;customerId:string;requestedStartDate:string;requestedMonths?:number;note?:string;offerSnapshot:Snapshot;applicationId?:string;application?:{id:string;status:string;statusText:string;finalPlan?:{reviewStatus:string}};orderReadiness:{ready:boolean;blockers:{code:string;message:string}[]}};
 
 export function mainCarRights(user?:{role?:string;permissions:string[]}){
@@ -30,7 +30,7 @@ export function currentMainCarPricing(version:Product){
   version.currentPricingVersionId===version.id&&typeof version.scarceVehicle==='boolean'&&
   !!version.luxuryPricingModelId&&version.modelDefinitionIds[0]===version.luxuryPricingModelId;
 }
-export function sourceDraft(input:{name:string;monthlyYuan:string;sixMonthlyYuan:string;twelveMonthlyYuan:string;excessYuan:string;energyDescription:string;conditions:string;months?:string;minimumTermMonths?:string;mileagePerMonthKm?:string;modelDefinitionIds:string[];scarceVehicle?:boolean}){
+export function sourceDraft(input:{name:string;monthlyYuan:string;sixMonthlyYuan:string;twelveMonthlyYuan:string;depositYuan?:DepositInputs;excessYuan:string;energyDescription:string;conditions:string;months?:string;minimumTermMonths?:string;mileagePerMonthKm?:string;modelDefinitionIds:string[];scarceVehicle?:boolean}){
  const termMonthlyFees=readTermFees(input.monthlyYuan,input.sixMonthlyYuan,input.twelveMonthlyYuan),excessMileagePriceAmount=moneyToCents(input.excessYuan);
  if(!excessMileagePriceAmount)throw Error('超里程单价须为正数');
  if(!input.modelDefinitionIds.length||new Set(input.modelDefinitionIds).size!==input.modelDefinitionIds.length||input.modelDefinitionIds.some(id=>!id))throw Error('请选择车型及适用年款');
@@ -38,7 +38,7 @@ export function sourceDraft(input:{name:string;monthlyYuan:string;sixMonthlyYuan
  if(![input.name,input.energyDescription,input.conditions].every(v=>v.trim()&&v.trim().length<=500))throw Error('请填写产品名称、能源说明与适用条件（各限500字）');
  const integer=(value:string|undefined,min:number,max:number,label:string)=>{if(!value?.trim()||!/^\d+$/.test(value)||!Number.isSafeInteger(Number(value))||Number(value)<min||Number(value)>max)throw Error('请填写有效的'+label);return Number(value);};
  const months=integer(input.months??'3',3,3,'基准周期（3个月）'),minimumTermMonths=integer(input.minimumTermMonths??'3',3,3,'最低付费承诺（3个月）'),mileagePerMonthKm=integer(input.mileagePerMonthKm,0,2147483647,'每服务月包含里程');
- return {revision:0,businessKind:'LUXURY_MAINCAR',configurationVersion:3,name:input.name.trim(),months,minimumTermMonths,monthlyFeeAmount:termMonthlyFees[3],termMonthlyFees,excessMileagePriceAmount,mileagePerMonthKm,scarceVehicle:input.scarceVehicle,energyDescription:input.energyDescription.trim(),conditions:input.conditions.trim(),vehicleIds:[],modelDefinitionIds:input.modelDefinitionIds,items:[{kind:'BASE_SUBSCRIPTION'}]};
+ return {revision:0,businessKind:'LUXURY_MAINCAR',configurationVersion:3,name:input.name.trim(),months,minimumTermMonths,monthlyFeeAmount:termMonthlyFees[3],termMonthlyFees,...(input.depositYuan?{termDepositAmounts:readTermDeposits(termMonthlyFees,input.depositYuan)}:{}),excessMileagePriceAmount,mileagePerMonthKm,scarceVehicle:input.scarceVehicle,energyDescription:input.energyDescription.trim(),conditions:input.conditions.trim(),vehicleIds:[],modelDefinitionIds:input.modelDefinitionIds,items:[{kind:'BASE_SUBSCRIPTION'}]};
 }
 export const statusNames:Record<string,string>={SUBMITTED:'待受理',IN_REVIEW:'审核中',REJECTED:'已拒绝',CANCELLED:'已取消',FIRST_VEHICLE_CONFIRMED:'已确认首车',DRAFT:'草稿',PUBLISHED:'已发布',VOIDED:'已作废',APPROVED:'已通过',PENDING:'待审核',PENDING_REVIEW:'待审核'};
 export function requestStatus(status:string,application?:{status:string;statusText?:string}|null){

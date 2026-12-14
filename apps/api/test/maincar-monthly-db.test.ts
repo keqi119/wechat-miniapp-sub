@@ -41,12 +41,14 @@ test('主驾三档月费从产品入库、商品发布到客户申请、首车�
    await h.reject(versions,{...command(family.revision),...draft,termMonthlyFees},h.maker,'VALIDATION');
   }
   assert.equal(await h.db.productVersion.count({where:{productId:previous.productId}}),1);
-  const created=await h.post(versions,{...command(family.revision),...draft,termMonthlyFees:rates});
+  const termDepositAmounts={3:7500000,6:6300001,12:5800000};
+  const created=await h.post(versions,{...command(family.revision),...draft,termMonthlyFees:rates,termDepositAmounts});
+  await h.reject(versions+'/'+created.id,{...command(created.revision),...draft,termMonthlyFees:rates},h.maker,'TERM_DEPOSITS_REQUIRED','PATCH');
   await h.reject(versions+'/'+created.id,{...command(created.revision),...draft},h.maker,'TERM_FEES_REQUIRED','PATCH');
   await h.post(productPath+'/publish',{...command(created.revision),versionId:created.id});
   const stored=await h.db.productVersion.findUniqueOrThrow({where:{id:created.id},include:productVersionInclude});
   assert.equal(stored.status,'PUBLISHED');
-  assert.deepEqual(stored.termMonthlyFees,rates);
+  assert.deepEqual(stored.termMonthlyFees,rates);assert.deepEqual(stored.termDepositAmounts,termDepositAmounts);
   const product=versionSnapshot(stored);
   assert.deepEqual(product.termMonthlyFees,rates);
   assert.equal((await h.db.productVersion.findUniqueOrThrow({where:{id:previous.id}})).termMonthlyFees,null);
@@ -69,6 +71,10 @@ test('主驾三档月费从产品入库、商品发布到客户申请、首车�
   assert.equal(catalog.canApply,true);
   assert.equal(catalog.applicationBillingPolicy,monthlyBillingPolicy);
   assert.deepEqual(catalog.termMonthlyFees,rates);
+  assert.deepEqual(catalog.termDepositAmounts,termDepositAmounts);
+  assert.equal(catalog.availableVehicleIds,undefined);
+  const adminRows=(await h.get(admin+'?status=PUBLISHED')).items;
+  assert.deepEqual(adminRows.find((x:any)=>x.id===live.id).availableVehicleIds,[vehicle.id]);
   const original=assertMainCarSnapshot((await h.db.mainCarOfferVersion.findUniqueOrThrow({where:{id:live.id}})).snapshot);
   assert.equal(original.snapshotHash,catalog.snapshotHash);
   assert.equal(original.productHash,canonicalHash(product));
@@ -96,7 +102,7 @@ test('主驾三档月费从产品入库、商品发布到客户申请、首车�
    assert.equal(frozen.snapshotHash,receipt.offerSnapshot.snapshotHash);
    assert.equal(frozen.monthlyFeeAmount,rates[months]);
    assert.equal(receipt.offerSnapshot.firstMonthRentFen,rates[months]);
-   assert.equal(receipt.offerSnapshot.depositAmount,2*rates[months]);
+   assert.equal(receipt.offerSnapshot.depositAmount,termDepositAmounts[months]);
    assert.equal(receipt.offerSnapshot.sceneDailyRentFen,210000);
    if(months!==12){
     await h.post(requests+'/'+row.id+'/cancel',{...command(row.revision),reason:'合成测试切换订阅周期'},customer);
@@ -116,7 +122,7 @@ test('主驾三档月费从产品入库、商品发布到客户申请、首车�
    assert.equal(quote.source.productVersionId,stored.id);
    assert.equal(quote.values.months,months);
    assert.equal(quote.values.monthlyFeeAmount,rates[12]);
-   assert.equal(quote.values.depositAmount,2*rates[12]);
+   assert.equal(quote.values.depositAmount,termDepositAmounts[12]);
    assertMainCarProduct(frozen,listing);
    assertMainCarPrice(frozen,quote.values);
    assertProductQuote(listing,quote.values,frozen);

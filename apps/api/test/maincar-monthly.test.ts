@@ -11,6 +11,7 @@ import {assertMainCarPrice} from '../src/luxury-maincar/contracts';
 import {submitInput} from '../src/luxury-maincar/types';
 import {canonicalHash} from '../src/customers/types';
 import {initialSubscriptionBills} from '../src/applications/applications';
+import {publishedTermMap} from '../src/luxury-maincar/published-terms';
 import {customerOfferSnapshot} from '../src/luxury-maincar/views';
 import {mainCarDocumentTerms} from '../src/luxury-maincar/electronic-source';
 const rates={3:4499900,6:4199900,12:3999900};
@@ -39,6 +40,64 @@ test('monthly application distinguishes a total term from a prepaid stint and pi
  assert.throws(()=>freezeMonthlyApplication(base,6,'b'.repeat(64)));
  assert.throws(()=>freezeMonthlyApplication(base,1,base.snapshotHash));
 });
+
+test('independent term deposits bind to the price version, selection, offer and electronic quote',()=>{
+ const termDepositAmounts={3:8000000,6:6500001,12:5600000};
+ const selected=productDraftInput.parse({...draft,termDepositAmounts});
+ const source=versionSnapshot({...productDraftData(selected),id:'p',productId:'product',version:2,items:draft.items});
+ assert.deepEqual(source.termDepositAmounts,termDepositAmounts);
+ const listing=buildMainCarSnapshot(offer,source,docs,models);
+ assert.deepEqual(customerOfferSnapshot(listing).termDepositAmounts,termDepositAmounts);
+ assert.equal(listing.depositKind,'FIXED');
+ for(const months of [3,6,12] as const){
+  const s=freezeMonthlyApplication(listing,months,listing.snapshotHash);
+  const final={...source,months,monthlyFeeAmount:rates[months],benefits:[],mainCarSnapshot:s,depositAmount:termDepositAmounts[months]};
+  assert.equal(assertMainCarSnapshot(s).depositAmount,termDepositAmounts[months]);
+  assert.equal(assertMainCarSnapshot(s).firstMonthRentFen,rates[months]);
+  assertMainCarPrice(s,final);assertProductQuote(source,final,s);assertAgreedFeeComponents(source,final,s);
+  assert.throws(()=>assertMainCarPrice(s,{...final,depositAmount:2*rates[months]}));
+  assert.throws(()=>assertProductQuote(source,{...final,depositAmount:1},s));
+  const {snapshotHash,...body}={...s,depositAmount:1};
+  assert.throws(()=>assertMainCarSnapshot({...body,snapshotHash:canonicalHash(body)}));
+  const {snapshotHash:omitted,...altered}={...s,termDepositAmounts:{...termDepositAmounts,6:6500000}};
+  assert.throws(()=>assertMainCarSnapshot({...altered,snapshotHash:canonicalHash(altered)}));
+ }
+ assert.equal(freezeMonthlyApplication(base,6,base.snapshotHash).depositAmount,2*rates[6]);
+ for(const invalid of [{3:100},null,{...termDepositAmounts,4:1},...[-1,0,0.1,'100',2147483647].map(n=>({...termDepositAmounts,6:n}))]){
+  assert.equal(productDraftInput.safeParse({...draft,termDepositAmounts:invalid}).success,false);
+ }
+ assert.equal(productDraftInput.safeParse({...draft,termMonthlyFees:undefined,termDepositAmounts}).success,false);
+});
+
+
+test('catalogue joins compatible published legacy tiers for display only, never switches the application source',async()=>{
+ const {termMonthlyFees,...old}=product();
+ const row=(version:number,months:number,monthlyFeeAmount:number)=>{
+  const id='v'+version,productVersionId='pv'+version;
+  const src={...old,version,productVersionId,monthlyFeeAmount,months};
+  const mapping={...offer,id,version,productVersionId};
+  const snapshot=buildMainCarSnapshot(mapping,src,docs,models);
+  return {...mapping,snapshot,status:'PUBLISHED',productVersion:{...src,id:productVersionId,status:'PUBLISHED'}};
+ };
+ const a=row(1,3,4512300),b=row(2,6,4112300),stale=row(3,12,4112300),c=row(4,12,3712300);
+ stale.productVersion.status='SUSPENDED';
+ const prices=async(rows:any[],head=c)=>(await publishedTermMap({mainCarOfferVersion:{findMany:async()=>rows}},[head])).get(head.id);
+ const items=await prices([b,c,stale,a]);
+ assert.deepEqual(items,[{months:3,monthlyFeeAmount:4512300,depositAmount:9024600},{months:6,monthlyFeeAmount:4112300,depositAmount:8224600},{months:12,monthlyFeeAmount:3712300,depositAmount:7424600}]);
+ assert.equal(c.snapshot.termMonthlyFees,undefined);
+ assert.throws(()=>freezeMonthlyApplication(c.snapshot,3,c.snapshot.snapshotHash));
+ assert.equal((await prices([b,c,stale,a],a)),undefined);
+ assert.equal((await prices([c,{...b,status:'DRAFT'},stale])),undefined);
+ assert.equal((await prices([c,{...b,productVersion:{...b.productVersion,productId:'another'}}])),undefined);
+ assert.equal((await prices([c,{...b,productVersion:{...b.productVersion,status:'SUSPENDED'}}])),undefined);
+ assert.equal((await prices([c,{...b,productVersion:{...b.productVersion,monthlyFeeAmount:5}}])),undefined);
+ const {snapshotHash,...other}={...b.snapshot,conditionStandard:'不同的车辆约定'};
+ assert.equal((await prices([c,{...b,snapshot:{...other,snapshotHash:canonicalHash(other)}}])),undefined);
+ const newer=row(5,6,4000000);
+ assert.equal((await prices([newer,a,b,c],newer))?.[1].monthlyFeeAmount,4000000);
+ const single=await publishedTermMap({},[{...offer,snapshot:base,status:'PUBLISHED'}]);assert.equal(single.size,0);
+});
+
 test('three positive descending rates roundtrip. Reject a mismatched base, dropped tier, duplicate fee or submitted price',()=>{
  assert.deepEqual(product().termMonthlyFees,rates);
  assert.deepEqual(base.termMonthlyFees,rates);

@@ -8,7 +8,7 @@ export function productApplies(version:any,vehicle:any){return !!version&&!!vehi
 export function versionSnapshot(version:any):ProductSnapshot {
  ensure(version.configurationVersion===undefined||[1,2,3].includes(version.configurationVersion),409,'PRODUCT_CONFIGURATION_INVALID','产品配置版本无效');
  const draft=version.configurationVersion===2||version.businessKind==='LUXURY_MAINCAR'?storedProductDraft(version):undefined;
- const modules=draft?.configurationVersion===2?{configurationVersion:2,baseFeeAmount:draft.baseFeeAmount,mileageMonthlyFeeAmount:draft.mileageMonthlyFeeAmount,swapPolicy:draft.swapPolicy}:draft?.configurationVersion===3?{configurationVersion:3,...(draft.termMonthlyFees?{termMonthlyFees:draft.termMonthlyFees}:{})}:{};
+ const modules=draft?.configurationVersion===2?{configurationVersion:2,baseFeeAmount:draft.baseFeeAmount,mileageMonthlyFeeAmount:draft.mileageMonthlyFeeAmount,swapPolicy:draft.swapPolicy}:draft?.configurationVersion===3?{configurationVersion:3,...(draft.termDepositAmounts?{termDepositAmounts:draft.termDepositAmounts}:{}),...(draft.termMonthlyFees?{termMonthlyFees:draft.termMonthlyFees}:{})}:{};
  const {id,productId,name,months,monthlyFeeAmount,mileagePerMonthKm,excessMileagePriceAmount,energyDescription,conditions,vehicleIds,modelDefinitionIds}=version;
  const benefits=(version.items||[]).filter((v:any)=>v.kind==='BENEFIT').map((item:any)=>{const b=item.benefitVersion;ensure(b,409,'PRODUCT_BENEFITS_INVALID','产品权益版本缺失');const parsed=benefitInput.parse({kind:b.kind,name:b.name,description:b.description,provider:b.provider,conditions:b.conditions,validity:b.validity,unit:b.unit,totalQuantity:b.totalQuantity});return {benefitVersionId:b.id,definitionId:b.definitionId,version:b.version,...parsed};});
  return JSON.parse(JSON.stringify({productId,productVersionId:id,version:version.version,name,months,monthlyFeeAmount,mileagePerMonthKm,excessMileagePriceAmount,energyDescription,conditions,vehicleIds,modelDefinitionIds,benefits,...(version.businessKind==='LUXURY_MAINCAR'?{businessKind:'LUXURY_MAINCAR',...(typeof version.scarceVehicle==='boolean'?{scarceVehicle:version.scarceVehicle}:{})}:{}),...(version.customerBaas!=null?{customerBaas:customerBaasInput.parse(version.customerBaas)}:{}),...(version.minimumTermMonths!=null?{minimumTermMonths:version.minimumTermMonths}:{}),...modules}));
@@ -50,7 +50,8 @@ export function assertProductQuote(snapshot:ProductSnapshot,input:any,mainCarSna
  ensure(matches&&JSON.stringify(input.benefits)===JSON.stringify(snapshot.benefits.map(b=>b.name)),409,'PRODUCT_TERMS_CHANGED','报价条款与产品版本不一致，请重新出具方案');
  if(monthly){
   const rate=snapshot.termMonthlyFees?.[input.months as 3|6|12];
-  ensure(segmented&&rate&&input.monthlyFeeAmount===rate&&mainCarSnapshot.monthlyFeeAmount===rate&&mainCarSnapshot.depositAmount===rate*2,409,'MAINCAR_PRICE_CHANGED','报价须采用该周期发布的月费和保证金');
+  const deposit=snapshot.termDepositAmounts?.[input.months as 3|6|12]??(rate&&rate*2);
+  ensure(segmented&&rate&&input.monthlyFeeAmount===rate&&mainCarSnapshot.monthlyFeeAmount===rate&&mainCarSnapshot.depositAmount===deposit&&(input.depositAmount===undefined||input.depositAmount===deposit),409,'MAINCAR_PRICE_CHANGED','报价须采用该周期发布的月费和保证金');
   return;
  }
  ensure(input.monthlyFeeAmount===snapshot.monthlyFeeAmount||!segmented&&typeof input.priceAdjustmentReason==='string'&&input.priceAdjustmentReason.trim().length>0,409,'PRODUCT_PRICE_ADJUSTMENT_REQUIRED','月费变更须明确记录报价差异');

@@ -6,7 +6,7 @@ import {approvedPolicy,carLabel,currentMainCarPricing,modelSceneDailyRent,modelL
 import {directory,ReadState,useRead,type Execute} from './workspace';
 import {dailyRentDescription,workbenchRuleHref} from '../luxury-product-workbench-model';
 import {draftPolicyPair} from './models';
-import {mainCarTerms,readTermFees,termPriceText} from './term-pricing';
+import {mainCarTerms,readTermFees,readTermDeposits,pricingRows,termPriceText,type Term,type DepositInputs} from './term-pricing';
 
 async function readStock(){
  const [models,cars]=await Promise.all([readModels(),directory<Car>('/admin/vehicles','vehicles.read')]);
@@ -20,8 +20,8 @@ const field=(data:FormData,key:string)=>String(data.get(key)||'').trim();
 function Inputs({name,label,value,long=false,max=500}:{name:string;label:string;value?:string;long?:boolean;max?:number}){
  return <label>{label}{long?<textarea required name={name} defaultValue={value} maxLength={max}/>:<input required name={name} defaultValue={value} maxLength={max}/>}</label>;
 }
-export type SourceVersion=Product&{configurationVersion:number;energyDescription:string;conditions:string};
-type SourceRecord={id:string;revision:number;version:SourceVersion;suggestedScarcity?:boolean};
+export type SourceVersion=Product&{revision?:number;configurationVersion:number;energyDescription:string;conditions:string};
+type SourceRecord={id:string;revision:number;version:SourceVersion;versions?:SourceVersion[];suggestedScarcity?:boolean};
 const yuanInput=(amount?:number)=>Number.isSafeInteger(amount)?(amount!/100).toFixed(2):undefined;
 async function pricingSources(){
  const [models,versions]=await Promise.all([readModels(),mainCarProductVersions()]);
@@ -31,20 +31,19 @@ export function SourceEditor({execute,locked,prior}:{execute:Execute;locked:bool
  const previous=prior?.version;
  const fixedModel=previous?.luxuryPricingModelId||(previous?.modelDefinitionIds.length===1?previous.modelDefinitionIds[0]:'');
  const [model,setModel]=useState(fixedModel),[error,setError]=useState<unknown>();
- const [rates,setRates]=useState(()=>({
-  3:yuanInput(previous?.termMonthlyFees?.[3]??previous?.monthlyFeeAmount)??'',
-  6:yuanInput(previous?.termMonthlyFees?.[6])??'',
-  12:yuanInput(previous?.termMonthlyFees?.[12])??'',
- }));
+ const initial=previous?pricingRows(previous,prior?.versions??[previous]):[];
+ const amountFor=(n:Term)=>yuanInput(initial.find(row=>row.months===n)?.monthlyFeeAmount)??'';
+ const [rates,setRates]=useState<DepositInputs>(()=>({3:amountFor(3),6:amountFor(6),12:amountFor(12)}));
+ const [manual,setManual]=useState<Partial<DepositInputs>>(()=>previous?.termDepositAmounts?
+  {3:yuanInput(previous.termDepositAmounts[3]),6:yuanInput(previous.termDepositAmounts[6]),12:yuanInput(previous.termDepositAmounts[12])}:{});
  const [otherYears,setOtherYears]=useState(previous?.modelDefinitionIds.filter(id=>id!==fixedModel)??[]);
+ const updateDraft=previous?.status==='DRAFT'&&Number.isInteger(previous.revision);
+ function cents(input:string){try{const n=moneyToCents(input);return n>0?n:undefined;}catch{return undefined;}}
+ const amount=(n:Term)=>manual[n]??yuanInput((cents(rates[n])??NaN)*2)??'';
+ const depositYuan={3:amount(3),6:amount(6),12:amount(12)};
  let priceError='';
- try{readTermFees(rates[3],rates[6],rates[12]);}catch(reason){priceError=(reason as Error).message;}
- const preview=(amount:string)=>{
-  try{
-   const cents=moneyToCents(amount),scene=modelSceneDailyRent(cents);
-   if(scene!==undefined)return {deposit:money(cents*2),scene:money(scene)};
-  }catch{return undefined;}
- };
+ try{readTermDeposits(readTermFees(rates[3],rates[6],rates[12]),depositYuan);}catch(reason){priceError=(reason as Error).message;}
+ const daily=modelSceneDailyRent(cents(rates[3])??0);
  const sources=useRead(pricingSources),chosenModel=sources.value?.models.find(row=>row.id===model);
  const siblings=sources.value?.models.filter(m=>chosenModel&&m.brand===chosenModel.brand&&m.name===chosenModel.name&&m.modelYear!==chosenModel.modelYear)??[];
  const competing=sources.value?.versions.find(v=>v.productId!==prior?.id&&(v.luxuryPricingModelId===model||(['DRAFT','PUBLISHED','SUSPENDED'].includes(v.status)&&v.modelDefinitionIds.includes(model))));
@@ -52,12 +51,15 @@ export function SourceEditor({execute,locked,prior}:{execute:Execute;locked:bool
   e.preventDefault();if(locked||!chosenModel||competing)return;
   const data=new FormData(e.currentTarget);setError(undefined);
   const scarcity=field(data,'scarcity');
-  try{const body=sourceDraft({name:field(data,'name'),monthlyYuan:rates[3],sixMonthlyYuan:rates[6],twelveMonthlyYuan:rates[12],excessYuan:field(data,'excess'),mileagePerMonthKm:field(data,'mileage'),energyDescription:field(data,'energy'),conditions:field(data,'conditions'),scarceVehicle:scarcity==='scarce'?true:scarcity==='normal'?false:undefined,modelDefinitionIds:[chosenModel.id,...siblings.filter(m=>otherYears.includes(m.id)).map(m=>m.id)]});
-   await execute({path:prior?'/admin/products/'+encodeURIComponent(prior.id)+'/versions':'/admin/products',readPath:'/admin/products',body:{...body,revision:prior?.revision??body.revision},label:'保存主驾来源产品草稿',source:true});
+  try{const body=sourceDraft({name:field(data,'name'),monthlyYuan:rates[3],sixMonthlyYuan:rates[6],twelveMonthlyYuan:rates[12],depositYuan,excessYuan:field(data,'excess'),mileagePerMonthKm:field(data,'mileage'),energyDescription:field(data,'energy'),conditions:field(data,'conditions'),scarceVehicle:scarcity==='scarce'?true:scarcity==='normal'?false:undefined,modelDefinitionIds:[chosenModel.id,...siblings.filter(m=>otherYears.includes(m.id)).map(m=>m.id)]});
+   const path=prior?'/admin/products/'+encodeURIComponent(prior.id)+'/versions':'/admin/products';
+   await execute({path:updateDraft?path+'/'+encodeURIComponent(previous.id):path,readPath:'/admin/products',
+    body:{...body,revision:updateDraft?previous.revision:prior?.revision??body.revision},label:'保存主驾定价草稿',source:true,
+    ...(updateDraft?{updatePricingDraftId:previous.id}:{})});
   }catch(e){setError(e);}
  }
- return <form className="panel luxury-admin-form" onSubmit={save}><h2>{prior?'追加主驾来源产品版本':'登记主驾来源产品'}</h2><p>客户选择 3、6 或 12 个月，按所选档逐月预付。首次交付起 12 个月有效，最低付费 3 个月。每月 30 天，暂停后保留剩余时长。</p>
- {prior?<p>参考第 {previous?.version} 版的价格与条款。请核对本版车型、预约分类及费用。</p>:null}
+ return <form className="panel luxury-admin-form lt-pricing-editor" onSubmit={save}><h2>{updateDraft?'编辑定价草稿':prior?'新建三档定价版本':'新增车型定价'}</h2><p>客户选择 3、6 或 12 个月，按所选档逐月预付。首次交付起 12 个月有效，最低付费 3 个月。每月 30 天，暂停后保留剩余时长。</p>
+ {prior&&<p>{updateDraft?'正在编辑第 '+previous.version+' 版草稿。':'新版本参考原定价与条款。'}保存草稿不会更改在售商品或已签订单。</p>}
  {error?<ErrorNotice error={error}/>:null}{!sources.value?<ReadState {...sources}/>:<fieldset disabled={locked}><Inputs name="name" label="产品名称" value={previous?.name}/>
  <label>适用车型与年款<select aria-label="适用车型与年款" required disabled={!!fixedModel} value={chosenModel?.id||''} onChange={e=>setModel(e.target.value)}><option value="">请选择车型</option>{sources.value.models.map(m=><option key={m.id} value={m.id}>{modelLabel(m)}</option>)}</select></label>
  {competing?<p>此车型已有定价。<a href={'#luxury-product-workbench?'+new URLSearchParams({record:competing.productId,view:'new-version'})}>打开原定价产品追加版本</a></p>:null}
@@ -66,23 +68,32 @@ export function SourceEditor({execute,locked,prior}:{execute:Execute;locked:bool
   <option value="">请选择预约分类</option><option value="normal">普通车型 · 至少提前 3 个工作日</option><option value="scarce">稀缺车型 · 至少提前 7 个自然日</option>
  </select></label>
  {previous?.scarceVehicle==null&&prior?.suggestedScarcity!==undefined?<p>历史商品标记为{prior.suggestedScarcity?'稀缺':'普通'}车型，请核对本版分类。</p>:null}
- <p>一个具体车型维护一个定价产品。履约车辆在车辆档案和商品中准备。</p>
- <fieldset className="luxury-term-pricing"><legend>周期月费（元／月）</legend>
-  <div className="luxury-term-grid">
+ {previous&&!previous.termMonthlyFees&&initial.length>1?<p className="lt-source-note">已带入各周期最近发布的月费。请核对三档金额，再保存为统一定价。</p>:null}
+ <fieldset className="luxury-term-pricing"><legend>订阅月费与履约保证金</legend>
+  <p>三档一起保存。月费随订阅周期递减，首月收取一个月订阅费和该档保证金。</p>
+  <div className="lt-inputs">
+   <div className="lt-head" aria-hidden="true"><span>订阅周期</span><span>月费（元）</span><span>履约保证金（元）</span><span>首月合计</span></div>
    {mainCarTerms.map(n=>{
-    const label=n+' 个月档月费（元）',quote=preview(rates[n]);
-    return <div key={n}>
-     <label>{label}<input required aria-label={label} inputMode="decimal" name={'monthly'+n} value={rates[n]}
+    const label=n+' 个月档月费（元）',fee=cents(rates[n]),deposit=cents(depositYuan[n]);
+    const valid=fee&&deposit&&fee+deposit<=2147483647;
+    return <div className="lt-edit-row" key={n}>
+     <div><strong>{n} 个月</strong><small>{n*30} 天</small></div>
+     <label><span>月费（元）</span><input required aria-label={label} inputMode="decimal" name={'monthly'+n} placeholder="请填写" value={rates[n]}
       onChange={e=>setRates({...rates,[n]:e.target.value})}/></label>
-     <small>保证金 {quote?.deposit??'—'}</small>
+     <div className="lt-deposit"><label><span>保证金（元）</span><input required aria-label={n+' 个月档履约保证金（元）'} inputMode="decimal" name={'deposit'+n} value={depositYuan[n]} placeholder="随月费计算"
+      onChange={e=>setManual({...manual,[n]:e.target.value})}/></label>
+      {manual[n]!==undefined?<button type="button" className="text-button" aria-label={n+' 个月档恢复默认保证金'} onClick={()=>setManual({...manual,[n]:undefined})}>恢复默认</button>:<small>默认 × 2</small>}</div>
+     <div className="lt-total"><strong>{valid?money(fee+deposit):'—'}</strong><small>{deposit?'含保证金 '+money(deposit):'首月合计'}</small></div>
     </div>;
    })}
   </div>
-  <p>场景临租日价 {preview(rates[3])?.scene??'—'}／日，按目标车 3 个月档计算。主驾抵扣按客户实际签约档月费计算。</p>
-  {priceError?<p role="status" className="luxury-workbench-warning">{priceError}</p>:null}
+  {priceError&&(mainCarTerms.every(n=>rates[n]!=='')||mainCarTerms.some(n=>rates[n]!==''&&(!cents(rates[n])||!cents(depositYuan[n]))))?<p role="status" className="luxury-workbench-warning">{priceError}</p>:null}
+  <p>默认保证金随月费调整。手动修改后该档金额固定，可随时恢复默认。场景临租日价 <strong>{daily?money(daily):'—'}</strong>，按目标车 3 个月档计算。</p>
  </fieldset>
- <label>每服务月包含里程（公里）<input required type="number" name="mileage" min={0} step={1} defaultValue={previous?.configurationVersion===3?previous.mileagePerMonthKm:undefined}/></label><fieldset className="luxury-rule-check"><legend>规则核对</legend><p>每服务月核验并结算超公里，未用额度不结转，同月主驾与场景车辆合并累计。普通车型15元/公里，特殊车型例外须在签前单列。</p><Inputs name="excess" label="核定超里程单价（元/公里）" value={previous?.configurationVersion===3?yuanInput(previous.excessMileagePriceAmount):'15.00'}/><Inputs name="energy" label="能源费用说明" value={previous?.energyDescription}/><Inputs name="conditions" label="适用条件" value={previous?.conditions} long/></fieldset>
- <button className="button primary" disabled={!chosenModel||!!competing||!!priceError}>保存来源产品草稿</button></fieldset>}</form>;
+ <fieldset className="luxury-rule-check"><legend>里程与使用条件</legend><p>每服务月核验并结算超公里，未用额度不结转，同月主驾与场景车辆合并累计。普通车型15元/公里，特殊车型例外须在签前单列。</p><label>每服务月包含里程（公里）<input required type="number" name="mileage" min={0} step={1} defaultValue={previous?.configurationVersion===3?previous.mileagePerMonthKm:undefined}/></label><Inputs name="excess" label="核定超里程单价（元/公里）" value={previous?.configurationVersion===3?yuanInput(previous.excessMileagePriceAmount):'15.00'}/><Inputs name="energy" label="能源费用说明" value={previous?.energyDescription}/><Inputs name="conditions" label="适用条件" value={previous?.conditions} long/></fieldset>
+ <div className="lt-save"><button className="button primary" disabled={!chosenModel||!!competing||!!priceError}>保存定价草稿</button>
+   <span>{priceError?'请核对三档月费和保证金。':(!chosenModel?'请选择适用车型与年款。':competing?'请在已有产品中修改定价。':'保存后可在车型详情核对并发布三档定价。')}</span>
+  </div></fieldset>}</form>;
 }
 
 export async function mainCarProductVersions(){

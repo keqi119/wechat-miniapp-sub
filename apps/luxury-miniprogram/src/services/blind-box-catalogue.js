@@ -40,10 +40,14 @@ function packageView(row){
   const flex=row.ruleVersionId===term.rule;
   if(flex)check(row.minimumMonths===3&&Array.isArray(row.tiers)&&row.tiers.length===3&&
     term.months.every((n,i)=>term.validTier(row.tiers[i],n)));
+  const pool=flex&&row.randomYearCount!==undefined;
+  if(pool)check(row.randomYearCount===row.models.reduce((n,m)=>n+m.years.length,0)&&
+    Array.isArray(row.designatedModels)&&row.designatedModels.every(v=>v&&year(v.year)&&text(v.label)));
   const art=packageFeatures[row.key];
   const editorial=row.models.some(model=>model.key===art.group&&model.years.includes(art.year))?art.feature:null;
   return {
     ...(flex?{flex,ruleVersionId:term.rule,tiers:term.months,firstText:money(row.monthlyFen+row.depositFen)}:{}),
+    ...(pool?{randomYearCount:row.randomYearCount,designatedModels:row.designatedModels.map(v=>v.label+' '+v.year+' 款')}:{}),
     editorial,id:row.id,key:row.key,name:row.name,version:row.version,
     monthlyFeeText:money(row.monthlyFen),depositText:money(row.depositFen),minimumRentText:money(row.minimumRentFen),
     validityMonths:row.validityMonths,minimumMonths:row.minimumMonths,minimumSegmentMonths:row.minimumSegmentMonths,

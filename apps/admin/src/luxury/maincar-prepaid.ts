@@ -1,4 +1,4 @@
-import {validTermFees,type TermMonthlyFees} from './term-pricing.ts';
+import {validTermFees,validTermDeposits,type TermMonthlyFees} from './term-pricing.ts';
 
 export type PrepaidSource = {
   schema?:string;
@@ -8,6 +8,7 @@ export type PrepaidSource = {
   snapshotHash?:string;
   firstMonthRentFen?:number;
   termMonthlyFees?:TermMonthlyFees|null;
+  termDepositAmounts?:TermMonthlyFees|null;
   requestedMonths?:number;
   months:number;
   minimumTermMonths?:number;
@@ -36,8 +37,11 @@ export function prepaidTerms(source?:PrepaidSource,months=source?.requestedMonth
     return {ok:false,message:'锁定月费与客户所选周期不一致，请重新读取申请并核对定价版本。'};
   if(!Number.isSafeInteger(firstMonthRentFen)||firstMonthRentFen!==monthlyFeeAmount||monthlyFeeAmount<=0)
     return {ok:false,message:'首月租金缺失或与锁定月费不符，请重新读取申请并核对报价。'};
-  if(source.depositKind!=='TWO_MONTHS'||!Number.isSafeInteger(depositAmount)||depositAmount!==monthlyFeeAmount*2)
-    return {ok:false,message:'保证金与锁定月费不符，请重新读取申请并核对报价。'};
+  const deposits=source.termDepositAmounts;
+  if(!Number.isSafeInteger(depositAmount)||(deposits!=null?
+    source.depositKind!=='FIXED'||!validTermDeposits(source.termMonthlyFees,deposits)||depositAmount!==deposits[months]:
+    source.depositKind!=='TWO_MONTHS'||depositAmount!==monthlyFeeAmount*2))
+    return {ok:false,message:'履约保证金与所选周期的锁定金额不符，请重新读取申请并核对报价。'};
   return {ok:true,months,days:months*30,firstMonthRentFen,depositAmount,termsText:typeof source.monthlyTermsText==='string'?source.monthlyTermsText:undefined};
 }
 

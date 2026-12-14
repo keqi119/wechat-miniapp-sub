@@ -11,6 +11,7 @@ import {resolveCustomerBusinessScope,requireBusinessKind,luxuryAppId} from '../b
 import {resolveMiniappAppId} from '../integrations/miniapp-config';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {commandInput} from './types';
+import {publishedTermMap} from './published-terms';
 import {catalogSnapshot,offerDto} from './views';
 import {readOfferCoverImages,readSceneModelCoverImages} from './cover-image';
 import {createMainCarDraft,publishMainCarOffer,voidMainCarDraft,listMainCarOffers,offerAvailable} from './offers';
@@ -98,14 +99,15 @@ export class MainCarController{
    const row=await tx.mainCarOfferVersion.findFirst({where:{id,...(req?{}:{status:'PUBLISHED'})}});
    ensure(row,404,'NOT_FOUND','商品不存在');
    const offer=offerDto(row,await offerAvailable(tx,row),!!req);
-   if(req)return offer;
+   const publishedTerms=(await publishedTermMap(tx,[row])).get(row.id);
+   if(req)return {...offer,...(publishedTerms?{publishedTerms}:{})};
    const snapshot=catalogSnapshot(row);
    const [covers,sceneModelCoverImages,albums]=await Promise.all([
     readOfferCoverImages(tx,snapshot?[snapshot]:[]),
     readSceneModelCoverImages(tx,snapshot?.sceneModels),
     publicAlbums(tx,snapshot?[snapshot]:[]),
    ]);
-   return {...offer,...(albums.has(id)?{album:albums.get(id)}:{}),coverImageUrl:covers.get(id)??null,...(sceneModelCoverImages===undefined?{}:{sceneModelCoverImages})};
+   return {...offer,...(publishedTerms?{publishedTerms}:{}),...(albums.has(id)?{album:albums.get(id)}:{}),coverImageUrl:covers.get(id)??null,...(sceneModelCoverImages===undefined?{}:{sceneModelCoverImages})};
   });
  }
  @Post('admin/luxury/maincar-offers')

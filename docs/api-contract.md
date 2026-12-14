@@ -1,5 +1,20 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 豪车工作台分档定价与自选车池 1.4.27
+
+### 主驾
+
+- 第三版主驾定价继续使用同一个产品版本。配置 `termMonthlyFees` 时，`months` 为 3，`monthlyFeeAmount` 与 3 个月档一致。映射键只能为 `3`、`6`、`12`，月费均为正整数分且严格递减。可另传同样三键的 `termDepositAmounts`，每档为正整数分，首月订阅费与对应保证金合计不超过 2147483647 分。缺失整个保证金映射时，各档仍取该档月费的两倍。其他业务或单档定价不能带分档保证金。
+- 定价草稿按当前 revision 编辑，已发布版本另建草稿。发布定价和发布主驾商品分别核验来源与权限。新商品冻结月费及保证金，当期交易按选中档取价。变价不重算历史合同，不接受由客户端决定应收金额。
+- 在 `GET /public/luxury/maincar-offers` 及详情中，历史同一主驾的各档若分开发布，可多返回只读 `publishedTerms`，每项含 `months`、`monthlyFeeAmount`、`depositAmount`。限同一产品、同一商品、其余冻结条款匹配、商品及对应定价均已发布、按档去重并通过价格校验的连续版本。停用定价不参与。禁止按车型名称、其他商品、草稿或缺失费用拼接申请。该数组不改变已签约快照和申请开关，不构造新签约依据。运营侧可用车清单不进入客户响应。
+
+### 随机抽卡
+
+- `GET /admin/luxury/blind-box/packages/:key` 的新规则版本返回 `pool`。其中 `rows` 是当前选择，`templates` 是初始建议，`choices` 为候选档案，`otherDraft` 为可调整的另一套餐草稿。按 `checkedAt` 至 `through` 的 720 小时核验已关联年款，`registered` 与 `available` 分列。未关联且有登记车的 `available` 为 null，保存后重读。目录准入、库存核验、交付锁定相互独立，发布目录不会建立车辆占用。实际抽取和付费指定须按签约范围与请求用车窗口复核可用库存。
+- `POST /admin/luxury/blind-box/packages/:key/versions/:versionId/edit` 可提交含 `poolRows` 的新版配置，传统 `poolMappings` 与 `designatedModelIds` 此时传空数组。最多 100 行，每行含 `modelId`、`year`、`random`、`designated`。模板行可含 `reference`，草稿可保留待补齐的模板关联。换年款须重新选中匹配的真实档案。相同档案或同车型年款重复、错误映射、空随机范围、未核定的指定资格和未通过的文书分别校验。已转换草稿不能用旧式全量模板覆盖。
+- `POST /admin/luxury/blind-box/packages/:key/versions/:versionId/pool-transfer` 接受 `idempotencyKey`、`revision`、`targetVersionId`、`targetRevision`、`modelId`、`keepDesignated`。沿用豪车与商品写权限，校验两边最新草稿并在一个事务内记录调整和审计。允许保留原包内已有的付费指定资格。移除只改所属版本配置，不移除车型档案或实车。
+- 发布形成 `MANAGED_V1` 范围快照。随机与付费指定独立维护，跨包指定继续按合同核验。目录区分 `randomYearCount` 和 `designatedModels`。旧版固定模板、原合同快照以及已生效的价格均保留。
+
 ## 新版随机抽卡首次实际交付 1.4.26
 
 新签抽卡订单的配车披露、配车签署与实际交接沿用现有订单入口，按冻结的 B01、B02 及适用的 B03 校验。仅实际交接产生用车时长。原签 R4 仍按原用车段结算。

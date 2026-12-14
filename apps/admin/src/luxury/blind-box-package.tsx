@@ -6,11 +6,17 @@ import {workbenchRuleHref} from '../luxury-product-workbench-model';
 import {reviewPool,type PoolEntry,drawFlexDocuments,drawFlexRule,blindBoxDocumentRoles,blindBoxDocuments,blindBoxPackagesPath,samePackageConfiguration,type PackageConfiguration,type PackageDetail,type PackageKey,type PackageWriteReadback} from './blind-box-model';
 import {ReadState,useQueue,useRead,type Action} from './workspace';
 import './blind-box-package.css';
+import {PoolEditor} from './pool-editor';
+import type {PoolRow,PoolTarget} from './blind-box-model';
+type Navigation={poolMode:boolean;onMode:(enabled:boolean)=>void;onDirty:(dirty:boolean)=>void};
+type Move=(row:PoolRow,target:PoolTarget,keep:boolean)=>Promise<void>;
 
 const statusNames={DRAFT:'草稿',PUBLISHED:'已发布',RETIRED:'历史版本'};
 const detailsPath=(path:string,version?:string)=>version?path+'?'+new URLSearchParams({versionId:version}):path;
 
-export function BlindBoxPackagePanel({packageKey,refreshVersion,write,onLockedChange,onUpdated}:{packageKey:PackageKey;refreshVersion:number;write:boolean;onLockedChange:(locked:boolean)=>void;onUpdated:()=>void}){
+export function BlindBoxPackagePanel({packageKey,refreshVersion,write,onLockedChange,onUpdated,poolMode,onMode,onDirty}:Navigation&{packageKey:PackageKey;refreshVersion:number;write:boolean;onLockedChange:(locked:boolean)=>void;onUpdated:()=>void}){
+ const [dirty,setDirty]=useState(false);
+ useEffect(()=>{onDirty(dirty);return()=>onDirty(false);},[dirty,onDirty]);
  const [selectedId,setSelectedId]=useState('');
  const path=blindBoxPackagesPath+'/'+packageKey;
  const queue=useQueue(blindBoxPackagesPath,'',1,{intentScope:'package:'+packageKey});
@@ -40,7 +46,7 @@ export function BlindBoxPackagePanel({packageKey,refreshVersion,write,onLockedCh
   <header>
    <h2>{version?`${version.name} · 第 ${version.version} 版`:detail.name+' · 首发配置'}</h2>
    <div className="luxury-workbench-row-actions">
-    {version?<label>订阅包版本 <select value={version.id} disabled={queue.locked} onChange={event=>setSelectedId(event.target.value)}>
+    {version?<label>订阅包版本 <select value={version.id} disabled={queue.locked} onChange={event=>{if(!dirty||window.confirm('当前草稿尚未保存，确认切换版本？'))setSelectedId(event.target.value);}}>
      {detail.versions.map(item=><option key={item.id} value={item.id}>第 {item.version} 版 · {statusNames[item.status]}</option>)}
     </select></label>:null}
     {canCreate?<button className="button primary" disabled={queue.locked} onClick={createDraft}>{version?.status==='RETIRED'?'新建空白草稿':version?'追加新版草稿':'新建首版草稿'}</button>:null}
@@ -52,6 +58,11 @@ export function BlindBoxPackagePanel({packageKey,refreshVersion,write,onLockedCh
   </div>:null}
   {queue.notice}
   {version?<PackageForm key={version.id+':'+version.revision} detail={detail} initial={version.configuration} disabled={!draft||!write||queue.locked}
+   poolMode={poolMode} onMode={onMode} onDirty={setDirty}
+   onMove={(row,target,keepDesignated)=>run('移动车池年款',path+'/versions/'+encodeURIComponent(version.id)+'/pool-transfer',
+    {revision:version.revision,modelId:row.modelId,targetVersionId:target.id,targetRevision:target.revision,keepDesignated},
+    {key:packageKey,id:version.id,version:version.version,revision:version.revision+1,status:'DRAFT',
+     move:{targetId:target.id,revision:target.revision+1,modelId:row.modelId!,keepDesignated}})}
    drafting={draft&&write} onArchives={entries=>run('补齐车池档案',path+'/versions/'+encodeURIComponent(version.id)+'/pool-archives',{revision:version.revision,confirmed:true,entries},
     {key:packageKey,id:version.id,version:version.version,revision:version.revision+1,status:'DRAFT',entries})} onSave={configuration=>run('保存订阅包草稿',path+'/versions/'+encodeURIComponent(version.id)+'/edit',{revision:version.revision,configuration},
     {key:packageKey,id:version.id,version:version.version,revision:version.revision+1,status:'DRAFT',configuration})}
@@ -60,7 +71,7 @@ export function BlindBoxPackagePanel({packageKey,refreshVersion,write,onLockedCh
  </section>;
 }
 
-function PackageForm({detail,initial,disabled,drafting,onArchives,onSave,onPublish}:{onArchives:(entries:PoolEntry[])=>Promise<void>;detail:PackageDetail;initial:PackageConfiguration;disabled:boolean;drafting:boolean;onSave:(config:PackageConfiguration)=>Promise<void>;onPublish:()=>Promise<void>}){
+function PackageForm({detail,initial,disabled,drafting,onArchives,onSave,onPublish,poolMode,onMode,onDirty,onMove}:Navigation&{onMove:Move;onArchives:(entries:PoolEntry[])=>Promise<void>;detail:PackageDetail;initial:PackageConfiguration;disabled:boolean;drafting:boolean;onSave:(config:PackageConfiguration)=>Promise<void>;onPublish:()=>Promise<void>}){
  const [configuration,setConfiguration]=useState(initial);
  const [monthly,setMonthly]=useState((initial.monthlyFen/100).toFixed(2));
  const [error,setError]=useState<unknown>();
@@ -71,6 +82,7 @@ function PackageForm({detail,initial,disabled,drafting,onArchives,onSave,onPubli
  try{monthlyFen=moneyToCents(monthly);}catch{}
  const current={...configuration,monthlyFen:monthlyFen??0};
  const dirty=!samePackageConfiguration(current,initial);
+ useEffect(()=>{onDirty(dirty);return()=>onDirty(false);},[onDirty,dirty]);
  const canPublish=detail.publishChecks.canPublish&&!dirty&&!disabled;
  const blockers=detail.publishChecks.blockers;
  const flex=configuration.ruleVersionId===drawFlexRule;
@@ -94,7 +106,16 @@ function PackageForm({detail,initial,disabled,drafting,onArchives,onSave,onPubli
    ...prior.poolMappings.filter(row=>row.reference!==reference),...(modelId?[{reference,modelId}]:[]),
   ].sort((a,b)=>a.reference-b.reference)}));
  }
+ const pool=flex?detail.pool:undefined;
+ const showPool=!!pool&&poolMode;
+ const activeRows=configuration.poolRows??pool?.rows??[];
  return <form onSubmit={save}>
+  {pool&&<div className="luxury-workbench-row-actions" role="group" aria-label="套餐设置">
+   <button type="button" className={'button'+(!showPool?' primary':'')} aria-pressed={!showPool} onClick={()=>onMode(false)}>套餐配置</button>
+   <button type="button" className={'button'+(showPool?' primary':'')} aria-pressed={showPool} onClick={()=>onMode(true)}>车池管理 · {activeRows.length} 条年款</button>
+   {dirty?<span>有未保存的修改</span>:null}
+  </div>}
+  {!showPool&&<>
   <p><strong>{flex?'R5 · 按月预付':'R4 · 整段预付'}</strong>{flex?'　3 个月 / 90 天、6 个月 / 180 天均在 12 个月内用完，12 个月 / 360 天在 15 个月内用完。':'　按自然月对应日计月，沿用原合同。'}</p>
   <fieldset disabled={disabled} className="luxury-package-fields">
    <label>订阅包名称<input required maxLength={100} value={configuration.name} onChange={event=>setConfiguration({...configuration,name:event.target.value})}/></label>
@@ -102,7 +123,8 @@ function PackageForm({detail,initial,disabled,drafting,onArchives,onSave,onPubli
    <label>每月里程（公里）<input required min={1} max={999999} type="number" value={configuration.kilometersPerMonth||''} onChange={event=>setConfiguration({...configuration,kilometersPerMonth:Number(event.target.value)})}/></label>
   </fieldset>
   <p>保证金 {monthlyFen?money(monthlyFen*2):'待核对'} · 最低 3 个月租金 {monthlyFen?money(monthlyFen*3):'待核对'}</p>
-  {canComplete&&archiveRows.length>0&&<section className="luxury-workbench-guide" aria-label="车池档案核对">
+  </>}
+  {(!pool||showPool)&&canComplete&&archiveRows.length>0&&<section className="luxury-workbench-guide" aria-label="车池档案核对">
    <div className="luxury-workbench-row-actions">
     <button type="button" className="button" disabled={disabled||dirty} onClick={()=>{setChecked([]);setReview(review?undefined:archiveRows);}}>{review?'收起档案核对':'核对并补齐车池档案'}</button>
     <span>{dirty?'先保存当前修改，再继续核对。':`可匹配 ${archiveRows.filter(row=>row.modelId).length} 条，缺少 ${archiveRows.filter(row=>!row.modelId).length} 条。仅登记车型年款，库存以实际车辆为准。`}</span>
@@ -122,6 +144,8 @@ function PackageForm({detail,initial,disabled,drafting,onArchives,onSave,onPubli
     </div>
    </fieldset>}
   </section>}
+  {pool?showPool?<PoolEditor pool={pool} rows={activeRows} dirty={dirty} disabled={disabled} onMove={onMove}
+   onChange={poolRows=>setConfiguration({...configuration,poolRows,poolMappings:[],designatedModelIds:[]})}/>:null:<>
   <details className="luxury-workbench-guide">
    <summary>随机车池配置 · 已选 {assignments.size}／{detail.launch.models.length} 条</summary>
    <div className="luxury-publishing-table"><table aria-label="随机车池车型年款"><thead><tr><th scope="col">首发车型与年款</th><th scope="col">匹配系统车型档案</th><th scope="col">实车档案</th></tr></thead>
@@ -155,7 +179,8 @@ function PackageForm({detail,initial,disabled,drafting,onArchives,onSave,onPubli
     {!designated.size?<p>先在<GuidanceLink href="#luxury-product-warehouse">豪车产品仓库</GuidanceLink>核定可指定车型的定价。</p>:null}
    </fieldset>
   </details>
-  <details className="luxury-workbench-guide">
+  </>}
+  {!showPool&&<details className="luxury-workbench-guide">
    <summary>签署文书 · 已选 {Object.keys(configuration.documents).length}／{blindBoxDocumentRoles.length} 项</summary>
    <fieldset disabled={disabled} className="luxury-package-fields">
     {drafting&&available.length>0?<button className="button" type="button" onClick={()=>{
@@ -178,14 +203,14 @@ function PackageForm({detail,initial,disabled,drafting,onArchives,onSave,onPubli
      </label>;
     })}
    </fieldset>
-  </details>
+  </details>}
   {error?<ErrorNotice error={error}/>:null}
   {drafting&&<div className="luxury-workbench-row-actions">
    <button className="button primary" type="submit" disabled={disabled||!dirty}>保存草稿</button>
    <button className="button" type="button" disabled={!canPublish} onClick={()=>setConfirmPublish(true)}>发布订阅包</button>
-   {blockers.length?<span className="luxury-workbench-badge is-pending">{blockers.length} 项待核对</span>:null}
+   {dirty?<span>保存后重新核验发布条件</span>:blockers.length?<span className="luxury-workbench-badge is-pending">{blockers.length} 项待核对</span>:null}
   </div>}
-  {drafting&&blockers.length>0&&<details className="luxury-workbench-guide" open>
+  {drafting&&!dirty&&blockers.length>0&&<details className="luxury-workbench-guide" open>
    <summary>发布前待处理事项</summary>
    <ul className="luxury-package-blockers">{blockers.map((row,index)=><li key={row.code+':'+index}><span>{row.message}</span>{row.documentRole?<>{' '}<GuidanceLink href={workbenchRuleHref(templates[row.documentRole].type)}>办理文书</GuidanceLink></>:row.code==='DRAW_NOTICE_REQUIRED'?<GuidanceLink href={workbenchRuleHref('luxury-draw-application')}>核对须知</GuidanceLink>:null}</li>)}</ul>
   </details>}

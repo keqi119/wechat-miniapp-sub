@@ -1,0 +1,26 @@
+.draw-pool{margin:12px 0;min-width:0}
+.draw-pool-summary,.draw-pool-controls,.draw-pool-links{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.draw-pool-summary{background:#f3f7fc;padding:12px 16px;border-radius:6px;gap:24px;color:#465770}
+.draw-pool-summary strong,.draw-pool-summary b{font-size:16px;color:#18395f}
+.draw-pool-summary button,.draw-pool-controls small{margin-left:auto}
+.draw-pool .draw-pool-note,.draw-pool small{color:#5d6e82;font-size:12px}
+.draw-pool-picker{border:1px solid #c7d8ee;border-radius:6px;padding:14px 16px;background:#fafcff;margin-bottom:14px}
+.draw-pool-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(255px,1fr));max-height:220px;overflow:auto;gap:6px 16px;margin:12px 0}
+.draw-pool-options label{display:flex;align-items:center;gap:10px;cursor:pointer;min-height:32px}
+.draw-pool input[type=checkbox]{accent-color:#1677ed;cursor:pointer;width:16px;height:16px;vertical-align:middle}
+.draw-pool input[disabled]{cursor:default}
+.draw-pool input[type=search],.draw-pool select{border:1px solid #cad5e5;min-height:32px;border-radius:4px;padding:4px 8px;max-width:100%;background:#fff;color:#243855}
+.draw-pool input[type=search]{width:min(440px,100%)}
+.draw-pool-table{overflow:auto;margin:10px 0 16px;max-height:510px;border:1px solid #e1e7ef;border-radius:6px}
+.draw-pool-table table{width:100%;border-collapse:separate;border-spacing:0;min-width:815px;text-align:left}
+.draw-pool-table th,.draw-pool-table td{padding:9px 12px;border-bottom:1px solid #e8edf5;font-weight:400;vertical-align:middle}
+.draw-pool-table th{color:#153153;font-weight:550}
+.draw-pool-table thead th{position:sticky;top:0;z-index:1;background:#f5f8fc}
+.draw-pool-table tr:hover{background:#f9fbff}
+.draw-pool-table select{width:200px}
+.draw-pool-table small{display:block}
+.draw-pool-table :is(th,td):nth-child(n+3):nth-child(-n+6){text-align:center;white-space:nowrap}
+.draw-pool-links button{padding:5px 0;background:none;border:0;color:#1761bd;cursor:pointer;font:inherit}
+.draw-pool-links button:disabled{color:#8594a6;cursor:not-allowed}
+.draw-pool-links button:not(:disabled):hover{text-decoration:underline}
+.draw-pool-links{flex-wrap:nowrap}

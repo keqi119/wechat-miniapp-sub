@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {poolRowsSchema,resolveManagedPool} from './managed-pool';
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {legalContentHash} from '../operations/legal-template';
@@ -30,10 +31,12 @@ export const blindBoxPackageConfiguration=z.object({
  ruleVersionId:z.enum([blindBoxR4RuleVersion,flexRule]).optional(),
  name:z.string().trim().min(1).max(100),
  monthlyFen,kilometersPerMonth,
- poolMappings:z.array(poolMapping).max(26),
+ poolMappings:z.array(poolMapping).max(26),poolRows:poolRowsSchema.optional(),
  designatedModelIds:z.array(id).max(100),
  documents:z.object({subscription:id,allocation:id,crossLessor:id,designated:id,return:id,drawRules:id,settlement:id,handoverRules:id}).partial().strict(),
 }).strict().superRefine((config,context)=>{
+ if(config.poolRows&&(config.ruleVersionId!==flexRule||config.poolMappings.length||config.designatedModelIds.length))
+  context.addIssue({code:'custom',path:['poolRows'],message:'仅新版草稿支持自选车池，请避免与模板映射混用'});
  const mappings=config.poolMappings;
  if(new Set(mappings.map(row=>row.reference)).size!==mappings.length){
   context.addIssue({code:'custom',path:['poolMappings'],message:'原表行号不可重复'});
@@ -64,6 +67,7 @@ const documentRef=z.object({
  id,type:z.enum(blindBoxTemplateTypes),version:z.number().int().positive(),contentHash,
 }).strict();
 const resolvedMapping=poolMapping.extend({
+ reference:z.number().int().min(1).max(126),
  sourceYear:yearSchema,year:yearSchema,groupKey:id,brand:id,label:id,scarce:z.boolean(),
 });
 const snapshotSchema=z.object({
@@ -74,7 +78,7 @@ const snapshotSchema=z.object({
  ruleVersionId:z.enum([legacyRuleVersion,blindBoxR4RuleVersion,flexRule]),
  tiers:z.array(z.object({subscriptionMonths:z.number(),entitlementDays:z.number(),validityMonths:z.number(),
   minimumMonths:z.literal(3),daysPerMonth:z.literal(30),payment:z.literal('MONTHLY_ADVANCE'),pauseNoticeHours:z.literal(72),minimumPauseDays:z.literal(7)}).strict()).length(3).optional(),designatedPricingRule:z.literal(designatedPricingRule),
- scope:poolScopeSchema,poolMappings:z.array(resolvedMapping).min(1).max(26),
+ poolFormat:z.literal('MANAGED_V1').optional(),scope:poolScopeSchema,poolMappings:z.array(resolvedMapping).min(1).max(100),
  designatedScope:z.array(z.object({modelId:id,year:yearSchema,label:z.string().min(1).max(1001)}).strict()).max(100),
  documents:z.object({subscription:documentRef,allocation:documentRef,crossLessor:documentRef,designated:documentRef,return:documentRef,
   drawRules:documentRef.optional(),settlement:documentRef.optional(),handoverRules:documentRef.optional()}).strict(),
@@ -86,6 +90,19 @@ export function parseBlindBoxPackageSnapshot(raw:unknown):BlindBoxPackageSnapsho
  const parsed=snapshotSchema.safeParse(raw);
  ensure(parsed.success,409,'BLIND_BOX_PACKAGE_SOURCE_INVALID','盲盒包冻结来源不完整，请联系运营核对');
  const {snapshotHash,...snapshot}=parsed.data;
+ const {scope,poolMappings,designatedScope}=snapshot;
+ const slots=scope.flatMap(group=>group.years.map(y=>({...y,key:group.key})));
+ const byId=new Map(poolMappings.map(row=>[row.modelId,row]));
+ ensure(snapshot.poolFormat?(
+  snapshot.ruleVersionId===flexRule&&slots.length===poolMappings.length&&byId.size===poolMappings.length&&
+  new Set(poolMappings.map(x=>x.reference)).size===poolMappings.length&&
+  slots.every(x=>{
+   const m=byId.get(x.modelId);
+   return m&&m.groupKey===x.key&&m.year===x.year&&m.sourceYear===x.year;
+  })&&new Set(designatedScope.map(x=>x.modelId)).size===designatedScope.length&&
+  designatedScope.every(x=>!byId.has(x.modelId)||byId.get(x.modelId)?.year===x.year)
+ ):(poolMappings.length<=26&&poolMappings.every(x=>x.reference<=26)),
+  409,'BLIND_BOX_PACKAGE_SOURCE_INVALID','车池版本、抽取范围和适用年款不一致');
  const fees=packageFees(snapshot.monthlyFen);
  const release=snapshot.ruleVersionId===legacyRuleVersion?null:drawRelease(snapshot.ruleVersionId);
  ensure(canonicalHash(snapshot)===snapshotHash&&snapshot.depositFen===fees.depositFen&&snapshot.minimumRentFen===fees.minimumRentFen&&
@@ -179,13 +196,16 @@ export function buildBlindBoxPackagePublication(
  for(const {reference} of config.poolMappings){
   if(!references.has(reference))blockers.push({code:'POOL_REFERENCE_INVALID',reference,message:'该原表行不属于当前盲盒包'});
  }
- const poolMappings:z.infer<typeof resolvedMapping>[]=[];
+ const managed=config.poolRows?resolveManagedPool(config.poolRows,sources.models):null;
+ if(managed)blockers.push(...managed.blockers);
+ const poolMappings:z.infer<typeof resolvedMapping>[]=managed?.poolMappings??[];
  const grouped=new Map<string,PoolModel>();
- for(const row of launch.models){
+ if(!managed)for(const row of launch.models){
   const result=resolveMapping(row,config.poolMappings.find(item=>item.reference===row.reference),sources);
   if(result.blocker){blockers.push(result.blocker);continue;}
-  const mapping=result.mapping!;
-  poolMappings.push(mapping);
+  poolMappings.push(result.mapping!);
+ }
+ for(const mapping of poolMappings){
   const group=grouped.get(mapping.groupKey)??{
    key:mapping.groupKey,label:`${mapping.brand} ${drawLabels[mapping.groupKey]??mapping.label}`,years:[],
   };
@@ -193,7 +213,7 @@ export function buildBlindBoxPackagePublication(
   grouped.set(group.key,group);
  }
  const designatedAllowed=new Map(blindBoxDesignatedOptions(sources).map(option=>[option.modelId,option]));
- const designatedScope:BlindBoxPackageSnapshot['designatedScope']=[];
+ const designatedScope:BlindBoxPackageSnapshot['designatedScope']=managed?.designatedScope??[];
  for(const modelId of [...config.designatedModelIds].sort()){
   const model=designatedAllowed.get(modelId);
   if(model)designatedScope.push(model);
@@ -211,7 +231,7 @@ export function buildBlindBoxPackagePublication(
   packageKey,version,name:config.name,...packageFees(config.monthlyFen),validityMonths:12,minimumMonths:3,minimumSegmentMonths:1,
   kilometersPerMonth:config.kilometersPerMonth,excessMileageFen:1500,ruleVersionId:rule,designatedPricingRule,
   ...(rule===flexRule?{tiers:[3,6,12].map(flexTerms)}:{}),
-  scope:[...grouped.values()],poolMappings,designatedScope,documents,
+  ...(managed?{poolFormat:'MANAGED_V1'}:{}),scope:[...grouped.values()],poolMappings,designatedScope,documents,
  };
  return {snapshot:parseBlindBoxPackageSnapshot({...source,snapshotHash:canonicalHash(source)}),blockers};
 }

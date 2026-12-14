@@ -19,7 +19,7 @@ test('actual goods workspace creates drafts, explicitly publishes, handles confl
   const page=await browser.newPage({viewport:{width:1440,height:900}}),requests:string[]=[],mutations:{path:string;body:any}[]=[],errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
   let role='OPERATIONS',permissions=['goods.read','goods.write','vehicles.read','products.read','plans.read','plans.write'],conflict=true;
   const vehicle={id:'car-1',title:'本地合成车辆',vin:'LTEST000000000001',plateNumber:'沪QA0001',status:'PUBLISHED'};
-  const version={id:'version-2',productId:'product-1',version:2,name:'城市订阅',status:'PUBLISHED'};
+  const version={id:'version-2',productId:'product-1',version:2,name:'城市订阅',status:'PUBLISHED',businessKind:'STANDARD_SUBSCRIPTION',vehicleIds:['car-1'],modelDefinitionIds:[]};
   const plan={id:'plan-1',name:'城市订阅',months:12,monthlyFeeAmount:123456,mileagePerMonthKm:1500,excessMileagePriceAmount:150,energyDescription:'充换电自付',conditions:'本地合成条款',benefits:['合同期内换车一次']};
   let goods={id:'good-1',vehicleId:vehicle.id,productVersionId:version.id,subscriptionPlanId:plan.id,revision:0,status:'DRAFT',visible:true,recommended:false,sortOrder:0,source:'EXPLICIT',vehicle,productVersion:version,plan};
   const projectedGoods=()=>{const visible=goods.status==='PUBLISHED'&&goods.visible&&vehicle.status==='PUBLISHED';return{...goods,appDisplay:{visible,available:visible,state:visible?'VISIBLE_AVAILABLE':'NOT_VISIBLE',reasons:visible?[]:[{code:!goods.visible?'DISPLAY_DISABLED':'GOODS_NOT_PUBLISHED',message:!goods.visible?'已设置隐藏':'商品未发布'}],checkedAt:'2026-11-05T00:00:00Z'}};};

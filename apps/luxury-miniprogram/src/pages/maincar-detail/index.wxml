@@ -20,9 +20,20 @@
     </view>
     <view class="detail-price-band">
       <view class="maincar-price-status">
-        <view class="detail-price-line"><text class="detail-amount">{{entry.lowestMonthlyFeeText || entry.monthlyFeeText}}</text><text class="detail-unit">/ 月{{entry.termPrices.length ? '起' : ''}}</text></view>
-        <view class="maincar-availability {{entry.canApply ? 'maincar-available' : ''}}">{{entry.canApply ? '可申请' : '暂未开放申请'}}</view>
+        <view class="detail-price-line"><text class="detail-amount">{{selectedTerm ? selectedTerm.monthlyFeeText : entry.monthlyFeeText}}</text><text class="detail-unit">/ 月</text></view>
+        <view class="maincar-availability {{entry.canApply && (!entry.segmented || entry.monthlyApplication) ? 'maincar-available' : ''}}">{{previewOnly ? '方案预览' : entry.canApply ? '可申请' : '暂未开放申请'}}</view>
       </view>
+      <block wx:if="{{selectedTerm}}">
+        <view class="term-heading"><text>选择订阅周期</text><text>{{selectedTerm.months * 30}} 天 · 按月预付</text></view>
+        <view class="term-options" aria-role="radiogroup" aria-label="订阅周期">
+          <view wx:for="{{entry.termPrices}}" wx:key="months" class="term-tile {{selectedTerm.months === item.months ? 'is-active' : ''}}" bindtap="chooseMonths" data-months="{{item.months}}" aria-role="radio" aria-label="{{item.months}} 个月，每月 {{item.monthlyFeeText}}，履约保证金 {{item.depositText}}" aria-checked="{{selectedTerm.months === item.months}}">
+            <view>{{item.months}} 个月</view><view class="term-fee">{{item.compactText}} / 月</view>
+          </view>
+        </view>
+        <view class="term-line"><text>首月订阅费</text><text>{{selectedTerm.monthlyFeeText}}</text></view>
+        <view class="term-line"><text>履约保证金</text><text>{{selectedTerm.depositText}}</text></view>
+        <view class="term-line term-total"><text>首月合计</text><text>{{selectedTerm.totalText}}</text></view>
+      </block>
       <view class="maincar-specs">
         <view class="maincar-spec">
           <view class="maincar-spec-key">{{entry.segmented ? '最低付费时长' : '订阅期限'}}</view>
@@ -45,13 +56,7 @@
       <view class="detail-section">
         <view class="detail-heading">费用与用车范围</view>
         <view class="detail-row"><text class="detail-key">约定年款</text><text class="detail-value">{{entry.yearMin === entry.yearMax ? entry.yearMin : entry.yearMin + '–' + entry.yearMax}} 年款</text></view>
-        <block wx:if="{{entry.termPrices.length}}">
-          <view wx:for="{{entry.termPrices}}" wx:key="months" class="detail-row">
-            <text class="detail-key">订阅 {{item.months}} 个月</text>
-            <view class="detail-value">{{item.monthlyFeeText}} / 月<view class="detail-small">履约保证金 {{item.depositText}}</view></view>
-          </view>
-        </block>
-        <view wx:else class="detail-row"><text class="detail-key">{{entry.depositLabel}}</text><text class="detail-value">{{entry.depositText}}</text></view>
+        <view wx:if="{{!selectedTerm}}" class="detail-row"><text class="detail-key">{{entry.depositLabel}}</text><text class="detail-value">{{entry.depositText}}</text></view>
         <view class="detail-row"><text class="detail-key">超里程单价</text><text class="detail-value">{{entry.excessText}} / 公里</text></view>
         <view wx:if="{{entry.sceneDailyRentText}}" class="detail-row"><text class="detail-key">场景日价（按 3 个月档）</text><text class="detail-value">{{entry.sceneDailyRentText}} / 日</text></view>
       </view>
@@ -92,7 +97,7 @@
       </view>
     </view>
     <view class="detail-action-bar">
-      <button class="detail-action" disabled="{{loading || !entry.canApply}}" bindtap="apply">{{entry.canApply ? '申请此主驾' : '当前未开放申请'}}</button>
+      <button class="detail-action" disabled="{{loading || (!entry.canApply && !previewOnly)}}" bindtap="apply">{{previewOnly ? '预览主驾申请' : entry.canApply ? '申请此主驾' : '当前未开放申请'}}</button>
     </view>
   </block>
 </view>

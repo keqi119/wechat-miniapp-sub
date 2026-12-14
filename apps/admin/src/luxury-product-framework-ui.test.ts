@@ -14,7 +14,7 @@ before(async()=>{
  browser=await chromium.launch({headless:true}).catch((error:Error)=>{if(!error.message.includes("Executable doesn't exist"))throw error;return chromium.launch({channel:'chrome',headless:true});});
 });
 after(async()=>{await browser?.close();});
-async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record<string,unknown>[];published?:boolean;failAfterPost?:boolean},options:{album?:any;documents?:any[];failOnce?:string;offers?:typeof offer[];failDocuments?:boolean;failOffers?:boolean;versions?:typeof version[];pricingProducts?:{id:string;versions:typeof version[]}[];pricePosts?:unknown[];pricingDraftPosts?:Record<string,unknown>[];failPriceReadback?:boolean;offerPosts?:unknown[];scenes?:unknown[];packageWrites?:any[];packageHistory?:any[];r4Writes?:unknown[];readiness?:unknown}={}){
+async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record<string,unknown>[];published?:boolean;failAfterPost?:boolean},options:{wrongPricingRead?:boolean;pool?:any;album?:any;documents?:any[];failOnce?:string;offers?:typeof offer[];failDocuments?:boolean;failOffers?:boolean;versions?:typeof version[];pricingProducts?:{id:string;versions:typeof version[]}[];pricePosts?:unknown[];pricingDraftPosts?:Record<string,unknown>[];failPriceReadback?:boolean;offerPosts?:unknown[];scenes?:unknown[];packageWrites?:any[];packageHistory?:any[];r4Writes?:unknown[];readiness?:unknown}={}){
  const page=await browser.newPage();page.setDefaultTimeout(5000);
  const saved:unknown[]=[],failures=new Set(options.failOnce?[options.failOnce]:[]);
  const packageBase='/api/admin/luxury/blind-box/packages';
@@ -22,6 +22,8 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
  let packageVersion:any=options.packageHistory?.[0]??null;
  let newOffer:typeof offer|undefined;
  await page.route('**/*',route=>{const req=route.request(),url=new URL(req.url());assert.equal(url.origin,'https://luxury-framework.test');
+  if(!options.album&&req.method()==='GET'&&/^\/api\/admin\/luxury\/product-versions\/v[0-9]+\/album$/.test(url.pathname))
+   return route.fulfill({json:{scopeKey:'gt',models:[{id:'m1',brand:'宾利',name:'欧陆 GT',modelYear:2020}],revision:1,preset:null,published:null,draft:null}});
   if(options.album&&url.pathname.startsWith('/api/admin/luxury/product-versions/v1/album')){
    const state=options.album;
    if(req.method()==='POST'){
@@ -41,6 +43,12 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
    return route.fulfill({json:packageVersion});
   }
   if(calendar&&req.method()==='POST'&&url.pathname==='/api/admin/legal-documents'){const body=req.postDataJSON();calendar.posted.push(body);const row={...body,id:'calendar-draft',status:'DRAFT'};saved.push(row);return calendar.failAfterPost?route.abort('failed'):route.fulfill({json:row});}
+  if(options.pricingDraftPosts&&req.method()==='PATCH'&&url.pathname==='/api/admin/products/p1/versions/draft-gt'){
+   const body=req.postDataJSON();options.pricingDraftPosts.push(body);
+   const updated={...options.versions![0],...body,revision:body.revision+1,status:'DRAFT',id:'draft-gt',productId:'p1'};
+   if(!options.wrongPricingRead)options.versions![0]=updated;
+   return route.fulfill({json:updated});
+  }
   if(options.pricingDraftPosts&&req.method()==='POST'&&url.pathname==='/api/admin/products/p1/versions'){
    const body=req.postDataJSON();options.pricingDraftPosts.push(body);
    return route.fulfill({json:{id:'source-price-draft',productId:'p1',status:'DRAFT',...body}});
@@ -74,6 +82,7 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
   if(url.pathname===packageBase)return list([{key:'PERFORMANCE',draft:packageVersion,published:null}]);
   if(url.pathname===packageBase+'/PERFORMANCE')return route.fulfill({json:{
    key:'PERFORMANCE',name:'性能超跑',launch:{models:[packageModel]},selectedVersion:packageVersion,versions:packageVersion?[packageVersion,...(options.packageHistory??[]).filter(item=>item.id!==packageVersion.id)]:[],
+   pool:options.pool?{...options.pool,rows:packageVersion?.configuration.poolRows??options.pool.rows}:undefined,
    modelOptions:[{reference:7,options:[{modelId:'m1',brand:'兰博基尼',name:'Urus',year:2018}]}],designatedOptions:[],stockCoverage:[],documentOptions:{},
    publishChecks:{canPublish:false,blockers:[{code:'DOCUMENT_REQUIRED',message:'请核对盲盒订阅合同',documentRole:'subscription'}]},
   }});
@@ -188,6 +197,7 @@ test('maincar daily upgrade appends a scoped draft with paired policies, preserv
  const offerPosts:unknown[]=[];
  const page=await fixture(undefined,undefined,{offers:[original],versions:[{...version,configurationVersion:3,scarceVehicle:false}],documents,offerPosts});
  try{
+  await page.getByRole('button',{name:'履约与换用',exact:true}).click();
   await page.getByRole('button',{name:'追加临租日价新版 · 合成主驾商品'}).click();
   await expect(page.getByLabel('场景服务政策',{exact:true})).toHaveValue('rule3');
   await expect(page.getByLabel('月度里程政策',{exact:true})).toHaveValue('rule2');
@@ -205,7 +215,7 @@ test('blind-box launch review is separate from main-car publishing and links the
  const page=await fixture();try{
   await page.getByRole('link',{name:'随机抽卡订阅',exact:true}).click();
   await expect(page.getByRole('table',{name:'首发订阅包'})).toContainText('¥35,234.00');
-  await expect(page.getByRole('button',{name:'登记定价'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'新增车型定价'})).toHaveCount(0);
   await page.getByText('性能超跑 · 2 条车型年款',{exact:true}).click();
   await expect(page.getByRole('row').filter({hasText:'488 Spider'})).toContainText('待匹配');
   const link=await page.getByRole('link',{name:'核对候选档案'}).getAttribute('href');
@@ -241,6 +251,39 @@ test('archived package history never overwrites a live version or carries old te
   }finally{await page.close();}
  }
 });
+test('managed pool edits one archived year, adds a new model, and keeps paid-only models on reload',async()=>{
+ const template={reference:4,brand:'法拉利',label:'488 Spider',year:2019,groupKey:'488_SPIDER',candidateModelIds:[]};
+ const pool={rows:[{reference:4,year:2019,modelId:null,random:true,designated:false}],choices:[
+  {modelId:'sp18',brand:'法拉利',name:'488 Spider',year:2018,groupKey:'488_SPIDER',registered:1,available:1,designatedEligible:true},
+  {modelId:'new',brand:'合成',name:'新车型',year:2025,groupKey:'NEW',registered:2,available:0,designatedEligible:false},
+ ],templates:[template],randomAvailable:0,checkedAt:'2026-12-15T10:00:00Z',through:'2027-01-14T10:00:00Z',otherDraft:null};
+ const packageWrites:any[]=[];
+ const packageHistory=[{id:'box1',packageKey:'PERFORMANCE',version:1,revision:0,status:'DRAFT',name:'性能超跑',configuration:{
+  name:'性能超跑',monthlyFen:3699900,kilometersPerMonth:1500,ruleVersionId:'BLIND_BOX_FLEX_30D_V1',poolMappings:[],designatedModelIds:[],documents:{}}}];
+ const page=await fixture('#luxury-product-workbench?line=blind-box',undefined,{packageWrites,packageHistory,pool});try{
+  await page.getByRole('button',{name:'性能超跑车池管理'}).click();
+  await page.getByLabel('法拉利 488 Spider 2019 款 · 选择档案').selectOption('sp18');
+  const table=page.getByRole('table',{name:'车池车型及库存'});
+  const row=table.getByRole('row').filter({hasText:'488 Spider'});
+  await row.getByRole('checkbox',{name:'随机抽取'}).uncheck();
+  await row.getByRole('checkbox',{name:'付费指定'}).check();
+  await page.getByRole('button',{name:'从车型档案新增'}).click();
+  await page.getByLabel('搜索车型档案').fill('新车型');
+  await page.getByRole('checkbox',{name:'合成 新车型 2025 款'}).check();
+  await page.getByRole('button',{name:'加入 1 条年款'}).click();
+  await expect(table).toContainText('新车型');
+  await page.getByRole('button',{name:'保存草稿',exact:true}).click();
+  await expect(page.getByRole('status').filter({hasText:'操作已保存并回读'})).toBeVisible();
+  assert.deepEqual(packageWrites[0].configuration.poolRows,[
+   {modelId:'sp18',year:2018,random:false,designated:true},{modelId:'new',year:2025,random:true,designated:false}]);
+  await expect(row.getByRole('checkbox',{name:'随机抽取'})).not.toBeChecked();
+  await expect(row.getByRole('checkbox',{name:'付费指定'})).toBeChecked();
+  await row.getByRole('button',{name:'移除'}).click();
+  await expect(table).not.toContainText('488 Spider');
+  await page.getByRole('button',{name:'撤销移除'}).click();
+  await expect(table).toContainText('488 Spider');
+ }finally{await page.close();}
+});
 test('blind-box operator saves an explicit year mapping as a versioned draft and sees publication blockers',async()=>{
  const packageWrites:any[]=[];
  const page=await fixture('#luxury-product-workbench?line=blind-box',undefined,{packageWrites});try{
@@ -271,7 +314,11 @@ test('blind-box operator saves an explicit year mapping as a versioned draft and
 test('workbench keeps the selected product publication steps, draft and rule readiness visible together',async()=>{
  const page=await fixture();try{
   await page.setViewportSize({width:1440,height:1050});
-  for(const name of ['核定车型定价','准备履约车辆','配置主驾商品','发布主驾商品','换用范围与库存','规则配置与当前版本'])await expect(page.getByRole('heading',{name,exact:true})).toBeVisible();
+  for(const name of ['核定车型定价','规则配置与当前版本'])await expect(page.getByRole('heading',{name,exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'履约与换用',exact:true}).click();
+  for(const name of ['准备履约车辆','配置主驾商品','换用范围与库存'])await expect(page.getByRole('heading',{name,exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'预览与发布',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'发布主驾商品',exact:true})).toBeVisible();
   await expect(page.getByRole('tablist',{name:'豪车产品配置分区'})).toHaveCount(0);
   await expect(page.getByRole('table',{name:'豪车产品发布进度'})).toContainText('1 个待办理草稿');
   await expect(page.getByRole('button',{name:'核对履约车源'})).toHaveCount(0);
@@ -310,6 +357,7 @@ test('scene workbench shows versioned scope and directs dated stock to luxury in
   scenes:[{id:offer.id,availableActions:[],blockers:[{code:'SCENE_TRANSACTIONS_DISABLED',message:'场景预约尚未开放'}]}],
  });
  try{
+  await page.getByRole('button',{name:'履约与换用',exact:true}).click();
   const scene=page.locator('li.luxury-publishing-step').filter({has:page.getByRole('heading',{name:'换用范围与库存',exact:true})});
   await expect(scene.getByText('已选 1 个车型',{exact:true})).toBeVisible();
   await expect(scene.getByRole('link',{name:'打开豪车库存',exact:true})).toHaveAttribute('href',/^#luxury-inventory/);
@@ -326,9 +374,10 @@ test('publishing the selected new pricing version stays in context and continues
   await expect(page.getByLabel('定价版本',{exact:true})).toHaveValue('v2');
   await page.getByRole('button',{name:'发布此定价版本',exact:true}).click();
   await page.getByRole('button',{name:'确认发布定价',exact:true}).click();
+  await page.getByRole('button',{name:'履约与换用',exact:true}).click();
   await expect(page.getByRole('button',{name:'核对履约车源',exact:true})).toBeVisible();
   assert.equal(pricePosts.length,1);
-  await expect(page).toHaveURL(/record=p1&view=details&versionId=v2/);
+  await expect(page).toHaveURL(/record=p1&view=supply&versionId=v2/);
   await expect(page.getByRole('button',{name:'新建本版商品草稿',exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'从 合成主驾商品 追加新版',exact:true}).click();
   await expect(page.getByRole('heading',{name:'追加主驾商品版本',exact:true})).toBeVisible();
@@ -351,9 +400,10 @@ test('a successful pricing write with failed readback keeps the selected version
   await page.getByRole('button',{name:'确认发布定价',exact:true}).click();
   await expect(page.getByRole('button',{name:'重新读取结果',exact:true})).toBeEnabled();
   await expect(page.getByRole('combobox',{name:'定价版本',exact:true})).toBeDisabled();
-  await expect(page.getByRole('button',{name:'办理此产品',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'管理',exact:true})).toBeDisabled();
   options.failPriceReadback=false;
   await page.getByRole('button',{name:'重新读取结果',exact:true}).click();
+  await page.getByRole('button',{name:'履约与换用',exact:true}).click();
   await expect(page.getByRole('button',{name:'核对履约车源',exact:true})).toBeVisible();
   assert.equal(options.pricePosts.length,1);
  }finally{await page.close();}
@@ -490,12 +540,12 @@ test('failed product reads do not block the calendar or discard dates already fi
 });
 test('source record link retains version values and groups auxiliary terms away from main pricing',async()=>{
  const page=await fixture('#luxury-product-workbench?record=p1');try{
-  await expect(page.getByRole('heading',{name:'追加主驾来源产品版本',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'新建三档定价版本',exact:true})).toBeVisible();
   await expect(page.getByLabel('3 个月档月费（元）',{exact:true})).toHaveValue('24500.00');
-  const rules=page.getByRole('group',{name:'规则核对',exact:true});
+  const rules=page.getByRole('group',{name:'里程与使用条件',exact:true});
   await expect(rules.getByLabel('核定超里程单价（元/公里）',{exact:true})).toHaveValue('15.00');
   await expect(rules.getByLabel('能源费用说明',{exact:true})).toHaveValue('能源费用据实自理');
-  await page.getByRole('button',{name:'收起办理区',exact:true}).click();await page.getByRole('button',{name:'追加分段定价',exact:true}).click();await expect(page).toHaveURL(/record=p1/);await expect(page.getByLabel('每服务月包含里程（公里）',{exact:true})).toHaveValue('');
+  await page.getByRole('button',{name:'返回车型详情',exact:true}).click();await page.getByRole('button',{name:'追加分段定价',exact:true}).click();await expect(page).toHaveURL(/record=p1/);await expect(page.getByLabel('每服务月包含里程（公里）',{exact:true})).toHaveValue('');
   await expect(page.getByLabel('3 个月档月费（元）',{exact:true})).toHaveValue('24500.00');
  }finally{await page.close();}
 });
@@ -505,13 +555,88 @@ test('versioned rates remain visible on the workbench, scene daily rent uses thr
  const page=await fixture('#luxury-product-workbench',undefined,{versions:[current]});
  try{
   const table=page.getByRole('table',{name:'豪车产品发布进度'});
-  await expect(table).toContainText(/3 个月 .*24,500.00.*6 个月 .*21,000.03.*12 个月 .*18,000.99/);
-  await expect(table).toContainText('1,300.00／日');
-  await page.getByRole('button',{name:'追加定价版本',exact:true}).click();
+  await expect(table).toContainText(/3 个月.*6 个月.*12 个月.*24,500.00.*21,000.03.*18,000.99/);
+  await expect(page.locator('.luxury-publishing-detail')).toContainText('1,300.00／日');
+  await page.getByRole('button',{name:'修改三档定价',exact:true}).click();
   for(const [n,rate] of [[3,'24500.00'],[6,'21000.03'],[12,'18000.99']] as const)
    await expect(page.getByLabel(n+' 个月档月费（元）',{exact:true})).toHaveValue(rate);
  }finally{await page.close();}
 });
+test('a saved price draft remains editable in place and different guarantee readback cannot close the editor',async()=>{
+ for(const mismatch of [true,false]){
+  const pricingDraftPosts:any[]=[];
+  const published={...version,configurationVersion:3,months:3,scarceVehicle:false,mileagePerMonthKm:2000};
+  const draft={...published,id:'draft-gt',version:2,revision:6,status:'DRAFT',monthlyFeeAmount:4512300,
+   termMonthlyFees:{3:4512300,6:4112300,12:3712300},termDepositAmounts:{3:7000000,6:6000000,12:5000000}};
+  const page=await fixture('#luxury-product-workbench',undefined,{versions:[draft,published],pricingDraftPosts,wrongPricingRead:mismatch});
+  try{
+   const table=page.getByRole('table',{name:'豪车产品发布进度'});
+   await table.getByRole('button',{name:'定价',exact:true}).click();
+   const input=page.getByLabel('6 个月档履约保证金（元）',{exact:true});
+   await expect(input).toHaveValue('60000.00');
+   await input.fill('58999.98');
+   await page.getByRole('button',{name:'保存定价草稿',exact:true}).click();
+   await expect.poll(()=>pricingDraftPosts.length).toBe(1);
+   assert.equal(pricingDraftPosts[0].revision,6);
+   assert.deepEqual(pricingDraftPosts[0].termDepositAmounts,{3:7000000,6:5899998,12:5000000});
+   if(mismatch){
+    await expect(page.getByText(/当前定价草稿与保存内容不一致/).first()).toBeVisible();
+   }else{
+    await expect(table).toContainText('58,999.98');
+    await table.getByRole('button',{name:'定价',exact:true}).click();
+    await expect(input).toHaveValue('58999.98');
+   }
+  }finally{await page.close();}
+ }
+});
+test('legacy price summaries do not imply an application is available with the selected tier',async()=>{
+ const legacy={...offer,status:'PUBLISHED',canApply:true,months:12,monthlyFeeAmount:3712300,depositAmount:7424600,
+ publishedTerms:[{months:3,monthlyFeeAmount:4512300,depositAmount:9024600},{months:6,monthlyFeeAmount:4112300,depositAmount:8224600},{months:12,monthlyFeeAmount:3712300,depositAmount:7424600}]};
+ const page=await fixture('#luxury-product-workbench',undefined,{versions:[{...version,configurationVersion:3,scarceVehicle:false,monthlyFeeAmount:3712300}],offers:[legacy]});
+ try{
+  const table=page.getByRole('table',{name:'豪车产品发布进度'});
+  await expect(table).toContainText('待统一定价');
+  await table.getByRole('button',{name:'预览',exact:true}).click();
+  const details=page.getByRole('region',{name:'选中产品的办理步骤'});
+  await expect(details).toContainText('37,123.00 起');
+  await expect(details).not.toContainText('主驾可申请');
+ }finally{await page.close();}
+});
+test('one editor consolidates active GT tariffs, stores three deposits and previews each price without submitting',async()=>{
+ const row=(n:number,months:number,monthlyFeeAmount:number,status='PUBLISHED')=>({...version,id:'v'+n,version:n,configurationVersion:3,scarceVehicle:false,months,mileagePerMonthKm:2000,monthlyFeeAmount,status});
+ const versions=[row(4,12,3712300),row(3,12,4112300,'SUSPENDED'),row(2,6,4112300),row(1,3,4512300)];
+ const pricingDraftPosts:Record<string,unknown>[]=[];
+ const page=await fixture('#luxury-product-workbench',undefined,{versions,pricingDraftPosts,offers:[]});
+ try{
+  const table=page.getByRole('table',{name:'豪车产品发布进度'});
+  for(const v of ['45,123','41,123','37,123'])await expect(table).toContainText(v);
+  await table.getByRole('button',{name:'预览',exact:true}).click();
+  const preview=page.getByRole('region',{name:'小程序商品预览'});
+  await expect(preview).toContainText(/37,123.*起/);
+  await preview.getByRole('button',{name:'订阅详情',exact:true}).click();
+  await preview.getByRole('button',{name:/6 个月/}).click();
+  await expect(preview).toContainText('82,246.00');
+  await expect(preview).toContainText('123,369.00');
+  assert.equal(pricingDraftPosts.length,0);
+  await table.getByRole('button',{name:'定价',exact:true}).click();
+  for(const [n,rate,deposit] of [[3,'45123.00','90246.00'],[6,'41123.00','82246.00'],[12,'37123.00','74246.00']] as const){
+   await expect(page.getByLabel(n+' 个月档月费（元）',{exact:true})).toHaveValue(rate);
+   await expect(page.getByLabel(n+' 个月档履约保证金（元）',{exact:true})).toHaveValue(deposit);
+  }
+  const six=page.getByLabel('6 个月档履约保证金（元）',{exact:true});
+  await six.fill('50000.01');
+  await expect(page.getByText(/91,123.01/).first()).toBeVisible();
+  const twelve=page.getByLabel('12 个月档月费（元）',{exact:true});
+  await twelve.fill('36000');
+  await expect(page.getByLabel('12 个月档履约保证金（元）',{exact:true})).toHaveValue('72000.00');
+  await expect(six).toHaveValue('50000.01');
+  await page.getByRole('button',{name:'保存定价草稿',exact:true}).click();
+  await expect.poll(()=>pricingDraftPosts.length).toBe(1);
+  assert.deepEqual(pricingDraftPosts[0].termDepositAmounts,{3:9024600,6:5000001,12:7200000});
+  assert.deepEqual(pricingDraftPosts[0].termMonthlyFees,{3:4512300,6:4112300,12:3600000});
+ }finally{await page.close();}
+});
+
 test('pricing sets the scarcity for one model without selecting individual vehicles',async()=>{
  const pricingDraftPosts:Record<string,unknown>[]=[];
  const legacy={...offer,status:'PUBLISHED',policyDraft:{...offer.policyDraft,scarce:true}};
@@ -527,7 +652,7 @@ test('pricing sets the scarcity for one model without selecting individual vehic
   await expect(page.getByLabel('可用整月数')).toHaveCount(0);
   const six=page.getByLabel('6 个月档月费（元）',{exact:true}),twelve=page.getByLabel('12 个月档月费（元）',{exact:true});
   await expect(six).toHaveValue('');await expect(twelve).toHaveValue('');
-  const save=page.getByRole('button',{name:'保存来源产品草稿',exact:true});
+  const save=page.getByRole('button',{name:'保存定价草稿',exact:true});
   await expect(save).toBeDisabled();
   await six.fill('24500.00');await twelve.fill('18000.99');await expect(save).toBeDisabled();
   await expect(page.getByText(/月费须严格递减/)).toBeVisible();

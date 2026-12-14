@@ -26,8 +26,10 @@ test('new subscription requires exactly its own latest confirmed notice and the 
  await assert.rejects(requireDrawNotice(tx,'u',stored,flexRule));
 });
 test('draw catalogue exposes all three effective terms only for the new package',()=>{
- const base={name:'demo',scope:[],poolMappings:[],validityMonths:12,minimumMonths:3,minimumSegmentMonths:1};
+ const base={name:'demo',scope:[],poolMappings:[],designatedScope:[{year:2018,label:'车型',modelId:'internal-id'}],validityMonths:12,minimumMonths:3,minimumSegmentMonths:1};
  const view=blindBoxCatalogView('v5',{...base,ruleVersionId:flexRule} as any);
+ assert.deepEqual(view.designatedModels,[{year:2018,label:'车型'}]);
+ assert.equal(view.randomYearCount,0);
  assert.deepEqual(view.tiers?.map(t=>[t.subscriptionMonths,t.entitlementDays,t.validityMonths]),[[3,90,12],[6,180,12],[12,360,15]]);
  assert.equal('tiers' in blindBoxCatalogView('v4',{...base,ruleVersionId:'BLIND_BOX_R4'} as any),false);
 });

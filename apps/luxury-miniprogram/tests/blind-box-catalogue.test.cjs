@@ -214,6 +214,15 @@ test('draw tiers require all verified deadlines, no hardcoded twelve-month label
   pauseNoticeHours:72,minimumPauseDays:7}));
  const data={...pkg,ruleVersionId:'BLIND_BOX_FLEX_30D_V1',tiers};
  const [{flex,tiers:selected}]=(await apiFixture([data]).api.getBlindBoxPackages()).items;
+ const designatedModels=[{label:'法拉利 488 Spider',year:2018,modelId:'never-public'}];
+ const next={...data,randomYearCount:4,designatedModels};
+ const [version]=(await apiFixture([next]).api.getBlindBoxPackages()).items;
+ assert.equal(version.randomYearCount,4);
+ assert.deepEqual(version.designatedModels,['法拉利 488 Spider 2018 款']);
+ assert.ok(!JSON.stringify(version).includes('never-public'));
+ assert.equal(version.models.length,2);
+ await assert.rejects(apiFixture([{...next,randomYearCount:2}]).api.getBlindBoxPackages());
+ await assert.rejects(apiFixture([{...next,designatedModels:[{year:1800,label:'车型'}]}]).api.getBlindBoxPackages());
  assert.equal(flex,true);assert.deepEqual(selected,[3,6,12]);
  await assert.rejects(apiFixture([{...data,tiers:tiers.slice(0,2)}]).api.getBlindBoxPackages());
  await assert.rejects(apiFixture([{...data,tiers:tiers.map(t=>({...t,validityMonths:12}))}]).api.getBlindBoxPackages());

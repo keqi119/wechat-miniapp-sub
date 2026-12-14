@@ -75,6 +75,7 @@ export class ProductService {
  async updateDraft(tx:any,actor:ProductActor,versionId:string,raw:any){const input=draftCommandInput.parse(raw);return productCommand(tx,actor,versionId,'UPDATE_DRAFT',input,async()=>{
   const version=await tx.productVersion.findUnique({where:{id:versionId}});ensure(version,404,'NOT_FOUND','产品版本不存在');assertDraftMutable(version);
   if(version.termMonthlyFees!=null)ensure(input.configurationVersion===3&&input.termMonthlyFees,400,'TERM_FEES_REQUIRED','请保留本车型全部三档主驾月费');
+  if(version.termDepositAmounts!=null)ensure(input.configurationVersion===3&&input.termDepositAmounts,400,'TERM_DEPOSITS_REQUIRED','请保留本车型全部三档履约保证金');
   ensure(validTermMonths(input.months,input.minimumTermMonths??version.minimumTermMonths),409,'PRODUCT_TERM_INVALID','实际期限不得小于已确认最短期限');
   if(version.businessKind==='LUXURY_MAINCAR'||input.businessKind==='LUXURY_MAINCAR'){
    const family=await tx.product.findUnique({where:{id:version.productId}});ensure(family,404,'NOT_FOUND','产品不存在');

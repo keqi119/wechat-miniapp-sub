@@ -3188,6 +3188,7 @@ model ProductVersion {
  businessKind String?
  // Main-car only. Immutable price ladder in fen, keyed by subscription months.
  termMonthlyFees Json?
+ termDepositAmounts Json?
  // Historic pricing versions retain an unknown scarcity choice.
  scarceVehicle Boolean?
  mainCarOffers MainCarOfferVersion[]

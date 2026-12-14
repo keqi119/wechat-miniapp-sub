@@ -8,7 +8,8 @@ import {audit,key,hash} from '../common/data';
 import {modelCommand} from '../vehicles/model-command';
 import {ensure} from '../common/errors';
 import {archiveCommand} from '../offline-documents/command';
-import {blindBoxLaunchBrands} from './launch';
+import {managedPool,managedConfig,transferPoolEntry} from './managed-pool';
+import {configuredIds,oppositeKey,poolInventory,verifyPoolDraft} from './pool-workspace';
 import {releaseByType} from './draw-release';
 import {flexRule} from './flex-policy';
 import {currentDrawNotice} from './draw-notice';
@@ -76,16 +77,9 @@ export async function listBlindBoxPackages(tx:Tx){
 }
 
 async function readSources(tx:Tx,config:BlindBoxPackageConfiguration,includeOptions=false):Promise<BlindBoxPackageSources>{
- const mappedModelIds=config.poolMappings.map(row=>row.modelId);
- const modelIds=[...new Set([...mappedModelIds,...config.designatedModelIds])];
+ const modelIds=configuredIds(config);
  const models=await tx.modelDefinition.findMany({
-  where:{OR:[
-   {id:{in:modelIds}},
-   ...(includeOptions?[
-    {brand:{in:blindBoxLaunchBrands,mode:'insensitive' as const}},
-    {luxuryPricingProduct:{versions:{some:currentLuxuryPricing}}},
-   ]:[]),
-  ]},
+  where:includeOptions?{OR:[{modelYear:{not:null}},{id:{in:modelIds}}]}:{id:{in:modelIds}},
   select:{
    id:true,name:true,brand:true,modelYear:true,
    luxuryPricingProduct:{select:{versions:{where:currentLuxuryPricing,select:{id:true},take:1}}},
@@ -94,8 +88,8 @@ async function readSources(tx:Tx,config:BlindBoxPackageConfiguration,includeOpti
  });
  const documentIds=Object.values(config.documents);
  const [vehicles,documents]=await Promise.all([
-  includeOptions&&mappedModelIds.length?tx.vehicle.findMany({
-   where:{virtualAcceptanceScopeId:null,modelDefinitionId:{in:mappedModelIds}},
+  includeOptions&&models.length?tx.vehicle.findMany({
+   where:{virtualAcceptanceScopeId:null,modelDefinitionId:{in:models.map(m=>m.id)}},
    select:{id:true,modelDefinitionId:true,status:true,catalogPublished:true},
    orderBy:{id:'asc'},
   }):[],
@@ -129,7 +123,9 @@ export async function readBlindBoxPackage(tx:Tx,actor:StaffActor,packageKey:Blin
  }
  const canPublish=selected?.status==='DRAFT'&&selected===rows[0]&&blockers.length===0&&
   allowed(actor.role,'luxury',true)&&allowed(actor.role,'goods',true);
- const stockCoverage=config.poolMappings.map(mapping=>{
+ const pool=config.ruleVersionId===flexRule?await poolInventory(tx,packageKey,config,sources,now):undefined;
+ const coverage=config.poolRows?.flatMap((row,i)=>row.modelId&&row.random?[{modelId:row.modelId,reference:row.reference??27+i}]:[])??config.poolMappings;
+ const stockCoverage=coverage.map(mapping=>{
   const attached=sources.vehicles.filter(vehicle=>vehicle.modelDefinitionId===mapping.modelId);
   return {
    reference:mapping.reference,modelId:mapping.modelId,registeredVehicleCount:attached.length,
@@ -137,7 +133,7 @@ export async function readBlindBoxPackage(tx:Tx,actor:StaffActor,packageKey:Blin
   };
  });
  return {
-  key:packageKey,name:config.name,launch,selectedVersion,versions:rows.map(row=>summary(row)!),
+  key:packageKey,name:config.name,launch,...(pool?{pool}:{}),selectedVersion,versions:rows.map(row=>summary(row)!),
   modelOptions:blindBoxPoolOptions(packageKey,sources),designatedOptions:blindBoxDesignatedOptions(sources),stockCoverage,
   documentOptions:Object.fromEntries(blindBoxDocumentRoles.map(role=>[role,sources.documents.flatMap(doc=>{
    const ref=approvedBlindBoxDocument(doc,role,now);
@@ -177,6 +173,10 @@ export async function createBlindBoxPackageDraft(tx:Tx,actor:StaffActor,packageK
   const configuration=input.ruleVersionId===flexRule&&source.ruleVersionId!==flexRule
    ?{...source,ruleVersionId:flexRule,documents:{}}:source;
   assertBlindBoxDraftReferences(packageKey,configuration);
+  if(configuration.poolRows||previous?.status==='PUBLISHED'){
+   const before=previous?.status==='PUBLISHED'?recordedConfiguration(previous):undefined;
+   verifyPoolDraft(configuration,configuration.poolRows?(await readSources(tx,configuration)).models:[],before);
+  }
   const row=await tx.luxuryBlindBoxPackageVersion.create({
    data:{packageKey,version:(previous?.version??0)+1,configuration,createdBy:actor.id},
   });
@@ -192,11 +192,50 @@ export async function editBlindBoxPackageDraft(tx:Tx,actor:StaffActor,packageKey
  return archiveCommand(tx,actor,`blind-box-package:${packageKey}:${versionId}`,'EDIT_DRAFT',input,async()=>{
   const row=await latest(tx,packageKey);
   requireLatestDraft(row,versionId,input.revision);
+  const before=recordedConfiguration(row);
+  ensure(before.ruleVersionId!==flexRule||input.configuration.ruleVersionId===flexRule,409,'DRAW_EDITION','不能降级已保存的订阅包规则');
+  verifyPoolDraft(input.configuration,input.configuration.poolRows?(await readSources(tx,input.configuration)).models:[],before);
   const saved=await tx.luxuryBlindBoxPackageVersion.update({
    where:{id:row.id,revision:input.revision,status:'DRAFT'},data:{configuration:input.configuration,revision:{increment:1}},
   });
   await audit(tx,actor.id,'EDIT_DRAFT','luxury-blind-box-packages',saved.id,{packageKey,version:saved.version,revision:saved.revision});
   return versionDto(saved);
+ }) as Promise<ReturnType<typeof versionDto>>;
+}
+
+const transferInput=command.extend({targetVersionId:sourceId,targetRevision:revision,modelId:sourceId,keepDesignated:z.boolean()});
+export async function transferPoolModel(tx:Tx,actor:StaffActor,packageKey:BlindBoxPackageKey,versionId:string,raw:unknown){
+ const input=transferInput.parse(raw);
+ const targetKey=oppositeKey(packageKey);
+ // Both directions lock in the same order. The command, both edits and both audit records commit together.
+ await lockPackage(tx,'BUSINESS');
+ await lockPackage(tx,'PERFORMANCE');
+ return archiveCommand(tx,actor,'blind-box-package:'+packageKey+':'+versionId,'TRANSFER_POOL',input,async()=>{
+  const source=await latest(tx,packageKey),target=await latest(tx,targetKey);
+  requireLatestDraft(source,versionId,input.revision);
+  requireLatestDraft(target,input.targetVersionId,input.targetRevision);
+  const before=recordedConfiguration(source),other=recordedConfiguration(target);
+  ensure(before.ruleVersionId===flexRule&&other.ruleVersionId===flexRule,409,'DRAW_EDITION','仅可在两份新版草稿间移动车型');
+  const ids=[...new Set([...configuredIds(before),...configuredIds(other)])].sort();
+  if(ids.length)await tx.$queryRaw(Prisma.sql`SELECT id FROM "ModelDefinition" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR SHARE`);
+  const models=await tx.modelDefinition.findMany({where:{id:{in:ids}},select:{id:true,name:true,brand:true,modelYear:true}});
+  const from=managedPool(packageKey,before,models),to=managedPool(targetKey,other,models);
+  const selected=from.find(r=>r.modelId===input.modelId);
+  ensure(selected,409,'DRAW_POOL_MOVED','所选车型已发生变化，请刷新车池');
+  const moved=transferPoolEntry(from,to,selected,input.keepDesignated);
+  const save=async(row:LuxuryBlindBoxPackageVersion,configuration:BlindBoxPackageConfiguration)=>{
+   verifyPoolDraft(configuration,models);
+   const saved=await tx.luxuryBlindBoxPackageVersion.update({
+    where:{id:row.id,revision:row.revision,status:'DRAFT'},data:{configuration,revision:{increment:1}},
+   });
+   await audit(tx,actor.id,'TRANSFER_POOL','luxury-blind-box-packages',row.id,{
+    modelId:input.modelId,from:source.id,to:target.id,revision:saved.revision,keepDesignated:input.keepDesignated,
+   });
+   return saved;
+  };
+  const result=await save(source,managedConfig(before,moved.source));
+  await save(target,managedConfig(other,moved.target));
+  return versionDto(result);
  }) as Promise<ReturnType<typeof versionDto>>;
 }
 
@@ -226,7 +265,8 @@ export async function completePoolArchives(tx:Tx,actor:StaffActor,packageKey:Bli
    const {reference,brand,name,year,modelId}=entry;
    const spec=blindBoxLaunchPackage(packageKey).models.find(x=>x.reference===reference);
    const matches=options.find(x=>x.reference===reference)?.options;
-   ensure(spec&&spec.brand===brand&&spec.label===name&&spec.year===year&&!mappings.has(reference)&&
+   const pending=!config.poolRows||config.poolRows.some(r=>r.reference===reference&&r.year===year&&r.modelId===null);
+   ensure(pending&&spec&&spec.brand===brand&&spec.label===name&&spec.year===year&&!mappings.has(reference)&&
     matches&&(modelId===null?matches.length===0:matches.length===1&&matches[0].modelId===modelId),
     409,'DRAW_ARCHIVE_CHANGED','车型或年款已变化，请刷新车池后逐项核对');
    if(modelId){mappings.set(reference,modelId);continue;}
@@ -239,12 +279,15 @@ export async function completePoolArchives(tx:Tx,actor:StaffActor,packageKey:Bli
    });
    created.push(model.id);mappings.set(reference,model.id);
   }
-  const configuration=blindBoxPackageConfiguration.parse({...config,poolMappings:[...mappings].map(([reference,modelId])=>({reference,modelId})).sort((a,b)=>a.reference-b.reference)});
+  const configuration=config.poolRows?
+   managedConfig(config,config.poolRows.map(r=>r.reference&&mappings.has(r.reference)?{...r,modelId:mappings.get(r.reference)!}:r)):
+   blindBoxPackageConfiguration.parse({...config,poolMappings:[...mappings].map(([reference,modelId])=>({reference,modelId})).sort((a,b)=>a.reference-b.reference)});
+  if(configuration.poolRows)verifyPoolDraft(configuration,(await readSources(tx,configuration)).models);
   assertBlindBoxDraftReferences(packageKey,configuration);
   const saved=await tx.luxuryBlindBoxPackageVersion.update({
    where:{id:row.id,revision:input.revision,status:'DRAFT'},data:{configuration,revision:{increment:1}},
   });
-  await audit(tx,actor.id,'POOL_ARCHIVES','luxury-blind-box-packages',row.id,{packageKey,created,version:row.version,revision:saved.revision,links:configuration.poolMappings});
+  await audit(tx,actor.id,'POOL_ARCHIVES','luxury-blind-box-packages',row.id,{packageKey,created,version:row.version,revision:saved.revision,links:configuration.poolRows??configuration.poolMappings});
   return versionDto(saved);
  }) as Promise<ReturnType<typeof versionDto>>;
 }
@@ -252,7 +295,7 @@ export async function completePoolArchives(tx:Tx,actor:StaffActor,packageKey:Bli
 async function lockPublicationSources(tx:Tx,config:BlindBoxPackageConfiguration){
  const documents=[...new Set(Object.values(config.documents))].sort();
  if(documents.length)await tx.$queryRaw(Prisma.sql`SELECT id FROM "LegalDocument" WHERE id IN (${Prisma.join(documents)}) ORDER BY id FOR SHARE`);
- const models=[...new Set([...config.poolMappings.map(row=>row.modelId),...config.designatedModelIds])].sort();
+ const models=configuredIds(config).sort();
  if(models.length)await tx.$queryRaw(Prisma.sql`SELECT id FROM "ModelDefinition" WHERE id IN (${Prisma.join(models)}) ORDER BY id FOR SHARE`);
 }
 

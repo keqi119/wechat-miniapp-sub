@@ -43,3 +43,4 @@ page { background: #070809; }
 
 @keyframes reveal-page{from{opacity:.68}to{opacity:1}}
 @media (prefers-reduced-motion:no-preference){.enrollment{animation:reveal-page .24s ease-out}}
+.charge.term-total{border-top:1rpx solid #393b3e;font-weight:550;margin-top:10rpx;padding-top:14rpx}
