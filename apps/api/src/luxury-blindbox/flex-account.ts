@@ -3,6 +3,9 @@ import {ensure} from '../common/errors';
 import {flexBalance,flexRule,type FlexEvent} from './flex-policy';
 import {parseBlindBoxPackageSnapshot} from './package-policy';
 import {blindBoxFundingInclude,readBlindBoxInitialFunds} from './reservations-funding';
+import {flexMonthViews} from './flex-month-views';
+import {paidAdvances} from './flex-advance-funding';
+import {orderFlexEvents} from './flex-advance-policy';
 import type {DrawUse} from './segment-source';
 
 type Tx=Prisma.TransactionClient;
@@ -12,7 +15,7 @@ export async function flexAccount(tx:Tx,proof:DrawUse,at:Date,customer:boolean){
  const pkg=parseBlindBoxPackageSnapshot(r.packageSnapshot);
  ensure(signed.ruleVersionId===flexRule&&pkg.ruleVersionId===flexRule&&signed.packageHash===pkg.snapshotHash&&
   facts.terms.totalMonths===r.segmentMonths,409,'DRAW_FLEX_SOURCE','请核对本单订阅期限和签约版本');
- const events:FlexEvent[]=[];
+ const events:FlexEvent[]=[],receipts:FlexEvent[]=[];
  if(r.status==='PROMOTED'){
   const {customerId,appId,orderId}=signed;
   const [identity,bills]=await Promise.all([
@@ -22,6 +25,7 @@ export async function flexAccount(tx:Tx,proof:DrawUse,at:Date,customer:boolean){
   const funds=identity&&readBlindBoxInitialFunds({...r,packageSnapshot:pkg},bills,identity.openId,signed.effectiveAt);
   ensure(funds,409,'DRAW_FLEX_SOURCE','请核对首月订阅费、保证金和实际收款记录');
   const paidAt=Math.max(...bills.flatMap(b=>b.payments.filter(p=>funds.paymentIds.includes(p.id)).map(p=>+p.succeededAt!)));
+  receipts.push(...await paidAdvances(tx,proof,identity!.openId));
   events.push({kind:'PAY',billId:funds.paidBillIds[1],at:paidAt,sequence:1});
  }
  for(const a of assignments){
@@ -33,9 +37,10 @@ export async function flexAccount(tx:Tx,proof:DrawUse,at:Date,customer:boolean){
    events.push({kind:'RETURN',at:+a.endAt,proof:a.returnHandoverId});
   }
  }
- const balance=flexBalance(r.segmentMonths,events,+at);
+ const balance=flexBalance(r.segmentMonths,orderFlexEvents(events,receipts),+at);
+ const months=await flexMonthViews(tx,proof,balance);
  return {ruleVersionId:flexRule,total:balance.subscriptionMonths,minimum:balance.minimumMonths,kilometers:pkg.kilometersPerMonth,
   effective:balance.firstAt,expiresAt:balance.expiresAt,expired:balance.state==='EXPIRED',balance,
   ...(customer?{}:{orderId:order.id}),segments:[{...(customer?{}:{id:r.id}),state:balance.firstAt===null?'NOT_DELIVERED':balance.state,
-    reservedFrom:+r.startsAt,delivered:balance.firstAt,months:[]}]};
+    reservedFrom:+r.startsAt,delivered:balance.firstAt,months}]};
 }

@@ -1,7 +1,10 @@
 import {designationBillType} from '../luxury-blindbox/designation-checkout-policy';
 import {retentionBillType} from '../luxury-blindbox/retention';
 import {guardRetentionBill} from '../luxury-blindbox/retention-billing';
-import {blindBoxR4RuleVersion} from '../luxury-blindbox/r4-documents';
+import {advanceBill} from '../luxury-blindbox/flex-advance';
+import {paidAdvances} from '../luxury-blindbox/flex-advance-funding';
+import {verifiedDrawUse} from '../luxury-blindbox/segment-source';
+import {isDrawRule} from '../luxury-blindbox/draw-release';
 import {blindBoxKind} from '../luxury-blindbox/reservations';
 import {HttpException} from '@nestjs/common';
 import type {Payment, Prisma} from '@prisma/client';
@@ -61,7 +64,7 @@ async function verifiedBill(tx: Tx, bill: SourceBill, at: Date): Promise<PointsB
   const blindBox = order.businessKind === blindBoxKind;
   const plan = order.finalPlanSnapshot as {blindBoxPackageSnapshot?: {ruleVersionId?: string}; blindBoxReservation?: {id?: string}} | null;
   if (blindBox) {
-    if (plan?.blindBoxPackageSnapshot?.ruleVersionId !== blindBoxR4RuleVersion ||
+    if (!isDrawRule(plan?.blindBoxPackageSnapshot?.ruleVersionId) ||
       !['SUBSCRIPTION', retentionBillType].includes(bill.type)) return null;
   } else if (order.businessKind !== 'LUXURY_MAINCAR' || !mainCarScenePricingRule(order) || bill.type === retentionBillType) return null;
   if (bill.status !== 'PAID' || !['SUBSCRIPTION', 'LUXURY_SCENE',retentionBillType].includes(bill.type) ||
@@ -75,9 +78,18 @@ async function verifiedBill(tx: Tx, bill: SourceBill, at: Date): Promise<PointsB
     lines=[asLine(bill,retentionBillType,balance.effectiveReceivableAmount)];
   }else if (blindBox) {
     const reservationId = plan?.blindBoxReservation?.id;
-    if (!reservationId || bill.depositApplications.length || balance.serviceReductionAmount ||
-      !await verifiedBlindBoxInitialRent(tx, bill, reservationId)) {
-      await review(tx, 'bills', bill.id, 'BLIND_BOX_INITIAL_FUNDS_UNVERIFIED');
+    const later=advanceBill(bill,order);
+    const eligible=async()=>{
+      if(!reservationId)return false;
+      if(!later)return verifiedBlindBoxInitialRent(tx,bill,reservationId);
+      const proof=await verifiedDrawUse(tx,orderId,at);
+      const identity=await tx.wechatIdentity.findUnique({where:{customerId_appId:{customerId,appId:luxuryAppId}}});
+      if(!identity||proof.r.id!==reservationId)return false;
+      const paid=await paidAdvances(tx,proof,identity.openId);
+      return paid.some(e=>e.kind==='PAY'&&e.billId===bill.id&&e.sequence===bill.sequence&&e.at<=+at);
+    };
+    if (bill.depositApplications.length || balance.serviceReductionAmount || !await eligible()) {
+      await review(tx, 'bills', bill.id, later?'DRAW_ADVANCE_FUNDS_UNVERIFIED':'BLIND_BOX_INITIAL_FUNDS_UNVERIFIED');
       return null;
     }
     lines = [asLine(bill, 'SUBSCRIPTION_RENT', balance.effectiveReceivableAmount)];

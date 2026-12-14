@@ -2,6 +2,7 @@ import type {Prisma,UsagePeriod,UsageSegment,VehicleAssignment} from '@prisma/cl
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {freezeUsagePricing} from '../usage/pricing';
+import {flexRule,flexMillis} from './flex-policy';
 import {drawReceiptReady,drawSlotSource,drawUsageBoundary} from './usage-clock';
 
 type Supply=Pick<VehicleAssignment,'id'|'vehicleId'|'startAt'|'startReadingKm'|'endAt'|'endReadingKm'|'returnHandoverId'>;
@@ -27,7 +28,21 @@ export function assertDrawReadings(p:Parameters<typeof drawUsageBoundary>[0],dri
 export async function verifyDrawMonth(tx:Prisma.TransactionClient,p:UsagePeriod,now:Date){
  const b=drawUsageBoundary(p);
  valid(b&&!b.limited&&now.getTime()>=b.end);
- const {segmentProof}=await import('./segment-source');
+ const {segmentProof,verifiedDrawUse}=await import('./segment-source');
+ if((p.pricingSnapshot as {policyVersion?:string})?.policyVersion===flexRule){
+  const proof=await verifiedDrawUse(tx,p.orderId,now);
+  const {flexAccount}=await import('./flex-account');
+  const view=await flexAccount(tx,proof,now,false);
+  const month=view.segments[0].months[p.sequence-1];
+  const row=await tx.usagePeriod.findUnique({where:{id:p.id}});
+  valid(month&&month.usedMs===flexMillis.period&&!month.readingPending&&month.from===b.start&&month.to===b.end&&
+   row&&row.orderId===p.orderId&&row.sequence===p.sequence&&row.accountId===p.accountId&&row.revision===p.revision&&
+   canonicalHash(row.pricingSnapshot)===canonicalHash(p.pricingSnapshot));
+  const segments=await tx.usageSegment.findMany({where:{periodId:p.id},orderBy:{startAt:'asc'}});
+  assertDrawReadings(p,proof.assignments,segments);
+  await verifiedReadings(tx,segments,p,proof.order.customerId,b.end);
+  return month.allowance;
+ }
  const proof=await segmentProof(tx,p.orderId,now);
  const {order,original,ledger,custodies,assignments}=proof;
  const s=ledger.segments.find(row=>row.id===b.reservationId);
@@ -59,12 +74,16 @@ export async function verifyDrawMonth(tx:Prisma.TransactionClient,p:UsagePeriod,
  const rows=await tx.usageSegment.findMany({where:{periodId:p.id},orderBy:{startAt:'asc'}});
  assertDrawReadings(p,assignments,rows);
  if(approval)valid(rows.every(row=>row.endHandoverId&&!row.readingId));
+ await verifiedReadings(tx,rows,p,order.customerId,b.end);
+ return approval?.allowance;
+}
+
+async function verifiedReadings(tx:Prisma.TransactionClient,rows:UsageSegment[],p:UsagePeriod,customerId:string,end:number){
  for(const r of rows){
   if(r.endHandoverId)continue;
   const record=await tx.mileage.findUnique({where:{id:r.readingId!}});
-  valid(record&&record.orderId===p.orderId&&record.customerId===order.customerId&&record.periodId===p.id&&
+  valid(record&&record.orderId===p.orderId&&record.customerId===customerId&&record.periodId===p.id&&
    record.segmentId===r.id&&record.assignmentId===r.assignmentId&&record.status==='APPROVED'&&
-   record.reviewedBy&&record.readingKm===r.endReadingKm&&record.fileIds.length&&+record.recordedAt>=b.end);
+   record.reviewedBy&&record.readingKm===r.endReadingKm&&record.fileIds.length&&+record.recordedAt>=end);
  }
- return approval?.allowance;
 }

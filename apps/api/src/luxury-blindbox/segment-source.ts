@@ -4,7 +4,7 @@ import type {Supply} from '../partners/rent-performance-policy';
 import {requireElectronicSwapChain} from '../vehicle-changes/electronic-source';
 import {readBlindBoxSigningSource} from './initial-signing-source';
 import {requireSignedDraw,blindBoxR4RuleVersion} from './r4-contract';
-import {flexRule,flexMillis} from './flex-policy';
+import {flexRule,drawUseEnd} from './flex-policy';
 import {flexAccount} from './flex-account';
 import {segmentLedger,type SegmentFacts} from './segment-policy';
 import {blindBoxKind} from './reservations';
@@ -48,7 +48,7 @@ export async function verifiedDrawUse(tx:Tx,id:string,asOf:Date,customer?:Scope)
   let kind:null|'SEGMENT_RETURN'|'ROTATION'|'EXCHANGE_RETURN'|'DESIGNATED_RETURN'=null;
   if(proof.source==='DRAW'){
    evidence(c&&c.segmentReservationId===r.id&&+c.segmentEndAt===(signed.ruleVersionId===flexRule?
-    +assignments[0].startAt+r.segmentMonths*flexMillis.period:+r.endsAt)&&+c.deliveredAt===+a.startAt&&
+    drawUseEnd(r.segmentMonths,assignments.filter(x=>x.startAt<a.startAt),a.startAt):+r.endsAt)&&+c.deliveredAt===+a.startAt&&
     c.returnedAt?.getTime()===a.endAt?.getTime());
    const k=c.returnKind;
    evidence(k===null||k==='SEGMENT_RETURN'||k==='ROTATION'||k==='EXCHANGE_RETURN');kind=k;

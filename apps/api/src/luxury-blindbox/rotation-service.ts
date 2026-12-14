@@ -5,7 +5,8 @@ import {audit} from '../common/data';
 import {ensure} from '../common/errors';
 import {releaseCustodyOffer} from './designation-offer-release';
 import {lockOrder} from '../offline-documents/readiness';
-import {requireSignedBlindBoxR4} from './r4-contract';
+import {flexRule} from './flex-policy';
+import {requireSignedDraw} from './r4-contract';
 import {readEffectiveRotationDeadline} from './retention-policy';
 import {blindBoxReservationStore} from './reservations-store';
 import {blindBoxKind} from './reservations';
@@ -14,7 +15,7 @@ import {requireReschedulableRotation,rotationProof,rotationWindow,type RotationA
 
 type Tx=Prisma.TransactionClient;
 export async function rotationSource(tx:Tx,orderId:string,custodyId:string){
- const signed=await requireSignedBlindBoxR4(tx,orderId);
+ const signed=await requireSignedDraw(tx,orderId);
  const custody=await tx.luxuryBlindBoxCustody.findFirst({where:{
   id:custodyId,orderId,customerId:signed.customerId,contractId:signed.contractId,
  }});
@@ -23,7 +24,9 @@ export async function rotationSource(tx:Tx,orderId:string,custodyId:string){
  ensure(reservation?.status==='PROMOTED'&&reservation.appId===signed.appId&&reservation.customerId===signed.customerId&&
   reservation.orderId===orderId&&reservation.packageHash===signed.packageHash&&reservation.ruleVersionId===signed.ruleVersionId,
   409,'BLIND_BOX_ROTATION_SOURCE','本段用车与签约套餐来源不一致');
- const segmentEnd=new Date(Math.min(+custody.segmentEndAt,+reservation.endsAt));
+ // R5's first reservation only holds the initial 720 hours. The actual
+ // delivery chain, not the fallback VIN's hold, bounds subsequent rotations.
+ const segmentEnd=signed.ruleVersionId===flexRule?custody.segmentEndAt:new Date(Math.min(+custody.segmentEndAt,+reservation.endsAt));
  const deadline=await readEffectiveRotationDeadline(tx,custody);
  return {custody,reservation,signed,segmentEnd,deadline,noticeDeadline:new Date(+deadline-72*3600000)};
 }

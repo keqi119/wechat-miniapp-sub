@@ -1,5 +1,14 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 随机抽卡实际轮换、续月与余额 1.4.28
+
+仅适用于新版 `BLIND_BOX_FLEX_30D_V1` 已签订阅。旧版继续按原快照执行，主驾不受影响。金额均为整数分，时长为毫秒，`asOf`、`firstAt`、`expiresAt`、`rotationAt` 等为时间戳，未发生时为 null。
+
+- `GET /api/{customer|admin}/luxury/blind-box/orders/:id/segments` 返回本单服务月。新版增加 `balance`，其中 `paidLeftMs` 已包含在 `totalLeftMs` 内，`continuousMs` 跨正常换车累计，`rotationAt` 以当前车的实际交付起算。服务月展示已核对里程和待核对状态，不按已付月数提前开启里程周期。
+- `GET /api/{customer|admin}/luxury/blind-box/orders/:id/advance` 只读。未到续费、尚待交接、暂停、结束或需复核分别返回 `PREPAID`、`WAITING`、`PAUSED`、`CLOSED`、`REVIEW`。可续月的 `DUE` 返回 `sourceHash`，已出账的 `PENDING` 返回 `billId`。这两种状态均含 `sequence`、`amountFen`、`until` 与 `enabled`。业务与收款两项开关同时启用，才可发起续费。
+- `POST /api/customer/luxury/blind-box/orders/:id/advance` 仅收 `sequence`（2 至 12）、`sourceHash` 和 `idempotencyKey`。按客户与原小程序核对原签档位、当前交还和后续用车依据，返回 `billId`、`sequence`、`amountFen`。同一请求重放返回原结果，参数冲突拒绝。同一订单一期仅一份账单。仅生成账单不增加已付余额，确认支付走既有支付接口及回调验签。
+- 未交还且已达本车轮换时间时，签署新车文件或确认抽取不能单独触发续费。换车须核对收车记录、有效配车、车辆占用和签署材料。实际用车满 30 天才耗尽一个订阅月。留用、暂停及指定换用不得通过续月代办。
+
 ## 豪车工作台分档定价与自选车池 1.4.27
 
 ### 主驾

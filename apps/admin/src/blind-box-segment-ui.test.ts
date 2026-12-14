@@ -38,7 +38,19 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
    history:[{action:'REQUEST',at:at('2027-03-03'),reason:''},...custody?[]:[{action:'CONFIRM',at:at('2027-03-11'),reason:''}],
     ...paused?[{action:'APPROVE',at:at('2027-03-12'),reason:'收车和预付款已核对。'}]:[]]};
  }
+ function drawLedger(days=40,paid=2){
+ const day=86_400_000,first=Date.parse('2027-01-31T09:00:00+08:00'),expiresAt=Date.parse('2028-01-31T09:00:00+08:00');
+ const balance={subscriptionMonths:3,entitlementDays:90,validityMonths:12,daysPerMonth:30,minimumMonths:3,payment:'MONTHLY_ADVANCE',
+  pauseNoticeHours:72,minimumPauseDays:7,firstAt:first,asOf:first+days*day,paidMonths:paid,usedMs:days*day,totalLeftMs:(90-days)*day,
+  paidLeftMs:(paid*30-days)*day,expiredMs:0,unpaidUsedMs:0,continuousMs:days*day,expiresAt,minimumShortfallMonths:0,
+  state:'ACTIVE',earliestPauseAt:first+days*day,earliestResumeAt:null,rotationAt:first+60*day,noticeBy:first+57*day};
+ const months=Array.from({length:paid},(_,i)=>({month:i+1,from:first+i*30*day,to:first+(i+1)*30*day,
+  usedMs:Math.min(30,days-i*30)*day,allowance:1500,verifiedKm:i?35:60,readingPending:i===paid-1,drives:1}));
+ return {ruleVersionId:'BLIND_BOX_FLEX_30D_V1',total:3,minimum:3,kilometers:1500,effective:first,expiresAt,expired:false,
+  balance,segments:[{state:balance.state,delivered:first,reservedFrom:first-60_000,months}]};
+}
  function fixture(){
+  if(scenario==='flex')return {orderId:'demo',...drawLedger()};
   const gap=scenario==='review',empty=scenario==='empty',using=scenario==='using';
   return {orderId:scenario==='wrong'?'foreign':'demo',total:6,minimum:3,kilometers:1500,
    effective:at('2027-01-28'),expiresAt:at('2028-01-28'),expired:false,
@@ -77,7 +89,7 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
   assert.equal(reads,0);
   const opener=page.getByRole('button',{name:'核对服务月'});
   await opener.click();
-  for(const [key,label] of [['early','预计剩余 4 个月'],['review','交接之间存在空档'],['using','使用中'],['empty','尚未实际交车'],['wrong','与当前订单不一致']]){
+  for(const [key,label] of [['early','预计剩余 4 个月'],['review','交接之间存在空档'],['using','使用中'],['empty','尚未实际交车'],['flex','已付可用'],['wrong','与当前订单不一致']]){
    scenario=key;
    if(key!=='early')await page.getByRole('button',{name:'刷新服务月'}).click();
    const panel=page.locator('.draw-ledger');
@@ -86,6 +98,14 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
     await expect(panel).toContainText('484 公里');
     await expect(panel).toContainText('2027-02-28');
    }else await expect(panel).not.toContainText('484 公里');
+   if(key==='flex'){
+    await expect(panel).toContainText('50 天');
+    await expect(panel).toContainText('20 天');
+    await expect(panel).toContainText('35 公里');
+    await expect(panel).toContainText('40 天');
+    await expect(panel).not.toContainText('本段预约');
+    await expect(panel).not.toContainText('提前还车待核对');
+   }
    if(key==='wrong')continue;
    for(const width of [1440,768,390,320]){
     await page.setViewportSize({width,height:844});
@@ -93,7 +113,7 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
     await panel.screenshot({path:dir+'/'+key+'-'+width+'.png'});
    }
   }
-  assert.equal(reads,5);assert.deepEqual(errors,[]);
+  assert.equal(reads,6);assert.deepEqual(errors,[]);
   await page.getByRole('button',{name:'收起服务月'}).click();await expect(opener).toBeVisible();
    assert.equal(readsPause,0);
    const panel=page.locator('.draw-pause');

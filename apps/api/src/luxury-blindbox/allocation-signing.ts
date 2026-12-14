@@ -70,10 +70,10 @@ export async function readAllocationSigningSource(tx:Tx,allocationId:string){
  const deadline=prior?await readEffectiveRotationDeadline(tx,prior):null;
  const flex=pkg.ruleVersionId===flexRule;
  const facts={
-  ...(flex?{term: flexTerms(plan.months)}:{}),
+  ...(flex?{term:flexTerms(plan.months),...(rot?.position?{position:rot.position}:{})}:{}),
   orderId:row.orderId,customerId:row.customerId,allocationId:row.id,allocationRevision:row.revision,mainContractId:row.contractId,mainNumber:base.archiveVersion.contractNumber,
   packageName:pkg.name,packageVersion:pkg.version,poolVersionId:row.poolVersionId,packageHash:pkg.snapshotHash,ruleVersionId:pkg.ruleVersionId,
-  segmentId,segmentEndAt:segment.endsAt.toISOString(),startsAt:row.startsAt.toISOString(),endsAt:row.endsAt.toISOString(),confirmedAt:row.updatedAt.toISOString(),
+  segmentId,segmentEndAt:(flex&&prior?prior.segmentEndAt:segment.endsAt).toISOString(),startsAt:row.startsAt.toISOString(),endsAt:row.endsAt.toISOString(),confirmedAt:row.updatedAt.toISOString(),
   location:restored?.proof.handoverLocation??rot?.handoverLocation??terms.handoverLocation,
   ...(restored?{recovery:{allocationId:restored.proof.priorAllocationId,designationId:restored.proof.designationId,
    oldVin:restored.source.s.v.f.manifest.vin,offerHash:restored.proof.offerHash,transferHash:restored.proof.transferHash,

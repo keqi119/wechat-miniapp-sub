@@ -9,7 +9,7 @@ import {verifyDeliveryArchives} from './allocation-signing';
 import {assertActualDelivery,assertPriorCustody,custodyClock} from './custody-facts';
 import type {DrawCandidateSnapshot} from './draw';
 import {parseBlindBoxPackageSnapshot} from './package-policy';
-import {flexRule,flexMillis} from './flex-policy';
+import {flexRule,drawUseEnd} from './flex-policy';
 import {isDrawRule} from './draw-release';
 
 type Tx=Prisma.TransactionClient;
@@ -29,6 +29,8 @@ export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,pa
   ensure(!order.currentAssignmentId&&!['ACTIVE','SETTLING','COMPLETED'].includes(order.status),409,mismatch,message);
   return null;
  }
+ const history=rows[0].allocation.ruleVersionId===flexRule?
+  await tx.vehicleAssignment.findMany({where:{orderId:order.id},select:{startAt:true,endAt:true},orderBy:{startAt:'asc'}}):[];
  const original=parties.find(p=>p.role==='OWNER');
  const plan=order.finalPlanSnapshot as any,pkg=parseBlindBoxPackageSnapshot(plan.blindBoxPackageSnapshot);
  ensure(original&&original.partyId===plan.lessorSnapshot.ownerId&&parties.some(p=>p.role==='CUSTOMER'&&p.partyId===order.customerId)&&
@@ -45,7 +47,7 @@ export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,pa
    a.appId===order.originAppId&&a.ruleVersionId===pkg.ruleVersionId&&a.status==='CONFIRMED'&&a.currentVehicleId===c.vehicleId&&
    a.startsAt<=c.deliveredAt&&a.endsAt>c.deliveredAt&&s.orderId===order.id&&s.customerId===order.customerId&&
    s.appId===a.appId&&s.packageHash===pkg.snapshotHash&&s.ruleVersionId===a.ruleVersionId&&(a.ruleVersionId===flexRule?
-    +c.segmentEndAt===+rows[0].deliveredAt+s.segmentMonths*flexMillis.period:s.endsAt>=c.segmentEndAt)&&
+    +c.segmentEndAt===drawUseEnd(s.segmentMonths,history.filter(x=>x.startAt<c.deliveredAt),c.deliveredAt):s.endsAt>=c.segmentEndAt)&&
    h.blindBoxLeg==='DELIVERY'&&h.blindBoxAllocationId===a.id&&+assignment.startAt===+c.deliveredAt&&
    +c.rotationDueAt===+custodyClock(c.deliveredAt,c.segmentEndAt).rotationDueAt&&draw&&draw.revision+1===a.revision&&
    draw.vehicleId===c.vehicleId&&draw.holdId===a.currentHoldId&&draw.modelKey===a.currentModelKey&&draw.createdAt<=c.deliveredAt,

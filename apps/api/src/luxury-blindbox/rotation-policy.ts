@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {drawPosition} from './flex-position';
 import {ensure} from '../common/errors';
 
 const id=z.string().trim().min(1).max(128);
@@ -9,7 +10,7 @@ export const rotationAction=z.object({
 }).strict();
 export type RotationAction=z.infer<typeof rotationAction>;
 export const rotationProof=z.object({
- kind:z.literal('R4_ROTATION'),custodyId:id,vehicleId:id,segmentReservationId:id,packageHash:z.string().regex(/^[a-f0-9]{64}$/),
+ kind:z.literal('R4_ROTATION'),position:drawPosition.optional(),custodyId:id,vehicleId:id,segmentReservationId:id,packageHash:z.string().regex(/^[a-f0-9]{64}$/),
  handoverLocation:z.string().min(1),deadlineAt:z.iso.datetime().optional(),fallback:z.object({
   id,modelId:id,agreementVersionId:id,agreementHash:z.string().regex(/^[a-f0-9]{64}$/),lessorId:id,lessorName:z.string().min(1),
  }),

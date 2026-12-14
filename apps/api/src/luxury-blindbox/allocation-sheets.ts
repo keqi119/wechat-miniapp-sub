@@ -1,3 +1,4 @@
+import {positionText} from './flex-position';
 import {ensure} from '../common/errors';
 import type {ArchiveParty} from '../offline-documents/parties';
 import {partyPrintValue} from '../offline-documents/parties';
@@ -62,18 +63,21 @@ export function fillAllocationDocument(kind:AllocationDocumentKind,body:string,f
  };
  if(f.term){
   const t=f.term;
-  ensure(!rot&&!f.recovery,409,'DRAW_BALANCE_SOURCE','换车及恢复配车须先核对已付时长和实际交还记录');
-  const balance=t.entitlementDays+' 天，自首次实际交付起 '+t.validityMonths+' 个月内有效';
-  const paid='首月已付 30 天，尚未交付';
-  const use='第 1 个月，已用 0 天';
+  ensure((!rot&&!f.recovery)||f.position,409,'DRAW_BALANCE_SOURCE','换车及恢复配车须先核对已付时长和实际交还记录');
+  const {balance,paid,use,active,mileage}=f.position?positionText(f.position,f.kilometersPerMonth):{
+   balance:t.entitlementDays+' 天，自首次实际交付起 '+t.validityMonths+' 个月内有效',
+   paid:'首月已付 30 天，尚未交付',use:'第 1 个月，已用 0 天',active:'尚未启用',mileage:f.kilometersPerMonth+' / 0 / '+f.kilometersPerMonth+' 公里',
+  };
   if(allocationDocumentLabels[kind].role==='allocation'){
    fields['套餐及版本'][3]='R5，随原签约版本 '+f.packageHash;
    fields['本次单车供给区间'][2]=balance;
-   fields['轮换通知与选择']=Array(8).fill('首配不适用');
-   fields['余量、里程与费用']=[balance,paid,use,'尚未启用',f.kilometersPerMonth+' / 0 / '+f.kilometersPerMonth+' 公里','无'];
+   fields['轮换通知与选择']=rot?[rot.oldVin,rot.deadline,rot.notice?.receivedAt??'尚无客户签收记录',
+    rot.notice?String((Date.parse(rot.deadline)-Date.parse(rot.notice.receivedAt))/3600000):'尚未证实','免费换车',
+    f.poolVersionId+' / 本人配车单 '+f.allocationId,f.location+' / '+f.startsAt,'正常轮换，实际交还见B08']:Array(8).fill('首配不适用');
+   fields['余量、里程与费用']=[balance,paid,use,active,mileage,'无'];
   }else{
    fields['本次用车'][2]=pendingHandover;
-   fields['本次用车'][5]=[use,paid,'首次启用待实际交付'].join('，');
+   fields['本次用车'][5]=[use,paid,f.position?'本次连续启用'+active:'首次启用待实际交付'].join('，');
    fields['返程安排'][0]='原套餐抽卡、有效留用或符合条件时归还暂停、订阅结束';
   }
  }
