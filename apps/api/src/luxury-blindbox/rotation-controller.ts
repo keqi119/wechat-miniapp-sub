@@ -121,7 +121,7 @@ export class LuxuryBlindBoxRotationController{
       modelYear:draw.modelYear,lessorName:winner.lessorName}}:{}),
     });
    }
-   return {items};
+   return {items,serviceCalendarVersion:1};
   });
  }
 

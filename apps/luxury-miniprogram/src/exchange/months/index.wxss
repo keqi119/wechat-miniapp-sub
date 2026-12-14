@@ -1,0 +1,53 @@
+@import "../../styles/rotation.wxss";
+.journal{padding:0 0 calc(60rpx + env(safe-area-inset-bottom));background:#070809}
+.horizon{min-height:414rpx;position:relative;display:flex;align-items:flex-end;overflow:hidden}
+.cabin,.dusk{position:absolute;top:0;left:0;width:100%}
+.dusk{height:100%;background:linear-gradient(180deg,rgba(7,8,9,.14) 5%,rgba(7,8,9,.38) 50%,#070809 100%)}
+.credit{position:absolute;top:24rpx;right:36rpx;font-size:max(10px,20rpx);letter-spacing:1rpx;color:#f0eeeb;text-shadow:0 1px 6px #08090a}
+.lead{position:relative;padding:82rpx 40rpx 12rpx}
+.lead .luxury-title{font-size:max(31px,68rpx);font-weight:400;letter-spacing:3rpx}
+.journal .eyebrow{color:#edd2a8;font-size:max(12px,24rpx);font-weight:400;letter-spacing:2rpx;margin-bottom:12rpx}
+.lead .eyebrow{color:#f5e9da;letter-spacing:3rpx}
+.journal .lead .luxury-title{margin:0;font-weight:400}
+.journal .inset .trial{margin-top:20rpx}
+.journal .month .line{background:transparent;justify-content:space-between}
+.journal .month .line .span{font-weight:400}
+.inset{padding:0 40rpx}
+.feedback{padding-top:36rpx}
+.figures,.heading,.line,.pair{display:flex;align-items:center;justify-content:space-between}
+.figures{padding:42rpx 0 38rpx;border-bottom:1rpx solid #393a3c}
+.figures>view>view{font:400 max(28px,62rpx)/1.12 Georgia,serif;margin-top:14rpx}
+.figures text,.heading text:last-child,.context,.pair,.span text{font:400 max(12px,25rpx)/1.6 system-ui,sans-serif;color:#bcc1c6}
+.figures>view>view text{color:#ececeb;font-size:max(13px,26rpx)}
+.intervals{padding:30rpx 0}
+.pair{gap:12rpx;padding:5rpx 0;flex-wrap:wrap}
+.pair text:last-child{color:#f4f3f1;font-variant-numeric:tabular-nums;margin-left:auto;letter-spacing:.015em}
+.notices,.trial,.notes,.before{font-size:max(13px,26rpx);line-height:1.75}
+.notices{color:#efd6b1;padding:6rpx 0 20rpx}
+.trial{border-left:2px solid #c8ae87;padding:0 0 0 24rpx;margin:12rpx 0 40rpx}
+.balance{font-size:max(16px,32rpx);line-height:1.5}
+.heading{padding:24rpx 0 18rpx;font-size:max(20px,40rpx)}
+.heading text:last-child{white-space:normal;text-align:right;max-width:63%}
+.month{border-top:1rpx solid #303237}
+.before,.notes{color:#bdc3c9;padding-top:28rpx;border-top:1rpx solid #303237}
+.journal .line,.journal .quiet{background:transparent;border:none;box-sizing:border-box;border-radius:0;color:#f2f1ef;width:100%;margin:0;min-height:48px;padding:32rpx 0;line-height:1.4;font-weight:400}
+.line::after,.quiet::after{border:0}
+.journal .line{gap:18rpx;text-align:left;font-size:max(14px,29rpx);white-space:normal}
+.line.button-hover,.quiet.button-hover{opacity:.78}
+.month-no{font:400 max(22px,48rpx)/1 Georgia,serif;min-width:64rpx;color:#b5b9bd}
+.span{flex:1;min-width:0}
+.span text{display:block;margin-top:5rpx}
+.active .month-no,.active .span text{color:#eac99b}
+.quota{max-width:32%;text-align:right}
+.angle{width:13rpx;height:13rpx;border-bottom:1px solid #c2c4c5;border-right:1px solid #c2c4c5;transform:rotate(45deg);margin:0 6rpx 6rpx 0;flex-shrink:0}
+.active .angle{transform:rotate(225deg);margin:6rpx 6rpx 0 0}
+.details{padding:0 0 36rpx}
+.context{padding:14rpx 0 0;color:#e1d2c1}
+.notes{padding:48rpx 0 16rpx}
+.notes .luxury-card-title{color:#f4f3f1}
+.notes view+view{margin-top:12rpx}
+@media(min-width:600px){
+ .inset{max-width:620px;margin:0 auto}
+ .horizon{min-height:280px}
+ .cabin{top:-100rpx}
+}

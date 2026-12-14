@@ -61,7 +61,8 @@ function createBlindBoxAllocationApi(config, request, platform) {
   async function list(orderId) {
     const result=await call('GET',base+'orders/'+pathId(orderId)+'/allocations');
     check(Array.isArray(result?.items));
-    const rows=result.items.map(row=>allocation(row,orderId));
+    const rows=result.items.map(row=>({...allocation(row,orderId),
+      hasServiceCalendar:result.serviceCalendarVersion===1 && row.ruleVersionId==='BLIND_BOX_R4'}));
     check(new Set(rows.map(row=>row.id)).size===rows.length);
     return rows;
   }
@@ -133,6 +134,10 @@ function createBlindBoxAllocationApi(config, request, platform) {
     check(action==='cancel');
     return call('POST',path+'/'+pathId(data.id)+'/cancel',{revision:data.revision});
   }
-  return {designationOrders,designationRequest,getRotationNotices:inbox,getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
+  async function getDrawServiceMonths(id){
+    check(typeof id==='string' && /^[\w-]{1,128}$/.test(id));
+    return call('GET',base+'orders/'+pathId(id)+'/segments');
+  }
+  return {getDrawServiceMonths,designationOrders,designationRequest,getRotationNotices:inbox,getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
 }
 module.exports={createBlindBoxAllocationApi};

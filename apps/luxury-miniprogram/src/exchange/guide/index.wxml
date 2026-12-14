@@ -1,0 +1,26 @@
+<view class="stories">
+  <view class="picture">
+    <block wx:for="{{tabs}}" wx:key="key"><image wx:if="{{!missing[item.key]}}" class="photo {{article.key === item.key ? 'visible' : ''}}" src="{{item.photo}}" mode="aspectFill" aria-hidden="true" data-key="{{item.key}}" binderror="failed"/></block>
+    <view class="scrim"></view>
+    <text wx:if="{{!missing[article.key]}}" class="credit">AI 场景示意</text>
+    <text class="mark">随机抽卡订阅</text>
+  </view>
+  <view class="reading">
+    <view class="tabs" role="tablist">
+      <button wx:for="{{tabs}}" wx:key="key" class="tab {{article.key === item.key ? 'active' : ''}}" data-key="{{item.key}}" bindtap="choose" role="tab" aria-selected="{{article.key === item.key}}">{{item.tab}}</button>
+    </view>
+    <view class="story" role="tabpanel">
+      <view class="headline">{{article.title}}</view>
+      <view class="intro">{{article.intro}}</view>
+      <view class="section">{{article.titleA}}</view>
+      <view class="body">{{article.bodyA}}</view>
+      <view class="section">{{article.titleB}}</view>
+      <view class="body">{{article.bodyB}}</view>
+      <view class="example">
+        <view class="eyebrow">举个例子</view>
+        <view>{{article.example}}</view>
+      </view>
+      <view class="footer">{{article.note}} 本页仅介绍规则，具体以签约版本为准。</view>
+    </view>
+  </view>
+</view>
