@@ -1,3 +1,4 @@
+import {flexRule} from './flex-policy';
 import {z} from 'zod';
 import {consentInput} from '../auth/consents';
 import {ensure} from '../common/errors';
@@ -19,10 +20,14 @@ const command=z.object({revision,idempotencyKey:key.trim()}).strict();
 const localDay=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value=>{
  try{return dateOnly(value).toISOString().slice(0,10)===value;}catch{return false;}
 });
-export const submitInitialBlindBoxInput=z.object({
+const initialApplication=z.object({
  idempotencyKey:key.trim(),poolVersionId:initialId,packageHash:digest,requestedStartDate:localDay,
- segmentMonths:z.number().int().min(1).max(12),consents:consentInput.length(1),
+ consents:consentInput.length(1),
 }).strict();
+export const submitInitialBlindBoxInput=z.union([
+ initialApplication.extend({segmentMonths:z.number().int().min(1).max(12)}),
+ initialApplication.extend({subscriptionMonths:z.union([z.literal(3),z.literal(6),z.literal(12)]),ruleVersionId:z.literal(flexRule)}),
+]);
 export const listInitialBlindBoxInput=z.object({
  page:z.coerce.number().int().min(1).max(1000000).default(1),pageSize:z.coerce.number().int().min(1).max(100).default(20),
  status:z.enum(blindBoxInitialStatuses).optional(),

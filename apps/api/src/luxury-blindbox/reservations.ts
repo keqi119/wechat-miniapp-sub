@@ -2,7 +2,7 @@ import type {BlindBoxPackageSnapshot} from './package-policy';
 import type {StockVehicle} from './candidates';
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
-import {periods,shanghaiDay} from '../usage/rules';
+import {stockEnd} from './term-plan';
 
 export const blindBoxKind='LUXURY_BLIND_BOX';
 export type BlindBoxReservationOwner={customerId:string;appId:string};
@@ -53,10 +53,7 @@ export async function createBlindBoxReservation(store:BlindBoxReservationStore,o
  ensure(packageSnapshot.snapshotHash===packageHash,409,'BLIND_BOX_PACKAGE_CHANGED','盲盒包版本已更新，请重新核对');
  ensure(now<expiresAt&&expiresAt<=startsAt&&segmentMonths>=packageSnapshot.minimumSegmentMonths&&segmentMonths<=packageSnapshot.validityMonths,
   400,'BLIND_BOX_RESERVATION_WINDOW','预留有效期和启用月数须在可办理的完整用车档期内');
- const day=shanghaiDay(startsAt);
- const endDay=periods(day,segmentMonths).at(-1)!.endDate;
- // Keep the confirmed Shanghai handover time while clamping short months.
- const endsAt=new Date(+startsAt+(+endDay-+new Date(day)));
+ const endsAt=stockEnd(startsAt,packageSnapshot.ruleVersionId,segmentMonths);
  const supplySnapshot=await store.lockEligibleStock(vehicleId,packageSnapshot,{startsAt,endsAt},now);
  ensure(supplySnapshot?.id===vehicleId,409,'BLIND_BOX_NO_STOCK','该实车无法履行本次完整档期，请重核车源');
  return store.createReservation({

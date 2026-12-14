@@ -1,3 +1,4 @@
+import {initialMonths} from './term-plan';
 import type {Bill,Order,Prisma} from '@prisma/client';
 import {HttpException} from '@nestjs/common';
 import {ensure} from '../common/errors';
@@ -9,13 +10,13 @@ import {checkInitialBlindBoxWindow} from './initial-policy';
 
 type Tx=Prisma.TransactionClient;
 type Terms=Pick<BlindBoxReservation,'orderId'|'customerId'|'segmentMonths'>&{
- packageSnapshot:Pick<BlindBoxReservation['packageSnapshot'],'depositFen'|'monthlyFen'>;
+ packageSnapshot:Pick<BlindBoxReservation['packageSnapshot'],'depositFen'|'monthlyFen'>&{ruleVersionId?:string};
 };
 type InitialBill=Pick<Bill,'orderId'|'customerId'|'type'|'sequence'|'amount'|'serviceStageId'|'luxurySegmentId'>;
 export function initialBlindBoxBillMatches(source:Terms,bill:InitialBill){
  if(source.orderId!==bill.orderId||source.customerId!==bill.customerId||bill.serviceStageId||bill.luxurySegmentId)return false;
  return bill.type==='DEPOSIT'?bill.sequence===0&&bill.amount===source.packageSnapshot.depositFen:
-  bill.type==='SUBSCRIPTION'&&Number.isInteger(bill.sequence)&&bill.sequence>=1&&bill.sequence<=source.segmentMonths&&bill.amount===source.packageSnapshot.monthlyFen;
+  bill.type==='SUBSCRIPTION'&&Number.isInteger(bill.sequence)&&bill.sequence>=1&&bill.sequence<=initialMonths(source.packageSnapshot,source.segmentMonths)&&bill.amount===source.packageSnapshot.monthlyFen;
 }
 
 export function checkBlindBoxCaptureTime(cutoff:Date,capturedAt:Date|undefined,effectiveAt?:Date){
@@ -40,7 +41,7 @@ async function readInitialBlindBoxDraftBills(tx:Tx,order:Order,effectiveAt:Date,
  checkInitialBlindBoxWindow(reservation,effectiveAt);
  await store.requireHeldStock(reservation,at);
  const rows=await tx.bill.findMany({where:{orderId:order.id,type:{in:['SUBSCRIPTION','DEPOSIT']}},orderBy:{sequence:'asc'}});
- ensure(rows.length===reservation.segmentMonths+1&&rows.every((bill,index)=>
+ ensure(rows.length===initialMonths(reservation.packageSnapshot,reservation.segmentMonths)+1&&rows.every((bill,index)=>
   initialBlindBoxBillMatches(reservation,bill)&&bill.sequence===index&&bill.status==='DRAFT'&&bill.paidAmount===0),
   409,'BLIND_BOX_INITIAL_BILL_CHANGED','盲盒首段账单与签约金额不一致');
  return rows;
