@@ -124,6 +124,11 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  const calendarUrl='/luxury/blind-box/orders/'+order.id+'/segments';
  const staffCalendar=()=>h.get('/admin'+calendarUrl);
  const userCalendar=()=>h.get('/customer'+calendarUrl,customer);
+ const lookup='/customer/luxury/blind-box/orders/'+order.id+'/allocations';
+ const allocationSummary=await h.get(lookup,customer);
+ assert.equal(allocationSummary.serviceCalendarVersion,1);
+ assert.ok(allocationSummary.items.some((row:any)=>row.id===allocation.id&&row.ruleVersionId==='BLIND_BOX_R4'));
+ await h.reject(lookup,undefined,other,'NOT_FOUND');
  const pre=await staffCalendar();
  assert.equal(pre.total,3);assert.equal(pre.minimum,3);
  assert.equal(pre.segments[0].state,'NOT_DELIVERED');assert.deepEqual(pre.segments[0].months,[]);

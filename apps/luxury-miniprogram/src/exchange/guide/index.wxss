@@ -1,0 +1,24 @@
+page,.stories{background:#070809;color:#f7f7f5;min-height:100vh}
+.stories{padding-bottom:calc(68rpx + env(safe-area-inset-bottom));font-size:max(15px,29rpx);line-height:1.78;overflow-wrap:anywhere}
+.picture{position:relative;height:65vw;max-height:390px;overflow:hidden;background:linear-gradient(150deg,#54473d,#24272b 65%,#070809)}
+.photo,.scrim{position:absolute;top:0;left:0;width:100%;height:100%}
+.photo{opacity:0}
+.photo.visible{opacity:1}
+@media (prefers-reduced-motion:no-preference){.photo{transition:opacity .26s ease}}
+.scrim{background:linear-gradient(180deg,rgba(7,8,9,.46) 0,transparent 28%,transparent 59%,rgba(7,8,9,.62) 85%,#070809)}
+.credit,.mark{position:absolute;text-shadow:0 1px 4px #090909}
+.credit{top:22rpx;right:32rpx;font-size:max(10px,20rpx);letter-spacing:1rpx}
+.mark{left:7%;top:20rpx;letter-spacing:.12em;font-size:max(12px,24rpx)}
+.reading{width:86%;max-width:620px;margin:0 auto}
+.tabs{display:flex;align-items:stretch;justify-content:space-between;border-bottom:1rpx solid #393b3e}
+.tabs .tab{position:relative;display:flex;align-items:center;justify-content:center;min-height:48px;margin:0;width:auto;max-width:33%;padding:16rpx 0 26rpx;background:transparent;border:0;border-radius:0;color:#b7bdc3;font-size:max(15px,31rpx);font-weight:400;line-height:1.6}
+.tabs .tab::after{border:0}
+.tabs .active{color:white;font-weight:500}
+.active::before{content:"";position:absolute;bottom:0;left:0;width:100%;height:2px;background:#f6f3ee}
+.headline{font:400 max(26px,54rpx)/1.37 Georgia,"Songti SC","STSong",serif;padding-top:50rpx;letter-spacing:.02em}
+.intro{margin-top:18rpx;color:#e0e2e3}
+.section{font-size:max(17px,35rpx);line-height:1.5;margin:42rpx 0 10rpx;font-weight:500}
+.body{color:#bdc2c7}
+.example{padding:30rpx 0;border-top:1rpx solid #383b40;border-bottom:1rpx solid #383b40;margin:44rpx 0 26rpx;color:#f2ede5}
+.eyebrow{font-size:max(12px,24rpx);letter-spacing:3rpx;color:#e8ca9c;margin-bottom:14rpx}
+.footer{font-size:max(12px,25rpx);color:#abb0b5}

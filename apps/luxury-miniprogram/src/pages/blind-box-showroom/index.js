@@ -19,5 +19,6 @@ Page({
   if(!src || !this.data.items?.some(item=>item.id===id && item.editorial?.photo===src))return;
   this.setData({items:this.data.items.map(item=>item.id===id ? {...item,editorial:null} : item)});
  },
+ openGuide(){if(!this.data.loading&&!this.data.error)go('/exchange/guide/index');},
  open(event){const id=event.currentTarget.dataset.id;if(!this.data.loading&&!this.data.error&&this.data.items?.some(p=>p.id===id))go('/pages/blind-box-package/index?id='+encodeURIComponent(id));}
 });

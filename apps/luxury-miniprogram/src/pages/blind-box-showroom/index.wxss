@@ -8,6 +8,8 @@ page, .collection { background: #070809; color: #f7f7f5; min-height: 100vh; }
 .eyebrow { font-size: max(12px,23rpx); color: #d5d8dc; letter-spacing: .16em; }
 .title, .model { font-family: Georgia, "Times New Roman", "Songti SC", "STSong", "Noto Serif CJK SC", SimSun, serif; font-weight: 500; }
 .title { font-size: 70rpx; line-height: 1.24; letter-spacing: .04em; margin: 9rpx 0 0; }
+.collection .guide{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:48px;color:#f6f3ee;background:transparent;border:0;border-radius:0;border-top:1px solid #35383b;margin:32rpx 0 0;padding:24rpx 0;font-size:max(16px,32rpx);line-height:1.5;font-weight:400}
+.collection .guide::after{border:0}
 .rows { padding: 36rpx 7% calc(36rpx + env(safe-area-inset-bottom)); }
 .issue-head { padding: 40rpx 7% 0; }
 .issue-head .title { font-size: 56rpx; }

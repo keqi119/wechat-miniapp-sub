@@ -1,6 +1,6 @@
 <view class="collection">
  <view wx:if="{{!items || !items.length}}" class="cover"><image class="mystery-image" wx:if="{{drawPoster}}" src="{{drawPoster}}" mode="aspectFill"/><view wx:else class="draw-deck" aria-hidden="true"><view class="draw-card"><view class="draw-diamond"></view></view></view><view class="fade"></view>
- <view class="head"><text class="eyebrow">随机抽卡订阅</text><view class="title">选择车池</view></view></view>
+ <view class="head"><text class="eyebrow">宁达汽车</text><view class="title">随机抽卡订阅</view></view></view>
  <view wx:else class="issue-head">
   <text class="eyebrow">随机抽卡订阅</text>
   <view class="title">选择车池</view>
@@ -17,5 +17,7 @@
   </view>
   <view class="package-row">
   <view><view class="model">{{item.displayName}}</view><view class="caption">{{item.models.length}} 个车型组 · {{item.monthlyFeeText}} / 月</view></view><text class="arrow">↗</text></view>
- </button></view>
+ </button>
+ <button wx:if="{{!loading && !error}}" class="guide" bindtap="openGuide"><text>抽卡用车指南</text><text class="arrow">↗</text></button>
+ </view>
 </view>

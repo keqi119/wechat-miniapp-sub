@@ -80,7 +80,7 @@ test('打包后的导航区分页内切换、详情返回及已登记的换车�
  assert.equal(calls.at(-1),'native /pages/home/index');
  assert.equal(navigation.resume(0,3),0);
  assert.equal(navigation.resume(0,3),3);
- for(const name of ['request','review','settlement']){
+ for(const name of ['request','review','settlement','months','guide']){
   const url='/exchange/'+name+'/index?orderId=example';
   go(url);assert.equal(calls.at(-1),'detail '+url);
  }

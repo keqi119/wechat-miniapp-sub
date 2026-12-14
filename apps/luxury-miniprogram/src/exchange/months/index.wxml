@@ -1,0 +1,65 @@
+<view class="luxury-page journal">
+  <view class="horizon">
+    <image class="cabin" mode="widthFix" src="/assets/drive/cabin.jpg" aria-hidden="true"/>
+    <view class="dusk"></view>
+    <text class="credit">AI 场景示意</text>
+    <view class="lead">
+      <view class="eyebrow">随机抽卡订阅</view>
+      <view class="luxury-title">{{view ? view.status : '我的服务月'}}</view>
+    </view>
+  </view>
+  <view class="inset">
+    <view wx:if="{{loading}}" class="luxury-empty">正在读取本单用车记录…</view>
+    <view wx:elif="{{error}}" class="feedback">
+      <view class="luxury-note" role="alert">{{error}}</view>
+      <button wx:if="{{login}}" class="luxury-primary" bindtap="signIn">登录后查看</button>
+      <button wx:else class="luxury-secondary" bindtap="reload">重新读取</button>
+      <button class="quiet" bindtap="backToUse">返回用车</button>
+    </view>
+    <block wx:elif="{{view}}">
+      <view class="figures">
+        <view><text>签约总时长</text><view>{{view.total}}<text> 个月</text></view></view>
+        <view><text>本段预约</text><view>{{view.reservedMonths}}<text> 个月</text></view></view>
+        <view><text>最低付费</text><view>{{view.minimum}}<text> 个月</text></view></view>
+      </view>
+      <view class="intervals">
+        <view wx:if="{{!view.months.length}}" class="pair"><text>预约开始</text><text>{{view.reservedFrom}}</text></view>
+        <view class="pair"><text>本段交车</text><text>{{view.first}}</text></view>
+        <view wx:if="{{view.returned}}" class="pair"><text>实际还车</text><text>{{view.returned}}</text></view>
+        <view wx:else class="pair"><text>预约结束</text><text>{{view.limit}}</text></view>
+        <view class="pair"><text>合同届满</text><text>{{view.expiresAt}}</text></view>
+      </view>
+      <view class="notices" wx:if="{{view.notices.length || view.expired}}">
+        <view wx:if="{{view.expired}}">合同已届满，以下记录仅供核对。</view>
+        <view wx:for="{{view.notices}}" wx:key="*this">{{item}}</view>
+      </view>
+      <view wx:if="{{view.trial}}" class="trial">
+        <view class="eyebrow">本段时长试算</view>
+        <view class="balance">本段计 {{view.trial.used}} 个月，预计剩余 {{view.trial.balance}} 个月</view>
+        <view class="luxury-note">仅供保留订阅资格时参考。实际还车后仍需核对暂停与结算结果。</view>
+      </view>
+      <view class="heading"><text>服务月</text><text>{{view.basis}}</text></view>
+      <view wx:if="{{!view.months.length}}" class="before">本段尚未交车。实际接车后，这里会列出每个月的用车时间与里程额度。</view>
+      <view class="month" wx:for="{{view.months}}" wx:key="month">
+        <button class="line {{openMonth === item.month ? 'active' : ''}}" data-month="{{item.month}}" bindtap="toggleMonth" aria-expanded="{{openMonth === item.month}}">
+          <view class="month-no">{{item.month > 9 ? '' : '0'}}{{item.month}}</view>
+          <view class="span"><view>{{item.range}}</view><text>{{item.label}}</text></view>
+          <text class="quota">{{item.label === item.quota ? '—' : item.quota}}</text>
+          <view class="angle"></view>
+        </button>
+        <view wx:if="{{openMonth === item.month}}" class="details">
+          <view class="pair"><text>开始</text><text>{{item.start}}</text></view>
+          <view class="pair"><text>结束</text><text>{{item.end}}</text></view>
+          <view class="context">{{item.days}} 天{{item.cars ? ' · ' + item.cars : ''}}</view>
+          <view class="luxury-note">{{item.detail}}</view>
+        </view>
+      </view>
+      <view class="notes">
+        <view class="luxury-card-title">服务月与轮换</view>
+        <view>从本段实际交车起，到下月同日同一时刻为一个服务月。没有对应日时，取当月最后一天。时间均为北京时间。</view>
+        <view>同一台车连续使用满 720 小时按约轮换。换车后仍在原服务月内，里程合并计算。</view>
+      </view>
+      <button bindtap="reload" class="luxury-secondary">更新用车记录</button>
+    </block>
+  </view>
+</view>
