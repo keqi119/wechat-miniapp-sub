@@ -40,7 +40,18 @@ button.luxury-inventory-chip{cursor:pointer}
 .luxury-inventory-booking-list li:first-child{border-top:0}
 .luxury-inventory-booking-list time{font-variant-numeric:tabular-nums;color:#54657c}
 .luxury-inventory-booking-list .text-button{margin-left:auto}
-.luxury-inventory-day{display:grid;gap:10px}
+.luxury-inventory-day{display:grid;gap:18px}
+.luxury-inventory-day-actions{justify-content:space-between}
+.luxury-inventory-day-actions strong{font-size:15px}
+.luxury-inventory-day-actions strong[data-status="HELD"]{color:#925415}
+.luxury-inventory-appointment{display:grid;gap:12px;padding:16px;border:1px solid #dfe6f0;border-radius:8px}
+.luxury-inventory-appointment dl{display:flex;flex-wrap:wrap;gap:12px 24px;margin:0}
+.luxury-inventory-appointment dl>div{flex:1 0 auto}
+.luxury-inventory-appointment dt{color:#526782;font-size:12px}
+.luxury-inventory-appointment dd{font-variant-numeric:tabular-nums;margin:3px 0 0;white-space:nowrap;font-size:14px}
+.luxury-inventory-appointment p{margin:0;line-height:1.65}
+.luxury-inventory-appointment a{justify-self:start}
+@media(max-width:440px){.luxury-inventory-appointment dl>div{flex-basis:100%;display:flex;justify-content:space-between;align-items:center}.luxury-inventory-appointment dd{margin:0}}
 .luxury-inventory-empty{padding:6px 0;color:#54657c;font-size:12px}
 @media(max-width:1100px){.luxury-inventory-overview{grid-template-columns:repeat(6,minmax(78px,1fr))}}
 @media(max-width:650px){.luxury-inventory-overview{grid-template-columns:repeat(3,minmax(78px,1fr))}}

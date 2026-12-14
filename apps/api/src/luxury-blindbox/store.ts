@@ -233,7 +233,7 @@ export function blindBoxDrawStore(tx:Tx,points?:BlindBoxPoints):DrawStore{
    ensure(source&&fresh&&source.vehicleId===fresh.id&&source.vehicleModelId===fresh.modelId&&source.agreementVersionId===fresh.agreementVersionId&&
     source.holdId===allocation.current?.holdId&&source.revision===allocation.revision,
     409,'BLIND_BOX_CONFIRMED_STOCK_CHANGED','车辆或合作协议来源已更新，请联系运营核对');
-   const continuing=facts?.resume??facts?.rotation;
+   const continuing=facts?.resume??facts?.rotation??facts?.recovery;
    const snapshot=continuing&&verifiedAt&&allocation.ruleVersionId===flexRule?
     {...continuing.proof,position:await freezeDrawPosition(tx,allocation.orderId,verifiedAt)}:null;
    const result=await tx.luxuryBlindBoxAllocation.updateMany({

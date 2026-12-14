@@ -3,7 +3,10 @@ import type {Prisma} from '@prisma/client';
 import {ensure} from '../common/errors';
 import {mainCarVehicleFacts,type MainCarSnapshot} from '../luxury-maincar/policy';
 import {checkMainCarStockPlan,requireMainCarStockPlan} from '../luxury-maincar/holds';
-import {readLuxuryInventoryWindow} from '../partners/simple-agreements';
+import {readLuxuryInventoryWindow,readLuxuryInventoryWindows} from '../partners/simple-agreements';
+import {listedProductSnapshot} from '../products/snapshot';
+import {canonicalHash} from '../customers/types';
+import {productVersionInclude} from '../products/types';
 import {calendarDay} from '../service-calendar/rules';
 import {shanghaiDay} from '../usage/rules';
 import {monthlyInventorySelect,scheduledSegmentEnd} from '../luxury-subscription/monthly-source';
@@ -65,6 +68,56 @@ export async function readSceneOccupancy(tx:Prisma.TransactionClient,vehicleIds:
    const day=startOfDay(shanghaiDay(s.scheduledAt));return [{vehicleId:s.vehicleId,start:day,end:new Date(+day+DAY_MS)}];
   }),
  ];
+}
+
+// The year view reads the entire fleet. Resolve current listings together
+// and match each against its own validated offer before checking authority.
+export async function readAnnualCandidates(tx:Prisma.TransactionClient,snapshots:MainCarSnapshot[],range:{fromDate:string;throughDate:string}):Promise<CarAvailability[]>{
+ if(!snapshots.length)return [];
+ const grouped=new Map<string,Map<string,MainCarSnapshot>>();
+ for(const s of snapshots){
+  const models=grouped.get(s.productVersionId)??new Map<string,MainCarSnapshot>();
+  models.set(s.snapshotHash,s);
+  grouped.set(s.productVersionId,models);
+ }
+ const listed={productVersionId:{in:[...grouped.keys()]},active:true,listing:{status:'PUBLISHED',visible:true}} satisfies Prisma.SubscriptionPlanWhereInput;
+ const rows=await tx.vehicle.findMany({
+  where:{modelDefinitionId:{in:[...new Set(snapshots.flatMap(s=>s.modelDefinitionIds))]},virtualAcceptanceScopeId:null,
+   catalogPublished:true,status:{in:['PUBLISHED','RESERVED','IN_USE']},operationalRestrictions:{none:{status:'ACTIVE',scopes:{has:'ALLOCATION'}}},
+   plans:{some:listed}},
+  include:{modelDefinition:true,conditionAssessment:true,assignments:{where:{status:'ACTIVE'},select:{orderId:true,changeId:true},take:2},
+   plans:{where:listed,include:{listing:true,productVersion:{include:productVersionInclude}}}},
+ });
+ const eligible=new Map<string,typeof rows[number]>();
+ for(const vehicle of rows){
+  if(vehicle.assignments.length>1||vehicle.assignments.some(a=>a.orderId!==vehicle.reservedOrderId))continue;
+  for(const plan of vehicle.plans){
+   const offers=plan.productVersionId&&grouped.get(plan.productVersionId);
+   if(!offers)continue;
+   try{
+    const {listingId,listingRevision,sourceHash,...product}=listedProductSnapshot({...plan,vehicle});
+    const hash=canonicalHash(product);
+    if([...offers.values()].some(s=>{
+     if(s.productHash!==hash||!s.modelDefinitionIds.includes(vehicle.modelDefinitionId??''))return false;
+     const facts=mainCarVehicleFacts(s,vehicle,typeof (s.segmentedPolicy?.scarceVehicle??s.scarceVehicle)!=='boolean');
+     return facts.identity&&facts.withinLimits;
+    })){
+     eligible.set(vehicle.id,vehicle);break;
+    }
+   }catch(error){if(!(error instanceof HttpException&&[400,403,404,409].includes(error.getStatus())))throw error;}
+  }
+ }
+ const windows=await readLuxuryInventoryWindows(tx,eligible,startOfDay(range.fromDate),new Date(+startOfDay(range.throughDate)+DAY_MS));
+ const result:CarAvailability[]=[];
+ for(const vehicleId of eligible.keys()){
+  const agreement=windows.get(vehicleId);
+  if(agreement){
+   const term=agreement.luxuryTerm;
+   result.push({vehicleId,validFrom:agreement.validFrom,validUntil:agreement.validUntil,
+    ...(term?{authorizedFrom:new Date(term.startsAt),authorizedUntil:new Date(term.endsAt)}:{})});
+  }
+ }
+ return result;
 }
 
 export async function readCandidates(tx:Prisma.TransactionClient,snapshot:MainCarSnapshot,range:{fromDate:string;throughDate:string},forecast=false):Promise<CarAvailability[]>{

@@ -21,7 +21,7 @@ test('annual fleet narrows by model and opens real appointment details and an in
    {startAt:'2026-12-12T00:00:00Z',endAt:'2027-01-01T00:00:00Z',status:'PROJECTED_FREE'},
   ]},{vehicleId:'vehicle-b',plateNumber:'合成牌B',title:'合成车乙',modelDefinitionId:'model-b',modelLabel:'合成车型乙',
    blindBoxHold:{holdId:'hold-b',reservationId:'reserve-b',allocationId:'allocation-b',orderId:'blind-order',poolVersionId:'pool-b',
-    stage:'AWAITING_DRAW',startsAt:'2026-12-10T01:00:00Z',endsAt:'2027-01-10T01:00:00Z',expiresAt:null,expiryReviewRequired:false,globallyBlocksAdmission:true},
+    stage:'AWAITING_DRAW',cycle:'RECOVERY',startsAt:'2026-12-10T01:00:00Z',endsAt:'2027-01-09T01:00:00Z',expiresAt:null,expiryReviewRequired:false,globallyBlocksAdmission:true},
    intervals:[{startAt:'2026-12-08T01:00:00Z',endAt:'2027-01-01T00:00:00Z',status:'HELD'}]}];
   await page.route('**/*',route=>{
    const request=route.request(),url=new URL(request.url()),path=url.pathname;
@@ -63,9 +63,21 @@ test('annual fleet narrows by model and opens real appointment details and an in
   await expect(rotation).toHaveCount(0);
   await expect(page.getByRole('region',{name:'全年库存'}).getByRole('button')).toHaveCount(12);
   await expect(page.getByRole('row',{name:/合成牌B/})).toBeVisible();
-  await page.getByRole('button',{name:/合成牌B .*2026-12-10 · 待开盒/}).click();
-  await expect(page.getByRole('dialog').getByText('2026-12-10 09:00 至 2027-01-10 09:00',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:/合成牌B .*2026-12-10 · 待抽卡/}).click();
+  await expect(page.getByRole('dialog').getByRole('heading',{name:'指定换车 · 套餐返程'})).toBeVisible();
+  const holdPanel=page.getByRole('dialog');
+  await expect(holdPanel.getByText('待抽卡',{exact:true})).toHaveCount(1);
+  await expect(holdPanel.getByText('2026-12-10 09:00',{exact:true})).toBeVisible();
+  await expect(holdPanel.getByText('2027-01-09 09:00',{exact:true})).toBeVisible();
+  await expect(holdPanel.getByText(/归还指定车后/)).toBeVisible();
   await expect(page.getByRole('dialog').getByRole('link',{name:'查看关联订单'})).toHaveAttribute('href',/#orders\?record=blind-order/);
+  for(const width of [320,390,768,1440]){
+   await page.setViewportSize({width,height:900});
+   const box=await page.getByRole('dialog').evaluate(node=>[node.clientWidth,node.scrollWidth]);
+   assert.ok(box[0]&&box[0]<=640&&box[1]<=box[0]+1,'可完整阅读返程档期 '+width);
+   if(process.env.CAPTURE_DRAW_INVENTORY==='1')
+    await page.screenshot({path:'.artifacts/draw-designation/return-'+width+'.png'});
+  }
   await page.getByRole('dialog').getByRole('button',{name:'关闭面板'}).click();
   await page.getByRole('combobox',{name:'车型'}).selectOption('model-a');
   await expect(page.getByRole('row',{name:/合成牌B/})).toHaveCount(0);

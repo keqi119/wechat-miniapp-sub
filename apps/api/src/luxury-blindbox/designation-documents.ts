@@ -8,7 +8,8 @@ import {readDesignationDisclosure} from './designation-disclosure';
 import {designationKinds,designationLabels,designationSubject,type DesignationKind} from './designation-document-kinds';
 import {designationParties,readSigningSource,unchangedSource,type DesignationSource,type DesignationScope} from './designation-document-source';
 import {designationLines,designationSections,lateAuthorization} from './designation-sheets';
-import {matchesBlindBoxR4Ref} from './r4-documents';
+import {drawRelease} from './draw-release';
+import {blindBoxR4RuleVersion} from './r4-documents';
 import {requireBlindBoxInitialEnabled} from './initial-input';
 
 type Tx=Prisma.TransactionClient;
@@ -30,7 +31,7 @@ function documentsFor(f:DesignationSource){
 }
 function documentSnapshot(f:DesignationSource,id:string,kind:DesignationKind){
  const template=f.templates.find(t=>t.kind===kind);
- ensure(template&&documentsFor(f).includes(kind)&&matchesBlindBoxR4Ref(designationLabels[kind].role,template.ref),
+ ensure(template&&documentsFor(f).includes(kind)&&drawRelease(f.ruleVersionId??blindBoxR4RuleVersion).matchesRef(designationLabels[kind].role,template.ref),
   409,'BLIND_BOX_DESIGNATION_DOCUMENT','请按实际出租方核对本次应签文件');
  return {kind,signingId:id,template:template.ref,bodyHash:template.bodyHash,source:f};
 }

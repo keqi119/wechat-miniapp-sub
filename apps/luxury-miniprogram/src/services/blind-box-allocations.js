@@ -20,7 +20,7 @@ function allocation(row, orderId) {
   check(row && row.orderId===orderId && pathId(row.id) && Object.hasOwn(statuses,row.status) &&
     ['INITIAL','ROTATION','RETURN','RESUME'].includes(row.kind) && revision(row.revision) && [0,1].includes(row.redrawCount));
   if(row.kind==='RESUME')check(row.ruleVersionId===flexRule&&text(row.location));
-  if(row.kind==='RETURN')check(row.ruleVersionId==='BLIND_BOX_R4'&&text(row.location)&&text(row.designationId)&&/^[\w-]{1,128}$/.test(row.designationId));
+  if(row.kind==='RETURN')check(documented(row.ruleVersionId)&&text(row.location)&&text(row.designationId)&&/^[\w-]{1,128}$/.test(row.designationId));
   if (['DRAWN','CONFIRMED'].includes(row.status)) check(text(row.selected?.modelLabel) && year(row.selected.modelYear) && text(row.selected.lessorName));
   const deliveryLabels={PUBLISHED:'核对本次交付凭据',CUSTOMER_CONFIRMED:'查看已确认交付凭据',COMPLETED:'查看实际交付记录',OBJECTION_SUBMITTED:'查看交付异议'};
   const handovers=(row.handovers||[]).map(proof=>{
@@ -34,7 +34,10 @@ function allocation(row, orderId) {
     return {id:doc.id,label:names[doc.kind]+' · '+(doc.status==='ARCHIVED'?'查看归档':'查看签署进度')};
   });
   const delivered=(row.handovers||[]).some(h=>h.blindBoxLeg==='DELIVERY'&&h.status==='COMPLETED');
-  return {documents,delivered,designationId:row.kind==='RETURN'?row.designationId:'',id:row.id, orderId, kind:row.kind, revision:row.revision, status:row.status, statusText:row.kind==='RETURN'&&delivered?'返程车已交付':statuses[row.status],
+  const returned=row.vehicleUse==='RETURNED'||(row.handovers||[]).some(h=>h.blindBoxLeg!=='DELIVERY');
+  const canDesignate=documented(row.ruleVersionId)&&row.status==='CONFIRMED'&&delivered&&!returned&&
+    (row.vehicleUse==='ACTIVE'||(row.vehicleUse===undefined&&row.ruleVersionId==='BLIND_BOX_R4'));
+  return {documents,delivered,returned,canDesignate,designationId:row.kind==='RETURN'?row.designationId:'',id:row.id, orderId, kind:row.kind, revision:row.revision, status:row.status, statusText:returned?'已还车':delivered?(row.kind==='RETURN'?'返程车已交付':'已交付'):statuses[row.status],
     handovers,ruleVersionId:row.ruleVersionId,redrawCount:row.redrawCount, startsAtText:time(row.startsAt), endsAtText:time(row.endsAt), location:row.location||'',
     receivedFingerprint:sha256(row.receivedFingerprint)?row.receivedFingerprint:'',
     deadlineText:row.deadlineAt?time(row.deadlineAt):'', receivedText:row.receivedAt?time(row.receivedAt):'', timely:row.timely,

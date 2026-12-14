@@ -26,7 +26,8 @@ function selection(state,fields){
  const problem=starts<=now?'请把换出时间设在当前时间之后。':starts>time(c.rotationDueAt)?
   '请选择本次轮换截止前的换出时间。':end>time(c.segmentEndAt)?'已超出本段归还日期，请减少天数或提前换出。':'';
  const max=Math.min(+time(c.rotationDueAt),time(c.segmentEndAt)-f.days*day,last);
- return {date:f.date,time:f.time,days:f.days,startsAt,ends:shortTime(new Date(end).toISOString()),problem,
+ return {date:f.date,time:f.time,days:f.days,startsAt,estimate:yuan(99900*f.days+80000),
+  paidThrough:c.paidUntil?shortTime(c.paidUntil):'',needsAdvance:!!c.paidUntil&&end>time(c.paidUntil),ends:shortTime(new Date(end).toISOString()),problem,
   firstDate:local(state.checkedAt).slice(0,10),lastDate:local(c.latestStartAt).slice(0,10),
   latest:max<=now?'本段剩余时长不足':shortTime(new Date(max).toISOString())};
 }
@@ -134,7 +135,7 @@ function readList(raw,orderId){
   else if(v.status==='REQUESTED'){check(time(r.startsAt)>now&&(!v.held||time(v.expiresAt)>now));requests.push(v);}else items.push(v);
  }
  check(requests.length<=1&&!(requests.length&&c));
- if(c)check(id(c.custodyId)&&time(c.latestStartAt)>now&&time(c.latestStartAt)<=time(c.rotationDueAt)&&
+ if(c)check(id(c.custodyId)&&(c.paidUntil===undefined||time(c.paidUntil)>now)&&time(c.latestStartAt)>now&&time(c.latestStartAt)<=time(c.rotationDueAt)&&
   time(c.latestStartAt)+3*day<=time(c.segmentEndAt));
  const records=items.filter(i=>i.settlement);
  const first=records.find(i=>i.settlement!=='APPROVE')||records[0];

@@ -8,23 +8,19 @@ import {lockOrder} from '../offline-documents/readiness';
 import {requireElectronicSwapChain} from '../vehicle-changes/electronic-source';
 import {designationHoldKind} from './designation-offer-state';
 import {requireRecoveryBridge,returnWindow,selectRecoveryInventory} from './designation-recovery-policy';
+import {recoveryProof} from './designation-recovery-proof';
 import {transferSource} from './designation-transfer-source';
 import {exchangeHead} from './designation-transfer-facts';
-import {requireSignedBlindBoxR4} from './r4-contract';
+import {flexRule} from './flex-policy';
+import {requireSignedDraw} from './r4-contract';
 import {blindBoxKind} from './reservations';
 import {blindBoxReservationStore} from './reservations-store';
 import {lockBlindBoxVehicles,readBlindBoxWindowStock} from './stock';
 
 type Tx=Prisma.TransactionClient;
 const digest=z.string().regex(/^[a-f0-9]{64}$/);
-const id=z.string().min(1);
 export const recoveryCommand=z.object({version:digest,idempotencyKey:key}).strict();
-export const recoveryProof=z.object({
- kind:z.literal('R4_DESIGNATION_RETURN'),designationId:id,checkoutId:id,custodyId:id,vehicleId:id,priorAllocationId:id,priorModelKey:id,
- segmentReservationId:id,packageHash:digest,handoverLocation:id,offerHash:digest,transferHash:digest,originalHoldId:id,
- mechanism:z.enum(['ORIGINAL_MODEL','PACKAGE_REDRAW']),commandHash:digest,createdBy:id,preparedAfterReceipt:z.boolean(),
- fallback:z.object({id,modelId:id,agreementVersionId:id,agreementHash:digest,lessorId:id,lessorName:id}).strict(),
-}).strict();
+export {recoveryProof} from './designation-recovery-proof';
 export type RecoveryProof=z.infer<typeof recoveryProof>;
 const action='BLIND_BOX_RECOVERY_PREPARED',resourceType='luxury-blind-box-allocations';
 function check(ok:unknown):asserts ok{
@@ -44,7 +40,9 @@ async function recoverySource(tx:Tx,orderId:string,designationId:string,at:Date)
  const reservation=await blindBoxReservationStore(tx).readReservation(custody.segmentReservationId);
  check(prior?.currentModelKey&&reservation?.status==='PROMOTED'&&reservation.orderId===orderId&&reservation.customerId===d.customerId&&
   reservation.appId===d.appId&&reservation.packageHash===original.packageHash&&reservation.poolVersionId===prior.poolVersionId&&
-  reservation.endsAt>=custody.segmentEndAt&&reservation.ruleVersionId===prior.ruleVersionId);
+  reservation.ruleVersionId===prior.ruleVersionId&&
+  (reservation.ruleVersionId===flexRule?v.f.ruleVersionId===flexRule&&+custody.segmentEndAt>=original.quote.terms.segmentEndAt:
+   reservation.endsAt>=custody.segmentEndAt));
  const binding={
   kind:'R4_DESIGNATION_RETURN' as const,designationId,checkoutId:checkout.id,custodyId:custody.id,vehicleId,
   priorAllocationId:prior.id,priorModelKey:prior.currentModelKey,segmentReservationId:reservation.id,packageHash:reservation.packageHash,
@@ -58,7 +56,7 @@ export async function requireLiveRecovery(tx:Tx,source:Source){
  const order=await tx.order.findUniqueOrThrow({where:{id:d.orderId}});
  check(order.status==='ACTIVE'&&order.vehicleId===source.binding.vehicleId&&order.customerId===d.customerId&&order.originAppId===d.appId&&
   order.currentAssignmentId===(source.receipt?null:active[1].handover.assignmentId)&&d.status==='CONFIRMED'&&offer.status==='CONFIRMED');
- const signed=await requireSignedBlindBoxR4(tx,d.orderId);
+ const signed=await requireSignedDraw(tx,d.orderId);
  check(signed.contractId===d.contractId&&signed.packageHash===source.binding.packageHash);
  await requireElectronicSwapChain(tx,order);
 }
@@ -68,6 +66,8 @@ export async function readRecovery(tx:Tx,row:LuxuryBlindBoxAllocation,at:Date){
  const parsed=recoveryProof.safeParse(row.readinessSnapshot);
  check(parsed.success);
  const proof=parsed.data;
+ const {position,...prepared}=proof;
+ check(row.ruleVersionId===flexRule&&row.status==='CONFIRMED'?position&&position.asOf===+row.updatedAt:!position);
  const source=await recoverySource(tx,row.orderId,proof.designationId,at);
  const {s:{v,custody},binding,reservation,receipt}=source;
  const range=returnWindow(v.d.endsAt,custody.segmentEndAt,proof.preparedAfterReceipt?receipt:null);
@@ -78,7 +78,7 @@ export async function readRecovery(tx:Tx,row:LuxuryBlindBoxAllocation,at:Date){
   +range.startsAt===+row.startsAt&&+range.endsAt===+row.endsAt&&proof.fallback.id!==proof.vehicleId&&
   (row.status!=='READY'||row.currentVehicleId===proof.fallback.id));
  const saved=await tx.auditLog.findFirst({where:{action,resourceType,resourceId:row.id,actorId:proof.createdBy,
-  data:{path:['fingerprint'],equals:freeze(row)}}});
+  data:{path:['fingerprint'],equals:freeze({...row,readinessSnapshot:prepared})}}});
  const released=await tx.vehicleHold.findFirst({where:{id:binding.originalHoldId,designationOfferId:v.offer.id,orderId:row.orderId,
   vehicleId:source.leg.stock.id,capacityRole:'RETURN',kind:designationHoldKind,status:'RELEASED',releasedAt:{not:null}}});
  check(saved&&released);

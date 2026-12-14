@@ -1,5 +1,5 @@
 import {flexRule,flexMillis} from './flex-policy';
-import {fundedDelivery,activeMonth} from './flex-month';
+import {fundedDelivery,reconnectMonth} from './flex-month';
 import {initialMonths} from './term-plan';
 import {drawClockRows} from './usage-clock';
 import type {Prisma} from '@prisma/client';
@@ -168,11 +168,7 @@ export async function completeBlindBoxDelivery(tx:Tx,handoverId:string,actorId:s
     ...period,orderId:h.orderId,...(index===0?{startReadingKm:h.readingKm}:{})}))}}});
  }else ensure(await tx.usageAccount.count({where:{orderId:h.orderId,customerId:h.customerId,policyVersion:source.contract.ruleVersionId}}),
   409,'USAGE_NOT_ACTIVE','无法匹配本次轮换的原服务月');
- if(source.continued){
-  const {balance,reservationId}=source.continued;
-  if(balance.usedMs%flexMillis.period===0)await activeMonth(tx,allocation,reservationId,balance.paidMonths,+h.actualAt);
-  else await (await import('./flex-month')).continuePaidMonth(tx,allocation,balance);
- }
+ if(source.continued)await reconnectMonth(tx,allocation,source.continued);
  await openSegments(tx,allocation);
  await tx.vehicleHold.update({where:{id:source.hold.id},data:{status:'CONSUMED',releasedAt:new Date()}});
  await tx.vehicle.update({where:{id:source.vehicleId},data:{status:'IN_USE',holdId:null,reservedOrderId:h.orderId,mileageKm:h.readingKm,revision:{increment:1}}});

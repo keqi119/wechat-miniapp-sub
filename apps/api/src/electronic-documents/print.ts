@@ -16,9 +16,8 @@ import {paragraphs,validateV31Template,v31TemplateType} from '../contract-terms/
 import {renderV31Nodes} from '../contract-terms/pdf-layout';
 import {validateVirtualPrintProof,VIRTUAL_PRECEDENCE,VIRTUAL_WRAPPER_VERSION,type VirtualPrintProof} from '../virtual-acceptance/wrapper';
 import {VIRTUAL_NOTICE} from '../virtual-acceptance/scope';
-import {blindBoxDocumentTypes} from '../luxury-blindbox/package-documents';
 import {fillBlindBoxSubscription,type BlindBoxR4PrintFacts} from '../luxury-blindbox/r4-order-terms';
-import {matchesBlindBoxR4Document} from '../luxury-blindbox/r4-documents';
+import {blindBoxR4RuleVersion} from '../luxury-blindbox/r4-documents';
 import {releaseByType} from '../luxury-blindbox/draw-release';
 import {flexRule} from '../luxury-blindbox/flex-policy';
 import {blindBoxSubscriptionDocumentBody,type BlindBoxSubscriptionTemplate} from '../luxury-blindbox/initial-signing-source';
@@ -56,8 +55,9 @@ export function electronicTemplateType(kind:ElectronicDocumentKind){
 export function approvedElectronicBody(template:any,kind:ElectronicDocumentKind,frozenMainCarTemplate?:MainCarTemplateReference,sceneTemplate?:SceneTemplateRef,blindBoxTemplate?:BlindBoxSubscriptionTemplate,retention=false){
  if(designationKind(kind)){
   const role=designationLabels[kind].role;
-  ensure(template?.type===blindBoxDocumentTypes[role]&&template.status==='PUBLISHED'&&template.confirmedBy&&template.confirmedAt&&matchesBlindBoxR4Document(role,template),
-   409,'BLIND_BOX_DESIGNATION_TEMPLATE','指定换用须使用对应的已启用 R4 正文');
+  const release=releaseByType(role,template?.type);
+  ensure(release&&template.status==='PUBLISHED'&&template.confirmedBy&&template.confirmedAt&&release.matches(role,template),
+   409,'BLIND_BOX_DESIGNATION_TEMPLATE','指定换用须使用原签版本对应的已启用正文');
   return template.content as string;
  }
  if(allocationDocumentKind(kind)){
@@ -103,6 +103,10 @@ export function buildElectronicPrintModel(input:ElectronicPrintInput){
  }
  ensure(!allocation||input.allocationFacts,409,'BLIND_BOX_ALLOCATION_DOCUMENT_SOURCE','本次配车文书缺少冻结来源');
  const designation=designationKind(input.kind);
+ if(designationKind(input.kind)&&input.designationFacts){
+  const edition=releaseByType(designationLabels[input.kind].role,input.template?.type)?.rule;
+  ensure(edition===(input.designationFacts.ruleVersionId??blindBoxR4RuleVersion),409,'DRAW_CONTRACT_EDITION','指定换用与原签文书版本不一致');
+ }
  ensure(!designation||input.designationFacts,409,'BLIND_BOX_DESIGNATION_FIELDS','缺少本次指定换用资料');
  const body=designationKind(input.kind)?fillDesignationDocument(input.kind,templateBody,input.designationFacts!,input.number,input.parties):allocationDocumentKind(input.kind)?fillAllocationDocument(input.kind,templateBody,input.allocationFacts!,input.number,input.parties):isDraw?fillBlindBoxSubscription(templateBody,input.blindBoxPrintFacts,input.number,input.parties):mainCarSigningBody(input.template,templateBody,input.number,Number(input.variables.contractDepositFen),input.parties,input.mainCarR4Form,input.otherMainCarScene);
  ensure(!isDraw||input.blindBoxBaseAttachments,409,'BLIND_BOX_R4_ATTACHMENTS','抽卡主合同须附本版抽取及实际交还规则');

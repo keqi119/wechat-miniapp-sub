@@ -7,7 +7,7 @@ import {settlementFile} from './designation-settlement-source';
 import {recordSettlement,readSettlements} from './designation-settlement';
 import {Body,Controller,Get,Inject,Param,Post,Query,Req,Res} from '@nestjs/common';
 import type {Prisma} from '@prisma/client';
-import {blindBoxR4RuleVersion} from './r4-documents';
+import {drawRules} from './draw-release';
 import {streamFile} from '../files/storage';
 import {acknowledgeDesignation,documentedPolicy,fingerprintInput,readDesignationDisclosure,showDesignation} from './designation-disclosure';
 import {Db} from '../common/db';
@@ -171,7 +171,7 @@ export class BlindBoxDesignationController{
    const rows=await tx.luxuryBlindBoxCustody.findMany({where:{customerId,
     OR:[{returnedAt:null,assignment:{status:'ACTIVE',endAt:null}},
      {returnKind:'EXCHANGE_RETURN',designations:{some:{customerId,appId,status:{in:['CONFIRMED','CLOSED']}}}}],
-    allocation:{customerId,appId,ruleVersionId:blindBoxR4RuleVersion,status:'CONFIRMED'},
+    allocation:{customerId,appId,ruleVersionId:{in:[...drawRules]},status:'CONFIRMED'},
     assignment:{customerId,order:{customerId,originAppId:appId,businessKind:'LUXURY_BLIND_BOX',status:'ACTIVE'}}},
     select:{orderId:true,assignmentId:true,returnKind:true,reservation:{select:{packageSnapshot:true}},
      assignment:{select:{vehicle:{select:{brand:true,model:true,year:true}},order:{select:{currentAssignmentId:true}}}}},

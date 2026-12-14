@@ -23,6 +23,12 @@ export async function fundedDelivery(tx:Tx,orderId:string,at:Date,resumed=false)
  return {balance,reservationId:proof.r.id};
 }
 
+export async function reconnectMonth(tx:Tx,a:VehicleAssignment,source:Awaited<ReturnType<typeof fundedDelivery>>){
+ const {balance,reservationId}=source;
+ if(balance.usedMs%flexMillis.period===0)await activeMonth(tx,a,reservationId,balance.paidMonths,+a.startAt);
+ else await continuePaidMonth(tx,a,balance);
+}
+
 // Create a service month only at actual handover or on a verified through-going
 // payment. A pending bill, an empty driveway and a draw open no mileage periods.
 export async function activeMonth(tx:Tx,assignment:VehicleAssignment,reservationId:string,sequence:number,anchor:number){

@@ -70,13 +70,13 @@ export async function readAllocationSigningSource(tx:Tx,allocationId:string){
  const depositAvailable=depositPayments.reduce((sum,p)=>sum+depositPaymentCapacity(p,p.depositApplications),0);
  const deadline=prior?await readEffectiveRotationDeadline(tx,prior):null;
  const flex=pkg.ruleVersionId===flexRule;
- const position=resumed?.proof.position??rot?.position;
+ const position=resumed?.proof.position??rot?.position??restored?.proof.position;
  if(resumed)ensure(position&&resumed.prior.returnedAt,409,'DRAW_BALANCE_SOURCE','请先核对再次启用时的余额和交还凭据');
  const facts={
   ...(flex?{term:flexTerms(plan.months),...(position?{position}:{})}:{}),
   orderId:row.orderId,customerId:row.customerId,allocationId:row.id,allocationRevision:row.revision,mainContractId:row.contractId,mainNumber:base.archiveVersion.contractNumber,
   packageName:pkg.name,packageVersion:pkg.version,poolVersionId:row.poolVersionId,packageHash:pkg.snapshotHash,ruleVersionId:pkg.ruleVersionId,
-  segmentId,segmentEndAt:(resumed?new Date(resumed.proof.segmentEndAt):flex&&prior?prior.segmentEndAt:segment.endsAt).toISOString(),startsAt:row.startsAt.toISOString(),endsAt:row.endsAt.toISOString(),confirmedAt:row.updatedAt.toISOString(),
+  segmentId,segmentEndAt:(resumed?new Date(resumed.proof.segmentEndAt):flex&&prior?prior.segmentEndAt:flex&&restored?new Date(restored.source.s.v.f.segmentEndAt):segment.endsAt).toISOString(),startsAt:row.startsAt.toISOString(),endsAt:row.endsAt.toISOString(),confirmedAt:row.updatedAt.toISOString(),
   ...(resumed?(await import('./flex-resume-events')).resumeArchive(resumed):{}),
   location:resumed?.proof.handoverLocation??restored?.proof.handoverLocation??rot?.handoverLocation??terms.handoverLocation,
   ...(restored?{recovery:{allocationId:restored.proof.priorAllocationId,designationId:restored.proof.designationId,
@@ -140,7 +140,7 @@ export function assertFrozenAllocationDocument(kind:AllocationDocumentKind,ref:F
   scope?.templateHash===hash(release.texts[role].content)&&document?.kind===kind&&document.allocationId===identity.allocationId&&
   canonicalHash(document.template??null)===canonicalHash(ref)&&facts&&bindingFields.every(field=>facts[field]===identity[field])&&
   canonicalHash(facts.resume??null)===canonicalHash(identity.resume??null)&&
-  (!identity.resume||canonicalHash(facts.position??null)===canonicalHash(identity.position??null))&&
+  (!(identity.resume||identity.position)||canonicalHash(facts.position??null)===canonicalHash(identity.position??null))&&
   Array.isArray(version.partiesSnapshot)&&canonicalHash({kind,ref,facts,parties:version.partiesSnapshot})===version.businessSnapshotHash,
   409,'BLIND_BOX_DELIVERY_DOCUMENT_SOURCE','签署时冻结的文书、实车、保险披露或出租方与本次交付不一致');
 }

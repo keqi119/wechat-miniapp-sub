@@ -25,6 +25,7 @@
 .usage-focus { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; padding: 12px 0; border-top: 1px solid #f0f0f0; }
 /* Keep commands outside the long-record scroll area. */
 .drawer{width:min(1180px,calc(100vw - 48px));max-width:100%;overflow:hidden}
+.drawer.drawer-compact{width:min(640px,100vw)}
 .drawer-header{flex-shrink:0;position:relative;padding:18px 24px}
 .drawer-header h2{font-size:21px;margin:4px 0}
 .drawer-content{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;overscroll-behavior:contain}

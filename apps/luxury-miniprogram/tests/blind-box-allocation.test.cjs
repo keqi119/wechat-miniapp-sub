@@ -129,6 +129,42 @@ test('return disclosures distinguish an original model from a free package draw 
  assert.equal((await api.blindBoxCandidates('alloc','FIRST')).mechanism,'PACKAGE_REDRAW');
  await assert.rejects(api.blindBoxCandidates('alloc','FIRST'));
 });
+test('only a completed in-use delivery opens designation for a signed R4 or flex order',async()=>{
+ const f=fixture(),api=f.open();
+ for(const ruleVersionId of ['BLIND_BOX_R4','BLIND_BOX_FLEX_30D_V1']){
+  const row={id:'alloc',orderId:'order',kind:'RETURN',ruleVersionId,revision:2,redrawCount:0,status:'CONFIRMED',
+   selected:{modelLabel:'欧陆 GT',modelYear:2020,lessorName:'测试出租方'},startsAt:now,endsAt:later,designationId:'req',location:'交接点'};
+  const delivery={id:'d',blindBoxLeg:'DELIVERY',status:'COMPLETED'};
+  for(const handovers of [[],[{...delivery,status:'CUSTOMER_CONFIRMED'}],[delivery],[delivery,{id:'r',blindBoxLeg:'SEGMENT_RETURN',status:'COMPLETED'}]]){
+   f.replies.push({items:[{...row,handovers,vehicleUse:'ACTIVE'}]});
+   const [record]=await api.getBlindBoxAllocations('order');
+   const {page,actions,owner}=pageFixture(record);
+   await page.onShow();page.openDesignation();
+   page.data.busy=true;page.openDesignation();
+   page.data.busy=false;page.data.outdated=true;page.openDesignation();
+   page.data.outdated=false;owner('other');page.openDesignation();
+   owner('customer');page.onHide();page.openDesignation();
+   assert.deepEqual(actions,handovers.length===1&&handovers[0]===delivery?['/exchange/request/index?orderId=order']:[]);
+  }
+ }
+ const view=fs.readFileSync(path.join(__dirname,'../src/pages/blind-box-allocation/index.wxml'),'utf8');
+ assert.match(view,/current\.canDesignate[^>]*bindtap="openDesignation"/);
+});
+
+test('a designated exchange retires the former shortcut even if the original allocation only lists its delivery',async()=>{
+ const f=fixture(),api=f.open();
+ const row={id:'a',orderId:'ord',kind:'INITIAL',ruleVersionId:'BLIND_BOX_FLEX_30D_V1',revision:2,redrawCount:0,status:'CONFIRMED',
+  selected:{modelLabel:'欧陆 GT',modelYear:2020,lessorName:'测试出租方'},startsAt:now,endsAt:later,
+  handovers:[{id:'d',blindBoxLeg:'DELIVERY',status:'COMPLETED'}]};
+ for(const vehicleUse of ['RETURNED','ACTIVE','PENDING']){
+  f.replies.push({items:[{...row,vehicleUse}]});
+  const [item]=await api.getBlindBoxAllocations('ord');
+  assert.equal(item.canDesignate,vehicleUse==='ACTIVE');assert.equal(item.returned,vehicleUse==='RETURNED');
+  if(vehicleUse==='ACTIVE')assert.equal(item.statusText,'已交付');
+ }
+ const view=fs.readFileSync(path.join(__dirname,'../src/pages/blind-box-allocation/index.wxml'),'utf8');
+ assert.match(view,/!current\.delivered.*请按约定时间/);
+});
 function pageFixture(changes={}) {
   let page,owner='customer',row={id:'alloc',kind:'ROTATION',orderId:'order',status:'READY',revision:1,redrawCount:0,...changes};
   const actions=[];

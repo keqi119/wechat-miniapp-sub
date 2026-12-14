@@ -126,6 +126,20 @@ test('server-clock expiry removes the current quote before a reload and a hidden
  await task();assert.equal(calls,3);assert.equal(page.data.pending,null);
 });
 const change=(field,value)=>({detail:{value},currentTarget:{dataset:{field,id:value}}});
+test('before a lookup, show the selected days plus a single service charge and distinguish crossing the prepaid balance',()=>{
+ const state=readList({...info,current:{...info.current,paidUntil:end}},'order');
+ const first=selection(state);
+ assert.equal(first.estimate,'3,797');
+ assert.equal(first.needsAdvance,false);
+ assert.equal(first.paidThrough,'04月03日 23:00');
+ const long=selection(state,{...first,days:14});
+ assert.equal(long.needsAdvance,true);assert.equal(long.estimate,'14,786');
+ assert.equal(selection(readList(info,'order')).paidThrough,'');
+ assert.throws(()=>readList({...info,current:{...info.current,paidUntil:stamp}},'order'));
+ const view=fs.readFileSync(path.join(__dirname,'../src/exchange/request/index.wxml'),'utf8');
+ assert.ok(view.indexOf('¥{{estimate}}')>0&&view.indexOf('¥{{estimate}}')<view.indexOf('bindtap="lookup"'));
+ assert.match(view,/needsAdvance/);assert.match(view,/800 元.*换出和换回/);
+});
 test('calendar uses Beijing civil time and counts 24-hour days across months and midnight',()=>{
  assert.equal(instant('2027-04-01','00:30'),'2027-03-31T16:30:00.000Z');
  assert.equal(local('2027-04-30T16:00:00Z'),'2027-05-01 00:00');

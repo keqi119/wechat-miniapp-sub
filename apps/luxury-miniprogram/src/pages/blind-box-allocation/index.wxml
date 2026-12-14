@@ -2,7 +2,7 @@
   <view class="rotation-head" wx:if="{{current && !loading}}">
     <image class="rotation-photo" mode="aspectFill" src="/assets/drive/cabin.jpg" aria-hidden="true"/>
     <view class="rotation-caption"><text class="luxury-tag">{{current.status === 'READY' && current.kind === 'ROTATION' && !current.receivedText ? '待签收通知' : current.statusText}}</text>
-      <view class="luxury-title">{{current.kind === 'ROTATION' ? '本次正常轮换' : current.kind === 'RETURN' ? '指定换车返程' : current.kind === 'RESUME' ? '恢复用车' : '本段首配'}}</view></view>
+      <view class="luxury-title">{{current.kind === 'ROTATION' ? '本次正常轮换' : current.kind === 'RETURN' ? '指定换车返程' : current.kind === 'RESUME' ? '恢复用车' : '首次配车'}}</view></view>
   </view>
   <view wx:if="{{loading}}" class="luxury-empty">正在读取本单配车安排…</view>
   <button wx:elif="{{!authenticated}}" class="luxury-primary" bindtap="openProfile">登录查看本单配车</button>
@@ -22,13 +22,13 @@
           <view class="luxury-card-title">{{current.selected.modelLabel}} · {{current.selected.modelYear}} 款</view>
           <view class="luxury-note">出租方 {{current.selected.lessorName}}</view>
           <button wx:if="{{current.hasDisclosure}}" class="luxury-secondary" disabled="{{busy}}" bindtap="openDisclosure">查看车况与保险</button>
-          <view wx:if="{{current.status === 'CONFIRMED' && current.kind !== 'RETURN'}}" class="luxury-note">请按约定时间和地点办理实际交接。车辆使用周期按实际交付记录计算。</view>
+          <view wx:if="{{current.status === 'CONFIRMED' && !current.delivered && current.kind !== 'RETURN'}}" class="luxury-note">请按约定时间和地点办理实际交接。车辆使用周期按实际交付记录计算。</view>
           <button wx:for="{{current.handovers}}" wx:key="id" class="luxury-secondary" data-id="{{item.id}}" bindtap="openHandover">{{item.label}}</button>
           <button wx:for="{{current.documents}}" wx:key="id" class="luxury-secondary" data-id="{{item.id}}" bindtap="openDocument">{{item.label}}</button>
         </block>
-        <view wx:if="{{current.kind === 'RETURN'}}" class="luxury-note">{{current.delivered ? '返程车已交付。新车周期从实际交车起算，服务月和里程继续累计。' : '先归还指定车，再接收返程车。交车后起算新车周期，服务月和里程继续累计。'}}</view>
-        <view wx:if="{{current.kind === 'RESUME'}}" class="luxury-note">这次首抽免费。实际交车后继续使用已付时长与本月剩余里程。</view>
-        <view wx:if="{{current.kind === 'ROTATION'}}" class="luxury-note">本次正常轮换首次免费抽取，约定运输由出租方承担。请按约完成实际交还。</view>
+        <view wx:if="{{current.kind === 'RETURN' && !current.returned}}" class="luxury-note">{{current.delivered ? '返程车已交付。新车周期从实际交车起算，服务月和里程继续累计。' : '先归还指定车，再接收返程车。交车后起算新车周期，服务月和里程继续累计。'}}</view>
+        <view wx:if="{{current.kind === 'RESUME' && !current.delivered}}" class="luxury-note">这次首抽免费。实际交车后继续使用已付时长与本月剩余里程。</view>
+        <view wx:if="{{current.kind === 'ROTATION' && !current.delivered}}" class="luxury-note">本次正常轮换首次免费抽取，约定运输由出租方承担。请按约完成实际交还。</view>
       </view>
       <view wx:if="{{pending}}" class="luxury-card">
         <view class="luxury-note">上次操作结果待核对。</view>
@@ -52,7 +52,7 @@
     </block>
     <view wx:elif="{{!listError && !message}}" class="luxury-empty">本单暂无配车安排。签约及首期款项核验完成后，可在此查看配车。</view>
     <button wx:if="{{outdated}}" class="luxury-primary" bindtap="backToUse">查看最新用车安排</button>
-    <button wx:if="{{!outdated && current.ruleVersionId === 'BLIND_BOX_R4' && current.status === 'CONFIRMED' && (current.kind !== 'RETURN' || current.delivered)}}" class="luxury-secondary" bindtap="openDesignation">指定车型换车</button>
+    <button wx:if="{{!outdated && current.canDesignate}}" class="luxury-secondary" bindtap="openDesignation">指定车型换车</button>
     <block wx:if="{{!outdated && current.flex && current.hasServiceCalendar && current.kind === 'ROTATION' && current.status === 'READY'}}">
       <button class="luxury-secondary" disabled="{{busy}}" bindtap="openRetention">继续使用当前车辆</button>
       <button class="luxury-secondary" disabled="{{busy}}" bindtap="openMonths" data-mode="pause">暂时不用车</button>

@@ -169,6 +169,9 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  const finishRefund=late?await lateJourney(h,customer,other,path,paymentId,last.id):await performanceJourney(h,customer,other,path,paymentId,last.id);
  ctx.mock.timers.tick(60_000);
  const restored=await deliver(ready.id,611);
+ const afterSwap=(await h.get(mineList,customer)).items;
+ assert.equal(afterSwap.find((x:any)=>x.id===used.allocationId)?.vehicleUse,'RETURNED');
+ assert.equal(afterSwap.find((x:any)=>x.id===ready.id)?.vehicleUse,'ACTIVE');
  assert.equal(restored.vehicleId,used.vehicleId);assert.notEqual(restored.id,used.id);
  assert.equal(+restored.deliveredAt,receiptClock+60_000);
  assert.equal(restored.segmentReservationId,used.segmentReservationId);
@@ -178,7 +181,19 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  assert.equal((await h.db.luxuryBlindBoxDesignation.findUniqueOrThrow({where:{id:d.designationId}})).status,'CLOSED');
  assert.equal((await h.get(path.slice(0,path.lastIndexOf('/')),customer)).items[0].transferStage,'RESTORED');
  assert.equal((await h.get(list,customer)).items.filter((v:any)=>v.orderId===orderId).length,1);
- assert.deepEqual(await periods(),before);
+ const afterPeriods=await periods();
+ if(ready.ruleVersionId==='BLIND_BOX_FLEX_30D_V1'){
+  assert.equal(before.length,1);assert.equal(afterPeriods.length,1);
+  assert.equal(afterPeriods[0].id,before[0].id);
+  assert.equal(+afterPeriods[0].startDate,+before[0].startDate);
+  const originalEnd=+used.deliveredAt+30*86400000;
+  const gap=+restored.deliveredAt-Date.parse(back.actualAt);
+  assert.equal(afterPeriods[0].endDate.toISOString().slice(0,10),new Date(originalEnd+gap+8*3600000).toISOString().slice(0,10));
+  const ledger=await h.get('/customer/luxury/blind-box/orders/'+orderId+'/segments',customer);
+  assert.equal(ledger.balance.usedMs,+restored.deliveredAt-+used.deliveredAt-gap);
+  assert.equal(ledger.balance.paidLeftMs,originalEnd-+restored.deliveredAt+gap);
+  assert.equal(ledger.balance.rotationAt,+restored.deliveredAt+30*86400000);
+ }else assert.deepEqual(afterPeriods,before);
  const {requireElectronicSwapChain}=await import('../src/vehicle-changes/electronic-source');
  const supplySequence:import('../src/partners/rent-performance-policy').Supply[]=[];
  const checkChain=(target?:typeof supplySequence,replaceHead=false)=>h.db.serial(async tx=>{
@@ -195,8 +210,17 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  assert.deepEqual(rejected,[],'the supplied vehicle must match the effective order before any evidence is released');
  await h.db.luxuryBlindBoxAllocation.update({where:{id:ready.id},data:{readinessSnapshot:{...ready.readinessSnapshot as any,priorModelKey:'changed'}}});
  await assert.rejects(checkChain());
- await h.db.luxuryBlindBoxAllocation.update({where:{id:ready.id},data:{readinessSnapshot:ready.readinessSnapshot as any}});
+ await h.db.luxuryBlindBoxAllocation.update({where:{id:ready.id},data:{readinessSnapshot:ready.readinessSnapshot as any,updatedAt:ready.updatedAt}});
  assert.ok((await checkChain()).ready);
+ if(ready.ruleVersionId==='BLIND_BOX_FLEX_30D_V1'){
+  const frozen=ready.readinessSnapshot as any;
+  assert.ok(frozen.position.paidLeftMs>0);
+  await h.db.luxuryBlindBoxAllocation.update({where:{id:ready.id},data:{updatedAt:ready.updatedAt,
+   readinessSnapshot:{...frozen,position:{...frozen.position,paidLeftMs:frozen.position.paidLeftMs-1}}}});
+  await assert.rejects(checkChain());
+  await h.db.luxuryBlindBoxAllocation.update({where:{id:ready.id},data:{readinessSnapshot:frozen,updatedAt:ready.updatedAt}});
+  assert.ok((await checkChain()).ready);
+ }
  const view=supplySequence[1];
  const rentUrl='/admin/partners/'+view.ownerId+'/additional-rent?'+new URLSearchParams({assignmentId:view.assignmentId,
   vehicleId:view.vehicleId,agreementVersionId:view.agreementVersionId});

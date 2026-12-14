@@ -41,7 +41,7 @@
       <view class="luxury-note">{{pending.year}} 款 · {{pending.pool}} · {{pending.back}}</view>
     </block>
     <block wx:elif="{{current}}">
-      <view class="luxury-note intro">可跨套餐换用 3–14 天，每 24 小时计 1 天。</view>
+      <view class="luxury-note intro">可跨套餐指定 3–14 天，按完整 24 小时计。</view>
       <view class="schedule">
         <picker mode="date" value="{{date}}" start="{{firstDate}}" end="{{lastDate}}" disabled="{{busy || unknown}}" data-field="date" bindchange="change">
           <view class="date-field"><text>换出日期</text>{{date}}<text class="v">⌄</text></view>
@@ -53,10 +53,15 @@
           <view class="date-field"><text>天数</text>{{days}} 天<text class="v">⌄</text></view>
         </picker>
       </view>
+      <view wx:if="{{!quote && !problem}}" class="estimate">
+        <view class="detail"><text>预计加收 · 未含运输费</text><text class="est-price">¥{{estimate}}</text></view>
+        <view class="luxury-note">指定费 999 元/天，另收服务费 800 元/次，含换出和换回。</view>
+      </view>
       <view class="lookup">
         <view class="detail"><text>预计归还</text><text>{{ends}}</text></view>
         <button wx:if="{{quote}}" class="quiet" disabled="{{busy || unknown}}" bindtap="lookup">重新查询</button>
       </view>
+      <view wx:if="{{paidThrough && !problem}}" class="luxury-note prepaid {{needsAdvance ? 'upcoming' : ''}}">{{needsAdvance ? '如连续用车，已付时长预计在 ' + paidThrough + ' 用完。继续用车需预付下月订阅费。' : '原套餐月费照计，换车前后共用当月里程。'}}</view>
       <view wx:if="{{problem}}" class="luxury-error">{{problem}}<view class="luxury-note">本次最晚换出 · {{latest}}</view></view>
       <button wx:if="{{!quote}}" class="luxury-primary" loading="{{checking}}" disabled="{{busy || unknown || checking || problem}}" bindtap="lookup">{{checking ? '查询换出和返程档期…' : '查看可指定车型'}}</button>
       <block wx:if="{{quote}}">
@@ -97,12 +102,7 @@
       <view wx:else class="detail sum"><text>小计 · 未含运输费</text><text>¥{{pending ? pending.subtotal : quote.subtotal}}</text></view>
       <view wx:if="{{!pending.held}}" class="luxury-note">基础月费照常计算。上海外环内运输免费，外环外按确认的单程距离计费，每公里 7.50 元，整次只收一次。平台确认预约前可免费撤回。</view>
     </block>
-    <block wx:elif="{{current && !quote}}">
-      <view class="section">换车费用</view>
-      <view class="detail"><text>指定费</text><text>¥999 / 天</text></view>
-      <view class="detail"><text>服务费 · 含换出和换回</text><text>¥800 / 次</text></view>
-      <view class="luxury-note">基础月费照常计算。上海外环内运输免费，外环外按单程每公里 7.50 元计收一次。</view>
-    </block>
+    <view wx:elif="{{current && !quote}}" class="luxury-note transport">上海外环内免运输费。外环外按确认的单程距离计费，每公里 7.50 元，整次只收一次。</view>
     <view wx:if="{{error}}" class="luxury-error" role="alert">{{error}}</view>
     <button wx:if="{{chosen}}" class="luxury-primary" loading="{{busy}}" disabled="{{busy}}" bindtap="send">{{unknown ? '重试同一笔申请' : '提交换车申请'}}</button>
     <button wx:if="{{pending.held && !pending.booked}}" class="luxury-primary" disabled="{{busy}}" bindtap="review">核对实车与报价</button>

@@ -40,7 +40,7 @@ export function Status({ value, resource }: { value: unknown; resource?: string 
   const tone = /PAID|SIGNED|APPROVED|COMPLETED|ACTIVE|AVAILABLE|PUBLISHED|SUCCEEDED|RESOLVED/.test(text) ? 'green' : /FAIL|REJECT|OVERDUE|CANCEL/.test(text) ? 'red' : /PENDING|AWAITING|REVIEW|SUBMITTED|OPEN|PROCESS|NEEDS|ACCEPTED|RECONCILIATION_REQUIRED/.test(text) ? 'orange' : 'neutral';
   return <span className={`status ${tone}`}><i/>{(resource==='bills'&&text==='PENDING'?'待支付':resource==='vehicles'?vehicleLedgerStatus(text):undefined)??swapCreditStatusLabel(resource,text)??usageStatusLabel(resource, text) ?? (statusLabel(text) || '未设置')}</span>;
 }
-export function Drawer({ title, subtitle, children, onClose }: { title: string; subtitle?: string; children: ReactNode; onClose: () => void }) {
+export function Drawer({ title, subtitle, children, onClose, size='wide' }: { title: string; subtitle?: string; children: ReactNode; onClose: () => void; size?:'wide'|'compact' }) {
   const panel = useRef<HTMLElement>(null);
   const titleId = useId();
   useEffect(() => {
@@ -60,7 +60,7 @@ export function Drawer({ title, subtitle, children, onClose }: { title: string; 
     document.body.style.overflow = 'hidden';
     return () => { document.removeEventListener('keydown', keydown); document.body.style.overflow = oldOverflow; previous?.focus(); };
   }, [onClose]);
-  return <div className="drawer-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}><section className="drawer" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={panel}><header className="drawer-header"><div><h2 id={titleId}>{title}</h2>{subtitle ? <p>{subtitle}</p> : null}</div><button className="icon-button" aria-label="关闭面板" onClick={onClose}><X size={20}/></button></header>{api.session?.user.id?<ProcessReturn userId={api.session.user.id}/>:null}<div className="drawer-content">{children}</div></section></div>;
+  return <div className="drawer-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}><section className={size==='compact'?'drawer drawer-compact':'drawer'} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={panel}><header className="drawer-header"><div><h2 id={titleId}>{title}</h2>{subtitle ? <p>{subtitle}</p> : null}</div><button className="icon-button" aria-label="关闭面板" onClick={onClose}><X size={20}/></button></header>{api.session?.user.id?<ProcessReturn userId={api.session.user.id}/>:null}<div className="drawer-content">{children}</div></section></div>;
 }
 
 /** Keeps business actions visible while the full server record remains available in separate panels. */

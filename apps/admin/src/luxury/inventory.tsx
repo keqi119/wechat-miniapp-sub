@@ -13,7 +13,8 @@ import './inventory.css';
 
 const statusNames:Record<InventoryStatus,string>={FREE:'空闲',IN_USE:'租用中',BOOKED:'已预约',HELD:'报价预留',UNAVAILABLE:'不可排期',PROJECTED_FREE:'预计空闲',UNKNOWN:'待核对'};
 const statusMarks:Record<InventoryStatus,string>={FREE:'空',IN_USE:'租',BOOKED:'约',HELD:'留',UNAVAILABLE:'停',PROJECTED_FREE:'预',UNKNOWN:'待'};
-const blindBoxLabels:Record<BlindBoxDayStage,string>={BOOKED_OUTBOUND:'指定换出已预约',BOOKED_RETURN:'套餐返程已预约',DESIGNATION_OUTBOUND:'指定换出预留',DESIGNATION_RETURN:'套餐返程预留',RESERVATION_HELD:'盲盒签约前预留',AWAITING_DRAW:'待开盒',DRAWN:'已开盒待确认',CONFIRMED:'已确认待交接',LOCKED:'盲盒锁车占用'};
+const holdTitles={INITIAL:'首次配车',ROTATION:'正常轮换',RESUME:'暂停后恢复',RECOVERY:'指定换车 · 套餐返程',DESIGNATION:'指定换车'};
+const blindBoxLabels:Record<BlindBoxDayStage,string>={BOOKED_OUTBOUND:'指定换出已预约',BOOKED_RETURN:'套餐返程已预约',DESIGNATION_OUTBOUND:'指定换出预留',DESIGNATION_RETURN:'套餐返程预留',RESERVATION_HELD:'抽卡签约前预留',AWAITING_DRAW:'待抽卡',DRAWN:'已抽卡待确认',CONFIRMED:'已确认待交接',LOCKED:'抽卡车辆锁定'};
 const weekdays=['日','一','二','三','四','五','六'];
 const timeLabel=(at:string)=>inputDate(at).slice(0,16).replace('T',' ');
 const vehicleName=(vehicle:InventoryVehicle)=>[vehicle.plateNumber||'未登记车牌',vehicle.title].join(' · ');
@@ -105,7 +106,7 @@ function Inventory(){
     <BookingRows rows={activeBookings} onOpen={openBooking}/>
    </section>
   </>}
-  {drawer&&<Drawer key={drawer.kind} title={drawer.kind==='intent'?'登记预约意向':drawer.kind==='day'?'实车档期':'场景预约办理'} subtitle={drawer.kind==='day'?`${vehicleName(drawer.vehicle)} · ${drawer.day}`:undefined} onClose={close}>
+  {drawer&&<Drawer key={drawer.kind} size={drawer.kind==='day'?'compact':'wide'} title={drawer.kind==='intent'?'登记预约意向':drawer.kind==='day'?'实车档期':'场景预约办理'} subtitle={drawer.kind==='day'?`${vehicleName(drawer.vehicle)} · ${drawer.day}`:undefined} onClose={close}>
    {drawer.kind==='booking'?<InventorySceneBooking key={drawer.scenarioId} id={drawer.scenarioId} vehicleId={drawer.vehicleId} onChanged={refreshInventory}/>:drawer.kind==='intent'?
     write&&!bookingsClosed?<InventoryIntent vehicleId={drawer.vehicle?.vehicleId} modelDefinitionId={drawer.vehicle?.modelDefinitionId??undefined} startDay={drawer.day} updated={refreshInventory}/>:<p>当前无法登记新意向，请核对平台预约状态。</p>:<DayDetails
     vehicle={read.value?.vehicles.find(item=>item.vehicleId===drawer.vehicle.vehicleId)??drawer.vehicle} day={drawer.day} pending={read.value?.pendingBookings??[]} onOpen={openBooking}
@@ -128,17 +129,22 @@ function DayDetails({vehicle,day,pending,onOpen,onIntent}:{vehicle:InventoryVehi
  const otherIntervals=hold?intervals.filter(interval=>interval.status!=='HELD'||interval.scenarioId):intervals;
  const affected=pending.filter(row=>!!vehicle.modelDefinitionId&&row.modelDefinitionIds.includes(vehicle.modelDefinitionId)&&inventoryDayOverlaps(row,day));
  return <div className="luxury-inventory-day">
-  <div className="luxury-inventory-day-actions"><strong>{holdStage?blindBoxLabels[holdStage]:statusNames[status]}</strong><GuidanceLink href={'#vehicles?record='+encodeURIComponent(vehicle.vehicleId)}>查看车辆档案</GuidanceLink>
+  <div className="luxury-inventory-day-actions"><strong data-status={status}>{holdStage?blindBoxLabels[holdStage]:statusNames[status]}</strong><GuidanceLink href={'#vehicles?record='+encodeURIComponent(vehicle.vehicleId)}>查看车辆档案</GuidanceLink>
    {onIntent&&['FREE','PROJECTED_FREE'].includes(status)&&<button type="button" className="button primary" onClick={onIntent}>登记意向</button>}
   </div>
   {status==='PROJECTED_FREE'&&<p>预计可用时段随归还进度更新。实际释放后可发报价并锁车。</p>}
-  {hold&&<section>
-   <h3>{hold.stage.startsWith('DESIGNATION_')?'指定换车预留档期':'盲盒履约档期'}</h3>
-   <ul className="luxury-inventory-booking-list"><li><strong>{blindBoxLabels[hold.stage]}</strong><time dateTime={hold.startsAt}>{timeLabel(hold.startsAt)} 至 {timeLabel(hold.endsAt)}</time>
-    {hold.orderId?<GuidanceLink href={'#orders?'+new URLSearchParams({record:hold.orderId})}>查看关联订单</GuidanceLink>:null}
-   </li></ul>
-   {hold.expiresAt?<p>预留截止 {timeLabel(hold.expiresAt)}{hold.expiryReviewRequired?' · 待核对释放':''}</p>:null}
-   {holdStage==='LOCKED'?<p>实车锁定期间，须等占用释放后再办理其他预约。</p>:null}
+  {hold&&<section className="luxury-inventory-appointment">
+   <h3>{hold.stage.startsWith('DESIGNATION_')?'指定换车预留档期':hold.cycle?holdTitles[hold.cycle]:'抽卡履约档期'}</h3>
+   <dl>
+    <div><dt>计划开始</dt><dd><time dateTime={hold.startsAt}>{timeLabel(hold.startsAt)}</time></dd></div>
+    <div><dt>计划结束</dt><dd><time dateTime={hold.endsAt}>{timeLabel(hold.endsAt)}</time></dd></div>
+   </dl>
+   {hold.expiresAt&&<p>预留截止 <time dateTime={hold.expiresAt}>{timeLabel(hold.expiresAt)}</time>{hold.expiryReviewRequired?' · 待核对释放':''}</p>}
+   {hold.cycle==='RECOVERY'&&<p>归还指定车后，核对收车凭据，再按配车单交付返程车辆。</p>}
+   {hold.cycle==='RESUME'&&<p>确认暂停期满和本次交车时间，优先接续已付时长和当月里程。</p>}
+   {hold.cycle==='ROTATION'&&<p>请核对原车归还记录和本次交车时间，正常轮换不收换车服务费。</p>}
+   {holdStage==='LOCKED'&&<p>实车锁定期间，须等占用释放后再办理其他预约。</p>}
+   {hold.orderId&&<GuidanceLink href={'#orders?'+new URLSearchParams({record:hold.orderId})}>查看关联订单</GuidanceLink>}
   </section>}
   {otherIntervals.length>0&&<ul className="luxury-inventory-booking-list">{otherIntervals.map((item,index)=><li key={index}>
    <strong>{statusNames[item.status]}</strong><time dateTime={item.startAt}>{timeLabel(item.startAt)} 至 {timeLabel(item.endAt)}</time>
