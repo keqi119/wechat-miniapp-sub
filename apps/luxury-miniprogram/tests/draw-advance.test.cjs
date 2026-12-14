@@ -75,6 +75,26 @@ function instance(){
  page.onLoad({orderId:'sub-01'});
  return {page,nav,service,count:()=>calls,change:()=>{owner='else';}};
 }
+test('during a paid swap show the agreed return deadline, and distinguish the next subscription fee from the designation',()=>{
+ const raw=drawLedger(30,1);
+ raw.balance.designatedDueAt=raw.balance.asOf+86_400_000;
+ const view=model.calendar(raw);
+ assert.equal(view.designated,'2027.03.03 09:00');
+ assert.equal(view.rotation,'');
+ const next=model.nextMonth(view,{...intent,kind:'DESIGNATED',until:raw.balance.designatedDueAt});
+ assert.equal(next.price,'¥45,123.00');
+ assert.match(next.hint,/指定费.*服务费/);
+ assert.equal(next.label,'指定车使用中');
+ assert.throws(()=>model.nextMonth(view,{...intent,kind:'OUTBOUND'}));
+ assert.throws(()=>model.nextMonth(view,{...intent,kind:'DESIGNATED'}));
+ assert.throws(()=>model.nextMonth(view,{...intent,kind:'OTHER'}));
+ const returned={...view,state:'RETURNED',designated:''};
+ assert.equal(model.nextMonth(returned,{...intent,kind:'OUTBOUND'}).label,'交付指定车前');
+ assert.equal(model.nextMonth(returned,{...intent,kind:'RECOVERY'}).label,'换回套餐车辆前');
+ raw.balance.designatedDueAt=raw.balance.rotationAt+1;
+ assert.throws(()=>model.calendar(raw));
+});
+
 test('renewal uses one confirmed server amount, opens the original bill once and refuses stale or changed receipts',async()=>{
  const p=instance();await p.page.onShow();
  assert.equal(p.page.data.advance.price,'¥45,123.00');

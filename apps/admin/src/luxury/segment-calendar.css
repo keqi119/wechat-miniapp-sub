@@ -16,6 +16,13 @@
 .draw-ledger-overview{margin:8px 0 0}
 .draw-ledger p{font-size:13px;line-height:1.65;color:#4b627a;margin:4px 0}
 .draw-ledger-dates{display:flex;flex-wrap:wrap;gap:1px 14px}
+.draw-balance .draw-next-month{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 16px;margin:10px 0;padding:11px 0;border-top:1px solid #dee5ee;color:#19334e;font-size:14px}
+.draw-next-month b{font-weight:600;font-size:17px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.draw-next-month>span:last-child{margin-left:auto;color:#7b520e}
+@media(max-width:640px){
+ .draw-balance .draw-next-month{flex-direction:column;gap:2px}
+ .draw-next-month>span:last-child{margin-left:0}
+}
 .draw-ledger article{border-top:1px solid #d9e2ec;margin:14px 0 12px;padding:12px 0 0}
 .draw-ledger .draw-ledger-warning{color:#8b4804}
 .draw-ledger .draw-months{list-style:none;padding:0;margin:12px 0}

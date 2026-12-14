@@ -7,6 +7,7 @@ import {lockOrder,requireContractReady} from '../offline-documents/readiness';
 import {shanghaiDay} from '../usage/rules';
 import {requireBlindBoxDeliveryDocuments} from './allocation-signing';
 import {flexAccount} from './flex-account';
+import {pauseLog} from './flex-pause-events';
 import {advanceScope,verifiedIntent} from './flex-advance-funding';
 import {advanceIntent,advanceSlot,type NextUse} from './flex-advance-policy';
 import {flexMillis,flexRule,type FlexBalance} from './flex-policy';
@@ -28,6 +29,10 @@ async function continuedUse(tx:Tx,p:DrawUse,s:FlexBalance):Promise<NextUse|null>
  const {order,signed,r}=p;
  const c=p.custodies.at(-1);
  if(!c||order.status!=='ACTIVE'||s.paidLeftMs||!s.totalLeftMs||!s.expiresAt||!s.firstAt)return null;
+ const last=p.assignments.at(-1);
+ const exchange=c.returnKind==='EXCHANGE_RETURN';
+ const recovery=exchange&&s.state==='RETURNED'&&last?.endAt&&p.drivers.get(last.id)?.source==='DESIGNATED';
+ if(exchange&&!recovery)return (await import('./flex-exchange-advance')).exchangeContinuation(tx,p,s);
  if(s.state==='ACTIVE'&&order.currentAssignmentId===c.assignmentId&&!c.returnedAt){
   // Time still available on the present VIN (e.g. a resumed part-used month).
   // An unsigned stay after its deadline must never be converted into a renewal.
@@ -40,32 +45,43 @@ async function continuedUse(tx:Tx,p:DrawUse,s:FlexBalance):Promise<NextUse|null>
    from,until:Math.min(+c.rotationDueAt,+c.segmentEndAt,from+flexMillis.period)};
  }
  const resume=s.state==='PAUSED'&&c.returnKind==='SEGMENT_RETURN';
- if((!resume&&(s.state!=='RETURNED'||c.returnKind!=='ROTATION'))||order.currentAssignmentId||!c.receiptEventId||!c.returnedAt)return null;
+ if((!resume&&!recovery&&(s.state!=='RETURNED'||c.returnKind!=='ROTATION'))||order.currentAssignmentId||!c.receiptEventId||!c.returnedAt)return null;
  const row=await tx.luxuryBlindBoxAllocation.findFirst({where:{
-  sourceKey:resume?{startsWith:'resume:'}:'rotation:'+c.id,...(resume?{custodies:{none:{}},startsAt:{gte:c.returnedAt}}:{}),
+  sourceKey:resume?{startsWith:'resume:'}:(recovery?'recovery:':'rotation:')+c.id,...(resume?{custodies:{none:{}},startsAt:{gte:c.returnedAt}}:{}),
   orderId:order.id,status:'CONFIRMED',
   customerId:signed.customerId,appId:signed.appId,contractId:signed.contractId,ruleVersionId:flexRule,poolVersionId:r.poolVersionId}});
  const at=new Date(s.asOf);
- if(!row?.currentVehicleId||!row.currentHoldId||(!resume&&row.currentVehicleId===c.vehicleId)||row.updatedAt>at||
+ if(!row?.currentVehicleId||!row.currentHoldId||(!resume&&!recovery&&row.currentVehicleId===c.vehicleId)||row.updatedAt>at||
   row.startsAt>at||row.endsAt<=at||!await tx.vehicleHold.count({where:{id:row.currentHoldId,orderId:order.id,
    vehicleId:row.currentVehicleId,blindBoxAllocationId:row.id,status:'HELD',kind:blindBoxKind}}))return null;
  if(resume)await (await import('./flex-resume-events')).resumeEvidence(tx,row,c);
+ let bridge:string|undefined;
+ if(recovery){
+  const {verifyRecoveryDelivery,requireLiveRecovery}=await import('./designation-recovery');
+  const {source}=await verifyRecoveryDelivery(tx,row,at,at);
+  await requireLiveRecovery(tx,source);
+  if(!last?.returnHandoverId||!last.endAt||!source.receipt||+last.endAt!==+source.receipt||
+   last.returnHandoverId!==source.s.active[2]?.handoverId||source.s.custody.id!==c.id)return null;
+  bridge=canonicalHash({binding:source.binding,receipt:last.returnHandoverId,returnedAt:+last.endAt,delivery:last.deliveryHandoverId});
+ }
  const pkg=parseBlindBoxPackageSnapshot(r.packageSnapshot);
  const stock=await readBlindBoxWindowStock(tx,{startsAt:at,
-  endsAt:new Date(Math.min(s.expiresAt,s.asOf+s.totalLeftMs,s.asOf+flexMillis.period)),scope:pkg.scope},at,
+  endsAt:new Date(Math.min(s.expiresAt,s.asOf+s.totalLeftMs,s.asOf+flexMillis.period,recovery?+row.endsAt:Infinity)),scope:pkg.scope},at,
   {vehicleId:row.currentVehicleId,ownHold:{id:row.currentHoldId,vehicleId:row.currentVehicleId},requireInsurance:true});
  if(!stock.some(car=>car.id===row.currentVehicleId))return null;
  const docs=await requireBlindBoxDeliveryDocuments(tx,row.id,order.id,row.currentVehicleId,at);
- return {kind:resume?'RESUME':'ROTATION',proof:canonicalHash({receipt:c.receiptEventId,returnedAt:+c.returnedAt,
+ return {kind:resume?'RESUME':recovery?'RECOVERY':'ROTATION',proof:canonicalHash({...(bridge?{bridge}:{}),receipt:c.receiptEventId,returnedAt:+c.returnedAt,
   hold:row.currentHoldId,vehicle:row.currentVehicleId,revision:row.revision,docs}),
-  allocationId:row.id,from:Math.max(+c.returnedAt,+row.startsAt,+row.updatedAt),until:+row.endsAt};
+  allocationId:row.id,from:Math.max(recovery?+last.endAt!:+c.returnedAt,+row.startsAt,+row.updatedAt),until:+row.endsAt};
 }
 
 async function current(tx:Tx,orderId:string,at:Date,customer?:Customer){
  const proof=await verifiedDrawUse(tx,orderId,at,customer);
  ensure(proof.signed.ruleVersionId===flexRule,409,'DRAW_ADVANCE_EDITION','请按原签订阅版本办理');
- const {balance}=await flexAccount(tx,proof,at,true);
- const slot=advanceSlot(balance,await continuedUse(tx,proof,balance));
+ const history=await pauseLog(tx,proof);
+ const {balance}=await flexAccount(tx,proof,at,true,history);
+ const use=await continuedUse(tx,proof,balance);
+ const slot=advanceSlot(balance,use&&history.plan?{...use,until:Math.min(use.until,history.plan.plannedAt)}:use);
  return {proof,balance,intent:slot?advanceIntent(advanceScope(proof),slot):null};
 }
 
@@ -73,7 +89,7 @@ export async function advanceView(tx:Tx,orderId:string,customer?:Customer){
  const {proof,balance:b,intent}=await current(tx,orderId,new Date(),customer);
  if(!intent)return {state:!b.totalLeftMs?'CLOSED':b.paidLeftMs?'PREPAID':b.state==='PAUSED'?'PAUSED':'WAITING'};
  const pending=await tx.luxuryDrawAdvance.findUnique({where:{orderId_sequence:{orderId,sequence:intent.sequence}}});
- const fields={amountFen:intent.amountFen,sequence:intent.sequence,until:intent.until,
+ const fields={kind:intent.kind,amountFen:intent.amountFen,sequence:intent.sequence,until:intent.until,
   enabled:enabled()};
  if(pending){
   if(verifiedIntent(proof,pending).sourceHash!==intent.sourceHash)return {state:'REVIEW'};

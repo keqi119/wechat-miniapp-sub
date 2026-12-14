@@ -62,13 +62,17 @@ test('a return allocation can only be opened from the matching confirmed exchang
  const step=(leg,id)=>({leg,id,actualAt:start,status:'COMPLETED',revision:1});
  const r={...held,revision:1,status:'CONFIRMED',settlement:'PAID',offer:{...offer,revision:1,status:'CONFIRMED'},
   transferStage:'IN_USE',handovers:[step('ORIGINAL_RETURN','old'),step('DESIGNATED_DELIVERY','out')],recovery:{id:'back',status:'READY'}};
- const list={...info,current:null,items:[r]};
+ const list={...info,current:null,items:[r],ruleVersionId:'BLIND_BOX_FLEX_30D_V1'};
  const {page,service,nav,switchOwner}=fixture();
  service.designationRequest=async()=>list;
  await page.onShow();
  assert.equal(page.data.pending.progress.returnAction,'查看返程安排');
+ assert.equal(page.data.flex,true);
+ page.months();
+ assert.equal(nav.pop(),'/exchange/months/index?orderId=order');
+ assert.equal(readList({...list,ruleVersionId:undefined},'order').flex,false);
  const open=(id,request='req')=>page.recovery({currentTarget:{dataset:{id,request}}});
- open('outside');open('back','other');open('back');switchOwner();open('back');
+ open('outside');open('back','other');open('back');switchOwner();open('back');page.months();
  assert.deepEqual(nav,['/pages/blind-box-allocation/index?orderId=order&allocationId=back&returnOf=req']);
  const get=v=>readList({...list,items:[v]},'order');
  for(const bad of [{id:'../wrong',status:'READY'},{id:'b',status:'ARCHIVED'},{}])

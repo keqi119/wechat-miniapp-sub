@@ -1,4 +1,4 @@
-import type {Prisma} from '@prisma/client';
+import type {Prisma,Vehicle} from '@prisma/client';
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {insuredWindowVersions} from '../insurance/delivery-coverage';
@@ -29,7 +29,7 @@ export async function transferSource(tx:Tx,orderId:string,designationId:string,n
 }
 
 export async function lockedTransferVehicle(tx:Tx,s:TransferFacts,leg:Leg,at:Date,km:number,now:Date){
- const {v,active,original}=s,{checkout,offer,f,d,p,bill}=v,{orderId}=d;
+ const {v,active,original}=s,{checkout,f,d}=v,{orderId}=d;
  const prior=leg==='ORIGINAL_RETURN'?null:active[leg==='DESIGNATED_DELIVERY'?0:1]?.handover.actualAt;
  validTransfer(checkout.confirmedAt&&d.status==='CONFIRMED');
  checkTransferWindow({leg,actualAt:at,startsAt:d.startsAt,endsAt:d.endsAt,now,paidAt:checkout.confirmedAt,priorAt:prior??null});
@@ -54,6 +54,15 @@ export async function lockedTransferVehicle(tx:Tx,s:TransferFacts,leg:Leg,at:Dat
  const signed=await requireSignedDraw(tx,orderId);
  validTransfer((signed.ruleVersionId!==flexRule||f.ruleVersionId===flexRule)&&signed.contractId===d.contractId&&signed.customerId===d.customerId&&signed.packageHash===original.packageHash&&
   order.status==='ACTIVE'&&!order.currentAssignmentId&&order.vehicleId===f.prior.vehicleId);
+ const out=await verifyOutboundVehicle(tx,s,vehicle,at,now);
+ return {vehicle,assignment:null,hold:out} as const;
+}
+
+// The renewal preview and the physical handover must check exactly the same
+// paid offer, reserved stock and disclosure. A preview acquires no new hold.
+export async function verifyOutboundVehicle(tx:Tx,s:TransferFacts,vehicle:Vehicle,at:Date,now:Date){
+ const {v}=s,{checkout,offer,f,d,p,bill}=v;
+ validTransfer(f.manifest.vin&&vehicle.vin?.trim().toUpperCase()===f.manifest.vin.trim().toUpperCase());
  ensure(v.stage==='BOOKED'&&!v.cash.hasConflict&&!v.cash.reserved&&!p.reconciliationRequired&&bill.status==='PAID'&&
   bill.paidAmount===checkout.amountFen&&p.amount===bill.paidAmount,409,'BLIND_BOX_TRANSFER_PAYMENT','指定换车预付款或退款待核对，请先核实本次到账');
  const holds=await tx.vehicleHold.findMany({where:{designationOfferId:offer.id}});
@@ -69,5 +78,5 @@ export async function lockedTransferVehicle(tx:Tx,s:TransferFacts,leg:Leg,at:Dat
  const versions=await insuredWindowVersions(tx,vehicle.id,d.startsAt,d.endsAt);
  ensure(versions?.length&&canonicalHash(await vehiclePolicyDisclosure(tx,vehicle,versions))===canonicalHash(f.manifest.policies),
   409,'BLIND_BOX_TRANSFER_INSURANCE','实际保险材料与先前披露有变化，请先核对保单');
- return {vehicle,assignment:null,hold:out} as const;
+ return out;
 }

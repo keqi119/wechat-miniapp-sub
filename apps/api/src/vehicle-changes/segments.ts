@@ -1,4 +1,4 @@
-import {blindBoxR4RuleVersion} from '../luxury-blindbox/r4-documents';
+import {isDrawRule} from '../luxury-blindbox/draw-release';
 import {drawUsageBoundary,canRecordDrawBoundary,drawReceiptReady,needsDrawClock} from '../luxury-blindbox/usage-clock';
 import {swapReceiptMeteringSource} from './swap-receipt';
 import {requireSwapSettlement} from './fact-settlement';
@@ -10,7 +10,7 @@ import {requireOfflineHandoverReady} from '../offline-documents/handover';
 import {legacyStageStartReading} from './legacy-stage-reading';
 export function segmentView(s:any,p:any,now:Date,operational=false){const draw=drawUsageBoundary(p),due=draw?draw.start<draw.end&&+now>=draw.end:day(p.effectiveEndDate)<=shanghaiDay(now),active=!needsDrawClock(p)&&['ACTIVE','SETTLING'].includes(p.account?.order?.status||'ACTIVE');return{id:s.id,assignmentId:s.assignmentId,vehicleId:s.vehicleId,vehicleTitle:s.assignment?.vehicle?.title||'',startAt:s.startAt,endAt:s.endAt,startReadingKm:s.startReadingKm,endReadingKm:s.endReadingKm,readingId:s.readingId,status:s.status,revision:s.revision,canSubmit:active&&s.status==='OPEN'&&due&&!s.endHandoverId,canRequestEvidence:operational&&active&&p.status!=='SETTLED'&&['READY','REVIEW_PENDING'].includes(s.status)&&!s.endHandoverId};}
 export async function segmentsView(tx:any,p:any,now:Date,operational=false){const rows=await tx.usageSegment.findMany({where:{periodId:p.id},orderBy:{startAt:'asc'},include:{assignment:{include:{vehicle:true}}}});return rows.map((s:any)=>segmentView(s,p,now,operational));}
-export async function submitSegment(tx:any,id:string,customerId:string,input:any,now:Date){const s=await tx.usageSegment.findUnique({where:{id},include:{assignment:true,period:{include:{account:{include:{order:true}}}}}});ensure(s?.assignment.customerId===customerId,404,'NOT_FOUND','本人用量分段不存在');if(s.period.account.policyVersion===blindBoxR4RuleVersion){
+export async function submitSegment(tx:any,id:string,customerId:string,input:any,now:Date){const s=await tx.usageSegment.findUnique({where:{id},include:{assignment:true,period:{include:{account:{include:{order:true}}}}}});ensure(s?.assignment.customerId===customerId,404,'NOT_FOUND','本人用量分段不存在');if(isDrawRule(s.period.account.policyVersion)){
   ensure(s.period.account.customerId===customerId&&s.assignment.orderId===s.period.orderId&&s.period.account.orderId===s.period.orderId&&s.vehicleId===s.assignment.vehicleId,404,'NOT_FOUND','本人的里程分段不存在');
  }
  await lockAccount(tx,s.assignment.orderId);const prior=await tx.mileage.findUnique({where:{customerId_idempotencyKey:{customerId,idempotencyKey:input.idempotencyKey}}});if(prior){ensure(prior.segmentId===id&&prior.readingKm===input.readingKm&&prior.recordedAt.toISOString()===new Date(input.recordedAt).toISOString()&&hash(prior.fileIds)===hash(input.fileIds),409,'IDEMPOTENCY_CONFLICT','读数请求编号内容冲突');return prior;}

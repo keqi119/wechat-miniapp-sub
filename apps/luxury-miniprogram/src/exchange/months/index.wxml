@@ -24,6 +24,7 @@
       <view class="clock-note">已付可用已包含在订阅剩余内。每累计使用 30 天计一个月。</view>
       <view wx:if="{{advanceError}}" class="trial">{{advanceError}}</view>
       <view wx:if="{{advance}}" class="renewal">
+        <view wx:if="{{advance.label}}" class="renewal-stage">{{advance.label}}</view>
         <view class="heading" wx:if="{{advance.price}}"><text>第 {{advance.sequence}} 个月</text><text>{{advance.price}}</text></view>
         <view class="luxury-note">{{advance.hint}}</view>
         <button wx:if="{{advance.enabled}}" bindtap="renew" loading="{{busy}}" disabled="{{busy}}" class="luxury-primary">{{advance.due ? '核对续月费用' : '查看本月账单'}}</button>
@@ -35,6 +36,7 @@
         <view wx:if="{{view.expiredTime}}" class="pair"><text>到期失效</text><text>{{view.expiredTime}}</text></view>
         <view wx:if="{{view.resume}}" class="pair"><text>最早恢复时间</text><text>{{view.resume}}</text></view>
         <view wx:if="{{view.state === 'ACTIVE'}}" class="pair"><text>本次连续用车</text><text>{{view.continuous}}</text></view>
+        <view wx:if="{{view.designated}}" class="pair"><text>指定车约定归还</text><text>{{view.designated}}</text></view>
         <view wx:if="{{view.rotation}}" class="pair"><text>本车满 30 天</text><text>{{view.rotation}}</text></view>
         <view wx:if="{{view.retained}}" class="pair"><text>已确认留用至</text><text>{{view.retained}}</text></view>
       </view>

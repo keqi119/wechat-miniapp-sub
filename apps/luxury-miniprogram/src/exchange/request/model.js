@@ -140,6 +140,6 @@ function readList(raw,orderId){
  const records=items.filter(i=>i.settlement);
  const first=records.find(i=>i.settlement!=='APPROVE')||records[0];
  const followup=first?{id:first.id,label:first.label,more:records.length-1}:null;
- return {followup,paymentReview:raw.items.some(r=>r.paymentReview===true),checkedAt:raw.checkedAt,current:c||null,pending:requests[0]||null,items,message:raw.message||''};
+ return {followup,flex:raw.ruleVersionId==='BLIND_BOX_FLEX_30D_V1',paymentReview:raw.items.some(r=>r.paymentReview===true),checkedAt:raw.checkedAt,current:c||null,pending:requests[0]||null,items,message:raw.message||''};
 }
 module.exports={costs,fees,id,instant,local,selection,readList,readOptions,readRecord,line};

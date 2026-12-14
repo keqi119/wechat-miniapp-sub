@@ -54,6 +54,7 @@
 .clock-note{font-size:max(12px,25rpx);line-height:1.65;color:#b6bbc1}
 .renewal,.flex-month{padding:26rpx 0}
 .renewal{border-top:1rpx solid #393a3c;border-bottom:1rpx solid #393a3c;margin-top:34rpx}
+.renewal-stage{font-size:25rpx;color:#d9c5a7;letter-spacing:2rpx;margin-bottom:14rpx}
 .renewal .heading{padding-top:0}
 .renewal .heading text:last-child{font:400 max(20px,42rpx)/1.1 Georgia,serif}
 .renewal .luxury-primary{margin-bottom:0}
