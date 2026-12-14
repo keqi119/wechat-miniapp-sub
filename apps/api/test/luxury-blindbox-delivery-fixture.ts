@@ -202,7 +202,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   assert.equal(cancelled.state,'WITHDRAWN');
   const next=await h.post(user,act(cancelled,'REQUEST'),customer);
   ctx.mock.timers.tick(10*86400000);
-  await receive(allocation.id,'SEGMENT_RETURN',633);
+  await receive(allocation.id,'SEGMENT_RETURN',1200);
   await h.reject(user,act(next,'CONFIRM',{voluntary:true}),customer,'BLIND_BOX_PAUSE_CHANGED');
   const returned=await get();
   assert.match(returned.consent,/自愿.*不足.*整月/);
@@ -247,8 +247,36 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   assert.deepEqual(trace.map(x=>x.state),['REQUESTED','ARRANGED','WITHDRAWN','REQUESTED','SUBMITTED','DECLINED','SUBMITTED','APPROVED']);
   await assert.rejects(h.db.luxuryBlindBoxPauseEvent.update({where:{id:trace[0].id},data:{reason:'篡改'}}));
   const after=await h.db.usagePeriod.findMany({where:{orderId:order.id},orderBy:{sequence:'asc'}});
-  assert.deepEqual(after.map(row=>row.status),['AWAITING_READING','CANCELLED','CANCELLED']);
+  assert.deepEqual(after.map(row=>row.status),['READY','CANCELLED','CANCELLED']);
   assert.equal(await h.db.bill.count({where:{orderId:order.id}}),order.bills.length);
+  const p=after[0],extra=600-returned.preview.allowance;
+  assert.equal(p.drawPauseAt?.getTime(),returned.preview.returnedAt);
+  assert.equal(p.drawPauseAllowanceKm,returned.preview.allowance);
+  assert.equal(p.drawPauseEventId,trace.at(-1)?.id);
+  assert.equal(p.endReadingKm,1200);
+  assert.deepEqual(p.pricingSnapshot,currentMonths[0].pricingSnapshot);
+  assert.equal(p.endDate.getTime(),currentMonths[0].endDate.getTime());
+  await assert.rejects(h.db.usagePeriod.update({where:{id:p.id},data:{drawPauseAllowanceKm:p.drawPauseAllowanceKm!+1}}));
+  await assert.rejects(h.db.usagePeriod.update({where:{id:p.id},data:{drawPauseEventId:null,drawPauseAt:null,drawPauseAllowanceKm:null}}));
+  assert.equal(await h.db.bill.count({where:{orderId:order.id,type:'MILEAGE_EXCESS'}}),0);
+  const settle={revision:p.revision,idempotencyKey:randomUUID()};
+  const url='/admin/usage-periods/'+p.id+'/settle';
+  const frozen=await h.db.usageSegment.findFirstOrThrow({where:{periodId:p.id}});
+  await h.db.usageSegment.update({where:{id:frozen.id},data:{endReadingKm:1199}});
+  try{await h.reject(url,settle,h.finance,'BLIND_BOX_MONTH_EVIDENCE');}
+  finally{await h.db.usageSegment.update({where:{id:frozen.id},data:{endReadingKm:frozen.endReadingKm}});}
+  const close=()=>h.post(url,settle,h.finance);
+  const [actual,again]=await Promise.all([close(),close()]);
+  assert.deepEqual(again,actual);assert.equal(actual.status,'SETTLED');assert.equal(actual.usedKm,600);
+  assert.equal(actual.baseAllowanceKm,returned.preview.allowance);assert.equal(actual.excessKm,extra);
+  assert.equal(actual.excessAmount,extra*1500);assert.equal(Date.parse(actual.effectiveEndAt),a.effectiveAt);
+  await h.reject(url,{...settle,idempotencyKey:randomUUID()},h.finance,'IDEMPOTENCY_CONFLICT');
+  const lateBills=await h.db.bill.findMany({where:{orderId:order.id,type:'MILEAGE_EXCESS'}});
+  assert.equal(lateBills.length,1);assert.equal(lateBills[0].amount,extra*1500);
+  assert.equal(await h.db.usageSegment.count({where:{periodId:p.id,status:'FROZEN'}}),1);
+  const savedPause=await get();assert.equal(savedPause.state,'APPROVED');
+  assert.equal(savedPause.sourceHash,a.sourceHash);assert.equal(savedPause.blocked,null);
+  assert.equal(savedPause.preview.heldRentFen,returned.preview.heldRentFen);
   assert.equal(await h.db.payment.count({where:{bill:{orderId:order.id}}}),order.bills.length);
   assert.equal(await h.db.luxuryBlindBoxAllocation.count({where:{orderId:order.id}}),1);
   assert.equal(h.payment.providerCalls+h.esignCalls+h.externalCalls,0);

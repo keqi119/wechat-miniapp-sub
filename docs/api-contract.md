@@ -1,5 +1,9 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 已签 R4 提前收车里程 1.4.22
+
+适用原签 R4 的首段。B08 核准后，里程期间读取实际收车截止和核定额度，返回 `effectiveEndAt`、`baseAllowanceKm`、`contractBaseAllowanceKm` 和 `approvedDrawPause`。保留原合同日历和额度。结算校验原签快照、实际交接表显、审批事件和原始用车段，不允许将未审批的暂停申请或篡改的表显作为依据。新版抽卡独立办理。
+
 ## R4 抽卡订阅的暂停办理 1.4.21
 
 仅限可核验原签 R4、按服务月对应日及整段预付的首段。新签和存量均按适用的抽卡合同执行，不套用主驾的 30 天月付规则。客户在本人豪车应用内读写 `/customer/luxury/blind-box/orders/:id/pause`，后台在 `/admin/luxury/blind-box/orders/:id/pause` 查询和办理，分别需要 `luxury.read` 和 `luxury.write`。

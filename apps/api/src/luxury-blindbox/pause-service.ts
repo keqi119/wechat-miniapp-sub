@@ -8,7 +8,7 @@ import {luxuryAppId} from '../business-scope/policy';
 import {blindBoxKind} from './reservations';
 import {segmentProof} from './segment-source';
 import {pauseInput,pauseNext,type PauseState,type PauseAction} from './pause-policy';
-import {closePauseProjections,pauseSource} from './pause-source';
+import {bindPauseMeter,closePauseProjections,pauseSource} from './pause-source';
 
 type Tx=Prisma.TransactionClient;
 type Customer={appId:string;customerId:string};
@@ -114,6 +114,7 @@ export async function changePause(tx:Tx,orderId:string,actor:Actor,raw:unknown){
   const event={orderId,...scope,actorType,actorId,action,state:next,revision:revision+1,reason,
    sourceHash:source.sourceHash,previousHash:last?.eventHash??null,occurredAt:now,reservationId:source.basis.reservationId};
   const saved=await tx.luxuryBlindBoxPauseEvent.create({data:{...event,source:source.basis,eventHash:digest(event)}});
+  if(action==='APPROVE')await bindPauseMeter(tx,source,saved.id);
   await tx.order.update({where:{id:orderId},data:{revision:{increment:1}}});
   await audit(tx,actorId,'BLIND_BOX_PAUSE_'+action,'orders',orderId,
    {eventId:saved.id,revision:saved.revision,sourceHash:saved.sourceHash,eventHash:saved.eventHash},actorType);

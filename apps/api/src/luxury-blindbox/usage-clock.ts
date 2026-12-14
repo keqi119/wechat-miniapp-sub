@@ -2,11 +2,11 @@ import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {day,periods,shanghaiDay} from '../usage/rules';
 import {blindBoxR4RuleVersion} from './r4-documents';
-import {serviceBounds} from './segment-policy';
+import {serviceBounds,voluntaryKilometers} from './segment-policy';
 
 type Source={id:string;startsAt:Date;endsAt:Date;segmentMonths:number};
 type Delivery={deliveryHandoverId:string;deliveredAt:Date};
-type Row={sequence?:number;pricingSnapshot?:unknown;startDate?:Date;endDate?:Date;effectiveEndDate?:Date};
+type Row={drawPauseEventId?:string|null;drawPauseAllowanceKm?:number|null;drawPauseAt?:Date|null;status?:string;sequence?:number;pricingSnapshot?:unknown;startDate?:Date;endDate?:Date;effectiveEndDate?:Date};
 function valid(ok:unknown):asserts ok{
  ensure(ok,409,'BLIND_BOX_CLOCK_SOURCE','请核对抽卡服务月与本段实际交付、约定时段和用量记录');
 }
@@ -28,8 +28,11 @@ export function drawClockRows(reservation:Source,deliveryId:string,actual:Date,p
 }
 
 export function drawUsageBoundary(p:Row){
- const pricing=p.pricingSnapshot as {policyVersion?:string;drawClock?:any}|null;
- if(!pricing||!Object.hasOwn(pricing,'drawClock'))return null;
+ const pricing=p.pricingSnapshot as {policyVersion?:string;drawClock?:any;baseAllowanceKm?:number}|null;
+ const hasPause=p.drawPauseEventId!=null||p.drawPauseAt!=null||p.drawPauseAllowanceKm!=null;
+ if(!pricing||!Object.hasOwn(pricing,'drawClock')){
+  valid(!hasPause);return null;
+ }
  const c=pricing.drawClock;
  valid(pricing.policyVersion===blindBoxR4RuleVersion&&c?.schema==='ACTUAL_DELIVERY_V1'&&
   typeof c.deliveryId==='string'&&c.deliveryId&&typeof c.reservationId==='string'&&c.reservationId&&
@@ -39,7 +42,17 @@ export function drawUsageBoundary(p:Row){
  valid(p.startDate&&day(p.startDate)===shanghaiDay(new Date(slot.start))&&
   p.endDate&&day(p.endDate)===shanghaiDay(new Date(slot.end))&&
   p.effectiveEndDate&&day(p.effectiveEndDate)===shanghaiDay(new Date(end)));
- return {start:slot.start,end,nominalEnd:slot.end,limited:end<slot.end,anchor:c.anchor as number,
+ let pause:{id:string;returnedAt:number;allowance:number}|undefined;
+ if(hasPause){
+  valid(typeof p.drawPauseEventId==='string'&&p.drawPauseEventId&&p.drawPauseAt instanceof Date&&
+   end===slot.end&&+p.drawPauseAt>slot.start&&+p.drawPauseAt<end&&
+   (p.status==='READY'||p.status==='SETTLED'));
+  const used=(+p.drawPauseAt-slot.start)/86400000;
+  valid(Number.isInteger(used)&&Number.isSafeInteger(pricing.baseAllowanceKm)&&
+   p.drawPauseAllowanceKm===voluntaryKilometers(pricing.baseAllowanceKm!,used,slot.days));
+  pause={id:p.drawPauseEventId,returnedAt:+p.drawPauseAt,allowance:p.drawPauseAllowanceKm};
+ }
+ return {start:slot.start,end:pause?.returnedAt??end,nominalEnd:slot.end,limited:end<slot.end,...(pause?{pause}:{}),anchor:c.anchor as number,
   deliveryId:c.deliveryId as string,reservationId:c.reservationId as string};
 }
 
@@ -52,7 +65,7 @@ export function needsDrawClock(p:Row & {account?:{policyVersion?:string}}){
 
 export function canRecordDrawBoundary(p:Row,at:Date){
  const b=drawUsageBoundary(p);
- return b?b.start<b.end&&+at>=b.end&&shanghaiDay(at)===shanghaiDay(new Date(b.end)):!needsDrawClock(p);
+ return b?!b.pause&&b.start<b.end&&+at>=b.end&&shanghaiDay(at)===shanghaiDay(new Date(b.end)):!needsDrawClock(p);
 }
 
 export function drawSlotSource(rows:Row[],s:Source,h:Delivery,pricing:{policyVersion:string}){
@@ -62,6 +75,8 @@ export function drawSlotSource(rows:Row[],s:Source,h:Delivery,pricing:{policyVer
   drawClockRows(s,h.deliveryHandoverId,h.deliveredAt,pricing);
  for(const [i,p] of rows.entries()){
   const e=expected[i];
+  const b=drawUsageBoundary(p);
+  if(b?.pause)valid(!legacy&&rows.slice(i+1).every(later=>later.status==='CANCELLED'));
   valid(p.sequence===e.sequence&&p.startDate&&+p.startDate===+e.startDate&&p.endDate&&+p.endDate===+e.endDate&&
    p.effectiveEndDate&&+p.effectiveEndDate===+e.effectiveEndDate&&
    canonicalHash(p.pricingSnapshot)===canonicalHash(e.pricingSnapshot));
