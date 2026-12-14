@@ -58,6 +58,17 @@
 .renewal .heading text:last-child{font:400 max(20px,42rpx)/1.1 Georgia,serif}
 .renewal .luxury-primary{margin-bottom:0}
 .flex-month .context{padding:7rpx 0}
+.pause-plan{border-top:1rpx solid #414345;border-bottom:1rpx solid #414345;margin:4rpx 0 30rpx;padding:18rpx 0 40rpx}
+.pause-plan .heading text:first-child{max-width:100%;font:400 max(20px,40rpx)/1.4 system-ui,sans-serif;color:#faf8f4;text-align:left}
+.pause-plan .heading text+text,.at-rotation{color:#edd2a8}
+.pause-plan .clock-note{margin:10rpx 0}
+.pause-plan .pair text:last-child{max-width:78%;overflow-wrap:anywhere;word-break:break-all;text-align:right}
+.date-pair{display:grid;grid-template-columns:1.2fr 1fr;gap:18rpx;margin:26rpx 0 12rpx}
+.date-cell{border:1rpx solid #47494d;padding:14rpx 18rpx;border-radius:10rpx;color:#c8cace;font-size:max(13px,25rpx)}
+.date-cell view{font:400 max(16px,34rpx)/1.55 Georgia,serif;color:#fff;font-variant-numeric:tabular-nums}
+.pause-plan .at-rotation{padding:16rpx 0;min-height:44px;width:100%;background:transparent;border:none;text-align:left;font:400 max(13px,26rpx)/1.65 system-ui,sans-serif}
+.at-rotation::after{border:none}
+.pause-plan .luxury-primary,.pause-plan .luxury-secondary{margin:28rpx 0 0}
 @media(min-width:600px){
  .inset{max-width:620px;margin:0 auto}
  .horizon{min-height:280px}

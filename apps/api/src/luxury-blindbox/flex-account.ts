@@ -1,5 +1,6 @@
 import type {Prisma} from '@prisma/client';
 import {ensure} from '../common/errors';
+import {pauseLog} from './flex-pause-events';
 import {flexBalance,flexRule,type FlexEvent} from './flex-policy';
 import {parseBlindBoxPackageSnapshot} from './package-policy';
 import {blindBoxFundingInclude,readBlindBoxInitialFunds} from './reservations-funding';
@@ -10,7 +11,7 @@ import type {DrawUse} from './segment-source';
 
 type Tx=Prisma.TransactionClient;
 
-export async function flexAccount(tx:Tx,proof:DrawUse,at:Date,customer:boolean){
+export async function flexAccount(tx:Tx,proof:DrawUse,at:Date,customer:boolean,verified?:Awaited<ReturnType<typeof pauseLog>>){
  const {signed,r,order,facts,assignments,drivers}=proof;
  const pkg=parseBlindBoxPackageSnapshot(r.packageSnapshot);
  ensure(signed.ruleVersionId===flexRule&&pkg.ruleVersionId===flexRule&&signed.packageHash===pkg.snapshotHash&&
@@ -37,7 +38,8 @@ export async function flexAccount(tx:Tx,proof:DrawUse,at:Date,customer:boolean){
    events.push({kind:'RETURN',at:+a.endAt,proof:a.returnHandoverId});
   }
  }
- const balance=flexBalance(r.segmentMonths,orderFlexEvents(events,receipts),+at);
+ const history=verified??await pauseLog(tx,proof);
+ const balance=flexBalance(r.segmentMonths,orderFlexEvents([...events,...history.events],receipts),+at);
  const months=await flexMonthViews(tx,proof,balance);
  return {ruleVersionId:flexRule,total:balance.subscriptionMonths,minimum:balance.minimumMonths,kilometers:pkg.kilometersPerMonth,
   effective:balance.firstAt,expiresAt:balance.expiresAt,expired:balance.state==='EXPIRED',balance,

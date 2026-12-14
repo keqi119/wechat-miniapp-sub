@@ -126,4 +126,51 @@ function calendar(raw){
   trial:voluntary?{used:voluntary.used,balance:voluntary.balance}:null
  };
 }
-module.exports={calendar,nextMonth,checkedBill};
+const selfPauseTitles={NONE:'暂时不用车',WITHDRAWN:'已撤回申请',DECLINED:'请重新核对申请',REQUESTED:'待平台安排收车',
+ APPROVED:'收车已安排',PAUSED:'暂停已生效',REVIEW:'交还情况待核对',UNAVAILABLE:'当前无法申请暂停'};
+function pauseView(row){
+ check(row&&Object.prototype.hasOwnProperty.call(selfPauseTitles,row.state)&&Array.isArray(row.actions)&&
+  row.actions.every(a=>a==='REQUEST'||a==='WITHDRAW')&&row.actions.length<=1&&
+  typeof row.enabled==='boolean'&&(!row.actions.length||row.enabled)&&integer(row.revision,0,2147483646)&&
+  typeof row.sourceHash==='string'&&/^[a-f0-9]{64}$/.test(row.sourceHash)&&instant(row.asOf));
+ const state=row.state,request=row.actions.includes('REQUEST'),withdraw=row.actions.includes('WITHDRAW');
+ check(!withdraw||state==='REQUESTED');
+ const status={state,title:selfPauseTitles[state],request,withdraw,enabled:row.enabled};
+ if(state==='REQUESTED'||state==='APPROVED'||state==='PAUSED'){
+  const approved=state==='APPROVED';
+  if(state==='PAUSED'){
+   check(instant(row.effectiveAt)&&row.effectiveAt<=row.asOf&&instant(row.earliestResumeAt)&&row.earliestResumeAt>=row.effectiveAt);
+   return {...status,received:clock(row.effectiveAt),resume:clock(row.earliestResumeAt)};
+  }
+  check(instant(row.requestedAt)&&instant(row.plannedAt)&&row.plannedAt>=row.requestedAt+72*3600000);
+  if(approved)check(instant(row.approvedAt)&&row.approvedAt<=row.plannedAt&&row.approvedAt>=row.requestedAt&&
+    typeof row.location==='string'&&row.location.trim()&&typeof row.receiver==='string'&&row.receiver.trim());
+  return {...status,submitted:clock(row.requestedAt),scheduled:clock(row.plannedAt),
+   location:approved?row.location:'',receiver:approved?row.receiver:''};
+ }
+ if(!request)return {...status,reason:row.reason||''};
+ const {from,through}=row.window;
+ check(['NONE','WITHDRAWN','DECLINED'].includes(state)&&instant(from)&&instant(through)&&from<=through&&from>=row.asOf+72*3600000);
+ const directAt=row.directAt;
+ check(directAt===null||instant(directAt)&&directAt>=from&&directAt<=through);
+ const rounded=Math.ceil(from/60000)*60000;
+ const selectedAt=directAt||(rounded<=through?rounded:from);
+ return draftTime({...status,reason:row.reason||'',from,through,directAt,rotationLabel:directAt?clock(directAt):'',earliest:clock(from),
+    start:clock(from).slice(0,10).replace(/\./g,'-'),end:clock(through).slice(0,10).replace(/\./g,'-')},selectedAt);
+}
+function draftTime(d,selectedAt){
+ const scheduled=clock(selectedAt);
+ return {...d,selectedAt,scheduled,direct:selectedAt===d.directAt,
+  date:scheduled.slice(0,10).replace(/\./g,'-'),time:scheduled.slice(11,16)};
+}
+function selectPause(d,key,value){
+ check(d.request);
+ if(key==='rotation'){check(d.directAt);return draftTime(d,d.directAt);}
+ check(key==='date'||key==='time');
+ const date=key==='date'?value:d.date,time=key==='time'?value:d.time;
+ check(/^\d{4}-\d{2}-\d{2}$/.test(date)&&/^\d\d:\d\d$/.test(time));
+ const ms=Date.parse(date+'T'+time+':00+08:00');
+ check(instant(ms)&&clock(ms).slice(0,16)===date.replace(/-/g,'.')+' '+time&&ms>=d.from&&ms<=d.through);
+ return draftTime(d,ms);
+}
+module.exports={calendar,nextMonth,checkedBill,pauseView,selectPause};

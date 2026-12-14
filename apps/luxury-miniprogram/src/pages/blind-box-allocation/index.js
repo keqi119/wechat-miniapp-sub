@@ -21,11 +21,12 @@ Page({
     if(this.loadedOwner&&this.loadedOwner===service.blindBoxRequestOwner()&&row?.ruleVersionId==='BLIND_BOX_R4'&&row.status==='CONFIRMED')
       go('/exchange/request/index?orderId='+encodeURIComponent(this.orderId));
   },
-  openMonths(){
+  openMonths(event){
     const row=this.data.current;
     if(this.visible && !this.data.busy && !this.data.outdated && this.loadedOwner &&
        this.loadedOwner===service.blindBoxRequestOwner() && row?.hasServiceCalendar &&
-       row.orderId===this.orderId)go('/exchange/months/index?orderId='+encodeURIComponent(this.orderId));
+       row.orderId===this.orderId)go('/exchange/months/index?orderId='+encodeURIComponent(this.orderId)+
+         (row.flex&&event?.currentTarget?.dataset?.mode==='pause'?'&mode=pause':''));
   },
   openRetention(){
     if(this.loadedOwner===service.blindBoxRequestOwner()&&this.data.current?.ruleVersionId==='BLIND_BOX_R4')

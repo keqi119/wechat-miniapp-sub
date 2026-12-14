@@ -1,5 +1,13 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 随机抽卡预约暂停与实车收回 1.4.29
+
+仅适用于新版累计 30 天计月的抽卡订单。历史抽卡仍走原 `/pause`，主驾接口和已签版本不变。客户端和运营端分别使用 `/api/customer/luxury/blind-box/orders/:id/flex-pause` 与 `/api/admin/luxury/blind-box/orders/:id/flex-pause`。
+
+- GET 返回 `state/actions/revision/sourceHash/asOf`、可约时间窗 `window`、可直接交还的轮换时点 `directAt` 和已确认的交还安排。时间使用 Unix 毫秒。仅已核实暂停才返回实际生效时间及最早恢复时点。
+- POST 携带当前 `revision/sourceHash/idempotencyKey/action`。客户 `REQUEST` 提交 `plannedAt`，应至少提前 72 小时，交还时本次连续实际用车至少 30 天且仍有余量。跨实车累计，轮换不停表。待处理可 `WITHDRAW`。运营 `APPROVE` 填 `location/receiver`，或 `DECLINE` 填 `reason`。批准安排不改变余额。交易总闸、角色、应用及订单归属均校验。过期版本、来源或状态冲突返回 409。
+- `SEGMENT_RETURN` 实车收回时在同一事务内核对安排、连续用车和交接记录，符合条件追加 `RECEIVE`。保留未用时长和当期里程，正常自主暂停至少 7 天，暂停不顺延到期日。无有效安排等异常实收进入 `REVIEW`，不阻止实际还车。运营核实供方原因或拒收后，提交 `EXCUSE`、`cause=SUPPLIER|REFUSED_RETURN`、`reason` 及 1–6 份原始证据 `fileIds`。该入口不办理解约、不裁定拒收前争议时长。暂停动作不发起收费或预扣下一月。
+
 ## 随机抽卡实际轮换、续月与余额 1.4.28
 
 仅适用于新版 `BLIND_BOX_FLEX_30D_V1` 已签订阅。旧版继续按原快照执行，主驾不受影响。金额均为整数分，时长为毫秒，`asOf`、`firstAt`、`expiresAt`、`rotationAt` 等为时间戳，未发生时为 null。

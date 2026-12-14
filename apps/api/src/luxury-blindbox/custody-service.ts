@@ -114,7 +114,11 @@ async function reconcileReturn(tx:Tx,handoverId:string,scope:SignedScope,actorId
   await tx.luxuryBlindBoxDesignation.updateMany({where:pending,
    data:{...data,status:'CLOSED',closeReason:'原车已经实际收回，本次申请已关闭'}});
  }
- if(updated.returnKind==='SEGMENT_RETURN')await (await import('./rotation-service')).cancelUnusedRotation(tx,scope.orderId,custody.id,receipt.receivedAt);
+ if(updated.returnKind==='SEGMENT_RETURN'){
+  await (await import('./rotation-service')).cancelUnusedRotation(tx,scope.orderId,custody.id,receipt.receivedAt);
+  if(scope.ruleVersionId===flexRule&&!custody.returnHandoverId)
+   await (await import('./flex-pause-events')).recordPauseReceipt(tx,updated,actorId,now);
+ }
  await audit(tx,actorId,'BLIND_BOX_ACTUAL_RETURN','luxury-blind-box-custody',updated.id,{handoverId,receiptEventId:receipt.id,priorReceiptEventId:custody.receiptEventId});
  return updated;
 }

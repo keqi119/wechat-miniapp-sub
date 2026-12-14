@@ -42,7 +42,7 @@
           <view class="luxury-note">这一步仅确认收到通知，签收后可自行抽取车型。</view>
           <button class="luxury-primary" disabled="{{busy}}" bindtap="acknowledge">确认收到轮换通知</button>
         </block>
-        <button wx:else class="luxury-primary" disabled="{{busy}}" bindtap="draw">{{candidates.round === 'REDRAW' ? '使用 1 积分重抽' : candidates.mechanism === 'ORIGINAL_MODEL' ? '免费匹配返程车' : '免费抽取车型'}}</button>
+        <button wx:else class="luxury-primary" disabled="{{busy}}" bindtap="draw">{{candidates.round === 'REDRAW' ? '使用 1 积分重抽' : candidates.mechanism === 'ORIGINAL_MODEL' ? '免费匹配返程车' : current.flex && current.kind === 'ROTATION' ? '免费换一台' : '免费抽取车型'}}</button>
       </view>
       <block wx:if="{{current.status === 'DRAWN' && !pending}}">
         <button class="luxury-primary" bindtap="confirmCar" disabled="{{busy}}">{{current.kind === 'RETURN' ? '确认返程车辆' : '确认所抽车辆'}}</button>
@@ -52,7 +52,8 @@
     <view wx:elif="{{!listError && !message}}" class="luxury-empty">本单暂无配车安排。签约及首期款项核验完成后，可在此查看配车。</view>
     <button wx:if="{{outdated}}" class="luxury-primary" bindtap="backToUse">查看最新用车安排</button>
     <button wx:if="{{!outdated && current.ruleVersionId === 'BLIND_BOX_R4' && current.status === 'CONFIRMED' && (current.kind !== 'RETURN' || current.delivered)}}" class="luxury-secondary" bindtap="openDesignation">指定车型换车</button>
-    <button wx:if="{{!outdated && current.hasServiceCalendar}}" disabled="{{busy}}" class="luxury-secondary" bindtap="openMonths">{{current.flex ? '订阅余额与续月' : '服务月与里程额度'}}</button>
+    <button wx:if="{{!outdated && current.flex && current.hasServiceCalendar && current.kind === 'ROTATION' && current.status === 'READY'}}" class="luxury-secondary" disabled="{{busy}}" bindtap="openMonths" data-mode="pause">暂时不用车</button>
+    <button wx:if="{{!outdated && current.hasServiceCalendar}}" disabled="{{busy}}" class="luxury-secondary" bindtap="openMonths">{{current.flex ? '订阅余额、续月与暂停' : '服务月与里程额度'}}</button>
     <view wx:if="{{!outdated}}" class="rotation-tools">
       <button wx:if="{{current.ruleVersionId === 'BLIND_BOX_R4' && (current.kind !== 'RETURN' || current.delivered)}}" class="luxury-secondary" bindtap="openRetention">留用与轮换结算</button>
       <button class="luxury-secondary" bindtap="reload" disabled="{{busy}}">刷新本单</button>
