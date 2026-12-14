@@ -13,7 +13,7 @@ Page({
   openProfile(){go('/pages/profile/index');},
   openDisclosure(){
     const row=this.data.current;
-    if(this.loadedOwner && this.loadedOwner===service.blindBoxRequestOwner() && row?.selected && row.ruleVersionId==='BLIND_BOX_R4')
+    if(this.loadedOwner && this.loadedOwner===service.blindBoxRequestOwner() && row?.selected && row.hasDisclosure)
       go('/pages/blind-box-disclosure/index?orderId='+encodeURIComponent(this.orderId)+'&allocationId='+encodeURIComponent(row.id));
   },
   openDesignation(){
@@ -118,7 +118,7 @@ Page({
     this.setData({busy:true,error:'',message:''});
     let succeeded=false,feedback='';
     try{
-      if(action==='confirm'&&!retry&&current.ruleVersionId==='BLIND_BOX_R4'){
+      if(action==='confirm'&&!retry&&current.hasDisclosure){
         const disclosure=await service.getAllocationDisclosure(this.orderId,current.id);
         if(!this.isCurrent(sequence,owner))return;
         if(!disclosure.receiptText){this.openDisclosure();return;}

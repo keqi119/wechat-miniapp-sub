@@ -3,7 +3,7 @@ import type {Prisma} from '@prisma/client';
 import {luxuryAppId} from '../business-scope/policy';
 import {audit} from '../common/data';
 import {Db} from '../common/db';
-import {blindBoxR4RuleVersion} from './r4-documents';
+import {drawRules} from './draw-release';
 import {blindBoxKind} from './reservations';
 import {publishRotationNotice} from './rotation-notices';
 import {rotationProof} from './rotation-policy';
@@ -43,8 +43,8 @@ export function lostRotationSupply(error:unknown){
  return code==='BLIND_BOX_HOLD_CHANGED'||code==='BLIND_BOX_HOLD_REQUIRED'||code==='BLIND_BOX_NO_STOCK';
 }
 
-const live={appId:luxuryAppId,ruleVersionId:blindBoxR4RuleVersion,status:'READY',sourceKey:{startsWith:'rotation:'},
- order:{businessKind:blindBoxKind,status:'ACTIVE',originAppId:luxuryAppId},contract:{status:'SIGNED'}} as const;
+const live={appId:luxuryAppId,ruleVersionId:{in:[...drawRules]},status:'READY',sourceKey:{startsWith:'rotation:'},
+ order:{businessKind:blindBoxKind,status:'ACTIVE',originAppId:luxuryAppId},contract:{status:'SIGNED'}} satisfies Prisma.LuxuryBlindBoxAllocationWhereInput;
 
 // Replay only an approved handover. The scan cannot invent a time, location, hold or receipt.
 export async function checkRotationDisclosure(tx:Prisma.TransactionClient,item:Item,at:Date){

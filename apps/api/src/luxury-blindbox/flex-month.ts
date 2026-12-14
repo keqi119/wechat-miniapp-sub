@@ -1,0 +1,56 @@
+import type {Prisma,VehicleAssignment} from '@prisma/client';
+import {ensure} from '../common/errors';
+import {canonicalHash} from '../customers/types';
+import {freezeUsagePricing} from '../usage/pricing';
+import {openSegments} from '../vehicle-changes/assignments';
+import {flexAccount} from './flex-account';
+import {flexMillis,flexRule} from './flex-policy';
+import {verifiedDrawUse} from './segment-source';
+import {drawUsageBoundary,flexClockRow} from './usage-clock';
+
+type Tx=Prisma.TransactionClient;
+function valid(value:unknown):asserts value{
+ ensure(value,409,'DRAW_MONTH_SOURCE','请先核对累计用车时长、里程和原签每月额度');
+}
+
+export async function fundedDelivery(tx:Tx,orderId:string,at:Date){
+ const proof=await verifiedDrawUse(tx,orderId,at);
+ const {balance}=await flexAccount(tx,proof,at,false);
+ ensure(balance.state==='RETURNED'&&balance.totalLeftMs&&balance.paidLeftMs&&!balance.unpaidUsedMs&&balance.expiresAt&&+at<balance.expiresAt,
+  409,'DRAW_ADVANCE_REQUIRED','请先核对当前订阅月的预付余额和实际交还');
+ return {balance,reservationId:proof.r.id};
+}
+
+// Create a service month only at actual handover or on a verified through-going
+// payment. A pending bill, an empty driveway and a draw open no mileage periods.
+export async function activeMonth(tx:Tx,assignment:VehicleAssignment,reservationId:string,sequence:number,anchor:number){
+ const {orderId,deliveryHandoverId,customerId}=assignment;
+ const account=await tx.usageAccount.findUnique({where:{orderId},include:{order:true,periods:{orderBy:{sequence:'asc'}}}});
+ valid(account&&account.policyVersion===flexRule&&account.customerId===customerId&&deliveryHandoverId);
+ const pricing=freezeUsagePricing(account.order.finalPlanSnapshot);
+ valid(canonicalHash(pricing)===canonicalHash(account.pricingSnapshot));
+ const slot=flexClockRow(reservationId,deliveryHandoverId,anchor,sequence,pricing);
+ if(account.periods.length===sequence){
+  valid(canonicalHash(account.periods[sequence-1].pricingSnapshot)===canonicalHash(slot.pricingSnapshot));
+  return;
+ }
+ const previous=account.periods.at(-1),limit=previous&&drawUsageBoundary(previous);
+ valid(sequence>1&&sequence===account.periods.length+1&&limit&&limit.end<=anchor&&anchor>=+assignment.startAt&&
+  (!assignment.endAt||+assignment.endAt>anchor));
+ await tx.usagePeriod.create({data:{...slot,accountId:account.id,orderId,
+  ...(+assignment.startAt===anchor?{startReadingKm:assignment.startReadingKm}:{})}});
+}
+
+export async function activateThroughUsage(tx:Tx,orderId:string,now:Date){
+ const ref=await tx.luxuryDrawAdvance.findFirst({where:{orderId,bill:{status:'PAID'}},orderBy:{sequence:'desc'}});
+ if(!ref||(ref.source as {kind?:string})?.kind!=='ACTIVE')return false;
+ const proof=await verifiedDrawUse(tx,orderId,now);
+ const {balance}=await flexAccount(tx,proof,now,false);
+ if(balance.state!=='ACTIVE'||balance.paidMonths!==ref.sequence)return false;
+ const current=proof.assignments.at(-1);
+ valid(current&&!current.endAt&&proof.order.currentAssignmentId===current.id);
+ const anchor=+now-(balance.usedMs-(ref.sequence-1)*flexMillis.period);
+ await activeMonth(tx,current,proof.r.id,ref.sequence,anchor);
+ await openSegments(tx,current);
+ return true;
+}

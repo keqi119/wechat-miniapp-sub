@@ -8,7 +8,7 @@ import {requireOnlineConfirmation} from '../operations/online-handover';
 import {periods,shanghaiDay} from '../usage/rules';
 import {currentSwapReceipt} from '../vehicle-changes/swap-receipt';
 import {assertActualDelivery,assertPriorCustody,custodyClock} from './custody-facts';
-import {flexRule,flexMillis} from './flex-policy';
+import {flexRule,drawUseEnd} from './flex-policy';
 import {isDrawRule} from './draw-release';
 import {requireSignedDraw} from './r4-contract';
 import {blindBoxKind} from './reservations';
@@ -45,12 +45,13 @@ export async function reconcileBlindBoxHandover(tx:Tx,orderId:string,handoverId:
  const at=assignment.startAt;
  const previous=await tx.luxuryBlindBoxCustody.findFirst({where:{orderId},orderBy:[{deliveredAt:'desc'},{id:'desc'}]});
  const reservation=await tx.luxuryBlindBoxReservation.findFirst({where:{orderId,customerId:scope.customerId,appId:scope.appId,
-  status:'PROMOTED',ruleVersionId:scope.ruleVersionId,packageHash:scope.packageHash,startsAt:{lte:at},endsAt:{gt:at}}});
+  status:'PROMOTED',ruleVersionId:scope.ruleVersionId,packageHash:scope.packageHash,startsAt:{lte:at},...(previous&&scope.ruleVersionId===flexRule?{}:{endsAt:{gt:at}})}});
  ensure(reservation?.allocationId&&at>=scope.effectiveAt,409,'BLIND_BOX_ACTIVE_SEGMENT_REQUIRED','交付时缺少对应已生效合同与有效用车段');
  const day=shanghaiDay(scope.effectiveAt);
  const expiry=+scope.effectiveAt+(+periods(day,12).at(-1)!.endDate-Date.parse(day));
  const segmentEndAt=scope.ruleVersionId===flexRule?
-  previous?.segmentEndAt??new Date(+at+reservation.segmentMonths*flexMillis.period):
+  new Date(drawUseEnd(reservation.segmentMonths,await tx.vehicleAssignment.findMany({
+   where:{orderId,startAt:{lt:at}},select:{startAt:true,endAt:true},orderBy:{startAt:'asc'}}),at)):
   new Date(Math.min(expiry,+reservation.endsAt));
  assertActualDelivery(event,assignment,{startsAt:reservation.startsAt,endsAt:segmentEndAt},now);
  await requireOnlineConfirmation(tx,event);

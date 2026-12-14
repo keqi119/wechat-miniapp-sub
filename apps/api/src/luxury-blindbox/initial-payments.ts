@@ -1,3 +1,4 @@
+import {flexRule} from './flex-policy';
 import {initialMonths} from './term-plan';
 import type {Bill,Order,Prisma} from '@prisma/client';
 import {HttpException} from '@nestjs/common';
@@ -77,7 +78,10 @@ export async function guardInitialBlindBoxPayment(tx:Tx,bill:Bill,order:Order,no
 export async function advancePaidBlindBoxOrder(tx:Tx,orderId:string,at:Date){
  await lockOrder(tx,orderId);
  const order=await tx.order.findUnique({where:{id:orderId}});
- if(order?.businessKind!==blindBoxKind||order.status!=='AWAITING_PAYMENT')return false;
+ if(order?.businessKind!==blindBoxKind)return false;
+ const rule=(order.finalPlanSnapshot as {blindBoxPackageSnapshot?:{ruleVersionId?:string}}|null)?.blindBoxPackageSnapshot?.ruleVersionId;
+ if(order.status==='ACTIVE'&&rule===flexRule)return (await import('./flex-month')).activateThroughUsage(tx,order.id,at);
+ if(order.status!=='AWAITING_PAYMENT')return false;
  const {store,reservation}=await findHeldOrderSource(tx,order);
  const proof=await store.verifyPromotionProof(reservation,at);
  if(!proof)return false;

@@ -16,6 +16,22 @@ function anniversary(start:number,months:number){
  return +d-8*hour;
 }
 
+// Project an uninterrupted finish from a real delivery. Time without a car
+// cannot consume subscription credit or move the original expiry anniversary.
+export function drawUseEnd(months:number,prior:readonly {startAt:Date;endAt:Date|null}[],actual:Date){
+ const terms=flexTerms(months);
+ const start=+(prior[0]?.startAt??actual);
+ const expires=anniversary(start,terms.validityMonths);
+ let used=0,previous=0;
+ for(const leg of prior){
+  valid(leg.endAt&&+leg.startAt>=previous&&leg.endAt>leg.startAt&&leg.endAt<=actual);
+  used+=+leg.endAt-+leg.startAt;
+  previous=+leg.endAt;
+ }
+ valid(instant(+actual)&&instant(start)&&+actual<expires&&used<period*months);
+ return Math.min(expires,+actual+period*months-used);
+}
+
 export type FlexEvent=({at:number}&(
  | {kind:'PAY';sequence:number;billId:string}
  | {kind:'DELIVER';vin:string;proof:string}

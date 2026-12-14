@@ -1,4 +1,5 @@
 import {flexRule,flexMillis} from './flex-policy';
+import {fundedDelivery,activeMonth} from './flex-month';
 import {initialMonths} from './term-plan';
 import {drawClockRows} from './usage-clock';
 import type {Prisma} from '@prisma/client';
@@ -45,7 +46,7 @@ async function deliverySource(tx:Tx,orderId:string,allocationId:string,at:Date){
   409,'BLIND_BOX_PREVIOUS_RETURN_REQUIRED','请核对订单当前车辆及原车实际归还');
  const reservation=await blindBoxReservationStore(tx).readReservation(initial?row.sourceKey.slice(12):previous!.segmentReservationId);
  ensure(reservation?.orderId===orderId&&reservation.customerId===order.customerId&&reservation.status==='PROMOTED'&&reservation.packageHash===contract.packageHash&&
-  (!initial||reservation.allocationId===row.id)&&reservation.startsAt<=at&&at<reservation.endsAt,409,'BLIND_BOX_ACTIVE_SEGMENT_REQUIRED','本段档期预留与签约来源不一致');
+  (!initial||reservation.allocationId===row.id)&&reservation.startsAt<=at&&(at<reservation.endsAt||!initial&&contract.ruleVersionId===flexRule),409,'BLIND_BOX_ACTIVE_SEGMENT_REQUIRED','本段档期预留与签约来源不一致');
  const [identity,bills]=await Promise.all([tx.wechatIdentity.findUnique({where:{customerId_appId:{customerId:order.customerId,appId:contract.appId}}}),
   tx.bill.findMany({where:{orderId,customerId:order.customerId,OR:[{type:'DEPOSIT',sequence:0},{type:'SUBSCRIPTION',sequence:{gte:1,lte:initialMonths(reservation.packageSnapshot,reservation.segmentMonths)}}]},include:blindBoxFundingInclude})]);
  ensure(identity&&readBlindBoxInitialFunds(reservation,bills,identity.openId,contract.effectiveAt),409,'BLIND_BOX_DELIVERY_FUNDS_REQUIRED','请核对本段订阅租金及保证金的有效到账');
@@ -58,7 +59,9 @@ async function deliverySource(tx:Tx,orderId:string,allocationId:string,at:Date){
  ensure(draw,409,'BLIND_BOX_DRAW_SOURCE_INVALID','缺少当前版本抽取结果');
  await requireVehicleUnrestricted(tx,vehicleId,'DELIVERY');
  const day=shanghaiDay(contract.effectiveAt),expiry=+contract.effectiveAt+(+periods(day,12).at(-1)!.endDate-Date.parse(day));
- const segmentEnd=new Date(contract.ruleVersionId===flexRule?+at+flexMillis.period:Math.min(+reservation.endsAt,expiry));
+ const continued=contract.ruleVersionId===flexRule&&!initial?await fundedDelivery(tx,orderId,at):null;
+ const segmentEnd=new Date(continued?Math.min(+at+continued.balance.totalLeftMs,continued.balance.expiresAt!):
+  contract.ruleVersionId===flexRule?+at+flexMillis.period:Math.min(+reservation.endsAt,expiry));
  ensure(at<segmentEnd,409,'BLIND_BOX_ACTIVE_SEGMENT_REQUIRED','交付时本段或合同已届满');
  const end=new Date(Math.min(+segmentEnd,+custodyClock(at,segmentEnd).rotationDueAt));
  const stock=await readBlindBoxWindowStock(tx,{startsAt:at,endsAt:end,scope:reservation.packageSnapshot.scope},new Date(),
@@ -67,7 +70,7 @@ async function deliverySource(tx:Tx,orderId:string,allocationId:string,at:Date){
  ensure(current,409,'BLIND_BOX_DELIVERY_SUPPLY_CHANGED','请核对实际交付期间的车辆库存、保险和合作协议');
  const docs=await requireBlindBoxDeliveryDocuments(tx,allocationId,orderId,vehicleId,at);
  deliveryPartyScope(current.lessorId,reservation.supplySnapshot.lessorId,docs);
- return {order,row,vehicle,vehicleId,hold,reservation,contract,docs,current,initial};
+ return {order,row,vehicle,vehicleId,hold,reservation,contract,docs,current,initial,continued};
 }
 
 export async function originalFiles(tx:Tx,actorId:string,orderId:string,ids:string[]){
@@ -160,6 +163,10 @@ export async function completeBlindBoxDelivery(tx:Tx,handoverId:string,actorId:s
     ...period,orderId:h.orderId,...(index===0?{startReadingKm:h.readingKm}:{})}))}}});
  }else ensure(await tx.usageAccount.count({where:{orderId:h.orderId,customerId:h.customerId,policyVersion:source.contract.ruleVersionId}}),
   409,'USAGE_NOT_ACTIVE','无法匹配本次轮换的原服务月');
+ if(source.continued){
+  const {balance,reservationId}=source.continued;
+  if(balance.usedMs%flexMillis.period===0)await activeMonth(tx,allocation,reservationId,balance.paidMonths,+h.actualAt);
+ }
  await openSegments(tx,allocation);
  await tx.vehicleHold.update({where:{id:source.hold.id},data:{status:'CONSUMED',releasedAt:new Date()}});
  await tx.vehicle.update({where:{id:source.vehicleId},data:{status:'IN_USE',holdId:null,reservedOrderId:h.orderId,mileageKm:h.readingKm,revision:{increment:1}}});

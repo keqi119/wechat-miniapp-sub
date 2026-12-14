@@ -17,11 +17,11 @@ import {flexRule,flexTerms} from '../src/luxury-blindbox/flex-policy';
 import {luxuryDrawApplicationType} from '../src/luxury-maincar/application-notices';
 import {runR4Delivery,prepareRotationCars} from './luxury-blindbox-delivery-fixture';
 
-for(const [r4,exchange,adjustRent,flex] of [[true,null,false,3],[true,null,false,12],[false,null],[true,null],[true,'PAY'],[true,'EXPIRED'],[true,'DELIVER'],[true,'LATE'],[true,'RETAIN'],[true,'PAUSE'],[true,'DELIVER',true]] as const)test(flex?'R5 '+flex+' month tier funds only month one and starts on actual delivery':adjustRent?'R4 approved designation reduction after partial C04 payment is recovered by original return and offset':exchange==='PAUSE'?'R4 B08 pause needs actual receipt, customer confirmation and operator decision':exchange==='RETAIN'?'R4 same and cross-lessor retention follows the signed physical handover and actual minutes':exchange?'R4 designated exchange '+exchange:r4?'R4 accepted order proceeds through B01, B02 and real delivery and return':'first blind-box quote requires current real risk evidence and confirmation binds one order, draft contract and exact bills',
+for(const [r4,exchange,adjustRent,flex] of [[true,null,false,3],[true,null,false,12],[false,null],[true,null],[true,'PAY'],[true,'EXPIRED'],[true,'DELIVER'],[true,'LATE'],[true,'RETAIN'],[true,'PAUSE'],[true,'DELIVER',true]] as const)test(flex?'R5 '+flex+' month tier funds only month one and starts on actual delivery'+(flex===3?' then renews after physical rotation':''):adjustRent?'R4 approved designation reduction after partial C04 payment is recovered by original return and offset':exchange==='PAUSE'?'R4 B08 pause needs actual receipt, customer confirmation and operator decision':exchange==='RETAIN'?'R4 same and cross-lessor retention follows the signed physical handover and actual minutes':exchange?'R4 designated exchange '+exchange:r4?'R4 accepted order proceeds through B01, B02 and real delivery and return':'first blind-box quote requires current real risk evidence and confirmation binds one order, draft contract and exact bills',
  {skip:(flex?missingDocuments('drawFlex'):r4&&missingDocuments('blindbox'))||process.env.NODE_ENV!=='test'},async ctx=>{
   const h=new JourneyHarness();
   const flags=['WECHAT_MINIPROGRAM_APP_ID','WECHAT_ADDITIONAL_MINIPROGRAMS_JSON','LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED',
-   'LUXURY_BLIND_BOX_RESERVATIONS_ENABLED','NEW_ORDER_CONTRACT_MODE','CUSTOMER_IDENTITY_POLICY','FADADA_PLATFORM_CUSTOMER_ID','FADADA_PLATFORM_SIGNATURE_ID'] as const;
+   'LUXURY_BLIND_BOX_RESERVATIONS_ENABLED','LUXURY_BLIND_BOX_CHECKOUT_ENABLED','NEW_ORDER_CONTRACT_MODE','CUSTOMER_IDENTITY_POLICY','FADADA_PLATFORM_CUSTOMER_ID','FADADA_PLATFORM_SIGNATURE_ID'] as const;
   const previous=flags.map(flag=>process.env[flag]);
   let packageId:string|undefined;
   const documentIds:string[]=[];
@@ -31,6 +31,7 @@ for(const [r4,exchange,adjustRent,flex] of [[true,null,false,3],[true,null,false
    process.env.WECHAT_ADDITIONAL_MINIPROGRAMS_JSON=JSON.stringify([{appId:luxuryAppId,secret:'synthetic-no-provider'}]);
    process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED='true';
    process.env.LUXURY_BLIND_BOX_RESERVATIONS_ENABLED='true';
+   if(flex)process.env.LUXURY_BLIND_BOX_CHECKOUT_ENABLED='true';
    process.env.NEW_ORDER_CONTRACT_MODE='ELECTRONIC';
    process.env.CUSTOMER_IDENTITY_POLICY='SIGNING_REQUIRED';
    const customer=await mainCarCustomer(h,'blind-box-first-order');

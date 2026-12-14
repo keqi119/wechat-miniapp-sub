@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {luxuryAppId} from '../src/business-scope/policy';
+import {flexRule} from '../src/luxury-blindbox/flex-policy';
 import {blindBoxR4RuleVersion} from '../src/luxury-blindbox/r4-documents';
 import {blindBoxInitialRentEligible} from '../src/luxury-points/blindbox-rent';
 import {recordBlindBoxReceiptPoints, recordLuxuryPointsRefund} from '../src/luxury-points/financial-sources';
@@ -31,6 +32,25 @@ test('R4 accrues only the exact paid service months of the signed initial reserv
     {customerId:'other'},{orderId:'other'},{status:'EXPIRED'}]) {
     assert.equal(blindBoxInitialRentEligible(signed, {...reservation,...change}, bill, 'identity'), false);
   }
+});
+
+test('R5: the first settled month qualifies once, later months cannot borrow the initial reservation', () => {
+  const contract = {...signed, ruleVersionId:flexRule};
+  const pkg = {...reservation.packageSnapshot, ruleVersionId:flexRule};
+  const held = {...reservation,ruleVersionId:flexRule,packageSnapshot:pkg,segmentMonths:12};
+  const first = {...bill,sequence:1};
+  assert.equal(blindBoxInitialRentEligible(contract, held, first,'identity'), true);
+  assert.equal(blindBoxInitialRentEligible(contract, {...held,status:'PROMOTED'},first,'identity'),true);
+  for(const b of [bill, {...first,type:'DEPOSIT'}, {...first,payments:[payment,payment]},
+    {...first,payments:[{...payment,appId:'other'}]}]){
+    assert.equal(blindBoxInitialRentEligible(contract,held,b,'identity'),false);
+  }
+  for(const altered of [{...held,packageSnapshot:reservation.packageSnapshot},
+    {...held,packageSnapshot:{...pkg,ruleVersionId:blindBoxR4RuleVersion}}, {...held,ruleVersionId:blindBoxR4RuleVersion},
+    {...held,segmentMonths:2}]){
+    assert.equal(blindBoxInitialRentEligible(contract,altered,first,'identity'), false);
+  }
+  assert.equal(blindBoxInitialRentEligible(signed,{...reservation,packageSnapshot:pkg},first,'identity'),false);
 });
 
 test('wrong payer, unverified funds and money outside the signed reservation cannot earn points', () => {

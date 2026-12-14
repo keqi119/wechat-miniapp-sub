@@ -4,7 +4,7 @@ import {audit} from '../common/data';
 import {ensure} from '../common/errors';
 import {lockOrder} from '../offline-documents/readiness';
 import {publicCandidates} from './draw';
-import {blindBoxR4RuleVersion} from './r4-documents';
+import {isDrawRule} from './draw-release';
 import {rotationProof} from './rotation-policy';
 import {readEffectiveRotationDeadline} from './retention-policy';
 import {blindBoxDrawStore} from './store';
@@ -22,7 +22,7 @@ async function issue(tx:Tx,row:LuxuryBlindBoxAllocation,fresh:Choices,at:Date){
  }});
  const deadlineAt=await readEffectiveRotationDeadline(tx,custody);
  ensure(custody.noticeDueAt&&deadlineAt<custody.segmentEndAt&&row.appId===luxuryAppId&&
-  row.sourceKey==='rotation:'+custody.id&&row.status==='READY'&&row.ruleVersionId===blindBoxR4RuleVersion&&
+  row.sourceKey==='rotation:'+custody.id&&row.status==='READY'&&isDrawRule(row.ruleVersionId)&&
   (!proof.deadlineAt||proof.deadlineAt===deadlineAt.toISOString())&&
   fresh.allocationId===row.id&&fresh.revision===row.revision&&fresh.round==='FIRST'&&fresh.items.length,
   409,'BLIND_BOX_ROTATION_NOTICE_STALE','本次轮换条件已变化，请核对最新交接与候选');
@@ -55,7 +55,7 @@ async function issue(tx:Tx,row:LuxuryBlindBoxAllocation,fresh:Choices,at:Date){
 export async function publishRotationNotice(tx:Tx,orderId:string,allocationId:string,at:Date){
  await lockOrder(tx,orderId);
  const row=await tx.luxuryBlindBoxAllocation.findUnique({where:{id:allocationId}});
- if(!row||row.orderId!==orderId||row.appId!==luxuryAppId||row.ruleVersionId!==blindBoxR4RuleVersion||
+ if(!row||row.orderId!==orderId||row.appId!==luxuryAppId||!isDrawRule(row.ruleVersionId)||
     row.status!=='READY'||!row.sourceKey.startsWith('rotation:')||row.startsAt<at)return;
  const proof=rotationProof.parse(row.readinessSnapshot);
  const fresh=await publicCandidates(blindBoxDrawStore(tx),row,row.id,'FIRST',at);

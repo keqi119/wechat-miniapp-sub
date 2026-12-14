@@ -1,4 +1,6 @@
 const {sceneTransport} = require('./maincar');
+const {rule:flexRule}=require('./draw-term');
+const documented=rule=>rule==='BLIND_BOX_R4'||rule===flexRule;
 const {sha256, shanghai} = require('./blind-box-requests');
 
 const base = '/customer/luxury/blind-box/';
@@ -62,7 +64,8 @@ function createBlindBoxAllocationApi(config, request, platform) {
     const result=await call('GET',base+'orders/'+pathId(orderId)+'/allocations');
     check(Array.isArray(result?.items));
     const rows=result.items.map(row=>({...allocation(row,orderId),
-      hasServiceCalendar:result.serviceCalendarVersion===1 && row.ruleVersionId==='BLIND_BOX_R4'}));
+      hasServiceCalendar:result.serviceCalendarVersion===1 && documented(row.ruleVersionId),
+      hasDisclosure:documented(row.ruleVersionId),flex:row.ruleVersionId===flexRule}));
     check(new Set(rows.map(row=>row.id)).size===rows.length);
     return rows;
   }
@@ -138,6 +141,14 @@ function createBlindBoxAllocationApi(config, request, platform) {
     check(typeof id==='string' && /^[\w-]{1,128}$/.test(id));
     return call('GET',base+'orders/'+pathId(id)+'/segments');
   }
-  return {getDrawServiceMonths,designationOrders,designationRequest,getRotationNotices:inbox,getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
+  async function drawAdvance(id,input){
+    check(typeof id==='string' && /^[\w-]{1,128}$/.test(id));
+    const path=base+'orders/'+pathId(id)+'/advance';
+    if(input===undefined)return call('GET',path);
+    const {sequence,sourceHash,idempotencyKey}=input;
+    check(revision(sequence)&&sequence>=2&&sequence<=12&&sha256(sourceHash)&&text(idempotencyKey));
+    return call('POST',path,{sequence,sourceHash,idempotencyKey});
+  }
+  return {getDrawServiceMonths,drawAdvance,designationOrders,designationRequest,getRotationNotices:inbox,getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
 }
 module.exports={createBlindBoxAllocationApi};

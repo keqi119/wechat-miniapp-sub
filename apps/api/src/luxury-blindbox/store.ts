@@ -9,6 +9,8 @@ import {blindBoxKind,type BlindBoxPromotionProof,type BlindBoxReservation} from 
 import {blindBoxReservationStore} from './reservations-store';
 import {lockBlindBoxVehicles,readBlindBoxSegmentCapacity,readBlindBoxStock,requireOwnedBlindBoxHold} from './stock';
 import {blindBoxSupplyWindows} from './supply-cycles';
+import {flexRule} from './flex-policy';
+import {freezeDrawPosition} from './flex-position';
 import {isDrawRule} from './draw-release';
 import {rotationProof,rotationWindow,type RotationProof} from './rotation-policy';
 import {requireLiveRotation,rotationSource} from './rotation-service';
@@ -221,9 +223,11 @@ export function blindBoxDrawStore(tx:Tx,points?:BlindBoxPoints):DrawStore{
    ensure(source&&fresh&&source.vehicleId===fresh.id&&source.vehicleModelId===fresh.modelId&&source.agreementVersionId===fresh.agreementVersionId&&
     source.holdId===allocation.current?.holdId&&source.revision===allocation.revision,
     409,'BLIND_BOX_CONFIRMED_STOCK_CHANGED','车辆或合作协议来源已更新，请联系运营核对');
+   const snapshot=facts?.rotation&&verifiedAt&&allocation.ruleVersionId===flexRule?
+    {...facts.rotation.proof,position:await freezeDrawPosition(tx,allocation.orderId,verifiedAt)}:null;
    const result=await tx.luxuryBlindBoxAllocation.updateMany({
     where:{id:allocation.id,status:'DRAWN',revision:allocation.revision,currentHoldId:allocation.current?.holdId},
-    data:{status:'CONFIRMED',revision:{increment:1}},
+    data:{status:'CONFIRMED',revision:{increment:1},...(snapshot?{readinessSnapshot:snapshot,updatedAt:verifiedAt}:{})},
    });
    ensure(result.count===1,409,'REVISION_CONFLICT','配车单已更新，请刷新后重试');
   },

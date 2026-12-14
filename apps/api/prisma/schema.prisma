@@ -1033,6 +1033,7 @@ model Contract {
  @@unique([id,orderId,customerId],map:"Contract_electronic_scope_key")
 }
 model Bill {
+ drawAdvance LuxuryDrawAdvance?
  designationCheckout LuxuryBlindBoxDesignationCheckout?
  blindBoxRotationSettlement LuxuryBlindBoxRotationSettlement?
  designationLate LuxuryBlindBoxDesignationLate?
@@ -2452,7 +2453,26 @@ model LuxuryBlindBoxPauseEvent {
  @@index([orderId,customerId,revision],map:"LBBPause_customer_idx")
 }
 
+model LuxuryDrawAdvance {
+ billId String @id
+ orderId String
+ customerId String
+ appId String
+ reservationId String
+ sequence Int
+ amountFen Int
+ source Json
+ sourceHash String
+ idempotencyKey String
+ requestedAt DateTime
+ bill Bill @relation(fields:[billId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict,map:"LDAdvance_bill_fkey")
+ reservation LuxuryBlindBoxReservation @relation(fields:[reservationId,orderId,customerId,appId],references:[id,orderId,customerId,appId],onDelete:Restrict,onUpdate:Restrict,map:"LDAdvance_reservation_fkey")
+ @@unique([billId,orderId,customerId],map:"LDAdvance_bill_key")
+ @@unique([orderId,sequence],map:"LDAdvance_month_key")
+ @@unique([customerId,appId,idempotencyKey],map:"LDAdvance_request_key")
+}
 model LuxuryBlindBoxReservation {
+ advances LuxuryDrawAdvance[]
  pauseEvents LuxuryBlindBoxPauseEvent[]
  @@unique([id,orderId,customerId,appId],map:"LBBReservation_pause_key")
  custodies LuxuryBlindBoxCustody[]

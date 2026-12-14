@@ -44,7 +44,62 @@ function slot(row,index,previous,quota,returned){
   quota:allowance?number(allowance)+' 公里':unused?'未使用':state==='FUTURE'?'未开始':'待核对',estimate};
 }
 
+const {validTier,rule}=require('../../services/draw-term');
+const period=30*day;
+const flexStates={PENDING:'等待交付',ACTIVE:'订阅进行中',PAUSED:'订阅已暂停',RETURNED:'已还车',EXPIRED:'订阅已到期',USED:'时长已用完',TERMINATED:'订阅已结束'};
+function span(ms){
+ const days=Math.floor(ms/day),hours=Math.floor(ms%day/3600000),minutes=Math.floor(ms%3600000/60000);
+ return [days&&days+' 天',hours&&hours+' 小时',minutes&&minutes+' 分钟'].filter(Boolean).join(' ')||(ms?'不足 1 分钟':'0 天');
+}
+function flexView(raw){
+ const {total,minimum,kilometers,balance:b,segments}=raw;
+ check(!('orderId' in raw)&&validTier(b,total)&&minimum===3&&integer(kilometers,1,2e9)&&
+  Array.isArray(segments)&&segments.length===1&&segments[0]&&!('id' in segments[0])&&Object.hasOwn(flexStates,b.state)&&
+  raw.effective===b.firstAt&&raw.expiresAt===b.expiresAt&&raw.expired===(b.state==='EXPIRED')&&instant(b.asOf)&&
+  integer(b.paidMonths,0,total)&&integer(b.usedMs,0,total*period)&&integer(b.continuousMs,0,b.usedMs+b.unpaidUsedMs)&&
+  integer(b.unpaidUsedMs,0,total*period)&&b.unpaidUsedMs===Math.max(0,b.usedMs-b.paidMonths*period));
+ const pending=b.state==='PENDING',expired=b.state==='EXPIRED',paused=b.state==='PAUSED';
+ check(pending?b.firstAt===null&&b.expiresAt===null&&b.usedMs===0:
+  instant(b.firstAt)&&b.firstAt<=b.asOf&&instant(b.expiresAt)&&b.expiresAt>b.firstAt&&
+  (b.state==='TERMINATED'||expired===(b.expiresAt<=b.asOf)));
+ check(b.totalLeftMs===(expired||b.state==='TERMINATED'?0:total*period-b.usedMs)&&
+  b.paidLeftMs===Math.min(b.totalLeftMs,Math.max(0,b.paidMonths*period-b.usedMs))&&
+  (b.rotationAt===null?b.noticeBy===null:instant(b.rotationAt)&&b.rotationAt>=b.firstAt+period&&b.noticeBy===b.rotationAt-3*day)&&
+  (paused?instant(b.earliestResumeAt):b.earliestResumeAt===null));
+ check(Array.isArray(segments[0].months)&&segments[0].months.length<=b.paidMonths);
+ const months=segments[0].months.map((m,i)=>{
+  check(m.month===i+1&&instant(m.from)&&m.from>=b.firstAt&&m.from<=b.asOf&&instant(m.to)&&m.to>=m.from+period&&
+    m.usedMs===Math.min(period,Math.max(0,b.usedMs-i*period))&&m.allowance===kilometers&&
+    integer(m.verifiedKm,0,2e9)&&integer(m.drives,0,10000)&&typeof m.readingPending==='boolean');
+  return {month:m.month,start:clock(m.from),used:span(m.usedMs),finished:m.usedMs===period,cars:m.drives,
+    mileage:'已核对 '+number(m.verifiedKm)+' 公里'+(m.readingPending?' · 其余待核对':'')};
+ });
+ return {flex:true,status:flexStates[b.state],state:b.state,total,first:pending?'交付后起算':clock(b.firstAt),
+  expiresAt:pending?'首次交付起 '+b.validityMonths+' 个月内':clock(b.expiresAt),basis:'每月 '+number(kilometers)+' 公里',
+  totalLeft:span(b.totalLeftMs),paidLeft:span(b.paidLeftMs),continuous:span(b.continuousMs),
+  rotation:b.rotationAt===null?'':clock(b.rotationAt),resume:paused?clock(b.earliestResumeAt):'',
+  paidMonths:b.paidMonths,months,focus:months.length,asOf:clock(b.asOf),
+  needsAdvance:!b.paidLeftMs&&b.totalLeftMs>0&&b.paidMonths>0&&['ACTIVE','RETURNED','PAUSED'].includes(b.state),
+  canPause:b.earliestPauseAt!==null,expiredTime:expired?span(b.expiredMs):''};
+}
+const safeId=id=>typeof id==='string'&&/^[\w-]{1,128}$/.test(id);
+function nextMonth(view,info){
+ check(view.flex&&view.needsAdvance&&info&&['DUE','PENDING','REVIEW','WAITING','PAUSED'].includes(info.state));
+ if(info.state==='WAITING'||info.state==='PAUSED')return {hint:'确认接下来的用车安排后，才需预付下一月。'};
+ if(info.state==='REVIEW')return {hint:'续月依据正在核对，请勿重复付款。'};
+ const due=info.state==='DUE';
+ check(info.sequence===view.paidMonths+1&&info.sequence<=view.total&&integer(info.amountFen,1,2147483647)&&
+  typeof info.enabled==='boolean'&&instant(info.until)&&(due?typeof info.sourceHash==='string'&&/^[a-f0-9]{64}$/.test(info.sourceHash):safeId(info.billId)));
+ const cents=String(info.amountFen%100).padStart(2,'0');
+ return {due,enabled:info.enabled,sequence:info.sequence,price:'¥'+number(Math.floor(info.amountFen/100))+'.'+cents,
+  hint:info.enabled?'本次仅预付 30 天，换车不重置月内里程。':'续月付款暂未开放。'};
+}
+function checkedBill(info,answer){
+ check(safeId(answer?.billId)&&answer.sequence===info.sequence&&answer.amountFen===info.amountFen);
+ return answer.billId;
+}
 function calendar(raw){
+ if(raw?.ruleVersionId===rule)return flexView(raw);
  const {total,effective,expiresAt,minimum,expired,kilometers,segments}=raw;
  check(integer(total,3)&&minimum===3&&integer(kilometers,1,Math.floor(Number.MAX_SAFE_INTEGER/31))&&
   instant(effective)&&instant(expiresAt)&&effective<expiresAt&&typeof expired==='boolean'&&
@@ -71,4 +126,4 @@ function calendar(raw){
   trial:voluntary?{used:voluntary.used,balance:voluntary.balance}:null
  };
 }
-module.exports={calendar};
+module.exports={calendar,nextMonth,checkedBill};

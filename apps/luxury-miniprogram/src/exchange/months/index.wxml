@@ -16,6 +16,40 @@
       <button wx:else class="luxury-secondary" bindtap="reload">重新读取</button>
       <button class="quiet" bindtap="backToUse">返回用车</button>
     </view>
+    <block wx:elif="{{view.flex}}">
+      <view class="flex-pair">
+        <view><text>订阅剩余</text><view>{{view.totalLeft}}</view></view>
+        <view><text>已付可用</text><view>{{view.paidLeft}}</view></view>
+      </view>
+      <view class="clock-note">已付可用已包含在订阅剩余内。每累计使用 30 天计一个月。</view>
+      <view wx:if="{{advanceError}}" class="trial">{{advanceError}}</view>
+      <view wx:if="{{advance}}" class="renewal">
+        <view class="heading" wx:if="{{advance.price}}"><text>第 {{advance.sequence}} 个月</text><text>{{advance.price}}</text></view>
+        <view class="luxury-note">{{advance.hint}}</view>
+        <button wx:if="{{advance.enabled}}" bindtap="renew" loading="{{busy}}" disabled="{{busy}}" class="luxury-primary">{{advance.due ? '核对续月费用' : '查看本月账单'}}</button>
+      </view>
+      <view class="intervals">
+        <view class="pair"><text>订阅周期</text><text>{{view.total}} 个月 · 已付 {{view.paidMonths}} 个月</text></view>
+        <view class="pair"><text>首次交车</text><text>{{view.first}}</text></view>
+        <view class="pair"><text>订阅有效期至</text><text>{{view.expiresAt}}</text></view>
+        <view wx:if="{{view.expiredTime}}" class="pair"><text>到期失效</text><text>{{view.expiredTime}}</text></view>
+        <view wx:if="{{view.resume}}" class="pair"><text>最早恢复</text><text>{{view.resume}}</text></view>
+        <view wx:if="{{view.state === 'ACTIVE'}}" class="pair"><text>本次连续用车</text><text>{{view.continuous}}</text></view>
+        <view wx:if="{{view.rotation}}" class="pair"><text>本车满 30 天</text><text>{{view.rotation}}</text></view>
+      </view>
+      <view class="heading"><text>用车与里程</text><text>{{view.basis}}</text></view>
+      <view wx:if="{{!view.months.length}}" class="luxury-note">实际交付后开始累计用车时长和里程。</view>
+      <view wx:for="{{view.months}}" wx:key="month" class="month flex-month">
+        <view class="pair"><text>第 {{item.month}} 个月</text><text>已用 {{item.used}}</text></view>
+        <view class="context">{{item.mileage}}</view>
+        <view class="clock-note">{{item.start}} 起 · {{item.cars}} 段用车</view>
+      </view>
+      <view class="notes">
+        <view>同一个订阅月换车，里程合并计算。暂停后恢复，先用完已付的时长和当月里程余额。</view>
+        <view>数据截至 {{view.asOf}}（北京时间）</view>
+      </view>
+      <button bindtap="reload" disabled="{{busy}}" class="luxury-secondary">更新用车记录</button>
+    </block>
     <block wx:elif="{{view}}">
       <view class="figures">
         <view><text>签约总时长</text><view>{{view.total}}<text> 个月</text></view></view>

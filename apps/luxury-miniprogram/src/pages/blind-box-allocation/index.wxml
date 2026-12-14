@@ -21,7 +21,7 @@
         <block wx:if="{{current.selected}}">
           <view class="luxury-card-title">{{current.selected.modelLabel}} · {{current.selected.modelYear}} 款</view>
           <view class="luxury-note">出租方 {{current.selected.lessorName}}</view>
-          <button wx:if="{{current.ruleVersionId === 'BLIND_BOX_R4'}}" class="luxury-secondary" disabled="{{busy}}" bindtap="openDisclosure">查看车况与保险</button>
+          <button wx:if="{{current.hasDisclosure}}" class="luxury-secondary" disabled="{{busy}}" bindtap="openDisclosure">查看车况与保险</button>
           <view wx:if="{{current.status === 'CONFIRMED' && current.kind !== 'RETURN'}}" class="luxury-note">请按约定时间和地点办理实际交接。车辆使用周期按实际交付记录计算。</view>
           <button wx:for="{{current.handovers}}" wx:key="id" class="luxury-secondary" data-id="{{item.id}}" bindtap="openHandover">{{item.label}}</button>
           <button wx:for="{{current.documents}}" wx:key="id" class="luxury-secondary" data-id="{{item.id}}" bindtap="openDocument">{{item.label}}</button>
@@ -52,7 +52,7 @@
     <view wx:elif="{{!listError && !message}}" class="luxury-empty">本单暂无配车安排。签约及首期款项核验完成后，可在此查看配车。</view>
     <button wx:if="{{outdated}}" class="luxury-primary" bindtap="backToUse">查看最新用车安排</button>
     <button wx:if="{{!outdated && current.ruleVersionId === 'BLIND_BOX_R4' && current.status === 'CONFIRMED' && (current.kind !== 'RETURN' || current.delivered)}}" class="luxury-secondary" bindtap="openDesignation">指定车型换车</button>
-    <button wx:if="{{!outdated && current.hasServiceCalendar}}" disabled="{{busy}}" class="luxury-secondary" bindtap="openMonths">服务月与里程额度</button>
+    <button wx:if="{{!outdated && current.hasServiceCalendar}}" disabled="{{busy}}" class="luxury-secondary" bindtap="openMonths">{{current.flex ? '订阅余额与续月' : '服务月与里程额度'}}</button>
     <view wx:if="{{!outdated}}" class="rotation-tools">
       <button wx:if="{{current.ruleVersionId === 'BLIND_BOX_R4' && (current.kind !== 'RETURN' || current.delivered)}}" class="luxury-secondary" bindtap="openRetention">留用与轮换结算</button>
       <button class="luxury-secondary" bindtap="reload" disabled="{{busy}}">刷新本单</button>

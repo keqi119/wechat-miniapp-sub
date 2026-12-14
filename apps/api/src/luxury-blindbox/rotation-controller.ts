@@ -11,6 +11,7 @@ import {customerRotationInbox,rotationQueue} from './rotation-queue';
 import {publishRotationNotice,receiveRotationNotice} from './rotation-notices';
 import {blindBoxKind} from './reservations';
 import {readPause,changePause} from './pause-service';
+import {advanceView,requestAdvance} from './flex-advance';
 import {readSegmentLedger} from './segment-source';
 import {blindBoxDrawStore} from './store';
 import {publicCandidates} from './draw';
@@ -81,6 +82,26 @@ export class LuxuryBlindBoxRotationController{
  pauseChoice(@Param('id') id:string,@Body() body:unknown,@Req() request:unknown){
   requireDrawOpen();
   return this.db.serial(async tx=>changePause(tx,initialId.parse(id),{customer:await customerScope(tx,request)},body));
+ }
+
+ @Get('customer/luxury/blind-box/orders/:id/advance')
+ nextMonth(@Param('id') id:string,@Req() request:unknown){
+  return this.db.serial(async tx=>advanceView(tx,initialId.parse(id),await customerScope(tx,request)));
+ }
+
+ @Get('admin/luxury/blind-box/orders/:id/advance')
+ inspectMonth(@Param('id') id:string,@Req() request:unknown){
+  return this.db.serial(async tx=>{
+   await staffActor(tx,request,false);
+   return advanceView(tx,initialId.parse(id));
+  });
+ }
+
+ @Post('customer/luxury/blind-box/orders/:id/advance')
+ continueMonth(@Param('id') id:string,@Body() raw:unknown,@Req() request:unknown){
+  requireDrawOpen();
+  ensure(process.env.LUXURY_BLIND_BOX_CHECKOUT_ENABLED==='true',503,'BLIND_BOX_CHECKOUT_DISABLED','续月付款暂未开放');
+  return this.db.serial(async tx=>requestAdvance(tx,initialId.parse(id),await customerScope(tx,request),raw));
  }
 
  @Get('admin/luxury/blind-box/orders/:id/segments')

@@ -1,14 +1,14 @@
 import type {Prisma} from '@prisma/client';
 import {luxuryAppId} from '../business-scope/policy';
-import {blindBoxR4RuleVersion} from './r4-documents';
+import {drawRules} from './draw-release';
 import {blindBoxKind} from './reservations';
 import {archivedRetention} from './retention-policy';
 import {rotationTask,verifyRotationNotice} from './rotation-notice-policy';
 import {rotationProof} from './rotation-policy';
 
 type Tx=Prisma.TransactionClient;
-const scope={appId:luxuryAppId,ruleVersionId:blindBoxR4RuleVersion,
- order:{businessKind:blindBoxKind,originAppId:luxuryAppId,status:'ACTIVE'},contract:{status:'SIGNED'}} as const;
+const scope={appId:luxuryAppId,ruleVersionId:{in:[...drawRules]},
+ order:{businessKind:blindBoxKind,originAppId:luxuryAppId,status:'ACTIVE'},contract:{status:'SIGNED'}} satisfies Prisma.LuxuryBlindBoxAllocationWhereInput;
 
 export async function customerRotationInbox(tx:Tx,owner:{customerId:string;appId:string},now:Date){
  const records=await tx.luxuryBlindBoxRotationNotice.findMany({

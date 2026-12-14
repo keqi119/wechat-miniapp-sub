@@ -3,6 +3,7 @@ import {api} from '../core';
 import {ErrorNotice} from '../ui';
 import {useRead} from './workspace';
 import './segment-calendar.css';
+import {DrawBalance,type DrawLedger} from './draw-balance';
 import {PauseReview} from './pause-review';
 
 type CalendarProps={orderId:string;refreshKey:number;write?:boolean;onChanged?:()=>void};
@@ -20,7 +21,7 @@ const reasons={
 type Month={month:number;from:number;to:number;days:number;state:keyof typeof labels;allowance:number|null;serviceDays:number|null;drives:number};
 type Segment={id:string;state:keyof typeof heading;flags:(keyof typeof reasons)[];reservedFrom:number;reservedMonths:number;
  first:number|null;limit:number;returned:number|null;full:number;voluntary:{used:number;balance:number}|null;months:Month[]};
-type Ledger={orderId:string;effective:number;expiresAt:number;expired:boolean;minimum:number;total:number;kilometers:number;segments:Segment[]};
+type Ledger={ruleVersionId?:undefined;orderId:string;effective:number;expiresAt:number;expired:boolean;minimum:number;total:number;kilometers:number;segments:Segment[]};
 const stamp=(n:number)=>new Date(n+28800000).toISOString().slice(0,23).replace('T',' ').replace(/\.000$/,'');
 const number=(n:number)=>n.toLocaleString('zh-CN');
 
@@ -57,7 +58,7 @@ function MonthList({row,sequence,expired}:{row:Segment;sequence:number;expired:b
 
 function LedgerContent({orderId,refreshKey,write=false,onChanged}:CalendarProps){
  const load=useCallback(async(signal?:AbortSignal)=>{
-  const data=await api.request<Ledger>('/admin/luxury/blind-box/orders/'+encodeURIComponent(orderId)+'/segments',
+  const data=await api.request<Ledger|DrawLedger>('/admin/luxury/blind-box/orders/'+encodeURIComponent(orderId)+'/segments',
    {signal,permission:'luxury.read'});
   if(!data||data.orderId!==orderId||!data.segments?.length)throw Error('服务月与当前订单不一致，请重新读取');
   return data;
@@ -65,6 +66,7 @@ function LedgerContent({orderId,refreshKey,write=false,onChanged}:CalendarProps)
  const r=useRead(load),v=r.value;
  if(r.error)return <ErrorNotice error={r.error} retry={r.retry}/>;
  if(!v)return <p role="status">正在核对签署和实车交还凭据…</p>;
+ if(v.ruleVersionId==='BLIND_BOX_FLEX_30D_V1')return <DrawBalance v={v} reload={r.retry}/>;
  return <>
   <div className="draw-ledger-line">
    <h4>订阅时长与里程</h4><button type="button" className="button" onClick={r.retry}>刷新服务月</button>
