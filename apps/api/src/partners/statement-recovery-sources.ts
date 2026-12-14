@@ -87,7 +87,7 @@ export async function offsetTargets(tx:any,scope:Scope,selection?:Selection){
   proofHash:string;confirmedAt:string;reviewedAt:Date}[]=[];
  if(!approved.length)return candidates;
  const ids=approved.map((r:any)=>r.id);
- const lines=await tx.partnerSettlementLine.findMany({where:{settlementId:{in:ids},ownerId,sourceType:{in:['C02_FIXED','C03_BASE','C03_ADDITIONAL']}}});
+ const lines=await tx.partnerSettlementLine.findMany({where:{settlementId:{in:ids},ownerId,sourceType:{in:['C02_FIXED','C03_BASE','C03_ADDITIONAL','C03_SCENE']}}});
  const open=await tx.partnerSettlementFeedback.findMany({where:{settlementId:{in:ids},status:'OPEN'},select:{settlementId:true}});
  const disputed=new Set(open.map((f:any)=>f.settlementId));
  for(const target of approved){

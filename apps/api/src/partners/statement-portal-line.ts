@@ -19,6 +19,10 @@ const source=z.object({
 const base=z.object({preview:z.object({postedMonth:month,month:z.object({state:z.literal('READY'),month:z.number().int().positive(),
  basisFen:fen,partnerFen:fen,lines:z.array(period.extend({durationMs:fen,basisFen:fen,partnerFen:fen,
   mode:z.literal('REVENUE_SHARE'),ownerId:ref,vehicleId:ref,agreementVersionId:ref,partnerRateBps:rate})).nonempty()})})});
+const sceneItem=z.object({preview:z.object({postedMonth:month,scheduled:period,actual:period,
+ scene:z.object({kind:z.enum(['SCENE','EXTENSION']),days:z.number().int().min(1).max(14),
+  chargedDays:z.number().int().min(1).max(14),dailyUpgradeFen:fen.positive(),basisFen:fen.positive(),reductionFen:fen,
+  partnerFen:fen,platformFen:fen,serviceFen:fen,transportFen:fen})})});
 const extra=z.object({preview:z.object({postedMonth:month,kind:z.enum(['DESIGNATION','RETENTION']),
  additional:z.object({basisFen:fen,partnerFen:fen,minutes:z.number().positive().nullable(),intervals:z.array(period).nonempty()})})});
 const fixed=z.object({preview:z.object({calculation:z.object({month,completeMonth:z.literal(true),monthlyAmountFen:fen,
@@ -80,6 +84,17 @@ export function partnerStatementLine(ownerId:string,line:PartnerSettlementLine,b
   });
   check(m.basisFen===basis&&m.partnerFen===partner);
   return result('基础月租',{kind:'BASE',rateBps,postedMonth,serviceMonth:m.month,basisFen:basis,periods});
+ }
+ if(sourceType==='C03_SCENE'){
+  const {preview:{scene:s,scheduled,actual,postedMonth}}=decode(sceneItem,sourceSnapshot);
+  const {kind,days,chargedDays,dailyUpgradeFen,basisFen,reductionFen}=s;
+  check(!c&&category==='REVENUE'&&sourceShareAmount===basisFen&&payableAmount===s.partnerFen&&
+   basisFen===s.partnerFen+s.platformFen&&Math.floor((basisFen*rateBps+5000)/10000)===payableAmount&&
+   days>=chargedDays&&chargedDays*dailyUpgradeFen===basisFen&&reductionFen===(days-chargedDays)*dailyUpgradeFen&&
+   duration([scheduled])===days*86400000&&duration([actual])>0&&
+   (kind==='SCENE'?chargedDays>=3&&s.serviceFen===80000:!reductionFen&&!s.serviceFen&&!s.transportFen));
+  return result(kind==='SCENE'?'主驾场景补差':'签约延期补差',{kind,rateBps,postedMonth,days,chargedDays,dailyUpgradeFen,
+   basisFen,reductionFen,scheduled,periods:[actual]});
  }
  const {preview:{additional:v,kind,postedMonth}}=decode(extra,sourceSnapshot);
  const elapsed=duration(v.intervals);

@@ -28,9 +28,9 @@ export async function ownerRentLine(db:Db,reviewedBy:string,finished:any){
   for(const k of [line.orderId,p.agreement.vin,p.agreement.vehicleId,p.agreement.signedSha256,p.payments[0].paymentId,
    'orderId','assignmentId','receiptId','customerId','proofHash','sourceHash','sourceSnapshot','evidence','transactionId','00000000000000'])
    assert.ok(k&&!encoded.includes(k));
-  assert.equal(detail.summary.basisFen,(p.month||p.additional).basisFen);
+  assert.equal(detail.summary.basisFen,(p.month||p.scene||p.additional).basisFen);
   assert.deepEqual(detail.summary.periods.map(({from,to}:any)=>({from,to})),
-   (p.month?.lines||p.additional.intervals).map(({from,to}:any)=>({from,to})));
+   (p.month?.lines||(p.scene?[p.actual]:p.additional.intervals)).map(({from,to}:any)=>({from,to})));
   if(result.paymentProgress){
    const {paidFen,offsetFen=0,unpaidFen}=result.paymentProgress;
    assert.deepEqual(detail.summary.balance,{paidFen,offsetFen,unpaidFen,dueOn:finished.c04.balance.lines[0].dueOn});

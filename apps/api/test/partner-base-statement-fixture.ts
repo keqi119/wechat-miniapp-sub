@@ -52,7 +52,8 @@ async function paySynthetic(t:Awaited<ReturnType<typeof team>>,detail:any,entry:
  assert.equal(finished.payments.length,1);assert.equal(finished.c04.balance.unpaidFen,detail.payableAmount-amountFen);
  const view=await ownerRentLine(t.db,b.admin.id,finished);
  const preview=entry.sourceSnapshot.preview;
- assert.equal(view.kind,preview.kind??'BASE');
+ assert.equal(view.kind,preview.scene?.kind??preview.kind??'BASE');
+ if(preview.scene){assert.equal(view.chargedDays,preview.scene.chargedDays);assert.equal(view.reductionFen,preview.scene.reductionFen);}
  if(view.kind==='BASE')assert.equal(view.serviceMonth,preview.month.month);
  if(view.kind==='RETENTION')assert.equal(view.minutes,preview.additional.minutes);
 }
@@ -178,5 +179,52 @@ export async function exerciseAdditionalStatement(db:Db,latest:()=>Promise<any>,
  }
  await paySynthetic(t,detail,entry,result.line.partnerFen);
  assert.equal((await latest()).result.posting.state,'CLAIMED');
+ await assert.rejects(create(command()),check('C04_DUPLICATE'));
+}
+
+export async function exerciseSceneStatement(db:Db,latest:()=>Promise<any>,index=0){
+ const {ownerId,vehicleId,assignmentId,agreementVersionId,result}=await latest();
+ assert.equal(result.state,'READY');
+ const {posting,...scene}=result.lines[index];
+ assert.equal(posting.state,'ELIGIBLE');
+ const state=async()=>(await latest()).result.lines[index].posting.state;
+ const item={vehicleId,assignmentId,agreementVersionId,quoteId:scene.quoteId,sourceHash:scene.sourceHash};
+ const t=await team(db,ownerId),{controller,a,b,none,limited,account}=t;
+ const command=(items=[item])=>({...key(),accountVersionId:account.id,items});
+ const create=(input:any)=>controller.sceneDraft(a,ownerId,input);
+ await assert.rejects(controller.sceneDraft(none,ownerId,command()),check('FORBIDDEN'));
+ await assert.rejects(controller.sceneDraft(limited,ownerId,command()),check('FORBIDDEN'));
+ await assert.rejects(create({...command(),payableAmount:1}),{name:'ZodError'});
+ await assert.rejects(create(command([{...item,sourceHash:'a'.repeat(64)}])),check('C04_PREVIEW_CHANGED'));
+ await assert.rejects(create(command([{...item,quoteId:'different'}])),check('C04_PREVIEW_CHANGED'));
+ await assert.rejects(create(command([item,item])),check('C04_DUPLICATE'));
+ const body=command(),[first,replay]=await Promise.all([create(body),create(body)]);
+ assert.equal(first.id,replay.id);
+ assert.equal(await state(),'CLAIMED');
+ await assert.rejects(create(command()),check('C04_DUPLICATE'));
+ await controller.discardRent(a,first.id,{...key(),reason:'模拟撤回，保留原单'});
+ assert.equal(await state(),'ELIGIBLE');
+ const {id}=await create(command()),detail=await controller.detail(b,id);
+ const entry=detail.lines[0],p=entry.sourceSnapshot.preview;
+ assert.equal(entry.sourceType,'C03_SCENE');assert.equal(entry.sourceShareAmount,scene.basisFen);
+ assert.equal(detail.payableAmount,scene.partnerFen);assert.equal(detail.c04.status,'DRAFT');
+ assert.deepEqual(p.scene,scene);assert.equal(p.postedMonth,posting.month);
+ assert.equal(p.handover.assignmentId,assignmentId);assert.equal(p.agreement.vehicleId,vehicleId);
+ assert.equal(p.agreement.ownerId,ownerId);assert.equal(p.agreement.agreementVersionId,agreementVersionId);
+ assert.ok(p.archiveId&&p.bookingId);
+ assert.equal(p.obligations.reduce((n:number,o:any)=>n+o.amountFen,0),scene.totalReductionFen);
+ assert.equal(!!p.decision,!!scene.reductionFen);
+ assert.equal(p.payments.length,1);assert.ok(!JSON.stringify(p).includes('providerTransactionId')&&!JSON.stringify(p).includes('customerId'));
+ const masked=await controller.detail(limited,id);assert.deepEqual(masked.lines[0].sourceSnapshot.preview.payments,[]);
+ await assert.rejects(db.partnerSettlementLine.update({where:{id:entry.id},data:{payableAmount:1}}),/C02_LINE_IMMUTABLE/);
+ await assert.rejects(db.partnerSettlement.update({where:{id},data:{status:'APPROVED'}}),/C04_BILATERAL_REQUIRED/);
+ const receipt={id:p.payments[0].paymentId};
+ await db.payment.update({where:receipt,data:{reconciliationRequired:true}});
+ await assert.rejects(controller.submit(a,id,key()),check('C04_PREVIEW_CHANGED'));
+ await db.payment.update({where:receipt,data:{reconciliationRequired:false}});
+ await controller.submit(a,id,key());
+ await assert.rejects(controller.review(b,id,{...key(1),decision:'APPROVE',reason:'合成复核'}),check('C04_BILATERAL_REQUIRED'));
+ await paySynthetic(t,detail,entry,scene.partnerFen);
+ assert.equal(await state(),'CLAIMED');
  await assert.rejects(create(command()),check('C04_DUPLICATE'));
 }

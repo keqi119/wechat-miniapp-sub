@@ -1,5 +1,5 @@
 import {yuan} from './partner-fixed-rent-model';
-import {validPosting,type Posting} from './rent-draft';
+import {RentDraft,validPosting,type Posting} from './rent-draft';
 import {RentRead,type IdentityWithRate,type Focus} from './service-rent';
 
 const reasons={
@@ -46,7 +46,8 @@ function validated(r:Result,i:IdentityWithRate,f:Focus){
  return d;
 }
 
-function Preview({data,rate}:{data:Data;rate:number}){
+function Preview({data,identity,focus}:{data:Data;identity:IdentityWithRate;focus:Focus}){
+ const {ownerId,vehicleId,agreementVersionId,partnerRateBps:rate}=identity;
  if(data.state!=='READY')return <article className="service-month">
   <div className="service-title"><strong>场景补差</strong></div>
   <p className="rent-warning">{reasons[data.state]}</p>
@@ -56,7 +57,7 @@ function Preview({data,rate}:{data:Data;rate:number}){
   <div className="service-calendar">
    <strong>{yuan(l.dailyUpgradeFen)} / 天 × {l.chargedDays} 天</strong>
    {l.days!==l.chargedDays&&<span>原订 {l.days} 天</span>}
-   <span>{'month' in l.posting?'收款月 '+l.posting.month:'收款月份待核'}</span>
+   <span>{'month' in l.posting?'收款月 '+l.posting.month:l.posting.state==='CLAIMED'?'已制单':'收款月份待核'}</span>
   </div>
   <div className="service-figures">
    <div><span>本车分成试算 · {rate/100}%</span><strong>{yuan(l.partnerFen)}</strong></div>
@@ -72,10 +73,12 @@ function Preview({data,rate}:{data:Data;rate:number}){
    <div><span>运输费冲减</span><strong>{yuan(l.transportFen-l.adjustedTransportFen)}</strong></div>
   </div>}
   <footer>{n?'延期按独立签署的补差账单核算。':l.totalReductionFen?'已扣除核定冲减，退款到账后不再重复扣减。':'仅按本车原签约定计算补差分成。'}试算不产生付款。</footer>
+  <RentDraft posting={l.posting} ownerId={ownerId} amount={l.partnerFen}
+   item={{vehicleId,agreementVersionId,assignmentId:focus.assignmentId,quoteId:l.quoteId,sourceHash:l.sourceHash,sceneKind:l.kind}}/>
  </article>)}</>;
 }
 export function SceneRent({identity,focus}:{identity:IdentityWithRate;focus:Focus}){
  return <RentRead<Result,Data> key={JSON.stringify([identity,focus])} identity={identity} focus={focus} path="scene-rent"
   label="场景补差试算" action="试算场景补差" validate={response=>validated(response,identity,focus)}
-  render={data=><Preview data={data} rate={identity.partnerRateBps}/>}/>;
+  render={data=><Preview data={data} identity={identity} focus={focus}/>}/>;
 }

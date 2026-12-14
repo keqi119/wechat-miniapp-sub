@@ -28,12 +28,20 @@ function sheet(id:string,explanation:string,lines:any[]){
  return {...row,status:'APPROVED',paymentProgress:{phase:'PARTIAL',currentState:'CONFIRMED_PAID',paidFen:sum('paidFen'),unpaidFen:sum('unpaidFen'),
   offsetFen:sum('offsetFen'),inFlightFen:0},account:{accountName:'示例合作商',bankName:'示例银行',accountNumber:'**********1234'}};
 }
+const ride={from:period.from,to:'2026-11-08T02:00:00.000Z'};
+const primary={...common,periods:[ride],kind:'SCENE',scheduled:period,days:3,chargedDays:3,dailyUpgradeFen:200000,
+ basisFen:600000,reductionFen:0};
+const extension={...primary,kind:'EXTENSION',scheduled:{from:period.to,to:ride.to},days:2,chargedDays:2,basisFen:400000};
+const repriced={...primary,scheduled:{from:period.from,to:'2026-11-10T02:00:00.000Z'},days:7,reductionFen:800000,
+ periods:[{from:period.from,to:'2026-11-05T02:00:00.000Z'}]};
 export const examples=[
  sheet('base','基础月租分成 · 1 项',[first]),
  sheet('extra','附加租金分成 · 2 项',[designation,retention]),
  sheet('adjust','指定租金调整 · 第 1 次',[change]),
  sheet('fixed','固定保底 · 1 项',[keep]),
- sheet('amended','固定保底更正 · 第 2 次',[amended])
+ sheet('amended','固定保底更正 · 第 2 次',[amended]),
+ sheet('scene','主驾场景补差分成 · 2 项',[entry('out','原预约',468000,primary,200000),entry('more','签约延期',312000,extension)]),
+ sheet('early','主驾场景补差分成 · 1 项',[entry('early','提前还车',468000,repriced,100000)])
 ];
 export async function verifyDetails(page:Page,list:Locator,out:string,width:number){
  const detail=list.locator('.partner-settlement-detail'),cars=detail.locator('.c04-vehicle');
@@ -56,5 +64,9 @@ export async function verifyDetails(page:Page,list:Locator,out:string,width:numb
  await show(2);await expect(list.locator('.c04-item>button[aria-expanded=true]')).toContainText('2026-12-01 至 2026-12-31');
  await capture('adjust',['原收款月','2026-11','调整前','调整后','2,337.66','1,558.44','2,997.00','1,998.00','779.22']);
  await show(3);await capture('fixed',['月保底','30,000.00','应计时长','25 天','其中可供空置','5 天','待核上限','1,000.00']);
+ await show(5);await expect(cars).toHaveCount(2);
+ for(const header of await cars.locator('summary').all())await header.click();
+ await capture('scene',['原预约补差','签约延期补差','78%','4,680.00','3,120.00','3 天','2 天','11-08 10:00','11-06 10:00','服务费和运输费']);
+ await show(6);await capture('early',['原订天数','7 天','核定天数','3 天','8,000.00','4,680.00','11-05 10:00','11-10 10:00']);
  await show(4);await capture('amended',['调整前','调整后','25,200.00','25,000.00','第 2 次']);
 }

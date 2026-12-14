@@ -30,5 +30,8 @@ test('R4 early collection holds until signed reduction is executed, then only sh
   assert.equal(line.reductionFen,320012);assert.equal(line.totalReductionFen,320012);
   assert.equal(line.basisFen,240009);assert.equal(line.partnerFen,182407);assert.equal(line.platformFen,57602);
   assert.equal(await db.refundObligation.count({where:{orderId:order.id,sourceKind:'SEGMENT_REDUCTION',amount:320012}}),1);
+  const {exerciseSceneStatement}=await import('./partner-base-statement-fixture');
+  t.mock.timers.setTime(+startAt+35*86400000);await refreshTestIdentity();
+  await exerciseSceneStatement(db,()=>h.get('/admin/partners/'+row.ownerId+'/scene-rent?'+new URLSearchParams(ref)));
  },'CUSTOMER_SCENE',false,7,true,false,{dailyRent:true,signedScene:true});
 });

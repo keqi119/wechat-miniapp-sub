@@ -1,3 +1,4 @@
+import {sceneClaimKey,sceneClaimType} from './rent-scene-claim';
 import {additionalClaimKey,additionalClaimType} from './rent-additional-claim';
 import {ensure} from '../common/errors';
 import {assertOriginalRefundCapacity,assertSourceShare,businessDayStart} from './revenue-types';
@@ -11,7 +12,9 @@ export async function readSettlementSource(tx:any,ownerId:string,type:'PAYMENT'|
  ensure(payment?.status==='SUCCEEDED'&&payment.bill.order.finalPlanSnapshot?.lessorSnapshot?.ownerId===ownerId&&!payment.reconciliationRequired,409,'SETTLEMENT_SOURCE_INVALID','来源不是本合作商已核对的真实收款');
  const order=payment.bill.order;ensure(!payment.bill.type.toUpperCase().includes('DEPOSIT'),409,'DEPOSIT_NOT_REVENUE','押金不能作为分润来源');
  const extra=['BLIND_BOX_DESIGNATION_PREPAY','BLIND_BOX_RETENTION_RENT'].includes(payment.bill.type);
- const claimed=payment.bill.id&&await tx.partnerSettlementLine.count({where:extra?
+ const scene=['LUXURY_SCENE','LUXURY_EXTENSION'].includes(payment.bill.type);
+ const claimed=payment.bill.id&&await tx.partnerSettlementLine.count({where:scene?
+  {orderId:order.id,sourceType:sceneClaimType,rentClaimKey:sceneClaimKey(payment.bill.id)}:extra?
   {orderId:order.id,sourceType:additionalClaimType,rentClaimKey:additionalClaimKey(payment.bill.id)}:
   {orderId:order.id,sourceType:'C03_BASE',rentClaimKey:{not:null},sourceSnapshot:{path:['preview','month','billId'],equals:payment.bill.id}}});
  const pendingRefund=payment.refunds.some((r:any)=>['PENDING_APPROVAL','PROCESSING'].includes(r.status));

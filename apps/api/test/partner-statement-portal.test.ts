@@ -19,6 +19,27 @@ const additional={...snapshot,kind:'DESIGNATION',additional:{basisFen:299700,par
  intervals:[{from,to,assignmentId:secret}],cashFen:854300,serviceFen:80000,transportFen:75000,sourceHash:secret}};
 const extra={...base,sourceType:'C03_ADDITIONAL',payableAmount:233766,sourceShareAmount:299700};
 
+test('场景补差和签约延期只列当前合作商约定、交接、补差与应分，不返回付款、运输及客户明细',()=>{
+ const actual={from,to},scheduled={from,to},row={...base,sourceType:'C03_SCENE',sourceShareAmount:600000,payableAmount:468000};
+ const scene={kind:'SCENE',days:10,chargedDays:3,dailyUpgradeFen:200000,basisFen:600000,reductionFen:1400000,
+  partnerFen:468000,platformFen:132000,serviceFen:80000,transportFen:100000,billId:secret,quoteId:secret,sourceHash:secret};
+ const p={...snapshot,scene,scheduled,actual:{from,to:'2026-11-04T14:00:00.000Z'},archiveId:secret,decision:{settlementId:secret},obligations:[secret]};
+ const result=project(p,row);privateCheck(result);
+ assert.doesNotMatch(JSON.stringify(result),/transportFen|serviceFen|billId|quoteId|decision|obligations/);
+ assert.equal(result.summary.kind,'SCENE');
+ assert.deepEqual((result.summary as any).periods,[p.actual]);
+ assert.equal((result.summary as any).chargedDays,3);assert.equal((result.summary as any).reductionFen,1400000);
+ const other={...p,actual,scene:{...scene,kind:'EXTENSION',chargedDays:10,basisFen:2000000,reductionFen:0,
+  partnerFen:1560000,platformFen:440000,serviceFen:0,transportFen:0}};
+ const ext=project(other,{...row,payableAmount:1560000,sourceShareAmount:2000000});privateCheck(ext);
+ assert.equal(ext.summary.kind,'EXTENSION');
+ for(const patch of [{chargedDays:4},{basisFen:599999},{kind:'OTHER'},{partnerFen:12345},{days:8},{reductionFen:0}]){
+  assert.throws(()=>project({...p,scene:{...scene,...patch}},row));
+ }
+ assert.throws(()=>project({...p,agreement:{...agreement,partnerRateBps:7600}},row));
+ assert.throws(()=>project({...p,actual:{from:to,to:from}},row));
+});
+
 test('合作商明细只列本车履约和应付，逐行金额不带原支付、证据或其他车辆',()=>{
  const x=project(snapshot,base,undefined,{lineId:id,totalFen:780000,paidFen:500000,unpaidFen:180000,
   offsetFen:100000,pendingOffsetFen:0,dueOn:'2026-12-05',dueBasis:secret});
