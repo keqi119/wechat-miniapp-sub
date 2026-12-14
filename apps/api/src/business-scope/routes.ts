@@ -12,7 +12,7 @@ const models:Record<string,string>={
  'swap-fact-settlements':'swapFactSettlement','return-settlements':'returnSettlement',cancellations04:'orderPreDeliveryCancellation',terminations:'orderTermination'
 };
 function missing():never{return fail(404,'NOT_FOUND','记录不存在');}
-export async function requireFileScope(tx:any,scope:CustomerBusinessScope,id:string){
+export async function requireFileScope(tx:any,scope:CustomerBusinessScope,id:string,readingSegment?:string){
  const file=await tx.storedFile.findUnique({where:{id},select:{customerId:true,purpose:true,originAppId:true,sha256:true,mimeType:true}});
  if(!file||file.customerId&&file.customerId!==scope.customerId)return missing();
  if(validProfileFile(file,scope.customerId)){
@@ -25,7 +25,7 @@ export async function requireFileScope(tx:any,scope:CustomerBusinessScope,id:str
   tx.contract.findMany({where:{OR:[{signedFileId:id},{sourceFileId:id}]},select:{orderId:true}}),
   tx.handover.findMany({where:{OR:[{fileIds:{has:id}},{responseFileIds:{has:id}},{signedFileId:id}]},select:{orderId:true,customerId:true,blindBoxAllocationId:true,designationTransfer:{select:{id:true}},status:true}}),
   tx.bill.findMany({where:{evidenceFileIds:{has:id}},select:{orderId:true}}),
-  tx.mileage.findMany({where:{fileIds:{has:id}},select:{orderId:true}}),
+  tx.mileage.findMany({where:{fileIds:{has:id}},select:{orderId:true,customerId:true,segmentId:true}}),
   tx.serviceRequest.findMany({where:{fileIds:{has:id}},select:{orderId:true}})
  ]);
  const ids=[...new Set<string>(sources.flat().map(row=>row.orderId))];
@@ -33,7 +33,12 @@ export async function requireFileScope(tx:any,scope:CustomerBusinessScope,id:str
   for(const orderId of ids){
    const handovers=sources[1].filter((h:any)=>h.orderId===orderId);
    const onlyHandoverEvidence=sources.every((rows:any[],i:number)=>i===1||!rows.some(row=>row.orderId===orderId));
-   const includeBlindBox=onlyHandoverEvidence&&handovers.length>0&&handovers.every((h:any)=>(h.blindBoxAllocationId||h.designationTransfer?.id)&&h.customerId===scope.customerId&&h.status!=='DRAFT');
+   // Replaying a meter submission reuses its own photo. This permission does
+   // not follow the file to another segment, download or evidence category.
+   const ownMeter=!!readingSegment&&file.purpose==='mileage'&&file.originAppId===scope.appId&&
+    file.customerId===scope.customerId&&sources[3].length>0&&sources.every((rows:any[],i:number)=>
+     i===3?rows.every(r=>r.orderId===orderId&&r.customerId===scope.customerId&&r.segmentId===readingSegment):!rows.length);
+   const includeBlindBox=ownMeter||onlyHandoverEvidence&&handovers.length>0&&handovers.every((h:any)=>(h.blindBoxAllocationId||h.designationTransfer?.id)&&h.customerId===scope.customerId&&h.status!=='DRAFT');
    await requireOrderScope(tx,scope,orderId,{includeBlindBox});
   }
   return;
@@ -107,7 +112,9 @@ export async function assertBusinessRoute(tx:any,scope:CustomerBusinessScope,pat
  );
  const handoverAction=category==='handovers'&&id&&(parts.length===3||parts.length===4&&['confirm','object'].includes(parts[3]?.toLowerCase()));
  const blindBoxHandover=handoverAction&&await blindBoxHandoverVisible(tx,scope,id);
- const includeBlindBox=!!blindBoxHandover||creditAction||category==='electronic-documents'||
+ const readingSegment=category==='usage-segments'&&parts.length===4&&parts[3]?.toLowerCase()==='readings'&&
+  request.method==='POST'&&scope.appId===luxuryAppId?id:undefined;
+ const includeBlindBox=!!readingSegment||!!blindBoxHandover||creditAction||category==='electronic-documents'||
   category==='bills'&&parts.length===4&&parts[3]?.toLowerCase()==='pay'||
   category==='payments'&&(parts.length===3||parts.length===4&&parts[3]?.toLowerCase()==='close');
  if(['technical-acceptances','virtual-acceptance'].includes(category)||category==='applications'&&!id)requireBusinessKind(scope,'STANDARD_SUBSCRIPTION');
@@ -120,5 +127,5 @@ export async function assertBusinessRoute(tx:any,scope:CustomerBusinessScope,pat
  }
  const profileFiles=category==='profile'?profileSlots.map(slot=>request.body?.[slot+'FileId']).filter(id=>id!=null):[];
  const files=[...profileFiles,...(Array.isArray(request.body?.fileIds)?request.body.fileIds:[]),...(Array.isArray(request.body?.profile?.fileIds)?request.body.profile.fileIds:[]),...(Array.isArray(request.body?.evidenceFileIds)?request.body.evidenceFileIds:[])];
- for(const id of new Set(files)){if(typeof id!=='string')return missing();await requireFileScope(tx,scope,id);}
+ for(const id of new Set(files)){if(typeof id!=='string')return missing();await requireFileScope(tx,scope,id,readingSegment);}
 }

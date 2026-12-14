@@ -1,3 +1,4 @@
+import {drawUsageBoundary,drawReceiptReady} from '../luxury-blindbox/usage-clock';
 import {newHandoverMode,archiveOnlineCompletion} from '../operations/online-handover';
 import {assertNotAssetFiles} from '../files/asset-files';
 import {refreshSegmentPeriods} from './segments';
@@ -104,7 +105,24 @@ export async function electronicSceneRevisionFacts(tx:any,old:any,input:any,requ
 }
 export async function closeAssignment(tx:any,a:any,h:any){
  const segments=await tx.usageSegment.findMany({where:{assignmentId:a.id},include:{period:true},orderBy:{startAt:'asc'}});
- for(const s of segments){if(s.startAt>h.actualAt){ensure(s.status==='OPEN'&&!s.readingId,409,'FUTURE_READING_CONFLICT','归还时间与后续已申报用量冲突');await tx.usageSegment.delete({where:{id:s.id}});continue;}if(boundaryAt(s.period.effectiveEndDate)<h.actualAt)continue;if(s.period.status==='SETTLED'&&boundaryAt(s.period.effectiveEndDate).getTime()===h.actualAt.getTime()){ensure(s.status==='FROZEN'&&s.endReadingKm===h.readingKm,409,'SETTLED_USAGE_IMMUTABLE','归还月界与已结读数不一致，不可改写历史');continue;}ensure(s.period.status!=='SETTLED',409,'SETTLED_USAGE_IMMUTABLE','不可改写已结月份');ensure(!s.endReadingKm||h.readingKm>=s.endReadingKm,409,'MILEAGE_REGRESSION','归还低于同车读数');await tx.usageSegment.update({where:{id:s.id},data:{endAt:h.actualAt,endReadingKm:h.readingKm,endHandoverId:h.id,status:'READY',revision:{increment:1}}});await tx.usagePeriod.update({where:{id:s.periodId},data:{status:'AWAITING_READING',revision:{increment:1}}});}
+ for(const s of segments){
+  const draw=drawUsageBoundary(s.period),end=draw?draw.end:+boundaryAt(s.period.effectiveEndDate);
+  if(s.startAt>h.actualAt||draw&&+s.startAt===+h.actualAt&&+s.startAt>+a.startAt){
+   ensure(s.status==='OPEN'&&!s.readingId,409,'FUTURE_READING_CONFLICT','归还时间与后续已申报用量冲突');
+   await tx.usageSegment.delete({where:{id:s.id}});continue;
+  }
+  if(end<+h.actualAt)continue;
+  if(s.period.status==='SETTLED'&&end===+h.actualAt){
+   ensure(s.status==='FROZEN'&&s.endReadingKm===h.readingKm,409,'SETTLED_USAGE_IMMUTABLE','归还月界与已结读数不一致，不可改写历史');continue;
+  }
+  ensure(s.period.status!=='SETTLED',409,'SETTLED_USAGE_IMMUTABLE','不可改写已结月份');
+  ensure(!s.endReadingKm||h.readingKm>=s.endReadingKm,409,'MILEAGE_REGRESSION','归还低于同车读数');
+  await tx.usageSegment.update({where:{id:s.id},data:{endAt:h.actualAt,endReadingKm:h.readingKm,endHandoverId:h.id,status:'READY',revision:{increment:1}}});
+  const ready=draw&&end===+h.actualAt&&drawReceiptReady(s.period,
+   await tx.usageSegment.findMany({where:{periodId:s.periodId},orderBy:{startAt:'asc'}}));
+  await tx.usagePeriod.update({where:{id:s.periodId},data:{status:ready?'READY':'AWAITING_READING',
+   ...(ready?{endReadingKm:h.readingKm}:{}),revision:{increment:1}}});
+ }
  await tx.vehicleAssignment.update({where:{id:a.id},data:{endAt:h.actualAt,endReadingKm:h.readingKm,returnHandoverId:h.id,status:'CLOSED'}});await tx.order.update({where:{id:a.orderId},data:{currentAssignmentId:null}});await tx.vehicle.update({where:{id:a.vehicleId},data:{status:'UNPUBLISHED',reservedOrderId:null,mileageKm:h.readingKm}});
 }
 export async function completeSwapHandover(tx:any,h:any,actorId:string){

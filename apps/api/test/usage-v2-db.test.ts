@@ -42,11 +42,28 @@ async function paidPack(f:Fixture){
  const {db,customer,order,service}=f,max=await db.legalDocument.aggregate({where:{type:'mileage-pack'},_max:{version:true}});
  await db.legalDocument.create({data:{type:'mileage-pack',version:(max._max.version||0)+1,title:'仅合成里程包规则',content:'本订阅期有效，退订失效，依法处理退款争议。',status:'PUBLISHED',confirmedAt:new Date(),confirmedBy:'synthetic-reviewer'}});
  const product=await db.mileagePackProduct.create({data:{id:randomUUID(),version:1,km:300,amount:30000}}),view=await service.account(order.id,customer.id),terms=view.purchaseTerms!;
- const purchase=await service.purchase(order.id,customer.id,{productId:product.id,termsVersion:terms.version,termsDocumentId:terms.documentId,termsDocumentVersion:terms.documentVersion,termsHash:terms.hash,accepted:true,idempotencyKey:randomUUID()});
- const payment=await db.payment.create({data:{billId:purchase.bill.id,customerId:customer.id,amount:purchase.bill.amount,status:'PENDING',idempotencyKey:randomUUID()}});
- const gateway=new Proxy({},{get(){return()=>{throw new Error('Real payment provider is forbidden in usage fixture');};}});
- const receipt=await new BillingService(db,gateway as any).settle(payment.id,{status:'SUCCEEDED',amount:purchase.bill.amount,transactionId:'synthetic-'+payment.id});assert.equal(receipt.reconciliationRequired,false);
- return db.mileagePurchase.findUniqueOrThrow({where:{id:purchase.purchase.id}});
+ // This case covers a historical carry-over pack on a V2 metering account.
+ // The retired V1 buy path cannot create it, even with a valid session.
+ const input={productId:product.id,termsVersion:terms.version,termsDocumentId:terms.documentId,termsDocumentVersion:terms.documentVersion,termsHash:terms.hash,accepted:true,idempotencyKey:randomUUID()};
+ await assert.rejects(service.purchase(order.id,customer.id,input),code('SESSION_EXPIRED'));
+ const session=await db.customerSession.create({data:{id:randomUUID(),customerId:customer.id,expiresAt:new Date(Date.now()+600000)}});
+ await assert.rejects(service.purchase(order.id,customer.id,input,session.id),code('PACK_CATALOG_REQUIRED'));
+ const bill=await db.bill.create({data:{customerId:customer.id,orderId:order.id,type:'MILEAGE_PACK',sequence:1,amount:product.amount,
+  dueDate:f.account.periods[0].startDate,description:'本地历史里程包',status:'PENDING'}});
+ const historical=await db.mileagePurchase.create({data:{accountId:f.account.id,customerId:customer.id,orderId:order.id,
+  productId:product.id,productVersion:product.version,km:product.km,amount:product.amount,billId:bill.id,applicableFromSequence:1,
+  termsSnapshot:{...terms,accepted:true},acceptedAt:bill.dueDate,idempotencyKey:randomUUID(),requestHash:randomUUID()}});
+ const identity={appId:'app-for-isolated-test',merchantId:'merchant-for-isolated-test',payerOpenId:customer.openId!};
+ const payment=await db.payment.create({data:{...identity,billId:bill.id,customerId:customer.id,amount:bill.amount,status:'PENDING',idempotencyKey:randomUUID()}});
+ const gateway=new Proxy({},{get(_,name){
+  if(name==='identityForApp')return (appId:string)=>{assert.equal(appId,identity.appId);return identity;};
+  return()=>{throw Error('Real payment provider is forbidden in usage fixture');};
+ }});
+ const billing=new BillingService(db,gateway as any);
+ const event={...identity,status:'SUCCEEDED' as const,amount:bill.amount,transactionId:'synthetic-'+payment.id};
+ await assert.rejects(billing.settle(payment.id,{...event,payerOpenId:'other'}),code('PAYMENT_IDENTITY_MISMATCH'));
+ const receipt=await billing.settle(payment.id,event);assert.equal(receipt.reconciliationRequired,false);
+ return db.mileagePurchase.findUniqueOrThrow({where:{id:historical.id}});
 }
 async function ready(f:Fixture){
  f.setNow(new Date('2026-02-28T04:00:00Z'));

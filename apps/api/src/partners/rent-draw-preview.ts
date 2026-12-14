@@ -9,6 +9,7 @@ import {requireSignedBlindBoxR4} from '../luxury-blindbox/r4-contract';
 import {blindBoxReservationStore} from '../luxury-blindbox/reservations-store';
 import {freezeUsagePricing} from '../usage/pricing';
 import {day,shanghaiDay} from '../usage/rules';
+import {drawSlotSource} from '../luxury-blindbox/usage-clock';
 import {drawMonth,drawPeriodsTouched,signedMonths} from './rent-draw-month';
 import {monthSource,paidBaseRent,type BaseRentFunds} from './rent-service-funds';
 import {reviewedSupplies,verifyReceiptSources,type Reader,type Verified} from './rent-service-source';
@@ -29,7 +30,9 @@ async function signedDrawSource(tx:Tx,reader:Reader,orderId:string,now:Date){
  monthSource(r&&r.orderId===orderId&&r.customerId===customerId&&r.appId===signed.appId&&r.status==='PROMOTED'&&
   r.allocationId&&r.packageHash===signed.packageHash&&r.ruleVersionId===signed.ruleVersionId&&
   r.startsAt>=signed.effectiveAt&&chain.original.contractId===signed.contractId);
- const calendar=signedMonths(r.id,r.startsAt,r.endsAt,r.segmentMonths);
+ const initial=await tx.luxuryBlindBoxCustody.findFirst({where:{orderId,customerId,contractId:signed.contractId,
+  segmentReservationId:r.id,allocationId:r.allocationId},select:{deliveryHandoverId:true,deliveredAt:true}});
+ monthSource(initial);
  const [a,contract,account,bills,identity]=await Promise.all([
   tx.luxuryBlindBoxAllocation.findUnique({where:{id:r.allocationId}}),
   tx.contract.findFirst({where:{id:signed.contractId,orderId,customerId,kind:'SUBSCRIPTION',executionMode:'ELECTRONIC',
@@ -44,10 +47,12 @@ async function signedDrawSource(tx:Tx,reader:Reader,orderId:string,now:Date){
   a.poolVersionId===r.poolVersionId&&a.ruleVersionId===r.ruleVersionId&&a.sourceKey==='reservation:'+r.id&&
   proof.success&&proof.data.contractId===signed.contractId&&proof.data.signedFileId===contract?.signedFileId&&
   proof.data.archiveVersionId===chain.original.archiveVersionId&&proof.data.packageHash===r.packageHash&&proof.data.reservationId===r.id);
- const pricing=canonicalHash(freezeUsagePricing(order.finalPlanSnapshot));
+ const pricing=freezeUsagePricing(order.finalPlanSnapshot);
  monthSource(account&&account.customerId===customerId&&account.policyVersion===signed.ruleVersionId&&
-  day(account.startedOn)===shanghaiDay(r.startsAt)&&canonicalHash(account.pricingSnapshot)===pricing&&
-  account.periods.length===calendar.length);
+  canonicalHash(account.pricingSnapshot)===canonicalHash(pricing));
+ const {anchor}=drawSlotSource(account.periods,r,initial,pricing);
+ const calendar=signedMonths(r.id,r.startsAt,r.endsAt,r.segmentMonths,new Date(anchor));
+ monthSource(day(account.startedOn)===shanghaiDay(new Date(anchor)));
  const {paidBillIds,paymentIds}=proof.data;
  monthSource(bills.length===calendar.length+1&&paidBillIds.length===bills.length&&
   bills.every((b,i)=>b.id===paidBillIds[i]&&b.sequence===i&&initialBlindBoxBillMatches(r,b))&&
@@ -61,21 +66,21 @@ async function signedDrawSource(tx:Tx,reader:Reader,orderId:string,now:Date){
     p.payerOpenId===identity.openId&&p.providerTransactionId?.trim()&&p.succeededAt&&p.succeededAt>=signed.effectiveAt&&p.succeededAt<expiresAt);
   return valid?funds:{...funds,verified:false,cashFen:0,depositFen:0,payments:[]};
  }
- return {calendar,account,monthlyReceipt,pricing};
+ return {calendar,account,monthlyReceipt};
 }
 
 export async function drawRentSource(tx:Tx,reader:Reader,focus:Verified,now:Date){
  const {orderId,customerId}=focus.drive;
- const {calendar,account,monthlyReceipt,pricing}=await signedDrawSource(tx,reader,orderId,now);
+ const {calendar,account,monthlyReceipt}=await signedDrawSource(tx,reader,orderId,now);
  const slots=drawPeriodsTouched(calendar,focus.drive);
  ensure(slots.length,409,'C03_MONTH_RULE','该段未落入原签抽卡服务月');
  const supplies=await reviewedSupplies(tx,reader,focus,now,slots);
  const result=[];
  for(const slot of slots){
   const p=account.periods[slot.month-1];
-  monthSource(p&&p.orderId===orderId&&p.sequence===slot.month&&canonicalHash(p.pricingSnapshot)===pricing&&
+  monthSource(p&&p.orderId===orderId&&p.sequence===slot.month&&
    day(p.startDate)===shanghaiDay(new Date(slot.start))&&day(p.endDate)===shanghaiDay(new Date(slot.end))&&
-   +p.effectiveEndDate===+p.endDate);
+   +p.effectiveEndDate<=+p.endDate);
   const funds=await monthlyReceipt(slot.month);
   const data=drawMonth({orderId,customerId,slot,supplies,funds,now:+now});
   result.push({data,payments:funds.payments});

@@ -1,3 +1,4 @@
+import {drawClockRows} from './usage-clock';
 import type {Prisma} from '@prisma/client';
 import {ensure} from '../common/errors';
 import {audit,notify} from '../common/data';
@@ -148,13 +149,13 @@ export async function completeBlindBoxDelivery(tx:Tx,handoverId:string,actorId:s
  await requireElectronicCustomerIdentity(tx,h.customerId);
  const allocation=await tx.vehicleAssignment.create({data:{orderId:h.orderId,customerId:h.customerId,vehicleId:source.vehicleId,
   deliveryHandoverId:h.id,startAt:h.actualAt,startReadingKm:h.readingKm}});
- const firstDay=shanghaiDay(source.reservation.startsAt);
+ const firstDay=shanghaiDay(h.actualAt);
  if(source.initial){
   ensure(!await tx.usageAccount.count({where:{orderId:h.orderId}}),409,'USAGE_EXISTS','本单已有服务月，请核对首次交付');
   const pricing=freezeUsagePricing(source.order.finalPlanSnapshot);
   await tx.usageAccount.create({data:{orderId:h.orderId,customerId:h.customerId,policyVersion:source.contract.ruleVersionId,
-   pricingSnapshot:pricing,startedOn:new Date(firstDay),periods:{create:periods(firstDay,source.reservation.segmentMonths).map((period,index)=>({
-    ...period,orderId:h.orderId,pricingSnapshot:pricing,...(index===0?{startReadingKm:h.readingKm}:{})}))}}});
+   pricingSnapshot:pricing,startedOn:new Date(firstDay),periods:{create:drawClockRows(source.reservation,h.id,h.actualAt,pricing).map((period,index)=>({
+    ...period,orderId:h.orderId,...(index===0?{startReadingKm:h.readingKm}:{})}))}}});
  }else ensure(await tx.usageAccount.count({where:{orderId:h.orderId,customerId:h.customerId,policyVersion:source.contract.ruleVersionId}}),
   409,'USAGE_NOT_ACTIVE','无法匹配本次轮换的原服务月');
  await openSegments(tx,allocation);

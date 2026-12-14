@@ -1,0 +1,85 @@
+import {ensure} from '../common/errors';
+import {canonicalHash} from '../customers/types';
+import {day,periods,shanghaiDay} from '../usage/rules';
+import {blindBoxR4RuleVersion} from './r4-documents';
+import {serviceBounds} from './segment-policy';
+
+type Source={id:string;startsAt:Date;endsAt:Date;segmentMonths:number};
+type Delivery={deliveryHandoverId:string;deliveredAt:Date};
+type Row={sequence?:number;pricingSnapshot?:unknown;startDate?:Date;endDate?:Date;effectiveEndDate?:Date};
+function valid(ok:unknown):asserts ok{
+ ensure(ok,409,'BLIND_BOX_CLOCK_SOURCE','请核对抽卡服务月与本段实际交付、约定时段和用量记录');
+}
+
+export function drawClockRows(reservation:Source,deliveryId:string,actual:Date,pricing:{policyVersion:string}){
+ const {id,startsAt,endsAt,segmentMonths}=reservation;
+ valid(id&&deliveryId&&pricing.policyVersion===blindBoxR4RuleVersion&&actual>=startsAt&&actual<endsAt&&
+  serviceBounds(+startsAt,segmentMonths).at(-1)!.end===+endsAt);
+ const anchor=+actual,limit=+endsAt;
+ const slots=serviceBounds(anchor,segmentMonths);
+ return periods(shanghaiDay(actual),segmentMonths).map(p=>{
+  const {month,start,end}=slots[p.sequence-1];
+  const drawClock={schema:'ACTUAL_DELIVERY_V1',reservationId:id,deliveryId,anchor,limit,month};
+  // A missing month needs operator review. Do not extend a signed vehicle window
+  // or create negative usage even if the first handover is severely delayed.
+  const until=Math.max(start,Math.min(end,limit));
+  return {...p,effectiveEndDate:new Date(shanghaiDay(new Date(until))),pricingSnapshot:{...pricing,drawClock}};
+ });
+}
+
+export function drawUsageBoundary(p:Row){
+ const pricing=p.pricingSnapshot as {policyVersion?:string;drawClock?:any}|null;
+ if(!pricing||!Object.hasOwn(pricing,'drawClock'))return null;
+ const c=pricing.drawClock;
+ valid(pricing.policyVersion===blindBoxR4RuleVersion&&c?.schema==='ACTUAL_DELIVERY_V1'&&
+  typeof c.deliveryId==='string'&&c.deliveryId&&typeof c.reservationId==='string'&&c.reservationId&&
+  c.month===p.sequence&&Number.isSafeInteger(c.limit)&&c.limit>c.anchor);
+ const slot=serviceBounds(c.anchor,c.month).at(-1)!;
+ const end=Math.max(slot.start,Math.min(slot.end,c.limit));
+ valid(p.startDate&&day(p.startDate)===shanghaiDay(new Date(slot.start))&&
+  p.endDate&&day(p.endDate)===shanghaiDay(new Date(slot.end))&&
+  p.effectiveEndDate&&day(p.effectiveEndDate)===shanghaiDay(new Date(end)));
+ return {start:slot.start,end,nominalEnd:slot.end,limited:end<slot.end,anchor:c.anchor as number,
+  deliveryId:c.deliveryId as string,reservationId:c.reservationId as string};
+}
+
+/** A date-only R4 snapshot is still readable. Do not guess a midnight handover. */
+export function needsDrawClock(p:Row & {account?:{policyVersion?:string}}){
+ const pricing=p.pricingSnapshot as {policyVersion?:string}|null;
+ return (pricing?.policyVersion===blindBoxR4RuleVersion||p.account?.policyVersion===blindBoxR4RuleVersion)
+  &&!drawUsageBoundary(p);
+}
+
+export function canRecordDrawBoundary(p:Row,at:Date){
+ const b=drawUsageBoundary(p);
+ return b?b.start<b.end&&+at>=b.end&&shanghaiDay(at)===shanghaiDay(new Date(b.end)):!needsDrawClock(p);
+}
+
+export function drawSlotSource(rows:Row[],s:Source,h:Delivery,pricing:{policyVersion:string}){
+ valid(rows.length===s.segmentMonths);
+ const legacy=!drawUsageBoundary(rows[0]);
+ const expected=legacy?periods(shanghaiDay(s.startsAt),s.segmentMonths).map(p=>({...p,pricingSnapshot:pricing})):
+  drawClockRows(s,h.deliveryHandoverId,h.deliveredAt,pricing);
+ for(const [i,p] of rows.entries()){
+  const e=expected[i];
+  valid(p.sequence===e.sequence&&p.startDate&&+p.startDate===+e.startDate&&p.endDate&&+p.endDate===+e.endDate&&
+   p.effectiveEndDate&&+p.effectiveEndDate===+e.effectiveEndDate&&
+   canonicalHash(p.pricingSnapshot)===canonicalHash(e.pricingSnapshot));
+ }
+ return {anchor:legacy?+s.startsAt:+h.deliveredAt,legacy};
+}
+
+type Reading={status:string;startAt:Date;endAt:Date|null;endReadingKm:number|null;readingId?:string|null};
+export function drawReceiptReady(p:Row,rows:Reading[]){
+ const b=drawUsageBoundary(p);
+ if(!b||b.limited||!rows.length)return false;
+ let cursor=b.start;
+ for(const r of rows){
+  if(r.status!=='READY'||!Number.isSafeInteger(r.endReadingKm)||r.endReadingKm!<0||+r.startAt!==cursor)return false;
+  // An independently approved boundary reading closes a through-going car.
+  const stop=r.endAt?+r.endAt:r.readingId?b.end:NaN;
+  if(!Number.isSafeInteger(stop)||stop<=cursor||stop>b.end)return false;
+  cursor=stop;
+ }
+ return cursor===b.end;
+}

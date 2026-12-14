@@ -1,3 +1,4 @@
+import {drawUsageBoundary} from '../luxury-blindbox/usage-clock';
 import {requireOfflineHandoverReady} from '../offline-documents/handover';
 import {assertRealVehicle} from '../virtual-acceptance/scope';
 import {ensure} from '../common/errors';
@@ -49,7 +50,9 @@ export async function openSegments(tx:any,a:any,legacy=false,scope?:{serviceStag
   scoped=scope.scenarioChangeId&&stage.kind==='INITIAL'?{accountId:account.id,sequence:{gte:stage.firstPeriodSequence,lte:stage.lastPeriodSequence},OR:[{serviceStageId:null},{serviceStageId:stage.id}]}:{serviceStageId:scope.serviceStageId,accountId:account.id};
  }
  const periods=await tx.usagePeriod.findMany({where:{orderId:a.orderId,...scoped,status:{not:'CANCELLED'}},orderBy:{sequence:'asc'}});
- for(let i=0;i<periods.length;i++){const p=periods[i],start=boundaryAt(p.startDate),end=boundaryAt(p.effectiveEndDate);if(end<=a.startAt||(a.endAt&&start>a.endAt))continue;
+ for(let i=0;i<periods.length;i++){const p=periods[i],draw=drawUsageBoundary(p);
+  const start=draw?new Date(draw.start):boundaryAt(p.startDate),end=draw?new Date(draw.end):boundaryAt(p.effectiveEndDate);
+  if(end<=a.startAt||(a.endAt&&start>a.endAt)||draw&&(end<=start||a.endAt&&+start===+a.endAt))continue;
  const startsHere=a.startAt>=start,endsHere=a.endAt&&a.endAt<=end;
  await assertRealVehicle(tx,a.vehicleId);
  await tx.usageSegment.upsert({where:{periodId_assignmentId:{periodId:p.id,assignmentId:a.id}},create:{periodId:p.id,assignmentId:a.id,vehicleId:a.vehicleId,startAt:startsHere?a.startAt:start,endAt:endsHere?a.endAt:null,startReadingKm:startsHere?a.startReadingKm:legacy?p.startReadingKm:null,endReadingKm:endsHere?a.endReadingKm:legacy?p.endReadingKm:null,readingId:legacy?p.readingId:null,endHandoverId:endsHere?a.returnHandoverId:null,status:p.status==='SETTLED'?'FROZEN':endsHere||legacy&&p.status==='READY'?'READY':legacy&&p.status==='REVIEW_PENDING'?'REVIEW_PENDING':'OPEN'},update:{}});
