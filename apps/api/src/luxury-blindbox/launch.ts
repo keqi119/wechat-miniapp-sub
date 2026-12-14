@@ -35,17 +35,18 @@ const release=approvedLaunch('03e79a7ce9f5ac241e9b8f0bd544d5acbab1fef1203c2116e5
 type CatalogModel={id:string;brand:string;name:string;modelYear:number|null};
 const modelName=(name:string)=>name.normalize('NFKD').replace(/\p{Mark}/gu,'').toLowerCase().replace(/[\s_\-]/g,'');
 
-export function buildBlindBoxLaunchReview(catalog:readonly CatalogModel[]){
+export function buildBlindBoxLaunchReview(catalog:readonly CatalogModel[],groupAcrossYears=false){
+ const indexed=catalog.map(({id,brand,name,modelYear})=>({id,modelYear,brand:modelName(brand),name:modelName(name)}));
  const {packages,launchRoster}=release();
  return packages.map(pkg=>({
   ...pkg,status:'REVIEW_REQUIRED' as const,validityMonths:12,minimumMonths:3,minimumSegmentMonths:1,
   depositFen:pkg.monthlyFen*2,minimumRentFen:pkg.monthlyFen*3,kilometersPerMonth:1500,excessMileageFen:1500,
   models:launchRoster.filter(([,key])=>key===pkg.key).map(([reference,,groupKey,brand,year,label,alias])=>{
    const labels=[label,...(alias?[alias]:[])].map(modelName);
-   const candidateModelIds=catalog.filter(model=>{
-    const variants=brandNames[brand].map(modelName);
-    if(!variants.includes(modelName(model.brand))||model.modelYear!==year)return false;
-    const name=modelName(model.name);
+   const variants=brandNames[brand].map(modelName);
+   const candidateModelIds=indexed.filter(model=>{
+    if(!variants.includes(model.brand)||(!groupAcrossYears&&model.modelYear!==year))return false;
+    const name=model.name;
     return labels.some(label=>name===label||variants.some(variant=>name===variant+label));
    }).map(model=>model.id).sort();
    return {reference,groupKey,brand,year,label,scarce:groupKey==='STO',candidateModelIds};

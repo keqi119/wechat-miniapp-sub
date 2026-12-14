@@ -10,8 +10,9 @@ import {offersPath,type Offer} from './luxury/models';
 import {RestorationCalendarEditor} from './luxury/restoration-calendar';
 import type {CalendarDocument} from './luxury/restoration-calendar-model';
 import {dailyRentDescription,mainCarR4Documents,workbenchProductProgress,workbenchRules,workbenchRuleHref,workbenchRuleState,workbenchSourceState,type WorkbenchDocument} from './luxury-product-workbench-model';
-import {ProductPublishingList,ProductPublishingSteps,type OfferOperation,type PricingVersion,type WorkbenchSceneOffer} from './luxury-product-publishing';
+import {ProductPublishingList,ProductPublishingSteps,type ProductTab,type OfferOperation,type PricingVersion,type WorkbenchSceneOffer} from './luxury-product-publishing';
 import './luxury-product-workbench.css';
+import './luxury/term-workbench.css';
 
 type Section='pricing'|'offers'|'scene'|'rules';
 const count=(value:number|null|undefined)=>value==null?'—':String(value);
@@ -38,6 +39,10 @@ export function LuxuryWorkbenchOverview({guardAlbum,albumDisabled,section,record
  const [offerOperation,setOfferOperation]=useState<OfferOperation>(restoredOffer);
  const [productId,setProductId]=useState(()=>hashParams().get('record')||'');
  const [versionId,setVersionId]=useState(()=>hashParams().get('versionId')||'');
+ const [tab,setTab]=useState<ProductTab>(()=>{
+  const view=hashParams().get('view');
+  return view==='preview'||view==='album'?view:view==='supply'||view==='stock'||view==='offer'?'supply':'pricing';
+ });
  const [showStock,setShowStock]=useState(()=>hashParams().get('view')==='stock');
  const [saved,setSaved]=useState<CalendarDocument[]>([]);
  const [noticeReceipts,setNoticeReceipts]=useState<WorkbenchDocument[]>([]);
@@ -92,8 +97,9 @@ export function LuxuryWorkbenchOverview({guardAlbum,albumDisabled,section,record
   const hash='#luxury-product-workbench?'+params;
   if(window.location.hash!==hash){window.history.replaceState(window.history.state,'',hash);window.dispatchEvent(new Event('process-location'));}
  };
- const chooseProduct=(id:string,version?:string)=>{
-  setProductId(id);setVersionId(version||'');setOperation(null);setShowStock(false);rememberProduct(id,version);
+ const chooseProduct=(id:string,version?:string,next:ProductTab='pricing')=>{
+  setTab(next);
+  setProductId(id);setVersionId(version||'');setOperation(null);setShowStock(false);rememberProduct(id,version,next==='pricing'?'details':next);
  };
  useEffect(()=>{
   if(recordId){setProductId(recordId);setVersionId('');setOperation('pricing');focusOperation();}
@@ -103,14 +109,15 @@ export function LuxuryWorkbenchOverview({guardAlbum,albumDisabled,section,record
  useEffect(()=>{
   if(savedProductId){chooseProduct(savedProductId);scroll('luxury-product-steps');}
  },[savedProductId]);
- const openPricing=(id?:string)=>{setShowStock(false);setOperation('pricing');onPricingRecord(id);focusOperation();};
+ const openPricing=(id?:string)=>{setProductId(id??'');setVersionId('');setTab('pricing');setShowStock(false);setOperation('pricing');onPricingRecord(id);focusOperation();};
  const openOffers=(options:OfferOperation)=>{
   if(selected&&selectedSource)rememberProduct(selected.id,selectedSource.id,options.selectedId&&!options.append?'offer':'details',options.append?undefined:options.selectedId);
   setOfferOperation(options);setOperation('offers');focusOperation();
  };
  const closeOperation=()=>{
   setOperation(null);
-  if(selected&&selectedSource)rememberProduct(selected.id,selectedSource.id,showStock?'stock':'details');
+  if(selected&&selectedSource)rememberProduct(selected.id,selectedSource.id,showStock?'stock':tab==='pricing'?'details':tab);
+  scroll('luxury-product-steps');
  };
  const rememberSavedOffer=(id:string)=>{
   const {productId,sourceVersionId}=offerOperation;
@@ -125,6 +132,22 @@ export function LuxuryWorkbenchOverview({guardAlbum,albumDisabled,section,record
  };
 
  return <div className="luxury-workbench-overview">
+  <section className="luxury-workbench-card" aria-labelledby="luxury-publishing-title" id="luxury-workbench-pricing">
+   <header><h2 id="luxury-publishing-title">主驾车型</h2><div className="luxury-workbench-row-actions">
+    <button className="button" disabled={locked} onClick={()=>scroll('luxury-workbench-rules')}>规则与文书</button>
+    <button className="button" disabled={locked||!documents} onClick={()=>openCalendar()}>配置排期日历</button>
+    {canDraft?<button className="button primary" disabled={locked} onClick={()=>openPricing()}>新增车型定价</button>:null}
+   </div></header>
+   {readState(sources)}{readState(offerRead)}{readState(sceneRead)}
+   {products.length?<ProductPublishingList products={products} selected={selected?.id} locked={locked} edit={canDraft?openPricing:undefined}
+    choose={(id,next)=>{chooseProduct(id,undefined,next);scroll('luxury-product-steps');}}/>:sources.value?<p className="luxury-workbench-empty">点击“新增车型定价”建立首个主驾产品。</p>:null}
+   {productId&&sources.value&&!selected?<p className="luxury-workbench-warning">未找到所选豪车产品，请在上方重新选择。</p>:null}
+  </section>
+  <div id="luxury-product-steps">{!operation&&selected&&selectedSource?<ProductPublishingSteps tab={tab} setTab={next=>{setTab(next);rememberProduct(selected.id,selectedSource.id,next==='pricing'?'details':next);}} guardAlbum={guardAlbum} albumDisabled={albumDisabled} key={selectedSource.id} product={selected} source={selectedSource} mainTemplateReady={selectedTemplatesReady} upgradeAvailable={offer=>canUpgrade&&(!dailyRentPolicyIds.has(offer.policyDraft.scenePolicyDocumentId??'')||offer.policyDraft.monthlyPolicyDocumentId!==dayRules[2].active?.id)} refreshVersion={refreshVersion} locked={locked} canDraft={canDraft} canOffer={canOffer} offersKnown={!!offerRead.value} showStock={showStock} toggleStock={()=>{setShowStock(!showStock);rememberProduct(selected.id,selectedSource.id,showStock?'details':'stock');}} chooseSource={id=>chooseProduct(selected.id,id,tab)} openPricing={()=>openPricing(selected.id)} openOffers={openOffers} openCalendar={openCalendar} executePricing={executePricing}/>:null}</div>
+  {operation?<section className="luxury-workbench-operation" ref={operationRef} aria-label={operation==='pricing'?'主驾定价操作区':'主驾商品操作区'}>
+   <header><h2>{operation==='pricing'?'主驾定价配置':'主驾商品配置'}</h2><button className="button" disabled={locked} onClick={closeOperation}>返回车型详情</button></header>{operation==='pricing'?pricing:offers(offerOperation,rememberSavedOffer)}
+  </section>:null}
+  <div id="lt-platform-status">
   <div className="luxury-workbench-stats" aria-label="豪车产品结构概况">
    <div><span>车型定价产品</span><strong>{count(sourceState.total)}</strong><small>{count(sourceState.currentPublished)} 个已发布分段版本{sourceState.legacyPublished?` · ${sourceState.legacyPublished} 个连续版本待追加`:''}</small></div>
    <div><span>主驾商品</span><strong>{count(offerCounts?.published)}</strong><small>已发布 · {count(offerCounts?.drafts)} 个草稿</small></div>
@@ -133,19 +156,7 @@ export function LuxuryWorkbenchOverview({guardAlbum,albumDisabled,section,record
   </div>
   <WorkbenchAdmission refreshVersion={refreshVersion} locked={locked} scenes={sceneRead.value}
    offers={offerRead.value} showRules={()=>scroll('luxury-workbench-rules')} showCalendar={openCalendar} showProducts={()=>scroll('luxury-workbench-pricing')}/>
-  <section className="luxury-workbench-card" aria-labelledby="luxury-publishing-title" id="luxury-workbench-pricing">
-   <header><h2 id="luxury-publishing-title">产品配置与发布</h2><div className="luxury-workbench-row-actions">
-    {canDraft?<button className="button primary" disabled={locked} onClick={()=>openPricing()}>登记定价</button>:null}
-    <button className="button" disabled={locked||!documents} onClick={()=>openCalendar()}>配置排期日历</button>
-   </div></header>
-   {readState(sources)}{readState(offerRead)}{readState(sceneRead)}
-   {products.length?<ProductPublishingList products={products} selected={selected?.id} locked={locked} choose={id=>{chooseProduct(id);scroll('luxury-product-steps');}}/>:sources.value?<p className="luxury-workbench-empty">点击“登记定价”建立首个分段主驾产品。</p>:null}
-   {productId&&sources.value&&!selected?<p className="luxury-workbench-warning">未找到所选豪车产品，请在上方重新选择。</p>:null}
-  </section>
-  <div id="luxury-product-steps">{selected&&selectedSource?<ProductPublishingSteps guardAlbum={guardAlbum} albumDisabled={albumDisabled} key={selectedSource.id} product={selected} source={selectedSource} mainTemplateReady={selectedTemplatesReady} upgradeAvailable={offer=>canUpgrade&&(!dailyRentPolicyIds.has(offer.policyDraft.scenePolicyDocumentId??'')||offer.policyDraft.monthlyPolicyDocumentId!==dayRules[2].active?.id)} refreshVersion={refreshVersion} locked={locked} canDraft={canDraft} canOffer={canOffer} offersKnown={!!offerRead.value} showStock={showStock} toggleStock={()=>{setShowStock(!showStock);rememberProduct(selected.id,selectedSource.id,showStock?'details':'stock');}} chooseSource={id=>chooseProduct(selected.id,id)} openPricing={()=>openPricing(selected.id)} openOffers={openOffers} openCalendar={openCalendar} executePricing={executePricing}/>:null}</div>
-  {operation?<section className="luxury-workbench-operation" ref={operationRef} aria-label={operation==='pricing'?'主驾定价操作区':'主驾商品操作区'}>
-   <header><h2>{operation==='pricing'?'主驾定价配置':'主驾商品配置'}</h2><button className="button" disabled={locked} onClick={closeOperation}>收起办理区</button></header>{operation==='pricing'?pricing:offers(offerOperation,rememberSavedOffer)}
-  </section>:null}
+  </div>
   <section className="luxury-workbench-rules" id="luxury-workbench-rules" aria-labelledby="luxury-rules-title">
    <header><div><h2 id="luxury-rules-title">规则配置与当前版本</h2><p>新商品选用配套的里程与场景政策。已签订单按签约版本履行。</p></div><button className="button" disabled={locked} onClick={documentRead.retry}>刷新规则状态</button></header>
    {readState(documentRead)}

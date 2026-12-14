@@ -16,6 +16,7 @@ export function storedProductDraft(version:any):ProductDraft{
  if(version.businessKind==='LUXURY_MAINCAR'||version.businessKind==='LUXURY_LEGACY'&&version.configurationVersion!==2)keys.push('businessKind','configurationVersion');
  if(version.configurationVersion===2)keys.push('configurationVersion','baseFeeAmount','mileageMonthlyFeeAmount','swapPolicy');else keys.push('monthlyFeeAmount','energyDescription');
  if(version.customerBaas!=null)keys.push('customerBaas');
+ if(version.termDepositAmounts!=null)keys.push('termDepositAmounts');
  if(version.termMonthlyFees!=null)keys.push('termMonthlyFees');
  if(version.scarceVehicle!=null)keys.push('scarceVehicle');
  if(version.minimumTermMonths!=null)keys.push('minimumTermMonths');

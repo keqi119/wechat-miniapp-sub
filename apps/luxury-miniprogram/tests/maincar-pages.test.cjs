@@ -1,5 +1,37 @@
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
 const billingPolicy='MAINCAR_30D_PREPAID_V1';
+test('detail selects the term before applying, retains it on return and passes no client-side amounts',async()=>{
+ let detail,url;
+ const prices=[3,6,12].map((months,i)=>({months,monthlyFeeAmount:4512300-i*400000,depositAmount:[7200000,6000001,5500000][i],monthlyFeeText:'月'+months,depositText:'保'+months}));
+ const offer={id:'offer',canApply:true,segmented:true,monthlyApplication:true,termPrices:prices,snapshotHash:'a'.repeat(64),
+  termMonthlyFees:{3:4512300,6:4112300,12:3712300},termDepositAmounts:{3:7200000,6:6000001,12:5500000}};
+ const api={getMainCarOffer:async()=>offer};
+ const utils={load:async(p,fn)=>p.setData({...await fn(),loading:false}),go:v=>url=v};
+ const dir=path.join(__dirname,'../src/pages/maincar-detail/');
+ vm.runInNewContext(fs.readFileSync(dir+'index.js','utf8'),{Page:p=>detail=p,require:id=>id.endsWith('vehicle-presentation')?{featureFor:()=>null,presentationFor:()=>null}:id.includes('services')?api:utils});
+ detail.setData=v=>Object.assign(detail.data,v);detail.onLoad({id:'offer'});await detail.onShow();
+ detail.chooseMonths({currentTarget:{dataset:{months:'6'}}});
+ detail.chooseMonths({currentTarget:{dataset:{months:'1'}}});
+ assert.equal(detail.data.selectedTerm.depositAmount,6000001);
+ await detail.onShow();detail.apply();
+ assert.equal(url,'/pages/maincar-application/index?id=offer&months=6');
+ const h=form(),p=h.page;
+ p.onLoad({id:'offer',months:'6'});h.service.getMainCarOffer=api.getMainCarOffer;await p.onShow();
+ assert.equal(p.data.subscriptionMonths,6);assert.equal(p.data.depositFen,6000001);assert.equal(p.data.firstMonthRentFen,4112300);
+ assert.equal(p.data.guaranteeText,'保6');assert.equal(p.data.editMonths,false);
+ p.accept({detail:{value:['yes']}});await p.onShow();assert.equal(p.data.accepted,true);
+ h.switchTo('another');await p.onShow();assert.equal(p.data.subscriptionMonths,3);assert.equal(p.data.accepted,false);
+ const view=fs.readFileSync(dir+'index.wxml','utf8');
+ assert.match(view,/bindtap="chooseMonths"/);assert.match(view,/selectedTerm.totalText/);
+ assert.ok(view.indexOf('chooseMonths')<view.indexOf('费用与用车范围'));
+ // A priced catalogue with checkout deliberately closed must still allow a non-submitting review.
+ offer.canApply=false;offer.monthlyApplication=false;url='';
+ await detail.onShow();detail.apply();assert.equal(url,'/pages/maincar-application/index?id=offer&months=6');
+ assert.equal(detail.data.previewOnly,true);assert.equal(detail.data.entry.canApply,false);
+ assert.match(view,/previewOnly/);
+ offer.monthlyApplication=true;url='';await detail.onShow();detail.apply();assert.equal(url,'');
+ assert.equal(detail.data.previewOnly,false);
+});
 test('monthly enrollment selects total duration, never an initial stint, and old servers cannot charge the new durations',async()=>{
  const h=form(),p=h.page,offer={id:'offer',segmented:true,months:3,canApply:true,snapshotHash:'a'.repeat(64)};
  h.service.getMainCarOffer=async()=>offer;

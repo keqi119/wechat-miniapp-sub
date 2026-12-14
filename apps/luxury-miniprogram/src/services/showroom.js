@@ -16,7 +16,8 @@ function showroomSlides(rows,packages){
   if(!row?.id||seen.has(row.id))continue;
   seen.add(row.id);
   const represented=new Set();
-  const priceFen=row.termMonthlyFees?.[12]??row.monthlyFeeAmount;
+  const range=row.hasPriceRange??!!row.termMonthlyFees;
+  const priceFen=row.lowestFeeFen??row.termMonthlyFees?.[12]??row.monthlyFeeAmount;
   const price=row.lowestMonthlyFeeText||row.monthlyFeeText;
   for(const model of row.models?.length?row.models:[null]){
    const brand=clean(model?.brand),name=model ? presentationFor([model])?.name || clean(model.name) : '';
@@ -24,7 +25,7 @@ function showroomSlides(rows,packages){
    let slide=groups.get(key);
    if(!slide){
     slide={key,kind:'maincar',brand,name:name||row.title,models:[],offers:[],yearMin:row.yearMin,yearMax:row.yearMax,
-     priceFen,price,hasPriceRange:!!row.termMonthlyFees};
+     priceFen,price,hasPriceRange:range};
     groups.set(key,slide);
    }
    if(model&&!slide.models.some(v=>v.modelYear===model.modelYear))slide.models.push(model);
@@ -35,10 +36,10 @@ function showroomSlides(rows,packages){
    if(represented.has(key))continue;
    represented.add(key);
    match(slide,row);
-   slide.offers.push({id:row.id,title:row.title,price,...(row.termMonthlyFees?{starting:true}:{}),canApply:row.canApply});
+   slide.offers.push({id:row.id,title:row.title,price,...(range?{starting:true}:{}),canApply:row.canApply});
    slide.yearMin=Math.min(slide.yearMin,row.yearMin);
    slide.yearMax=Math.max(slide.yearMax,row.yearMax);
-   if(row.termMonthlyFees||priceFen!==slide.priceFen)slide.hasPriceRange=true;
+   if(range||priceFen!==slide.priceFen)slide.hasPriceRange=true;
    if(priceFen<slide.priceFen){slide.priceFen=priceFen;slide.price=price;}
   }
  }

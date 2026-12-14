@@ -31,7 +31,7 @@ export function useRead<T>(load:(signal?:AbortSignal)=>Promise<T>){
  useEffect(()=>{const controller=new AbortController();set(undefined);load(controller.signal).then(value=>{if(!controller.signal.aborted)set({load,value});},error=>{if(!controller.signal.aborted)set({load,error});});return()=>controller.abort();},[load,attempt]);
  return {...(state?.load===load?state:{}),retry:()=>retry(n=>n+1)};
 }
-export type Action={path:string;body:Record<string,unknown>;label:string;readPath:string;source?:boolean;fixedRead?:boolean;relatedReads?:string[];sourcePublication?:{productId:string;versionId:string};offerVoidId?:string;packageWrite?:PackageWriteReadback};
+export type Action={path:string;body:Record<string,unknown>;label:string;readPath:string;source?:boolean;updatePricingDraftId?:string;fixedRead?:boolean;relatedReads?:string[];sourcePublication?:{productId:string;versionId:string};offerVoidId?:string;packageWrite?:PackageWriteReadback};
 export type Execute=(action:Action)=>Promise<void>;
 // A resource can reject an operation while the authenticated session remains valid.
 class PermissionDenial extends Error {
@@ -78,6 +78,14 @@ export function useQueue<T>(path:string,status:string,page:number,settings?:{fin
    await Promise.all([target,...action.relatedReads||[]].filter(url=>!orderId||url!==path).map(async url=>{
     const result=await api.request(url,{permission:action.source?'products.read':permission+'.read',signal:controller?.signal});
     if(action.packageWrite&&url===target)verifyPackageWrite(result,action.packageWrite);
+    if(action.updatePricingDraftId&&url===target){
+     const record=result as {id:string;versions:{id:string;revision:number;termMonthlyFees?:Record<string,number>;termDepositAmounts?:Record<string,number>}[]};
+     const version=record.versions?.find(v=>v.id===action.updatePricingDraftId);
+     if(!version||record.id!==intent.resultId||version.revision<=Number(action.body.revision)||
+      !['3','6','12'].every(n=>version.termMonthlyFees?.[n]===(action.body.termMonthlyFees as Record<string,number>)[n]&&
+        version.termDepositAmounts?.[n]===(action.body.termDepositAmounts as Record<string,number>)[n]))
+       throw Error('当前定价草稿与保存内容不一致，请核对本版的月费和保证金。');
+    }
     if(publication&&url===target){
      const source=result as {id?:string;versions?:{id:string;revision:number;status:string;businessKind:string;publishedBy?:string;publishedAt?:string}[]};
      const version=source.versions?.find(row=>row.id===publication.versionId);
@@ -108,7 +116,7 @@ export function useQueue<T>(path:string,status:string,page:number,settings?:{fin
   const previouslyUnknown=intent.command.phase==='unknown';
   const post:Parameters<LuxuryCommand['execute']>[2]=async(url,options)=>{
    try{
-    const result=await api.request<{id?:string;productId?:string}>(url,{...options,permission:current.source?'products.write':permission+'.write'});
+    const result=await api.request<{id?:string;productId?:string}>(url,{...options,...(current.source&&current.updatePricingDraftId?{method:'PATCH' as const}:{}),permission:current.source?'products.write':permission+'.write'});
     if(pendingIntentCurrent(intent))intent.resultId=current.source?result?.productId:result?.id;
     return result;
    }catch(error){

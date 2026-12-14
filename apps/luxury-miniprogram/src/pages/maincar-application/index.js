@@ -1,22 +1,27 @@
 const service = require('../../services/index');
 const { load, go, loadSession, sameLoadSession, toastError } = require('../../utils/page');
 const disclosure = require('../../services/luxury-notice');
-function choice(entry,months){
-  const rate=entry?.termMonthlyFees?.[months];
-  const tier=entry?.termPrices?.find(v=>v.months===months);
-  const showReference=!entry?.segmented||(!entry?.termMonthlyFees&&months===3&&entry?.months===3);
-  return {subscriptionMonths:months,firstMonthRentFen:rate??null,depositFen:rate?rate*2:null,
-    rentText:tier?.monthlyFeeText||(showReference?entry?.monthlyFeeText||'':'待定价'),
-    guaranteeText:tier?.depositText||(showReference?entry?.depositText||'':'待定价')};
+function choice(entry,requested){
+  const tiers=entry?.termPrices||[];
+  const monthOptions=tiers.length?tiers.map(v=>v.months):entry?.segmented&&!entry.termMonthlyFees&&entry.monthlyFeeAmount?[entry.months]:[3,6,12];
+  const months=monthOptions.includes(requested)?requested:monthOptions[0];
+  const tier=tiers.find(v=>v.months===months);
+  const reference=entry&&(!entry.segmented||!entry.termMonthlyFees&&entry.months===months);
+  const rate=tier?.monthlyFeeAmount??entry?.termMonthlyFees?.[months]??(reference?entry.monthlyFeeAmount:null);
+  return {monthOptions,subscriptionMonths:months,firstMonthRentFen:rate??null,
+    depositFen:tier?.depositAmount??entry?.termDepositAmounts?.[months]??(reference?entry.depositAmount:rate?rate*2:null),
+    rentText:tier?.monthlyFeeText||(reference?entry.monthlyFeeText:'')||'',
+    guaranteeText:tier?.depositText||(reference?entry.depositText:'')||'',totalText:tier?.totalText||''};
 }
 Page({
   data:{entry:null,legal:null,accepted:false,requestedStartDate:'',subscriptionMonths:3,monthOptions:[3,6,12],showScope:false,pending:null,submitted:null,loading:true,error:'',formError:'',busy:false,authenticated:false},
-  onLoad(o){this.id=o.id;},onShow(){return this.reload();},onUnload(){this._disposed=true;},
+  onLoad(o){this.id=o.id;this._requested=Number(o.months);},onShow(){return this.reload();},onUnload(){this._disposed=true;},
   syncOwner(){
     const stamp=loadSession();
     if(!sameLoadSession(this._owner,stamp)){
       this._owner=stamp;
-      this.setData({requestedStartDate:'',...choice(null,3),showScope:false,accepted:false,submitted:null,formError:'',pending:null,legal:null,entry:null,busy:false,authenticated:!!stamp.token});
+      const requested=this._requested;this._requested=null;
+      this.setData({requestedStartDate:'',...choice(null,requested),editMonths:![3,6,12].includes(requested),showScope:false,accepted:false,submitted:null,formError:'',pending:null,legal:null,entry:null,busy:false,authenticated:!!stamp.token});
     }
     return stamp;
   },
@@ -32,6 +37,7 @@ Page({
     },{clearOnError:['entry','legal']});
   },
   choose(e){if(!this.data.busy && !this.data.pending)this.setData({requestedStartDate:e.detail.value});},
+  toggleMonths(){if(!this.data.busy&&!this.data.pending)this.setData({editMonths:!this.data.editMonths});},
   chooseMonths(e){
     const months=Number(e.currentTarget.dataset.months);
     if(!this.data.busy&&!this.data.pending&&this.data.monthOptions.includes(months)&&months!==this.data.subscriptionMonths)

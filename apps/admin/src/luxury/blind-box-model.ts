@@ -17,13 +17,28 @@ export const drawFlexDocuments=Object.fromEntries(blindBoxDocumentRoles.map(role
 })) as Record<DocumentRole,{type:string;label:string}>;
 export const blindBoxPackagesPath='/admin/luxury/blind-box/packages';
 export type PackageKey='PERFORMANCE'|'BUSINESS';
+export type PoolRow={reference?:number;modelId:string|null;year:number;random:boolean;designated:boolean};
+export type PoolChoice={modelId:string;brand:string;name:string;year:number;groupKey:string;scarce:boolean;designatedEligible:boolean;registered:number;available:number|null};
+export type PoolTarget={id:string;key:PackageKey;revision:number;name:string};
+export type PoolView={
+ rows:PoolRow[];choices:PoolChoice[];randomAvailable:number;checkedAt:string;through:string;otherDraft:PoolTarget|null;
+ templates:{reference:number;groupKey:string;brand:string;label:string;year:number;candidateModelIds:string[]}[];
+};
+export function replacePoolYear(row:PoolRow,choice:Pick<PoolChoice,'modelId'|'year'|'groupKey'>,other:PoolRow[]):PoolRow{
+ if(other.some(v=>v.modelId===choice.modelId))throw Error('该车型年款已经加入车池');
+ const {reference,...entry}=row;
+ return {...entry,modelId:choice.modelId,year:choice.year,...(reference&&row.year===choice.year?{reference}:{})};
+}
+export type PoolMove={targetId:string;revision:number;modelId:string;keepDesignated:boolean};
 export type PackageConfiguration={
+ poolRows?:PoolRow[];
  ruleVersionId?:'BLIND_BOX_R4'|typeof drawFlexRule;
  name:string;monthlyFen:number;kilometersPerMonth:number;
  poolMappings:{reference:number;modelId:string}[];designatedModelIds:string[];documents:Partial<Record<DocumentRole,string>>;
 };
 type Summary={id:string;version:number;revision:number;status:'DRAFT'|'PUBLISHED'|'RETIRED';name:string;monthlyFen:number};
 export type PackageDetail={
+ pool?:PoolView;
  key:PackageKey;name:string;launch:{models:{reference:number;brand:string;label:string;year:number;scarce:boolean}[]};
  selectedVersion:(Summary&{configuration:PackageConfiguration;snapshotHash?:string})|null;versions:Summary[];
  modelOptions:{reference:number;options:{modelId:string;brand:string;name:string;year:number}[]}[];
@@ -34,6 +49,14 @@ export type PackageDetail={
 };
 export type PoolEntry={reference:number;brand:string;name:string;year:number;modelId:string|null};
 export function reviewPool(detail:PackageDetail):PoolEntry[]{
+ if(detail.pool){
+  const pool=detail.pool;
+  return pool.rows.flatMap(row=>{
+   const template=pool.templates?.find(t=>t.reference===row.reference);
+   if(row.modelId||!row.reference||!template||template.candidateModelIds.length>1)return [];
+   return [{reference:row.reference,brand:template.brand,name:template.label,year:template.year,modelId:template.candidateModelIds[0]??null}];
+  });
+ }
  const used=new Set(detail.selectedVersion?.configuration.poolMappings.map(item=>item.reference));
  return detail.launch.models.flatMap(({reference,brand,label:name,year})=>{
   const options=detail.modelOptions.find(item=>item.reference===reference)?.options;
@@ -41,23 +64,28 @@ export function reviewPool(detail:PackageDetail):PoolEntry[]{
   return [{reference,brand,name,year,modelId:options[0]?.modelId??null}];
  });
 }
-export type PackageWriteReadback={key:PackageKey;entries?:PoolEntry[];id?:string;version:number;revision:number;status:'DRAFT'|'PUBLISHED';configuration?:PackageConfiguration};
+export type PackageWriteReadback={move?:PoolMove;key:PackageKey;entries?:PoolEntry[];id?:string;version:number;revision:number;status:'DRAFT'|'PUBLISHED';configuration?:PackageConfiguration};
 
 function configurationKey(config:PackageConfiguration){
  return JSON.stringify([
   config.ruleVersionId??'BLIND_BOX_R4',config.name,config.monthlyFen,config.kilometersPerMonth,
   [...config.poolMappings].sort((a,b)=>a.reference-b.reference).map(row=>[row.reference,row.modelId]),
+  config.poolRows?.map(row=>[row.reference??null,row.modelId,row.year,row.random,row.designated])??null,
   [...config.designatedModelIds].sort(),blindBoxDocumentRoles.map(role=>config.documents[role]??null),
  ]);
 }
 export const samePackageConfiguration=(a:PackageConfiguration,b:PackageConfiguration)=>configurationKey(a)===configurationKey(b);
 
 export function verifyPackageWrite(result:unknown,expected:PackageWriteReadback){
- const {key,selectedVersion:row}=(result??{}) as PackageDetail;
+ const {key,selectedVersion:row,pool}=(result??{}) as PackageDetail;
+ const move=expected.move;
+ const retained=pool?.rows.find(r=>r.modelId===move?.modelId);
+ if(move&&(!pool?.otherDraft||pool.otherDraft.id!==move.targetId||pool.otherDraft.revision!==move.revision||
+  (move.keepDesignated?(!retained?.designated||retained.random):!!retained)))throw Error('转入草稿或原车池已变化，请重新核对两份草稿。');
  if(key!==expected.key||!row||expected.id&&row.id!==expected.id||!row.id||row.version!==expected.version||
    row.status!==expected.status||!Number.isInteger(row.revision)||row.revision<expected.revision||
    expected.status==='PUBLISHED'&&!/^[a-f0-9]{64}$/.test(row.snapshotHash??'')||
-   expected.entries?.some(entry=>!row.configuration?.poolMappings.some(link=>link.reference===entry.reference&&link.modelId&&(!entry.modelId||entry.modelId===link.modelId)))||
+   expected.entries?.some(entry=>!(row.configuration?.poolRows??row.configuration?.poolMappings)?.some(link=>link.reference===entry.reference&&link.modelId&&(!entry.modelId||entry.modelId===link.modelId)))||
    expected.configuration&&(!row.configuration||!samePackageConfiguration(row.configuration,expected.configuration))){
   throw Error('订阅包版本的保存结果待核对，请重新读取。');
  }

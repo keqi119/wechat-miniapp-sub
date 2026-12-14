@@ -3,7 +3,7 @@ const {presentationFor,featureFor} = require('../../services/vehicle-presentatio
 const { load, go } = require('../../utils/page');
 
 Page({
-  data: { loading: true, error: '', entry: null },
+  data: { loading: true, error: '', entry: null, selectedTerm:null, previewOnly:false },
   onLoad(options) { this.id = options.id; },
   onShow() { return this.reload(); },
   onUnload() { this._disposed = true; },
@@ -16,8 +16,16 @@ Page({
         const presentationModels = model ? [{...model,reference:card.coverImageUrl}] : [];
         return {...card, label:presentationFor(presentationModels)?.label || card.label, presentationModels};
       });
-      return {entry: {...offer, feature:offer.album||featureFor(offer.models), fallback:offer.coverImageUrl, modelText:presentationFor(offer.models)?.label || offer.modelText, sceneModelCards}};
+      const prices=offer.termPrices||[];
+      const selectedTerm=prices.find(t=>t.months===this.data.selectedTerm?.months)||prices[0]||null;
+      const previewOnly=!!(offer.segmented&&!offer.monthlyApplication&&(offer.canApply||prices.length===3));
+      return {selectedTerm,previewOnly,entry: {...offer, feature:offer.album||featureFor(offer.models), fallback:offer.coverImageUrl, modelText:presentationFor(offer.models)?.label || offer.modelText, sceneModelCards}};
     }, {clearOnError: ['entry']});
+  },
+  chooseMonths(e) {
+    if(this.data.loading||this.data.error)return;
+    const selectedTerm=this.data.entry?.termPrices?.find(t=>t.months===Number(e.currentTarget.dataset.months));
+    if(selectedTerm)this.setData({selectedTerm});
   },
   artError(e) {
     const {entry}=this.data;
@@ -33,8 +41,9 @@ Page({
   openNotice() { go('/pages/legal/index?type=luxury-application'); },
   apply() {
     const {entry, loading, error} = this.data;
-    if (entry?.id === this.id && entry?.canApply && !loading && !error) {
-      go('/pages/maincar-application/index?id=' + encodeURIComponent(entry.id));
+    if (entry?.id === this.id && (entry?.canApply || this.data.previewOnly) && !loading && !error) {
+      const months=this.data.selectedTerm?.months;
+      go('/pages/maincar-application/index?id='+encodeURIComponent(entry.id)+(months?'&months='+months:''));
     }
   }
 });

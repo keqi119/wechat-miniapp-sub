@@ -61,7 +61,7 @@ function SourceVersionEditor({id,execute,locked}:{id:string;execute:Execute;lock
    const priceIds=new Set(record.versions.map(row=>row.id));
    for(const offer of offers)if(priceIds.has(offer.productVersionId)&&typeof offer.policyDraft?.scarce==='boolean')suggestions.add(offer.policyDraft.scarce);
   }
-  return {id,revision:record.revision,version:{...version,luxuryPricingModelId:record.luxuryPricingModelId},suggestedScarcity:suggestions.size===1?[...suggestions][0]:undefined};
+  return {id,revision:record.revision,versions:record.versions,version:{...version,luxuryPricingModelId:record.luxuryPricingModelId},suggestedScarcity:suggestions.size===1?[...suggestions][0]:undefined};
  },[id]);
  const source=useRead(read);
  return source.value?<SourceEditor execute={execute} locked={locked} prior={source.value}/>:<ReadState {...source}/>;

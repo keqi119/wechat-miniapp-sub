@@ -14,7 +14,8 @@
     <view wx:if="{{showScope}}" class="policy-copy">{{entry.sceneScopeText}}</view>
     <block wx:if="{{entry.segmented}}">
       <view class="field-heading"><text>订阅周期</text><text class="field-hint">每月 30 天 · 共 {{subscriptionMonths * 30}} 天</text></view>
-      <view class="periods" aria-role="radiogroup" aria-label="订阅周期">
+      <view wx:if="{{!editMonths || monthOptions.length === 1}}" class="date-row" bindtap="toggleMonths"><text>{{subscriptionMonths}} 个月</text><text wx:if="{{monthOptions.length > 1}}">更改周期　›</text></view>
+      <view wx:else class="periods" aria-role="radiogroup" aria-label="订阅周期">
         <view wx:for="{{monthOptions}}" wx:key="*this" class="period {{subscriptionMonths === item ? 'selected' : ''}}" data-months="{{item}}" bindtap="chooseMonths" aria-disabled="{{busy}}" aria-role="radio" aria-checked="{{subscriptionMonths === item}}">
           <view>{{item}} 个月</view><view class="days" wx:if="{{entry.termPrices.length}}">{{entry.termPrices[index].compactText}}/月</view>
           <view class="days" wx:else>{{item * 30}} 天</view>
@@ -27,12 +28,14 @@
     <view class="payment">
       <view class="charge"><text>{{entry.segmented ? '首月订阅费' : '每月订阅费'}}</text><text class="fee">{{rentText}}</text></view>
       <view class="charge"><text>履约保证金</text><text>{{guaranteeText}}</text></view>
+      <view wx:if="{{totalText}}" class="charge term-total"><text>首月合计</text><text>{{totalText}}</text></view>
     </view>
     <block wx:if="{{entry.segmented}}">
       <view class="policy-copy">按月预付，首付一个月，履约保证金另付。平台同意并实际收车后暂停，剩余时长可续用。</view>
       <view class="policy-copy">首次交车起 12 个月内用完，逾期余量作废。最低付费 3 个月，到期不足须补足。</view>
     </block>
     <view wx:else class="policy-copy">{{entry.termText}}</view>
+    <view wx:if="{{entry.segmented && !entry.monthlyApplication}}" class="policy-copy">当前仅可预览订阅方案，暂未开放申请。</view>
     <view wx:for="{{entry.applicationReadiness.blockers}}" wx:key="code" class="policy-copy">{{item.message}}</view>
     <button wx:if="{{legal}}" class="inline-link legal" bindtap="openLegal">《{{legal.title}}》第 {{legal.version}} 版<text>阅读 ›</text></button>
     <button wx:else class="inline-link legal" bindtap="openLegal">豪车订阅申请须知<text>预览 ›</text></button>
@@ -41,7 +44,7 @@
     <block wx:else>
       <checkbox-group wx:if="{{legal}}" bindchange="accept"><label class="luxury-check"><checkbox value="yes" color="#161a18" checked="{{accepted}}" disabled="{{busy}}"/>我已阅读并同意此版申请须知</label></checkbox-group>
       <view wx:if="{{formError}}" class="luxury-error">{{formError}}</view>
-      <view wx:if="{{entry.segmented && !entry.monthlyApplication}}" class="policy-copy">本车型的分档月费尚未发布，暂不能提交申请。</view>
+
       <button class="luxury-primary" bindtap="submit" disabled="{{busy || !legal || !accepted || !requestedStartDate || !entry.canApply || (entry.segmented && !entry.monthlyApplication)}}">提交申请</button>
     </block>
   </block>

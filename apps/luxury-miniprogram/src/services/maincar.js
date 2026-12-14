@@ -33,12 +33,30 @@ function sceneScope(s) {
   check(models.every((m,i)=>hasText(m?.id)&&m.id===ids[i]&&hasText(m.brand)&&hasText(m.name)&&(m.modelYear===null||Number.isInteger(m.modelYear))));
   return models.length?models.map(m=>[m.brand,m.name,m.modelYear?m.modelYear+'款':''].filter(Boolean).join(' ')).join('、'):'仅主驾';
 }
+function displayTier(months,monthlyFeeAmount,depositAmount){
+  const total=monthlyFeeAmount+depositAmount;
+  check(validPeriod(months)&&positive(monthlyFeeAmount)&&monthlyFeeAmount<=715827882&&positive(depositAmount)&&total<=2147483647);
+  const monthlyFeeText=money(monthlyFeeAmount);
+  return {months,monthlyFeeAmount,depositAmount,monthlyFeeText,compactText:monthlyFeeText.replace(/\.00$/,''),depositText:money(depositAmount),totalText:money(total)};
+}
 function priceTiers(s){
-  const fees=s.termMonthlyFees;
-  if(fees==null)return [];
-  check(s.schema==='LUXURY_MAINCAR_SEGMENTED_V1'&&Object.keys(fees).length===3&&[3,6,12].every(n=>positive(fees[n])&&fees[n]<=715827882)&&fees[3]>fees[6]&&fees[6]>fees[12]);
+  const fees=s.termMonthlyFees,deposits=s.termDepositAmounts;
+  if(fees==null){check(deposits==null);return [];}
+  check(s.schema==='LUXURY_MAINCAR_SEGMENTED_V1'&&Object.keys(fees).length===3&&fees[3]>fees[6]&&fees[6]>fees[12]);
   check(s.billingPolicy?fees[s.months]===s.monthlyFeeAmount&&s.baseMonths===3:s.months===3&&fees[3]===s.monthlyFeeAmount);
-  return [3,6,12].map(months=>({months,monthlyFeeText:money(fees[months]),compactText:money(fees[months]).replace(/\.00$/,''),depositText:money(2*fees[months])}));
+  check(deposits==null||Object.keys(deposits).length===3);
+  return [3,6,12].map(n=>displayTier(n,fees[n],deposits==null?2*fees[n]:deposits[n]));
+}
+// Historical releases may be compared without acquiring a new billing policy.
+function displayPrices(row,terms){
+  if(row.publishedTerms==null)return terms.termPrices;
+  const rows=row.publishedTerms;
+  check(terms.segmented&&!terms.termPrices.length&&!row.billingPolicy&&Array.isArray(rows)&&rows.length>=2&&rows.length<=3);
+  check(rows.some(r=>r?.months===terms.months&&r.monthlyFeeAmount===terms.monthlyFeeAmount&&r.depositAmount===terms.depositAmount));
+  return rows.map((r,i)=>{
+    check(r&&(!i||r.months>rows[i-1].months&&r.monthlyFeeAmount<rows[i-1].monthlyFeeAmount));
+    return displayTier(r.months,r.monthlyFeeAmount,r.depositAmount);
+  });
 }
 function snapshot(s) {
   check(['LUXURY_MAINCAR_V1','LUXURY_MAINCAR_SEGMENTED_V1'].includes(s?.schema) && hash(s.snapshotHash) && positive(s.version) && [s.offerId,s.offerVersionId,s.title,s.description,s.conditionStandard,s.specialRestrictions].every(hasText));
@@ -47,7 +65,7 @@ function snapshot(s) {
   const termPrices=priceTiers(s);
   const monthly=s.billingPolicy===monthlyPolicy;
   check(s.billingPolicy===undefined||monthly&&segmented&&termPrices.length===3&&validPeriod(s.months)&&s.firstMonthRentFen===s.monthlyFeeAmount&&hash(s.baseOfferSnapshotHash));
-  if(segmented){check(positive(s.months)&&s.months>=3&&s.months<=12&&s.minimumTermMonths===3&&s.validityMonths===12&&s.minimumSegmentMonths===(monthly?0:1)&&s.depositKind==='TWO_MONTHS'&&positive(s.depositAmount)&&s.depositAmount===s.monthlyFeeAmount*2&&s.mileagePolicy?.policyVersion==='LUXURY_MAINCAR_MONTHLY_V1'&&revision(s.mileagePolicy.monthlyAllowanceKm)&&s.segmentedPolicy?.refundWorkingDays===7&&typeof s.segmentedPolicy.scarceVehicle==='boolean');}
+  if(segmented){check(positive(s.months)&&s.months>=3&&s.months<=12&&s.minimumTermMonths===3&&s.validityMonths===12&&s.minimumSegmentMonths===(monthly?0:1)&&positive(s.depositAmount)&&(s.termDepositAmounts?s.depositKind==='FIXED'&&s.depositAmount===s.termDepositAmounts[s.months]:s.depositKind==='TWO_MONTHS'&&s.depositAmount===s.monthlyFeeAmount*2)&&s.mileagePolicy?.policyVersion==='LUXURY_MAINCAR_MONTHLY_V1'&&revision(s.mileagePolicy.monthlyAllowanceKm)&&s.segmentedPolicy?.refundWorkingDays===7&&typeof s.segmentedPolicy.scarceVehicle==='boolean');}
   else check(s.months===3&&s.depositKind==='FIXED'&&s.depositAmount===6000000&&s.mileagePolicy?.policyVersion==='LUXURY_MAINCAR_QUARTER_V1'&&s.mileagePolicy.quarterMonths===3&&s.mileagePolicy.quarterAllowanceKm===4500);
   check(document(s.mileagePolicy.document));
   const currentCommercial=s.segmentedPolicy?.commercialRevision==='LUXURY_MAINCAR_COMMERCIAL_V2';
@@ -87,7 +105,8 @@ function offerView(row, apiBase) {
   const sceneScopeText=terms.sceneModels?.length?terms.sceneModels.map(m=>[m.brand,displayName(m),m.modelYear?m.modelYear+'款':''].filter(Boolean).join(' ')).join('、'):terms.sceneScopeText;
   // Offer descriptions apply to a new subscription, even when stock still uses a V2 source snapshot.
   const breachText='经核实违约事实并履行合同约定的程序，认定构成严重违约的，按合同载明的金额一次性扣收全部履约保证金，不予返还。同一损失或同一未履行部分不重复收取。';
-  return {...terms,title,breachText,modelText:first.brand+' '+label,sceneScopeText,...(album?{album}:{}),monthlyApplication:terms.segmented&&terms.termPrices.length===3&&row.applicationBillingPolicy===monthlyPolicy,applicationReadiness:customerReadiness(row.applicationReadiness),orderReadiness:customerReadiness(row.orderReadiness),
+  const termPrices=displayPrices(row,terms),lowest=termPrices[termPrices.length-1];
+  return {...terms,termPrices,hasPriceRange:termPrices.length>1,lowestFeeFen:lowest?.monthlyFeeAmount??terms.monthlyFeeAmount,lowestMonthlyFeeText:lowest?.monthlyFeeText??terms.monthlyFeeText,title,breachText,modelText:first.brand+' '+label,sceneScopeText,...(album?{album}:{}),monthlyApplication:terms.segmented&&terms.termPrices.length===3&&row.applicationBillingPolicy===monthlyPolicy,applicationReadiness:customerReadiness(row.applicationReadiness),orderReadiness:customerReadiness(row.orderReadiness),
     coverImageUrl:catalogCoverUrl(row.coverImageUrl,apiBase),sceneDailyRentText:row.sceneDailyRentFen==null?'':money(row.sceneDailyRentFen),sceneModelCards};
 }
 function requestView(row) {

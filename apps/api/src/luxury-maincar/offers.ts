@@ -17,6 +17,7 @@ import {requirePublicationReady} from '../vehicles/publish-readiness';
 import {draftInput,publishInput,offerQuery} from './types';
 import {buildMainCarSnapshot,assertMainCarSnapshot,sceneModelsFromIds} from './policy';
 import {eligibleMainCarStock} from './holds';
+import {publishedTermMap} from './published-terms';
 import {catalogSnapshot,offerDto,MainCarOfferDto} from './views';
 import {readOfferCoverImages} from './cover-image';
 import {readR4Bundle} from './r4-documents';
@@ -89,15 +90,15 @@ export async function offerPriceIsCurrent(tx:any,row:{productVersionId:string}){
  const price=await tx.productVersion.findUnique({where:{id:row.productVersionId},select:{id:true,productId:true,status:true,modelDefinitionIds:true}});
  return !!price&&await isCurrentPublishedLuxuryPricingVersion(tx,price);
 }
-export async function offerAvailable(tx:any,row:any,startDay=shanghaiDay(new Date()),requestedMonths?:number,reportTemplateBlockers=false){
+export async function offerAvailable(tx:any,row:any,startDay=shanghaiDay(new Date()),requestedMonths?:number,reportTemplateBlockers=false,availableVehicleIds?:string[]){
  if(row.status!=='PUBLISHED')return false;
  if(await tx.mainCarOfferVersion.count({where:{offerId:row.offerId,version:{gt:row.version},status:'PUBLISHED'}}))return false;
  try{
   const snapshot=await checkOfferSources(tx,row,true);
   for(const id of snapshot.vehicleIds){
-   try{await eligibleMainCarStock(tx,snapshot,id,startDay,undefined,requestedMonths);return true;}catch(error){if(!businessBlock(error))throw error;}
+   try{await eligibleMainCarStock(tx,snapshot,id,startDay,undefined,requestedMonths);if(!availableVehicleIds)return true;availableVehicleIds.push(id);}catch(error){if(!businessBlock(error))throw error;}
   }
-  return false;
+  return !!availableVehicleIds?.length;
  }catch(error){
   if(reportTemplateBlockers&&mainCarScenePricingRule(row.snapshot)&&error instanceof HttpException){
    const code=(error.getResponse() as any)?.error?.code;
@@ -205,10 +206,13 @@ export async function listCatalogRows(tx:any,raw:unknown,staff:boolean,includeSn
 export async function listMainCarOffers(tx:any,raw:unknown,staff:boolean){
  const {rows,...page}=await listCatalogRows(tx,raw,staff);
  const snapshots=staff?[]:rows.map(catalogSnapshot).filter(snapshot=>snapshot!==null);
- const [covers,albums]=await Promise.all([staff?undefined:readOfferCoverImages(tx,snapshots),publicAlbums(tx,snapshots)]);
+ const [published,covers,albums]=await Promise.all([publishedTermMap(tx,rows),staff?undefined:readOfferCoverImages(tx,snapshots),publicAlbums(tx,snapshots)]);
  const items=await Promise.all(rows.map(async(row:any)=>{
-  const offer=offerDto(row,await offerAvailable(tx,row),staff);
-  return covers?{...offer,...(albums.has(row.id)?{album:albums.get(row.id)}:{}),coverImageUrl:covers.get(row.id)??null}:offer;
+  const availableVehicleIds=staff&&row.status==='PUBLISHED'?[] as string[]:undefined;
+  const offer={...offerDto(row,await offerAvailable(tx,row,undefined,undefined,false,availableVehicleIds),staff),
+    ...(availableVehicleIds?{availableVehicleIds}:{})};
+  const terms=published.get(row.id);
+  return covers?{...offer,...(terms?{publishedTerms:terms}:{}),...(albums.has(row.id)?{album:albums.get(row.id)}:{}),coverImageUrl:covers.get(row.id)??null}:terms?{...offer,publishedTerms:terms}:offer;
  }));
  return {...page,items};
 }
