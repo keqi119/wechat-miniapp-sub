@@ -156,6 +156,15 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  await h.db.legalDocument.update({where:{id:b02},data:{status:'RETIRED'}});
  const used=await deliver(allocation.id,600).finally(()=>h.db.legalDocument.update({where:{id:b02},data:{status:'PUBLISHED'}}));
  assert.equal(+used.rotationDueAt-+used.noticeDueAt!,72*3600000);
+ const currentMonths=await h.db.usagePeriod.findMany({where:{orderId:order.id},orderBy:{sequence:'asc'}});
+ const {drawUsageBoundary}=await import('../src/luxury-blindbox/usage-clock');
+ const firstClock=drawUsageBoundary(currentMonths[0])!;
+ assert.equal(firstClock.start,+used.deliveredAt);
+ assert.equal(firstClock.deliveryId,used.deliveryHandoverId);
+ assert.equal(firstClock.reservationId,used.segmentReservationId);
+ const windows=await h.db.usageSegment.findMany({where:{assignmentId:used.assignmentId},orderBy:{startAt:'asc'}});
+ assert.deepEqual(windows.map(s=>+s.startAt),currentMonths.map(p=>drawUsageBoundary(p)!.start));
+ assert.equal(drawUsageBoundary(currentMonths[2])!.end,+used.segmentEndAt);
  if(exchange==='RETAIN'){
   const base='/admin/luxury/blind-box/orders/'+order.id;
   const customerOffers='/customer/luxury/blind-box/orders/'+order.id+'/retentions';
@@ -265,6 +274,32 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   await second.settle(30,2081);
   const {checkDrawMonths}=await import('./partner-draw-month-fixture');
   await checkDrawMonths(h,used,next,startsAt);
+  // Verify a month that includes either part of the first assignment or
+  // both cars. Only one true boundary needs a customer photo.
+  const p=currentMonths[0],meterRoute='/customer/usage-segments/';
+  const entries=await h.db.usageSegment.findMany({where:{periodId:p.id},orderBy:{startAt:'asc'}});
+  const tail=entries.at(-1)!;assert.equal(tail.status,'OPEN');
+  const evidence=await h.proof(customer,'mileage',true);
+  const payload={readingKm:entries.length===1?610:704,recordedAt:new Date(firstClock.end).toISOString(),
+   fileIds:[evidence.id],idempotencyKey:randomUUID()};
+  const path=meterRoute+tail.id+'/readings';
+  await h.reject(path,payload,other,'NOT_FOUND');
+  await h.reject(path,{...payload,recordedAt:new Date(firstClock.end-1).toISOString()},customer,'BOUNDARY_EVIDENCE');
+  const reading=await h.post(path,payload,customer);
+  assert.equal((await h.post(path,payload,customer)).id,reading.id);
+  await h.reject('/customer/files/'+evidence.id,undefined,customer,'NOT_FOUND');
+  const afterMonth=await h.db.usageSegment.findFirstOrThrow({where:{periodId:currentMonths[1].id}});
+  await h.reject(meterRoute+afterMonth.id+'/readings',{...payload,idempotencyKey:randomUUID()},customer,'NOT_FOUND');
+  await h.post('/admin/mileages/'+reading.id+'/review',{decision:'APPROVED',boundaryConfirmed:true,note:'模拟实际月界照片，逐车核验'});
+  const ready=await h.db.usagePeriod.findUniqueOrThrow({where:{id:p.id}});
+  assert.equal(ready.status,'READY');
+  const confirm={revision:ready.revision,idempotencyKey:randomUUID()};
+  const close=()=>h.post('/admin/usage-periods/'+p.id+'/settle',confirm,h.finance);
+  const result=await close();
+  assert.equal(result.usedKm,entries.length===1?10:34);
+  assert.equal(result.excessAmount,0);assert.deepEqual(await close(),result);
+  assert.equal(await h.db.bill.count({where:{orderId:order.id,type:'MILEAGE_EXCESS'}}),0);
+  assert.equal(await h.db.usageSegment.count({where:{periodId:p.id,status:'FROZEN'}}),entries.length);
   const {exerciseAdditionalStatement}=await import('./partner-base-statement-fixture');
   const agreement=await h.db.partnerAgreementVehicle.findUniqueOrThrow({where:{vehicleId:next.vehicleId}});
   const rentUrl='/admin/partners/'+agreement.ownerId+'/additional-rent?'+new URLSearchParams({

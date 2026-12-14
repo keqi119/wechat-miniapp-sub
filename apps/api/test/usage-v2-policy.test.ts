@@ -69,9 +69,16 @@ test('integer-cent excess calculation is exact at the database limit and rejects
 
 test('delivery preview accepts valid v2 pricing and rejects altered effective policy without creating an account',async()=>{
  const p=await policy(),snapshot={startDate:'2026-01-31',months:12,mileagePerMonthKm:2200,excessMileagePriceAmount:175,usagePolicyVersion:'USAGE_V2',usagePolicy:p};
- const now=new Date('2026-01-31T08:00:00Z'),order={id:'order',customerId:'customer',contractMode:'ESIGN',status:'AWAITING_HANDOVER',confirmedMileageKm:100,finalPlanSnapshot:snapshot};
+ const now=new Date('2026-01-31T08:00:00Z'),order={id:'order',customerId:'customer',vehicleId:'test-car',contractMode:'ESIGN',status:'AWAITING_HANDOVER',confirmedMileageKm:100,finalPlanSnapshot:snapshot};
  const f={order,snapshot,now,vehicle:{reservedOrderId:'order',status:'RESERVED',mileageKm:100},usage:null,changes:[],archives:[]},h={type:'DELIVERY',customerId:'customer',executionMode:'ESIGN',readingKm:100,actualAt:now};
- const tx={order:{findUnique:async()=>order},vehicleOperationalRestriction:{count:async()=>0}};
+ const tx={order:{findUnique:async()=>order},vehicleOperationalRestriction:{count:async()=>0},
+  vehicle:{findUnique:async({where}:{where:{id:string}})=>{
+   assert.equal(where.id,order.vehicleId);return {virtualAcceptanceScopeId:null};
+  }}};
+ const virtual={...tx,vehicle:{findUnique:async()=>({virtualAcceptanceScopeId:'isolated-test-scope'})}};
+ const denied=await readHandoverCompletion(virtual,f,h);
+ assert.equal(denied.ready,false);
+ assert.ok(denied.blockers.some(b=>b.code==='VIRTUAL_DELIVERY_FORBIDDEN'));
  assert.deepEqual(await readHandoverCompletion(tx,f,h),{ready:true,blockers:[]});
  const altered=await policy(3000,175),changed={...snapshot,mileagePerMonthKm:3000,usagePolicy:altered};
  const result=await readHandoverCompletion(tx,{...f,snapshot:changed},h);assert.equal(result.ready,false);assert.ok(result.blockers.some(b=>b.code==='USAGE_POLICY'));

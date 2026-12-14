@@ -1,3 +1,4 @@
+import {drawUsageBoundary,needsDrawClock} from '../luxury-blindbox/usage-clock';
 import {isMonthlyMainCar,monthlyBillingPolicy} from '../luxury-subscription/monthly-policy';
 import {isQuarterPolicy} from './policy';
 import {blindBoxR4RuleVersion} from '../luxury-blindbox/r4-documents';
@@ -31,6 +32,7 @@ async function historicalPeriodView(tx:any,a:any,p:any,now:Date,financial:boolea
  return{...periodView(p,now,a.order.status,financial,operational,await readUsagePricing(tx,a.order,a,p,now)),segments:await segmentsView(tx,p,now,operational)};
 }
 function monthlyBoundary(period:any){
+ const draw=drawUsageBoundary(period);if(draw)return draw;
  const snapshot=period.pricingSnapshot,slice=snapshot?.monthlySlice;
  if(slice?.billingPolicy!==monthlyBillingPolicy)return null;
  const start=Date.parse(slice.startsAt),end=Math.min(Date.parse(slice.endsAt),
@@ -43,9 +45,10 @@ function periodDue(period:any,at:Date){
  return boundary?boundary.end<=+at:day(period.effectiveEndDate)<=shanghaiDay(at);
 }
 export function periodView(period:any,now:Date,orderStatus:string,financial=false,operational=false,pricing?:UsagePricing){
- const due=periodDue(period,now),boundary=monthlyBoundary(period),active=['ACTIVE','SETTLING'].includes(orderStatus);
+ const missing=needsDrawClock(period)||pricing?.policyVersion===blindBoxR4RuleVersion&&!drawUsageBoundary(period);
+ const due=!missing&&periodDue(period,now),boundary=monthlyBoundary(period),active=!missing&&['ACTIVE','SETTLING'].includes(orderStatus);
  const fields=['id','orderId','sequence','serviceStageId','stageSequence','revision','startReadingKm','endReadingKm','usedKm','baseUsedKm','packUsedKm','excessKm','excessAmount','billId','readingId','reviewNote','settledAt','createdAt'] as const;
- return {...(boundary?{effectiveEndAt:new Date(boundary.end).toISOString()}:{}),...Object.fromEntries(fields.map(k=>[k,period[k]])) as Record<(typeof fields)[number],any>,...(pricing?usagePricingView(pricing):{}),...(pricing&&isQuarterlyPricing(pricing)?{isReadingOnly:true,settlementActionLabel:'冻结本月读数，季度统一结算'}:{}),startDate:day(period.startDate),endDate:day(period.endDate),effectiveEndDate:day(period.effectiveEndDate),status:period.status==='OPEN'&&due?'AWAITING_READING':period.status,canSubmit:['OPEN','AWAITING_READING'].includes(period.status)&&due&&active,canSettle:financial&&period.status==='READY'&&due&&active,canRequestEvidence:operational&&active&&['READY','REVIEW_PENDING'].includes(period.status)};
+ return {...(boundary?{effectiveEndAt:new Date(boundary.end).toISOString()}:{}),...Object.fromEntries(fields.map(k=>[k,period[k]])) as Record<(typeof fields)[number],any>,...(pricing?usagePricingView(pricing):{}),...(pricing&&isQuarterlyPricing(pricing)?{isReadingOnly:true,settlementActionLabel:'冻结本月读数，季度统一结算'}:{}),startDate:day(period.startDate),endDate:day(period.endDate),effectiveEndDate:day(period.effectiveEndDate),status:period.status==='OPEN'&&due?'AWAITING_READING':period.status,canSubmit:!(boundary&&boundary.start===boundary.end)&&['OPEN','AWAITING_READING'].includes(period.status)&&due&&active,canSettle:financial&&!drawUsageBoundary(period)?.limited&&period.status==='READY'&&due&&active,canRequestEvidence:operational&&active&&['READY','REVIEW_PENDING'].includes(period.status)};
 }
 /** Customer-safe money facts are read from this purchase's bill, never a cached create response. */
 export function mileagePackView(p:any,bill:any,now:Date,currentPeriodId:string|undefined,activeScope:boolean){
@@ -113,8 +116,9 @@ export class UsageService {
     const p=await tx.usagePeriod.findUnique({where:{id:periodId},include:{account:{include:{order:true}}}});ensure(p&&p.account.customerId===customerId,404,'NOT_FOUND','本人的订阅月不存在');
     await lockAccount(tx,p.orderId);await guardPhysicalReceiptPeriod(tx,p.orderId,p.startDate);const prior=await tx.mileage.findUnique({where:{customerId_idempotencyKey:{customerId,idempotencyKey:input.idempotencyKey}}});
     if(prior){ensure(prior.periodId===periodId&&prior.readingKm===input.readingKm&&prior.recordedAt.toISOString()===new Date(input.recordedAt).toISOString()&&hash(prior.fileIds)===hash(input.fileIds),409,'IDEMPOTENCY_CONFLICT','月读数编号与内容冲突');return prior;}
-    if(isMonthlyMainCar(p.account.order))ensure(periodDue(p,this.clock()),409,'PERIOD_NOT_REPORTABLE','尚未到达本期实际里程核对时点');
+    if(isMonthlyMainCar(p.account.order)||drawUsageBoundary(p))ensure(periodDue(p,this.clock()),409,'PERIOD_NOT_REPORTABLE','尚未到达本期实际里程核对时点');
     const segments=await tx.usageSegment.findMany({where:{periodId},include:{assignment:true}});if(segments.length){ensure(segments.length===1&&!segments[0].assignment.changeId,409,'SEGMENT_READING_REQUIRED','请按对应车辆分段申报');return submitSegment(tx,segments[0].id,customerId,input,this.clock());}
+    ensure(p.account.policyVersion!==blindBoxR4RuleVersion,409,'BLIND_BOX_CLOCK_SOURCE','请先核对本段实际用车和服务月记录');
     ensure(periodView(p,this.clock(),p.account.order.status).canSubmit,409,'PERIOD_NOT_REPORTABLE','该订阅月尚未到期或已有待核验记录');
     const recordedAt=new Date(input.recordedAt);ensure(shanghaiDay(recordedAt)===day(p.effectiveEndDate)&&recordedAt.getTime()<=this.clock().getTime()+300000,409,'BOUNDARY_EVIDENCE','照片时间必须对应本订阅月界或归还日，不能推算跨月读数');
     ensure(input.readingKm>=(p.startReadingKm||0),409,'MILEAGE_REGRESSION','仪表读数不可低于月初读数');
@@ -148,6 +152,7 @@ export class UsageService {
     ensure(!await tx.usagePeriod.count({where:{orderId:p.orderId,sequence:{lt:p.sequence},status:{notIn:['SETTLED','CANCELLED']}}}),409,'MISSING_PRIOR_READING','之前月份尚未结算，不可跨月估算');
     const previous=p.sequence>1?await tx.usagePeriod.findFirst({where:{orderId:p.orderId,accountId:account.id,sequence:{lt:p.sequence},status:{not:'CANCELLED'}},orderBy:{sequence:'desc'}}):null;
     if(p.sequence>1)ensure(!previous&&pricing.policyVersion===segmentedMonthlyVersion&&p.segmentSequence===1||previous&&previous.status==='SETTLED'&&(pricing.policyVersion===segmentedMonthlyVersion&&previous.luxurySegmentId!==p.luxurySegmentId||previous.endDate.getTime()===p.startDate.getTime()&&previous.effectiveEndDate.getTime()===previous.endDate.getTime()),409,'USAGE_PERIOD_CONTINUITY','前一实际服务月与本月日期不连续，请先核对已生效租期');
+    if(pricing.policyVersion===blindBoxR4RuleVersion)await (await import('../luxury-blindbox/usage-guards')).verifyDrawMonth(tx,p,this.clock());
     const segmented=(await segmentUsage(tx,p,previous))||gap,start=segmented?segmented.start:previous?.endReadingKm??p.startReadingKm;ensure(segmented||start!==null&&p.endReadingKm!==null&&p.endReadingKm>=start,409,'MILEAGE_REGRESSION','月界读数不完整或倒退');
     ensure(!await tx.mileagePurchase.count({where:{accountId:account.id,status:'REFUND_PENDING'}}),409,'PACK_REFUND_PENDING','里程包退款待核实，额度已冻结，请先核对渠道退款结果');
     await voidUnpaidQuotes(tx,account.id,account.returnedOn?undefined:p.sequence);

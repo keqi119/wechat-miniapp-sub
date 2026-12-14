@@ -48,3 +48,15 @@ test('实车不足整期、交车间隔和预付待核均不把租金平摊给�
  assert.throws(()=>drawPeriodsTouched(calendar,{...first.drive,segmentId:'other'}),bad);
  assert.throws(()=>project({supplies:[{...first,drive:{...first.drive,source:'MAIN'}},second]}),bad);
 });
+test('实际交车跨过午夜据实起算，授权外的占用不能凑成一个完整月',()=>{
+ const at=iso('02-01');
+ const actual=signedMonths(id,new Date(begin),new Date(finish),3,new Date(at));
+ assert.equal(actual[0].start,at);assert.equal(actual[1].start,iso('03-01'));
+ assert.equal(actual[2].end,iso('05-01'));
+ assert.equal(actual[2].limit,finish);
+ const last=project({slot:actual[2],funds:{...funds,billSequence:3},now:iso('05-02'),
+  supplies:[supply('A',iso('04-01'),iso('05-01'))]});
+ assert.equal(last.state,'INCOMPLETE');assert.equal(last.coveredMs,29*day);
+ assert.equal(last.usedMs,29*day);assert.deepEqual(last.lines,[]);
+ assert.throws(()=>signedMonths(id,new Date(begin),new Date(finish),3,new Date(begin-1)),bad);
+});
