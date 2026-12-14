@@ -5,14 +5,14 @@ import {lockOrder} from '../offline-documents/readiness';
 import {verifyReceiptFact} from '../offline-documents/return-receipt-review';
 import {currentSwapReceipt} from '../vehicle-changes/swap-receipt';
 import {shanghaiDay} from '../usage/rules';
-import {requireSignedBlindBoxR4} from './r4-contract';
+import {requireSignedDraw} from './r4-contract';
 import {settleRotationUse} from './rotation-pricing';
 import {signedRetentionProof} from './retention-signing';
 import {retentionBillType} from './retention';
 
 /** B04 rent and B08 responsibility use the same verified physical receipt and signed intervals. */
 export async function returnedCustodyFacts(tx:any,orderId:string,custodyId:string,now:Date,requireRetention=true){
- const signed=await requireSignedBlindBoxR4(tx,orderId);
+ const signed=await requireSignedDraw(tx,orderId);
  const c=await tx.luxuryBlindBoxCustody.findFirst({where:{id:custodyId,orderId,contractId:signed.contractId,customerId:signed.customerId}});
  ensure(c?.returnedAt&&c.returnedAt<=now&&c.returnHandoverId&&c.receiptEventId,409,'BLIND_BOX_RETENTION_RETURN','须先登记本车真实归还、实际时间及接收凭据');
  const h=await tx.handover.findFirst({where:{id:c.returnHandoverId,orderId,customerId:signed.customerId,status:'COMPLETED',vehicleId:c.vehicleId,assignmentId:c.assignmentId}});

@@ -6,6 +6,7 @@ import {beijingField,beijingInstant,rotationNoticeLabel,type Custody} from './bl
 import './blind-box-custody.css';
 import {SegmentCalendar} from './segment-calendar';
 import {PhysicalHandovers,type ConfirmedCar} from './blind-box-handover';
+import {DrawStay} from './draw-stay';
 import {OfferRetention,RetentionOffers} from './blind-box-retention';
 import {lateCustody,RotationSettlement} from './blind-box-rotation-settlement';
 import {DesignationRequests} from './blind-box-designation-requests';
@@ -62,7 +63,7 @@ function CustodyActions({row,path,write,refresh}:{row:Custody;path:string;write:
 export function BlindBoxCustodyPanel({orderId,write,disabled,refreshKey,onChanged}:{orderId:string;write:boolean;disabled:boolean;refreshKey:number;onChanged?:()=>void}){
  const path='/admin/luxury/blind-box/orders/'+encodeURIComponent(orderId);
  const load=useCallback(async(signal?:AbortSignal)=>{
-  const result=await api.request<{items:Custody[];confirmed:ConfirmedCar[]}>(path+'/custody',{signal,permission:'luxury.read'});
+  const result=await api.request<{items:Custody[];confirmed:ConfirmedCar[];pendingStay?:string|null}>(path+'/custody',{signal,permission:'luxury.read'});
   if(!Array.isArray(result.items)||!Array.isArray(result.confirmed)||result.items.some(row=>row.orderId!==orderId))throw Error('车辆记录与当前订单不一致，请重新读取');
   return result;
  },[path,orderId,refreshKey]);
@@ -75,6 +76,8 @@ export function BlindBoxCustodyPanel({orderId,write,disabled,refreshKey,onChange
  const refreshed=()=>{bumpRetention(n=>n+1);read.retry();onChanged?.();};
  return <section className="blind-custody-panel">
   <header><h3>随机抽卡 · 实车交还与轮换</h3><button className="button" onClick={read.retry}>刷新</button></header>
+  {read.value?.pendingStay&&!read.error&&!disabled&&read.value.items.some(c=>c.id===read.value?.pendingStay&&!c.returnedAt)&&
+   <DrawStay key={orderId+read.value.pendingStay} orderId={orderId} custodyId={read.value.pendingStay} write={write} onChanged={refreshed}/>}
   {read.value&&!disabled&&<SegmentCalendar key={orderId} orderId={orderId} write={write} onChanged={onChanged} refreshKey={refreshKey+retentionRevision}/>}
   {read.error instanceof ApiError&&read.error.code==='BLIND_BOX_R4_CONTRACT_REQUIRED'?<p>本单尚无可核实的已生效抽卡合同。</p>:
    read.error?<ErrorNotice error={read.error} retry={read.retry}/>:!read.value?<p>正在读取实车记录…</p>:

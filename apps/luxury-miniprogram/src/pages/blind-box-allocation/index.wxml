@@ -53,10 +53,13 @@
     <view wx:elif="{{!listError && !message}}" class="luxury-empty">本单暂无配车安排。签约及首期款项核验完成后，可在此查看配车。</view>
     <button wx:if="{{outdated}}" class="luxury-primary" bindtap="backToUse">查看最新用车安排</button>
     <button wx:if="{{!outdated && current.ruleVersionId === 'BLIND_BOX_R4' && current.status === 'CONFIRMED' && (current.kind !== 'RETURN' || current.delivered)}}" class="luxury-secondary" bindtap="openDesignation">指定车型换车</button>
-    <button wx:if="{{!outdated && current.flex && current.hasServiceCalendar && current.kind === 'ROTATION' && current.status === 'READY'}}" class="luxury-secondary" disabled="{{busy}}" bindtap="openMonths" data-mode="pause">暂时不用车</button>
+    <block wx:if="{{!outdated && current.flex && current.hasServiceCalendar && current.kind === 'ROTATION' && current.status === 'READY'}}">
+      <button class="luxury-secondary" disabled="{{busy}}" bindtap="openRetention">继续使用当前车辆</button>
+      <button class="luxury-secondary" disabled="{{busy}}" bindtap="openMonths" data-mode="pause">暂时不用车</button>
+    </block>
     <button wx:if="{{!outdated && current.hasServiceCalendar}}" disabled="{{busy}}" class="luxury-secondary" bindtap="openMonths">{{current.flex ? '订阅余额、续月与暂停' : '服务月与里程额度'}}</button>
     <view wx:if="{{!outdated}}" class="rotation-tools">
-      <button wx:if="{{current.ruleVersionId === 'BLIND_BOX_R4' && (current.kind !== 'RETURN' || current.delivered)}}" class="luxury-secondary" bindtap="openRetention">留用与轮换结算</button>
+      <button wx:if="{{(current.ruleVersionId === 'BLIND_BOX_R4' && (current.kind !== 'RETURN' || current.delivered)) || (current.flex && (current.kind !== 'ROTATION' || current.status !== 'READY'))}}" class="luxury-secondary" bindtap="openRetention">留用与轮换结算</button>
       <button class="luxury-secondary" bindtap="reload" disabled="{{busy}}">刷新本单</button>
     </view>
   </block>

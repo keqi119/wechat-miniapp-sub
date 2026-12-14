@@ -27,6 +27,7 @@ async function view(tx:Tx,orderId:string,customer?:Scope){
  const returned=b.state==='RETURNED'&&latest?.returnKind==='SEGMENT_RETURN';
  const current=active&&!!latest&&!latest.returnedAt&&latest.assignmentId===order.currentAssignmentId;
  const window=active?pauseWindow(b):null;
+ const due=b.retainedUntil??b.rotationAt;
  const state=held?'PAUSED':returned?'REVIEW':!active?'UNAVAILABLE':plan?'APPROVED':request?'REQUESTED':
   last?.action==='DECLINE'?'DECLINED':last?.action==='WITHDRAW'?'WITHDRAWN':'NONE';
  const actions:string[]=[];
@@ -42,13 +43,13 @@ async function view(tx:Tx,orderId:string,customer?:Scope){
  }
  const sourceHash=canonicalHash({head,first:b.firstAt,valid:b.expiresAt,paid:b.paidMonths,state,
   current:order.currentAssignmentId,revision:order.revision,approval:last?.eventHash??null,
-  returned:latest?.receiptEventId??null,rotation:current?b.rotationAt:null});
+  returned:latest?.receiptEventId??null,rotation:current?due:null});
  const arranged=held?log.arranged:plan;
  const data={...(customer?{}:{orderId}),state,revision:last?.revision??0,sourceHash,actions,enabled:gate(),asOf:+at,
   window:request?null:window,requestedAt:(arranged??request)?.requestedAt??null,plannedAt:(arranged??request)?.plannedAt??null,
   location:arranged?.location??'',receiver:arranged?.receiver??'',approvedAt:arranged?.approvedAt??null,
   effectiveAt:held?log.events.at(-1)!.at:null,earliestResumeAt:b.earliestResumeAt,
-  directAt:current&&window&&b.rotationAt&&b.rotationAt>=window.from&&b.rotationAt<=window.through?b.rotationAt:null,
+  directAt:current&&window&&due&&due>=window.from&&due<=window.through?due:null,
   reason:lastReason(last)};
  return {proof,log,latest,data,b};
 }

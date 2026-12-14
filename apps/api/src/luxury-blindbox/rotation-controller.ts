@@ -10,6 +10,7 @@ import {initialId} from './initial-input';
 import {customerRotationInbox,rotationQueue} from './rotation-queue';
 import {publishRotationNotice,receiveRotationNotice} from './rotation-notices';
 import {blindBoxKind} from './reservations';
+import {readStay,changeStay} from './flex-stay-service';
 import {readResume,changeResume} from './flex-resume-service';
 import {resumeProof} from './flex-resume-policy';
 import {readFlexPause,changeFlexPause} from './flex-pause-service';
@@ -57,6 +58,29 @@ export class LuxuryBlindBoxRotationController{
    if(prepared.status==='READY')await publishRotationNotice(tx,orderId,prepared.id,new Date());
    return prepared;
   });
+ }
+
+ @Get('admin/luxury/blind-box/orders/:id/flex-stay')
+ inspectStay(@Param('id') id:string,@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   await staffActor(tx,req,false);
+   return readStay(tx,initialId.parse(id));
+  });
+ }
+
+ @Get('customer/luxury/blind-box/orders/:id/flex-stay')
+ myStay(@Param('id') id:string,@Req() req:unknown){
+  return this.db.serial(async tx=>readStay(tx,initialId.parse(id),await customerScope(tx,req)));
+ }
+
+ @Post('admin/luxury/blind-box/orders/:id/flex-stay')
+ decideStay(@Param('id') id:string,@Body() value:unknown,@Req() req:unknown){
+  return this.db.serial(async tx=>changeStay(tx,initialId.parse(id),{staff:await staffActor(tx,req,true)},value));
+ }
+
+ @Post('customer/luxury/blind-box/orders/:id/flex-stay')
+ askStay(@Param('id') id:string,@Body() value:unknown,@Req() req:unknown){
+  return this.db.serial(async tx=>changeStay(tx,initialId.parse(id),{customer:await customerScope(tx,req)},value));
  }
 
  @Get('admin/luxury/blind-box/orders/:id/flex-resume')

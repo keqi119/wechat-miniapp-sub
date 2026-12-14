@@ -1,6 +1,20 @@
 .draw-pause-history{border-top:1px solid #dce5ef;margin-top:8px;padding:12px 0 2px}
 .draw-pause-history>summary{cursor:pointer;color:#33577f}
 .draw-pause-history .draw-flex-pause{margin-top:4px;border:0}
+.draw-stay.draw-flex-pause{margin:14px 0 18px;background:#fff;border:1px solid #d6e0ec;border-radius:8px;padding:16px;line-height:1.55}
+.draw-stay .draw-ledger-line{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap}
+.draw-stay .draw-ledger-line h4{font-size:15px;font-weight:600;color:#122b47;margin:0}
+.draw-stay .draw-ledger-line strong{font-weight:500;background:#fff6df;padding:2px 8px;border:1px solid #f2db9e;border-radius:4px}
+.draw-stay.draw-flex-pause p{color:#50647c;margin:10px 0 14px}
+.draw-stay.draw-flex-pause .flex-appointments{align-items:flex-end}
+.draw-stay .flex-appointments b{margin-top:4px}
+.draw-stay .flex-appointments:first-of-type{align-items:flex-start}
+.draw-stay.draw-flex-pause .flex-appointments:has(input){border-top:1px solid #e3eaf2;padding-top:14px}
+.draw-stay .flex-appointments label{max-width:460px}
+.draw-stay.draw-flex-pause details{padding:12px 0 0}
+.draw-stay.draw-flex-pause input{height:36px;box-sizing:border-box}
+.draw-stay.draw-flex-pause .button{min-height:36px}
+@media(max-width:500px){.draw-stay .button{width:100%}.draw-stay.draw-flex-pause{padding:12px}}
 .draw-flex-pause{margin-top:14px;padding-top:12px;border-top:1px solid #d2dde7;overflow-wrap:anywhere}
 .draw-flex-pause .draw-ledger-line strong{font-size:13px;color:#835408}
 .draw-flex-pause .flex-appointments{display:flex;align-items:end;flex-wrap:wrap;gap:12px;margin-top:12px}

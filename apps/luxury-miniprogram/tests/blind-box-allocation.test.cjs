@@ -143,11 +143,27 @@ function pageFixture(changes={}) {
     },
   };
   const code=fs.readFileSync(path.join(__dirname,'../src/pages/blind-box-allocation/index.js'),'utf8');
-  vm.runInNewContext(code,{Page:value=>{page=value;},require:id=>id.endsWith('/services/index')?services:{confirm:async()=>true}});
+  vm.runInNewContext(code,{Page:value=>{page=value;},require:id=>id.endsWith('/services/index')?services:{go:id=>actions.push(id),confirm:async()=>true}});
   page.setData=fields=>Object.assign(page.data,fields);
   page.onLoad({orderId:'order'});
   return {page,actions,owner:id=>{owner=id;}};
 }
+test('the R5 rotation offers free exchange, paid retention and a pause without silently drawing or paying',async()=>{
+  const {page,actions,owner}=pageFixture({flex:true,hasServiceCalendar:true,ruleVersionId:'BLIND_BOX_FLEX_30D_V1'});
+  await page.onShow();
+  const view=fs.readFileSync(path.join(__dirname,'../src/pages/blind-box-allocation/index.wxml'),'utf8');
+  for(const label of ['免费换一台','继续使用当前车辆','暂时不用车'])assert.match(view,new RegExp(label));
+  page.openRetention();
+  assert.deepEqual(actions,['/exchange/stay/index?orderId=order']);
+  page.data.busy=true;page.openRetention();
+  page.data.busy=false;page.data.outdated=true;page.openRetention();
+  page.data.outdated=false;owner('other');page.openRetention();
+  page.onHide();page.openRetention();
+  assert.equal(actions.length,1);
+  const old=pageFixture({ruleVersionId:'BLIND_BOX_R4'});
+  await old.page.onShow();old.page.openRetention();
+  assert.deepEqual(old.actions,['/pages/blind-box-retention/index?orderId=order']);
+});
 test('a customer opens the rotation, receives the notice, draws and confirms as separate explicit actions',async()=>{
   const {page,actions}=pageFixture();
   await page.onShow();

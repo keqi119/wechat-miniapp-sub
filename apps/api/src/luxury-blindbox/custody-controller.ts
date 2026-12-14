@@ -9,6 +9,7 @@ import {initialId} from './initial-input';
 import {rotationProof} from './rotation-policy';
 import {archivedRetention,custodyRotationView} from './retention-policy';
 import {recordBlindBoxHandover} from './physical-handover';
+import {flexRule} from './flex-policy';
 import {requireSignedDraw} from './r4-contract';
 import {requireCurrentStaff} from '../auth/staff-session';
 
@@ -56,7 +57,12 @@ export class LuxuryBlindBoxCustodyController{
     tx.electronicSigningTask.findMany({where:{orderId:id,customerId:scope.customerId,archiveVersion:{archive:{subjectType:'BLIND_BOX_ALLOCATION'}}},
      orderBy:{createdAt:'desc'},select:{id:true,status:true,revision:true,kind:true,archiveVersion:{select:{archive:{select:{subjectId:true}}}}}}),
    ]);
-   return {confirmed:confirmed.flatMap(row=>{
+   const stay=scope.ruleVersionId===flexRule?await tx.luxuryDrawStay.findFirst({where:{orderId:id,appId:scope.appId,
+    customerId:scope.customerId},orderBy:{revision:'desc'},select:{action:true,source:true}}):null;
+   const pending=stay?.action==='REQUEST'?stay.source as {custodyId:string;startsAt:number}:null;
+   const pendingStay=pending&&items.some(row=>row.id===pending.custodyId&&!row.returnedAt)&&pending.startsAt>=Date.now()?
+    pending.custodyId:null;
+   return {...(scope.ruleVersionId===flexRule?{pendingStay}:{}),confirmed:confirmed.flatMap(row=>{
     const car=cars.find(vehicle=>vehicle.id===row.currentVehicleId);
     const draw=row.draws[0],snapshot=draw?.candidateSnapshot as unknown as DrawCandidateSnapshot|undefined;
     const drawn=snapshot?.items.find(i=>i.key===draw?.modelKey)?.vehicles.find(v=>v.vehicleId===row.currentVehicleId);

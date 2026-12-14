@@ -190,6 +190,139 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  assert.equal(firstClock.reservationId,used.segmentReservationId);
  const windows=await h.db.usageSegment.findMany({where:{assignmentId:used.assignmentId},orderBy:{startAt:'asc'}});
  assert.deepEqual(windows.map(s=>+s.startAt),currentMonths.map(p=>drawUsageBoundary(p)!.start));
+ async function retain(current:typeof used){
+   const base='/admin/luxury/blind-box/orders/'+order.id;
+   const customerOffers='/customer/luxury/blind-box/orders/'+order.id+'/retentions';
+
+   const owner=await h.db.partnerAgreementVehicle.findFirstOrThrow({where:{vehicleId:current.vehicleId}});
+   const cross=owner.ownerId!==plan.lessorSnapshot.ownerId;
+   const end=new Date(+current.rotationDueAt+120*60_000);
+   const request={custodyId:current.id,startsAt:current.rotationDueAt.toISOString(),endsAt:end.toISOString(),
+    handoverLocation:'本地换车场地',idempotencyKey:randomUUID()};
+   let offered:{id:string};
+   if(flex){
+    const path='/luxury/blind-box/orders/'+order.id+'/flex-stay';
+    const my='/customer'+path,ops='/admin'+path;
+    await h.reject(my,undefined,other,'NOT_FOUND');
+    await h.reject(ops,undefined,h.finance,'FORBIDDEN');
+    const view=await h.get(my,customer);
+    assert.equal(view.state,'AVAILABLE');
+    assert.equal(view.startsAt,+current.rotationDueAt);
+    assert.equal(view.through,+current.segmentEndAt);
+    assert.doesNotMatch(JSON.stringify(view),/orderId|custodyId|archiveVersion|contractId|agreementId|vehicleId|deliveryId|customerId|cooperation/i);
+    const command=(v:any,action:string,add:object={})=>({revision:v.revision,sourceHash:v.sourceHash,action,idempotencyKey:randomUUID(),...add});
+    const intent=()=>h.get(my,customer).then((v:any)=>command(v,'REQUEST',{endsAt:+end}));
+    const first=await intent();
+    await h.reject(my,{...first,endsAt:view.startsAt},customer,'DRAW_STAY_TIME');
+    await h.reject(my,{...first,endsAt:view.through+1},customer,'DRAW_STAY_TIME');
+    await h.reject(my,first,other,'NOT_FOUND');
+    const [a,b]=await Promise.all([h.post(my,first,customer),h.post(my,first,customer)]);
+    assert.deepEqual(a,b);assert.equal(a.state,'REQUESTED');
+    await h.reject(my,{...first,endsAt:+end+1},customer,'IDEMPOTENCY_CONFLICT');
+    assert.equal(await h.db.luxuryBlindBoxRetention.count({where:{custodyId:current.id}}),0);
+    assert.equal(await h.db.bill.count({where:{orderId:order.id}}),2);
+    const stale=await h.get(ops);
+    assert.equal(stale.estimatedFen,8325);
+    assert.equal(stale.custodyId,current.id);
+    const marked=await h.get(base+'/custody');
+    assert.equal(marked.pendingStay,current.id);
+    await h.post(my,command(a,'WITHDRAW'),customer);
+    const place={handoverLocation:request.handoverLocation};
+    await h.reject(ops,command(stale,'OFFER',place),h.maker,'REVISION_CONFLICT');
+    await h.post(my,await intent(),customer);
+    const second=await h.get(ops);
+    await h.post(ops,command(second,'DECLINE',{reason:'测试档期不符'}));
+    const declined=await h.get(my,customer);
+    assert.equal(declined.state,'DECLINED');
+    assert.equal(declined.reason,'测试档期不符');
+    await h.post(my,await intent(),customer);
+    const pending=await h.get(ops);
+    await h.reject(base+'/retentions',request,h.maker,'DRAW_STAY_PENDING');
+    const action=command(pending,'OFFER',place);
+    await h.reject(ops,{...action,sourceHash:'a'.repeat(64)},h.maker,'DRAW_STAY_CHANGED');
+    const result=await h.post(ops,action);
+    assert.deepEqual(await h.post(ops,action),result);
+    const mine=await h.get(my,customer);
+    assert.equal(mine.state,'OFFERED');
+    assert.equal(mine.estimatedFen,8325);
+    assert.equal(mine.offerId,result.offerId);
+    assert.equal((await h.get(base+'/custody')).pendingStay,null);
+    assert.equal(await h.db.bill.count({where:{orderId:order.id}}),2);
+    offered={id:mine.offerId};
+   }else{
+    offered=await h.post(base+'/retentions',request);
+    assert.deepEqual(await h.post(base+'/retentions',request),offered);
+   }
+   await h.reject(customerOffers,undefined,other,'NOT_FOUND');
+   const item=(await h.get(customerOffers,customer)).items.find((r:any)=>r.id===offered.id);
+   assert.equal(item.signingKind,cross?'BLIND_BOX_CROSS_RETENTION':'VEHICLE_SWAP');
+   assert.equal(item.estimatedFen,8325);
+   assert.equal(item.vin,current.vin);
+   const actual=await h.db.vehicleOwner.findUniqueOrThrow({where:{id:owner.ownerId}});
+   assert.equal(item.ownerName,actual.name);
+   assert.equal(item.subscriptionOwnerName,cross?plan.partiesSnapshot.find((p:any)=>p.role==='OWNER').name:undefined);
+   assert.equal(item.source,undefined);
+   assert.doesNotMatch(JSON.stringify(item),/shareBps|fixedRent|cooperationVersionId|agreementHash/);
+   const accept={revision:item.revision,sourceHash:item.sourceHash,idempotencyKey:randomUUID()};
+   const confirm=customerOffers+'/'+item.id+'/confirm';
+   await h.reject(confirm,accept,other,'NOT_FOUND');
+   const confirmed=await h.post(confirm,accept,customer);
+   assert.deepEqual(await h.post(confirm,accept,customer),confirmed);
+   assert.equal(confirmed.status,'AWAITING_SIGNATURE');
+   const {resolveElectronicPreparation}=await import('../src/electronic-documents/prepare');
+   await assert.rejects(h.db.serial(tx=>resolveElectronicPreparation(tx,cross?'VEHICLE_SWAP':'BLIND_BOX_CROSS_RETENTION',item.id)),
+    (e:any)=>e.getResponse?.().error?.code==='BLIND_BOX_RETENTION_PARTIES');
+   const before=await h.db.bill.count({where:{orderId:order.id}});
+   await archive(item.signingKind,item.id,confirmed.revision);
+   const signed=await h.db.luxuryBlindBoxRetention.findUniqueOrThrow({where:{id:item.id}});
+   assert.equal(signed.status,'EFFECTIVE');
+   assert.equal(signed.ownerId,owner.ownerId);
+   const task=await h.db.electronicSigningTask.findUniqueOrThrow({where:{contractId:signed.contractId!},include:{parties:true}});
+   assert.equal(task.ownerId,plan.lessorSnapshot.ownerId);
+   assert.equal(task.parties.length,cross?4:3);
+   assert.equal(task.parties.every(p=>p.mode==='MANUAL'&&p.status==='SIGNED'),true);
+   assert.equal(task.parties.find(p=>p.role==='ACTUAL_OWNER')?.subjectId,cross?owner.ownerId:undefined);
+   const path=base+'/retentions/'+item.id+'/settle';
+   await h.reject(path,{},h.reviewer,'BLIND_BOX_RETENTION_RETURN');
+   assert.equal(await h.db.bill.count({where:{orderId:order.id}}),before);
+   const unchanged=await h.db.luxuryBlindBoxCustody.findUniqueOrThrow({where:{id:current.id}});
+   assert.equal(+unchanged.rotationDueAt,+current.rotationDueAt);
+   assert.equal(unchanged.returnedAt,null);
+   async function settle(minutes:number,fen:number){
+    const result=await h.post(path,{},h.reviewer);
+    assert.deepEqual(await h.post(path,{},h.reviewer),result);
+    assert.equal(result.actualMinutes,minutes);
+    assert.equal(result.amountFen,fen);
+    const settlement=await h.db.luxuryBlindBoxRetentionSettlement.findUniqueOrThrow({where:{custodyId:current.id}});
+    assert.equal(settlement.billId,result.billId);
+    const listed=(await h.get(customerOffers,customer)).items.find((r:any)=>r.id===item.id);
+    assert.equal(listed.estimatedFen,8325);
+    assert.deepEqual(listed.statement,{actualMinutes:minutes,amountFen:fen,termCount:1});
+    assert.equal(listed.billId,result.billId);
+    assert.equal((settlement.source as any).vehicleId,current.vehicleId);
+    assert.equal((await h.db.bill.findUniqueOrThrow({where:{id:result.billId}})).amount,fen);
+    const query=new URLSearchParams({vehicleId:current.vehicleId,assignmentId:current.assignmentId,agreementVersionId:owner.agreementVersionId});
+    const route='/admin/partners/'+owner.ownerId+'/additional-rent?'+query;
+    const waiting=await h.get(route);
+    assert.equal(waiting.result.state,'FUNDS');
+    assert.equal(waiting.result.line,undefined);
+    const receipt=await h.db.payment.create({data:{billId:result.billId,customerId:customer.id,amount:fen,status:'SUCCEEDED',idempotencyKey:randomUUID(),
+     appId:order.originAppId,payerOpenId:identity.openId,merchantId:'synthetic-merchant',providerTransactionId:'synthetic-'+randomUUID(),succeededAt:new Date()}});
+    await h.db.bill.update({where:{id:result.billId},data:{paidAmount:fen,status:'PAID'}});
+    const response=await h.get(route);
+    assert.equal(response.result.state,'READY');
+    assert.equal(response.result.kind,'RETENTION');
+    assert.equal(response.result.line.minutes,minutes);
+    assert.equal(response.result.line.basisFen,fen);
+    assert.equal(response.result.line.partnerFen,minutes===120?6327:1582);
+    assert.equal(response.result.line.serviceFen+response.result.line.transportFen,0);
+    assert.equal(response.result.line.sourceHash,(await h.get(route)).result.line.sourceHash);
+    await h.db.payment.update({where:{id:receipt.id},data:{reconciliationRequired:true}});
+    assert.equal((await h.get(route)).result.state,'FUNDS');
+    await h.db.payment.update({where:{id:receipt.id},data:{reconciliationRequired:false}});
+   }
+   return {end,cross,settle};
+ }
  if(flex){
   assert.equal(currentMonths.length,1);
   assert.equal(firstClock.end,+used.deliveredAt+flexMillis.period);
@@ -370,6 +503,39 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    assert.equal(settled.reconciliationRequired,false,settled.reconciliationReason??'');
    await service.settle(payment.id,paid);
    assert.equal((await readAdvance()).state,'PREPAID');
+  }
+  if(exchange==='RETAIN'){
+   const stay=await retain(used),due=+used.rotationDueAt;
+   assert.equal(+stay.end,due+120*60_000);
+   const kept=(await userCalendar()).balance;
+   assert.equal(kept.rotationAt,due);
+   assert.equal(kept.retainedUntil,+stay.end);
+   assert.equal((await h.get(customerPause,customer)).directAt,+stay.end);
+   const rotation=await h.post('/admin/luxury/blind-box/orders/'+order.id+'/rotations',
+    {custodyId:used.id,exchangeAt:stay.end.toISOString(),handoverLocation:'本地换车场地'});
+   await drawAndSign(rotation.id,true);
+   ctx.mock.timers.setTime(due-1);
+   assert.equal((await readAdvance()).state,'PREPAID');
+   ctx.mock.timers.setTime(due);
+   const next=await readAdvance();
+   assert.equal(next.state,'DUE');
+   assert.equal(next.until,+stay.end);
+   assert.equal(next.sequence,2);
+   assert.equal(next.amountFen,plan.blindBoxPackageSnapshot.monthlyFen);
+   await payMonth(next);
+   assert.equal(await h.db.bill.count({where:{orderId:order.id}}),3);
+   ctx.mock.timers.setTime(+stay.end);
+   await receive(allocation.id,'ROTATION_RETURN',630);
+   await stay.settle(120,8325);
+   const second=await deliver(rotation.id,700);
+   assert.notEqual(second.vehicleId,used.vehicleId);
+   assert.equal(+second.rotationDueAt,+stay.end+flexMillis.period);
+   const after=await userCalendar();
+   assert.equal(after.balance.paidLeftMs,flexMillis.period-120*60_000);
+   assert.equal(after.balance.totalLeftMs,2*flexMillis.period-120*60_000);
+   assert.equal(after.balance.usedMs,flexMillis.period+120*60_000);
+   assert.equal(await h.db.bill.count({where:{orderId:order.id}}),4);
+   return;
   }
   if(plan.months===12){
    const body={custodyId:used.id,exchangeAt:used.rotationDueAt.toISOString(),handoverLocation:'本地换车场地'};
@@ -702,85 +868,6 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  }
  if(exchange==='RETAIN'){
   const base='/admin/luxury/blind-box/orders/'+order.id;
-  const customerOffers='/customer/luxury/blind-box/orders/'+order.id+'/retentions';
-  async function retain(current:typeof used){
-   const owner=await h.db.partnerAgreementVehicle.findFirstOrThrow({where:{vehicleId:current.vehicleId}});
-   const cross=owner.ownerId!==plan.lessorSnapshot.ownerId;
-   const end=new Date(+current.rotationDueAt+120*60_000);
-   const request={custodyId:current.id,startsAt:current.rotationDueAt.toISOString(),endsAt:end.toISOString(),
-    handoverLocation:'本地换车场地',idempotencyKey:randomUUID()};
-   const offered=await h.post(base+'/retentions',request);
-   assert.deepEqual(await h.post(base+'/retentions',request),offered);
-   await h.reject(customerOffers,undefined,other,'NOT_FOUND');
-   const item=(await h.get(customerOffers,customer)).items.find((r:any)=>r.id===offered.id);
-   assert.equal(item.signingKind,cross?'BLIND_BOX_CROSS_RETENTION':'VEHICLE_SWAP');
-   assert.equal(item.estimatedFen,8325);
-   assert.equal(item.vin,current.vin);
-   const actual=await h.db.vehicleOwner.findUniqueOrThrow({where:{id:owner.ownerId}});
-   assert.equal(item.ownerName,actual.name);
-   assert.equal(item.subscriptionOwnerName,cross?plan.partiesSnapshot.find((p:any)=>p.role==='OWNER').name:undefined);
-   assert.equal(item.source,undefined);
-   assert.doesNotMatch(JSON.stringify(item),/shareBps|fixedRent|cooperationVersionId|agreementHash/);
-   const accept={revision:item.revision,sourceHash:item.sourceHash,idempotencyKey:randomUUID()};
-   const confirm=customerOffers+'/'+item.id+'/confirm';
-   await h.reject(confirm,accept,other,'NOT_FOUND');
-   const confirmed=await h.post(confirm,accept,customer);
-   assert.deepEqual(await h.post(confirm,accept,customer),confirmed);
-   assert.equal(confirmed.status,'AWAITING_SIGNATURE');
-   const {resolveElectronicPreparation}=await import('../src/electronic-documents/prepare');
-   await assert.rejects(h.db.serial(tx=>resolveElectronicPreparation(tx,cross?'VEHICLE_SWAP':'BLIND_BOX_CROSS_RETENTION',item.id)),
-    (e:any)=>e.getResponse?.().error?.code==='BLIND_BOX_RETENTION_PARTIES');
-   const before=await h.db.bill.count({where:{orderId:order.id}});
-   await archive(item.signingKind,item.id,confirmed.revision);
-   const signed=await h.db.luxuryBlindBoxRetention.findUniqueOrThrow({where:{id:item.id}});
-   assert.equal(signed.status,'EFFECTIVE');
-   assert.equal(signed.ownerId,owner.ownerId);
-   const task=await h.db.electronicSigningTask.findUniqueOrThrow({where:{contractId:signed.contractId!},include:{parties:true}});
-   assert.equal(task.ownerId,plan.lessorSnapshot.ownerId);
-   assert.equal(task.parties.length,cross?4:3);
-   assert.equal(task.parties.every(p=>p.mode==='MANUAL'&&p.status==='SIGNED'),true);
-   assert.equal(task.parties.find(p=>p.role==='ACTUAL_OWNER')?.subjectId,cross?owner.ownerId:undefined);
-   const path=base+'/retentions/'+item.id+'/settle';
-   await h.reject(path,{},h.reviewer,'BLIND_BOX_RETENTION_RETURN');
-   assert.equal(await h.db.bill.count({where:{orderId:order.id}}),before);
-   const unchanged=await h.db.luxuryBlindBoxCustody.findUniqueOrThrow({where:{id:current.id}});
-   assert.equal(+unchanged.rotationDueAt,+current.rotationDueAt);
-   assert.equal(unchanged.returnedAt,null);
-   async function settle(minutes:number,fen:number){
-    const result=await h.post(path,{},h.reviewer);
-    assert.deepEqual(await h.post(path,{},h.reviewer),result);
-    assert.equal(result.actualMinutes,minutes);
-    assert.equal(result.amountFen,fen);
-    const settlement=await h.db.luxuryBlindBoxRetentionSettlement.findUniqueOrThrow({where:{custodyId:current.id}});
-    assert.equal(settlement.billId,result.billId);
-    const listed=(await h.get(customerOffers,customer)).items.find((r:any)=>r.id===item.id);
-    assert.equal(listed.estimatedFen,8325);
-    assert.deepEqual(listed.statement,{actualMinutes:minutes,amountFen:fen,termCount:1});
-    assert.equal(listed.billId,result.billId);
-    assert.equal((settlement.source as any).vehicleId,current.vehicleId);
-    assert.equal((await h.db.bill.findUniqueOrThrow({where:{id:result.billId}})).amount,fen);
-    const query=new URLSearchParams({vehicleId:current.vehicleId,assignmentId:current.assignmentId,agreementVersionId:owner.agreementVersionId});
-    const route='/admin/partners/'+owner.ownerId+'/additional-rent?'+query;
-    const waiting=await h.get(route);
-    assert.equal(waiting.result.state,'FUNDS');
-    assert.equal(waiting.result.line,undefined);
-    const receipt=await h.db.payment.create({data:{billId:result.billId,customerId:customer.id,amount:fen,status:'SUCCEEDED',idempotencyKey:randomUUID(),
-     appId:order.originAppId,payerOpenId:identity.openId,merchantId:'synthetic-merchant',providerTransactionId:'synthetic-'+randomUUID(),succeededAt:new Date()}});
-    await h.db.bill.update({where:{id:result.billId},data:{paidAmount:fen,status:'PAID'}});
-    const response=await h.get(route);
-    assert.equal(response.result.state,'READY');
-    assert.equal(response.result.kind,'RETENTION');
-    assert.equal(response.result.line.minutes,minutes);
-    assert.equal(response.result.line.basisFen,fen);
-    assert.equal(response.result.line.partnerFen,minutes===120?6327:1582);
-    assert.equal(response.result.line.serviceFen+response.result.line.transportFen,0);
-    assert.equal(response.result.line.sourceHash,(await h.get(route)).result.line.sourceHash);
-    await h.db.payment.update({where:{id:receipt.id},data:{reconciliationRequired:true}});
-    assert.equal((await h.get(route)).result.state,'FUNDS');
-    await h.db.payment.update({where:{id:receipt.id},data:{reconciliationRequired:false}});
-   }
-   return {end,cross,settle};
-  }
   const first=await retain(used);
   const rotation=await h.post(base+'/rotations',{custodyId:used.id,exchangeAt:first.end.toISOString(),handoverLocation:'本地换车场地'});
   await drawAndSign(rotation.id,true);

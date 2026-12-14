@@ -40,7 +40,7 @@ function assemble(root,app){
  const helper='utils/page.js',before=read(helper);
  // The shared page helper normally only accepts /pages/. Keep this exception
  // scoped to the registered luxury exchange destinations.
- const allowedSubpages=['request','review','settlement','months','guide'].map(name=>name+'/index');
+ const allowedSubpages=['request','review','settlement','months','guide','stay'].map(name=>name+'/index');
  const registry=app.subPackages.find(p=>p.root==='exchange')?.pages||[];
  if(!allowedSubpages.every(p=>registry.includes(p)))throw Error('Missing exchange page');
  const routes=JSON.stringify(allowedSubpages.map(p=>'/exchange/'+p));

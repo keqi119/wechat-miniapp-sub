@@ -1,0 +1,61 @@
+<view class="luxury-page journal stay">
+ <view class="horizon">
+  <image class="cabin" mode="widthFix" src="/assets/drive/stitch.jpg" aria-hidden="true"/>
+  <view class="dusk"></view>
+  <text class="credit">AI 场景示意</text>
+  <view class="lead">
+   <view class="eyebrow">随机抽卡订阅</view>
+   <view class="luxury-title">{{stay ? stay.title : '原车留用'}}</view>
+  </view>
+ </view>
+ <view class="inset">
+  <view wx:if="{{loading}}" class="luxury-empty">正在核对用车安排…</view>
+  <view wx:elif="{{!stay}}" class="feedback">
+   <view role="alert" class="luxury-note">{{error}}</view>
+   <button class="luxury-secondary" bindtap="reload">重新读取</button>
+  </view>
+  <block wx:else>
+   <view wx:if="{{stay.state === 'UNAVAILABLE'}}" class="stay-text">当前没有可申请留用的在用车辆。过往报价及结算仍可查看。</view>
+   <block wx:else>
+    <view class="intervals">
+     <view class="pair"><text>{{stay.state === 'EFFECTIVE' ? '已确认留用至' : '轮换截止'}}</text><text>{{stay.startText}}</text></view>
+     <view wx:if="{{stay.request}}" class="pair"><text>最晚可留用至</text><text>{{stay.last}}</text></view>
+     <view wx:elif="{{stay.endText}}" class="pair"><text>留用至</text><text>{{stay.endText}}</text></view>
+     <view class="context local">北京时间</view>
+    </view>
+    <view wx:if="{{stay.reason}}" class="notices">{{stay.reason}}</view>
+    <block wx:if="{{stay.request}}">
+     <view class="heading"><text>{{stay.state === 'EFFECTIVE' ? '申请延长至' : '留用至'}}</text><text>{{stay.state === 'EFFECTIVE' ? '须重新确认' : '从轮换截止时起算'}}</text></view>
+     <view class="dates">
+      <picker mode="date" start="{{stay.min}}" end="{{stay.max}}" value="{{stay.date}}" data-key="date" disabled="{{busy}}" bindchange="pick">
+       <view class="pick">{{stay.date}}<view class="caret"></view></view>
+      </picker>
+      <picker mode="time" value="{{stay.time}}" data-key="time" disabled="{{busy}}" bindchange="pick">
+       <view class="pick">{{stay.time}}<view class="caret"></view></view>
+      </picker>
+     </view>
+     <view wx:if="{{stay.spans.length}}" class="shortcuts">
+      <button wx:for="{{stay.spans}}" wx:key="key" class="pick-span {{stay.span === item.key ? 'active' : ''}}" data-key="span" data-value="{{item.key}}" bindtap="pick" disabled="{{busy}}">{{item.label}}</button>
+     </view>
+     <button wx:else class="quiet" data-key="end" bindtap="pick" disabled="{{busy}}">用至本段截止</button>
+    </block>
+    <view wx:if="{{error}}" class="luxury-error" role="alert">{{error}}</view>
+    <view wx:if="{{stay.total && !invalid}}" class="estimate">
+     <view class="context">预计留用费 · {{stay.duration}}</view>
+     <view class="cost">¥{{stay.total}}</view>
+     <view wx:if="{{stay.request}}" class="context">至 {{stay.endText}}</view>
+    </view>
+    <view class="stay-text" wx:if="{{stay.state === 'REQUESTED'}}">申请已提交，等待平台核对车源。各方签署生效前，请按原安排交还车辆。</view>
+    <view class="stay-text" wx:elif="{{stay.bill}}">请在留用记录中核对报价和签署进度。各方签署生效前，仍按原安排交还车辆。</view>
+    <view class="stay-text" wx:elif="{{stay.state === 'EXPIRED'}}">本次申请未获确认，请按约交还车辆并联系平台。</view>
+    <view wx:if="{{stay.request || stay.withdraw || stay.bill}}" class="notes">
+     原套餐继续按月预付。留用另按 999 元／日折算实际分钟，交还后结算，不收 800 元换用服务费。
+    </view>
+    <button wx:if="{{stay.request}}" class="luxury-primary" disabled="{{busy || invalid}}" bindtap="submit">{{stay.state === 'EFFECTIVE' ? '申请延长留用' : '申请留用'}}</button>
+    <button wx:elif="{{stay.withdraw}}" class="luxury-secondary" disabled="{{busy}}" bindtap="submit">撤回申请</button>
+   </block>
+   <button class="{{stay.bill ? 'luxury-primary' : 'luxury-secondary'}}" disabled="{{busy}}" bindtap="receipts">{{stay.bill ? '查看报价与签署' : '留用记录与轮换结算'}}</button>
+   <button class="quiet" disabled="{{busy}}" bindtap="reload">刷新本单</button>
+  </block>
+ </view>
+</view>

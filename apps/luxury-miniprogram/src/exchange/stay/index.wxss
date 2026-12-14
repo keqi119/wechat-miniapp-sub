@@ -1,0 +1,21 @@
+@import "../months/index.wxss";
+.stay .horizon{min-height:clamp(154px,41vw,218px)}
+.stay .cabin{top:-12vw}
+.stay .local{text-align:right;margin-top:6rpx}
+.stay .intervals{border-bottom:1rpx solid #353739;padding:22rpx 0 28rpx}
+.stay .heading{padding:34rpx 0 22rpx}
+.stay .notes,.stay-text{padding:26rpx 0 14rpx;line-height:1.72;font-size:max(13px,26rpx)}
+.stay .dates,.stay .shortcuts{display:flex;gap:16rpx}
+.stay .dates picker{flex:3;min-width:0}
+.stay .dates picker+picker{flex:2}
+.stay .pick{display:flex;align-items:center;justify-content:space-between;min-height:48px;background:#191b1d;padding:0 24rpx;font-size:max(15px,32rpx);border-radius:12rpx}
+.stay .caret{transform:rotate(45deg);width:12rpx;height:12rpx;border-right:1px solid #b6b8bb;border-bottom:1px solid #b6b8bb;margin-bottom:5rpx}
+.stay .shortcuts{margin-top:18rpx}
+.stay .pick-span{flex:1;border:1rpx solid #424446;min-height:44px;background:transparent;color:#dcdddf;padding:0;margin:0;border-radius:46rpx;font-size:max(14px,27rpx);line-height:44px;font-weight:400}
+.stay .pick-span::after{border:0}
+.stay .pick-span.active{border-color:#e8cca2;color:#f3d7ad;background:#211d17}
+.stay .estimate{padding:36rpx 0 28rpx}
+.stay .cost{font:400 max(32px,70rpx)/1.2 Georgia,serif;margin:12rpx 0;color:#f9f6f1;overflow-wrap:anywhere}
+.stay .luxury-primary,.stay .luxury-secondary{margin:24rpx 0 0}
+.stay .notices{margin-top:24rpx;overflow-wrap:anywhere}
+.stay .quiet{color:#c4c6c7}

@@ -29,8 +29,10 @@ Page({
          (row.flex&&event?.currentTarget?.dataset?.mode==='pause'?'&mode=pause':''));
   },
   openRetention(){
-    if(this.loadedOwner===service.blindBoxRequestOwner()&&this.data.current?.ruleVersionId==='BLIND_BOX_R4')
-      go('/pages/blind-box-retention/index?orderId='+encodeURIComponent(this.orderId));
+    const row=this.data.current;
+    if(this.visible&&!this.data.busy&&!this.data.outdated&&this.loadedOwner&&this.loadedOwner===service.blindBoxRequestOwner()&&
+      row?.orderId===this.orderId&&(row.flex||row.ruleVersionId==='BLIND_BOX_R4'))
+      go((row.flex?'/exchange/stay/index':'/pages/blind-box-retention/index')+'?orderId='+encodeURIComponent(this.orderId));
   },
   openHandover(event){
     const id=event.currentTarget.dataset.id,owner=service.blindBoxRequestOwner();

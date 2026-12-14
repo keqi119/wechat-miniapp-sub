@@ -66,7 +66,7 @@ export function approvedElectronicBody(template:any,kind:ElectronicDocumentKind,
   ensure(release&&template.status==='PUBLISHED'&&template.confirmedBy&&template.confirmedAt&&release.matches(role,template),409,'BLIND_BOX_ALLOCATION_DOCUMENT_TEMPLATE','本次配车须使用已启用的对应版本正文');
   return template.content as string;
  }
- if(template?.type===blindBoxDocumentTypes.designated)return retentionBody(template,kind,retention);
+ if(releaseByType('designated',template?.type))return retentionBody(template,kind,retention);
  if(releaseByType('subscription',template?.type)){
   ensure(kind==='SUBSCRIPTION',409,'BLIND_BOX_SUBSCRIPTION_TEMPLATE_CHANGED','盲盒订阅正文仅用于订阅协议');
   return blindBoxSubscriptionDocumentBody(template,blindBoxTemplate);
