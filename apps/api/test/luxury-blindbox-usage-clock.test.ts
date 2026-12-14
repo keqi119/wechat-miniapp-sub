@@ -62,6 +62,29 @@ test('historical dates do not acquire a new anchor and inconsistent evidence blo
 
 import {closeAssignment} from '../src/vehicle-changes/handovers';
 import {openSegments} from '../src/vehicle-changes/assignments';
+import {grantPaidPack,guardPackPayment} from '../src/usage/ledger';
+import {submitSegment} from '../src/vehicle-changes/segments';
+import {flexRule} from '../src/luxury-blindbox/flex-policy';
+
+test('both signed draw editions block pack charges, credits and usage when only the month price survived',async()=>{
+ for(const policyVersion of [pricing.policyVersion,flexRule]){
+  const account={policyVersion,id:'a',orderId:'order',customerId:'mine',packStatus:'ACTIVE'};
+  const tx={order:{update:async()=>({})},usageAccount:{findUnique:async()=>account,update:async()=>account},
+    mileagePurchase:{findUnique:async()=>({status:'PENDING_PAYMENT'})}};
+  const bill={type:'MILEAGE_PACK',id:'b',orderId:'order'};
+  await assert.rejects(guardPackPayment(tx,bill),e=>(e as any).getResponse?.().error.code==='BLIND_BOX_PACK_UNSUPPORTED');
+  assert.equal(await grantPaidPack(tx,bill,'p'),'BLIND_BOX_PACK_UNSUPPORTED');
+  const p={...create()[0],pricingSnapshot:null,status:'READY'};
+  assert.equal(periodView(p,end,'ACTIVE',true,true,{...pricing,policyVersion} as any).canSettle,false);
+ }
+});
+
+test('customer scope is verified before locking a vehicle reading on an R5 exchange',async()=>{
+ const tx={usageSegment:{findUnique:async()=>({assignment:{customerId:'mine',orderId:'order',vehicleId:'one'},
+  vehicleId:'two',period:{orderId:'order',account:{policyVersion:flexRule,orderId:'order',customerId:'mine'}}})}};
+ await assert.rejects(submitSegment(tx,'s','mine',{},end),e=>(e as any).getResponse?.().error.code==='NOT_FOUND');
+});
+
 import {drawReceiptReady} from '../src/luxury-blindbox/usage-clock';
 
 test('an exactly on-boundary physical return closes one period only and consumes no later mileage',async()=>{

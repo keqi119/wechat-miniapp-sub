@@ -31,6 +31,7 @@
       <view wx:elif="{{pending.booked}}" class="hold-window"><text>预约已确认</text><text>请按约定时间交接</text></view>
       <view wx:elif="{{pending.held}}" class="hold-window"><text>车源预留至</text><text>{{pending.expires}}</text></view>
       <view wx:elif="{{pending.note}}" class="luxury-note">{{paymentReview ? '本次预留已结束，原报价不再有效。' : pending.note}}</view>
+      <button wx:if="{{flex && pending.booked}}" bindtap="months" disabled="{{busy}}" class="log-link"><text>订阅余额与续月</text><text>查看　↗</text></button>
       <view class="times">
         <view><text>{{pending.progress ? '约定换出' : '换出'}}</text>{{pending.start}}</view>
         <view><text>{{pending.progress ? '约定归还' : '归还'}}</text>{{pending.end}}</view>

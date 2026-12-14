@@ -70,7 +70,7 @@ export async function readRecovery(tx:Tx,row:LuxuryBlindBoxAllocation,at:Date){
  check(row.ruleVersionId===flexRule&&row.status==='CONFIRMED'?position&&position.asOf===+row.updatedAt:!position);
  const source=await recoverySource(tx,row.orderId,proof.designationId,at);
  const {s:{v,custody},binding,reservation,receipt}=source;
- const range=returnWindow(v.d.endsAt,custody.segmentEndAt,proof.preparedAfterReceipt?receipt:null);
+ const range=returnWindow(v.d.endsAt,custody.segmentEndAt,proof.preparedAfterReceipt?receipt:null,source.s.original.quote.terms.segmentEndAt);
  check(canonicalHash({...proof,...binding})===canonicalHash(proof)&&(!proof.preparedAfterReceipt||receipt)&&
   row.contractId===v.d.contractId&&row.customerId===v.d.customerId&&row.appId===v.d.appId&&row.sourceKey==='recovery:'+custody.id&&
   row.poolVersionId===reservation.poolVersionId&&row.ruleVersionId===reservation.ruleVersionId&&
@@ -101,7 +101,7 @@ export async function prepareRecovery(tx:Tx,orderId:string,designationId:string,
  }
  ensure(input.version===version,409,'REVISION_CONFLICT','交接进度已变化，请刷新后再安排返程');
  await requireLiveRecovery(tx,source);
- const window=returnWindow(v.d.endsAt,custody.segmentEndAt,receipt);
+ const window=returnWindow(v.d.endsAt,custody.segmentEndAt,receipt,source.s.original.quote.terms.segmentEndAt);
  check(at<window.endsAt);
  const scope=reservation.packageSnapshot.scope;
  const ownHold={id:leg.holdId,vehicleId:leg.stock.id};

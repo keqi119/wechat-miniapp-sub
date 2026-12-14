@@ -120,7 +120,7 @@ export async function listDesignations(tx:Tx,orderId:string,now:Date){
   returnedAt:null,assignment:{status:'ACTIVE',endAt:null},allocation:{status:'CONFIRMED',appId:signed.appId}},
   select:{id:true,segmentEndAt:true,rotationDueAt:true,reservation:{select:{packageSnapshot:true}},
    assignment:{select:{order:{select:{status:true,currentAssignmentId:true}},id:true}}}});
- const base={orderId,checkedAt:now.toISOString(),items};
+ const base={orderId,checkedAt:now.toISOString(),items,...(signed.ruleVersionId===flexRule?{ruleVersionId:flexRule}:{})};
  const blocked=(message:string)=>({...base,current:null,message});
  const currentExchange=items.find(r=>r.status==='CONFIRMED');
  if(currentExchange){

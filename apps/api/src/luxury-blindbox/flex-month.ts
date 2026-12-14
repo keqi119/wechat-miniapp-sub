@@ -72,7 +72,8 @@ export async function continuePaidMonth(tx:Tx,a:VehicleAssignment,balance:FlexBa
 
 export async function activateThroughUsage(tx:Tx,orderId:string,now:Date){
  const ref=await tx.luxuryDrawAdvance.findFirst({where:{orderId,bill:{status:'PAID'}},orderBy:{sequence:'desc'}});
- if(!ref||(ref.source as {kind?:string})?.kind!=='ACTIVE')return false;
+ const use=(ref?.source as {kind?:string})?.kind;
+ if(!ref||(use!=='ACTIVE'&&use!=='DESIGNATED'))return false;
  const proof=await verifiedDrawUse(tx,orderId,now);
  const {balance}=await flexAccount(tx,proof,now,false);
  if(balance.state!=='ACTIVE'||balance.paidMonths!==ref.sequence)return false;

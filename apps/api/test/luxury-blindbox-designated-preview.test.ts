@@ -5,7 +5,18 @@ import {LuxuryBlindBoxRotationQuoteController} from '../src/luxury-blindbox/rota
 import {designatedOptionsQuery,designatedPreviewQuery,designatedAvailability,designatedPreview,designatedDeadline,type DesignatedSource} from '../src/luxury-blindbox/designated-preview';
 import type {StockVehicle} from '../src/luxury-blindbox/candidates';
 
+import {returnWindow} from '../src/luxury-blindbox/designation-recovery-policy';
 const day=86_400_000,delivery=Date.parse('2026-12-01T04:00:00Z'),now=new Date(delivery+day);
+
+test('the actual return slot cannot outlive a signed pause or the current right to use the car',()=>{
+ const due=new Date(delivery+5*day),segmentEnd=new Date(delivery+60*day),pause=delivery+8*day;
+ assert.equal(+returnWindow(due,segmentEnd,null,pause).endsAt,pause);
+ assert.equal(+returnWindow(due,segmentEnd,new Date(pause-60_000),pause).startsAt,pause-60_000);
+ assert.throws(()=>returnWindow(due,segmentEnd,new Date(pause),pause));
+ assert.equal(+returnWindow(due,new Date(pause-1),null,pause).endsAt,pause-1);
+ assert.equal(+returnWindow(due,segmentEnd,null).endsAt,+due+30*day);
+});
+
 const request={startsAt:'2026-12-03T12:00:00+08:00',days:'7'};
 const window=designatedOptionsQuery.parse(request);
 const source:DesignatedSource={

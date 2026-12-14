@@ -12,6 +12,25 @@ import type {DrawUse} from './segment-source';
 
 type Tx=Prisma.TransactionClient;
 
+// The assignment chain has already verified both signed legs. Only disclose
+// the agreed return time, never IDs of the underlying escrow or custody rows.
+async function designatedDeadline(tx:Tx,p:DrawUse){
+ const a=p.assignments.at(-1);
+ if(!a||a.endAt||p.drivers.get(a.id)?.source!=='DESIGNATED')return null;
+ const c=p.custodies.at(-1);
+ const row=a.deliveryHandoverId&&await tx.luxuryBlindBoxDesignationTransfer.findFirst({
+  where:{orderId:p.order.id,handoverId:a.deliveryHandoverId,leg:'DESIGNATED_DELIVERY'},
+  select:{checkout:{select:{offer:{select:{designation:{select:{orderId:true,contractId:true,appId:true,
+   customerId:true,custodyId:true,status:true,startsAt:true,endsAt:true}}}}}}}
+ });
+ const d=row&&row.checkout.offer.designation;
+ ensure(c&&c.returnKind==='EXCHANGE_RETURN'&&d&&d.orderId===p.order.id&&d.contractId===p.signed.contractId&&
+  d.customerId===p.signed.customerId&&d.appId===p.signed.appId&&d.custodyId===c.id&&
+  d.status==='CONFIRMED'&&d.startsAt<=a.startAt&&a.startAt<d.endsAt&&d.endsAt<=c.segmentEndAt,
+  409,'DRAW_FLEX_SOURCE','请核对本次指定车的实际交付及约定归还时间');
+ return +d.endsAt;
+}
+
 export async function flexAccount(tx:Tx,proof:DrawUse,at:Date,customer:boolean,verified?:Awaited<ReturnType<typeof pauseLog>>){
  const {signed,r,order,facts,assignments,drivers}=proof;
  const pkg=parseBlindBoxPackageSnapshot(r.packageSnapshot);
@@ -47,7 +66,7 @@ export async function flexAccount(tx:Tx,proof:DrawUse,at:Date,customer:boolean,v
   +(await readEffectiveRotationDeadline(tx,c)):null;
  const retainedUntil=deadline&&balance.rotationAt&&deadline>balance.rotationAt?deadline:null;
  return {ruleVersionId:flexRule,total:balance.subscriptionMonths,minimum:balance.minimumMonths,kilometers:pkg.kilometersPerMonth,
-  effective:balance.firstAt,expiresAt:balance.expiresAt,expired:balance.state==='EXPIRED',balance:{...balance,retainedUntil},
+  effective:balance.firstAt,expiresAt:balance.expiresAt,expired:balance.state==='EXPIRED',balance:{...balance,retainedUntil,designatedDueAt:await designatedDeadline(tx,proof)},
   ...(customer?{}:{orderId:order.id}),segments:[{...(customer?{}:{id:r.id}),state:balance.firstAt===null?'NOT_DELIVERED':balance.state,
     reservedFrom:+r.startsAt,delivered:balance.firstAt,months}]};
 }

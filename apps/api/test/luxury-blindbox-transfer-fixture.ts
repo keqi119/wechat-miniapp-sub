@@ -6,9 +6,9 @@ import type {TestContext} from 'node:test';
 import type {LuxuryBlindBoxCustody} from '@prisma/client';
 import type {JourneyHarness} from './seven-module-journey-fixtures';
 
-export type RecoveryFlows={adjustRent?:boolean;sign:(id:string,rotation:boolean)=>Promise<void>;deliver:(id:string,km:number)=>Promise<LuxuryBlindBoxCustody>};
+export type RecoveryFlows={crossing?:{boundary:'IN_USE'|'BACK'|'OUT';pay:()=>Promise<number>};adjustRent?:boolean;sign:(id:string,rotation:boolean)=>Promise<void>;deliver:(id:string,km:number)=>Promise<LuxuryBlindBoxCustody>};
 export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustody,customer:any,other:any,
- path:string,paymentId:string,d:any,ctx:TestContext,{sign,deliver,adjustRent}:RecoveryFlows,late=false){
+ path:string,paymentId:string,d:any,ctx:TestContext,{sign,deliver,adjustRent,crossing}:RecoveryFlows,late=false){
  const {orderId}=used,route=path+'/transfers',ops=route.replace('/customer/','/admin/');
  const head=()=>h.get(ops,h.maker),mine=()=>h.get(route,customer);
  const order=()=>h.db.order.findUniqueOrThrow({where:{id:orderId}});
@@ -19,6 +19,13 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  const assigned=(await locks()).find(r=>r.capacityRole==='OUTBOUND')!.vehicleId;
  const car=await h.db.vehicle.findUniqueOrThrow({where:{id:assigned}});
  const start=Date.parse(d.startsAt);
+ let monthPaid=0;
+ const due=+used.deliveredAt+30*86400000;
+ const advance=()=>h.get('/customer/luxury/blind-box/orders/'+orderId+'/advance',customer);
+ if(crossing?.boundary==='OUT'){
+  ctx.mock.timers.setTime(due-1);
+  assert.equal((await advance()).state,'PREPAID');
+ }
  ctx.mock.timers.setTime(start);
  await h.db.eSignAccount.update({where:{customerId:customer.id},data:{checkedAt:new Date()}});
  await h.reject(route,undefined,other,'NOT_FOUND');
@@ -44,6 +51,20 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  const interim=(await h.get(path+'/settlements',customer)).items[0];
  assert.equal(interim.canRequest,false);assert.equal(interim.transferStarted,true);assert.equal(interim.performance,undefined);
  await h.reject(path+'/settlements/'+paymentId+'/request',{revision:0,idempotencyKey:randomUUID(),note:'已交还'},customer,'BLIND_BOX_CANCELLATION_STATE');
+ const previous=process.env.LUXURY_POINTS_ACCRUAL_ENABLED;
+ ctx.after(()=>{if(previous===undefined)delete process.env.LUXURY_POINTS_ACCRUAL_ENABLED;else process.env.LUXURY_POINTS_ACCRUAL_ENABLED=previous;});
+ process.env.LUXURY_POINTS_ACCRUAL_ENABLED='true';
+ const customerId=used.customerId;
+ const points=async()=>((await h.db.luxuryPointsAccount.findUnique({where:{customerId}}))?.state as any)?.netConsumptionFen??0;
+ const beforePoints=await points();
+ const journal=async()=>h.db.luxuryPointsJournal.count({where:{customerId}});
+ const postings=await journal();
+ if(crossing?.boundary==='OUT'){
+  monthPaid=await crossing.pay();
+  assert.equal(await points(),beforePoints+monthPaid);
+  assert.equal(await journal(),postings+1);
+  common.actualAt=new Date().toISOString();
+ }
  const second=await head();
  const orig=await h.db.luxuryBlindBoxDesignationTransfer.findUniqueOrThrow({where:{handoverId:original.id}});
  await h.db.luxuryBlindBoxDesignationTransfer.update({where:{id:orig.id},data:{sourceHash:'0'.repeat(64)}});
@@ -77,18 +98,10 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
   documentId,termsVersion,termsHash,termsAccepted:true,idempotencyKey:randomUUID()},customer);
  assert.equal((await order()).currentAssignmentId,null);
  assert.equal((await locks()).length,2);
- const previous=process.env.LUXURY_POINTS_ACCRUAL_ENABLED;
- ctx.after(()=>{if(previous===undefined)delete process.env.LUXURY_POINTS_ACCRUAL_ENABLED;else process.env.LUXURY_POINTS_ACCRUAL_ENABLED=previous;});
- process.env.LUXURY_POINTS_ACCRUAL_ENABLED='true';
- const customerId=used.customerId;
- const points=async()=>((await h.db.luxuryPointsAccount.findUnique({where:{customerId}}))?.state as any)?.netConsumptionFen??0;
- const beforePoints=await points();
- const journal=async()=>h.db.luxuryPointsJournal.count({where:{customerId}});
- const postings=await journal();
  const finish='/admin/handovers/'+next.id+'/complete',done={revision,idempotencyKey:randomUUID()};
  await h.post(finish,done);await h.post(finish,done);
- assert.equal(await points(),beforePoints+379700);
- assert.equal(await journal(),postings+3);
+ assert.equal(await points(),beforePoints+monthPaid+379700);
+ assert.equal(await journal(),postings+(monthPaid?1:0)+3);
  const active=await order();
  assert.equal(active.vehicleId,assigned);assert.ok(active.currentAssignmentId);
  assert.deepEqual((await locks()).map(l=>l.capacityRole),['RETURN']);
@@ -96,11 +109,18 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  assert.ok((await custody()).items[0].returnedAt);
  assert.equal(await h.db.luxuryBlindBoxCustody.count({where:{orderId}}),1);
  assert.equal(await h.db.vehicleAssignment.count({where:{orderId}}),2);
- assert.deepEqual(await periods(),before);
+ if(crossing?.boundary==='OUT')assert.equal((await periods()).length,2);
+ else assert.deepEqual(await periods(),before);
  const third=await head();
  assert.equal(third.nextLeg,'DESIGNATED_RETURN');
  assert.equal(third.canPrepareReturn,true);
  const list='/customer/luxury/blind-box/designation-orders';
+ if(crossing){
+  const root='/customer/luxury/blind-box/orders/'+orderId;
+  const state=await h.get(root+'/designations',customer);
+  assert.equal(state.ruleVersionId,'BLIND_BOX_FLEX_30D_V1');
+  assert.equal((await h.get(root+'/segments',customer)).balance.designatedDueAt,Date.parse(d.endsAt));
+ }
  assert.ok((await h.get(list,customer)).items.some((item:any)=>item.orderId===orderId));
  assert.deepEqual((await h.get(list,other)).items,[]);
  const prepare=ops.replace('/transfers','/return-allocation');
@@ -145,6 +165,13 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  assert.equal((await h.db.luxuryBlindBoxDraw.findFirstOrThrow({where:{allocationId:ready.id}})).pointsSpent,0);
  assert.equal((await order()).vehicleId,assigned);
  assert.equal(await h.db.luxuryBlindBoxCustody.count({where:{orderId}}),1);
+ if(crossing?.boundary==='IN_USE'){
+  ctx.mock.timers.setTime(due-1);
+  assert.equal((await advance()).state,'PREPAID');
+  ctx.mock.timers.setTime(due);
+  monthPaid=await crossing.pay();
+  assert.equal((await periods()).length,2);
+ }
  const receiptClock=Date.parse(d.endsAt)+(late?3*3600000:0);
  ctx.mock.timers.setTime(receiptClock);
  await h.reject('/admin/luxury/blind-box/orders/'+orderId+'/handovers',{direction:'DELIVERY',allocationId:ready.id,
@@ -160,14 +187,19 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  assert.equal((await locks()).length,0);
  assert.equal(await h.db.vehicleReceiptEvent.count({where:{orderId}}),2);
  assert.equal((await h.db.vehicle.findUniqueOrThrow({where:{id:assigned}})).mileageKm,back.readingKm);
- assert.deepEqual(await periods(),before);
+ if(crossing?.boundary==='BACK'){
+  assert.equal((await periods()).length,1);
+  monthPaid=await crossing.pay();
+  assert.equal((await periods()).length,1);
+ }else if(crossing)assert.equal((await periods()).length,2);
+ else assert.deepEqual(await periods(),before);
  const scoped=(await h.get(path.slice(0,path.lastIndexOf('/')),customer)).items[0];
  assert.equal(scoped.transferStage,'RETURN_DUE');
  assert.deepEqual(scoped.handovers.map((w:any)=>w.id).sort(),[original.id,next.id,last.id].sort());
  assert.equal(scoped.recovery.id,ready.id);
  assert.equal(scoped.recovery.status,'CONFIRMED');
  const finishRefund=late?await lateJourney(h,customer,other,path,paymentId,last.id):await performanceJourney(h,customer,other,path,paymentId,last.id);
- ctx.mock.timers.tick(60_000);
+ ctx.mock.timers.setTime(receiptClock+60_000);
  const restored=await deliver(ready.id,611);
  const afterSwap=(await h.get(mineList,customer)).items;
  assert.equal(afterSwap.find((x:any)=>x.id===used.allocationId)?.vehicleUse,'RETURNED');
@@ -183,15 +215,35 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  assert.equal((await h.get(list,customer)).items.filter((v:any)=>v.orderId===orderId).length,1);
  const afterPeriods=await periods();
  if(ready.ruleVersionId==='BLIND_BOX_FLEX_30D_V1'){
-  assert.equal(before.length,1);assert.equal(afterPeriods.length,1);
+  assert.equal(before.length,1);assert.equal(afterPeriods.length,crossing?2:1);
   assert.equal(afterPeriods[0].id,before[0].id);
   assert.equal(+afterPeriods[0].startDate,+before[0].startDate);
   const originalEnd=+used.deliveredAt+30*86400000;
-  const gap=+restored.deliveredAt-Date.parse(back.actualAt);
-  assert.equal(afterPeriods[0].endDate.toISOString().slice(0,10),new Date(originalEnd+gap+8*3600000).toISOString().slice(0,10));
+  const gap=+restored.deliveredAt-Date.parse(back.actualAt)+Date.parse(drive.actualAt)-start;
+  assert.equal(afterPeriods[0].endDate.toISOString().slice(0,10),new Date(originalEnd+(crossing?0:gap)+8*3600000).toISOString().slice(0,10));
   const ledger=await h.get('/customer/luxury/blind-box/orders/'+orderId+'/segments',customer);
   assert.equal(ledger.balance.usedMs,+restored.deliveredAt-+used.deliveredAt-gap);
-  assert.equal(ledger.balance.paidLeftMs,originalEnd-+restored.deliveredAt+gap);
+  assert.equal(ledger.balance.paidLeftMs,originalEnd-+restored.deliveredAt+gap+(crossing?30*86400000:0));
+  if(crossing){
+   assert.equal(ledger.balance.paidMonths,2);
+   assert.equal(ledger.balance.designatedDueAt,null);
+   assert.equal(ledger.balance.continuousMs,ledger.balance.usedMs);
+   assert.equal(await h.db.luxuryDrawAdvance.count({where:{orderId}}),1);
+   const {drawUsageBoundary}=await import('../src/luxury-blindbox/usage-clock');
+   const periods=await h.db.usagePeriod.findMany({where:{orderId},orderBy:{sequence:'asc'}});
+   assert.equal(drawUsageBoundary(periods[1])!.end,+restored.deliveredAt+ledger.balance.paidLeftMs);
+   assert.equal(drawUsageBoundary(periods[0])!.end,due);
+   if(crossing.boundary!=='IN_USE'){
+    const {UsageService}=await import('../src/usage/usage.service');
+    const usage=new UsageService(h.db,()=>new Date());
+    const input={idempotencyKey:randomUUID(),revision:periods[0].revision};
+    const record=await usage.settle(periods[0].id,input,h.maker.id);
+    assert.equal(record.usedKm,crossing.boundary==='BACK'?28:10);
+    assert.equal(record.packUsedKm,0);
+    assert.equal(record.excessAmount,0);
+    assert.deepEqual(await usage.settle(periods[0].id,input,h.maker.id),record);
+   }
+  }
   assert.equal(ledger.balance.rotationAt,+restored.deliveredAt+30*86400000);
  }else assert.deepEqual(afterPeriods,before);
  const {requireElectronicSwapChain}=await import('../src/vehicle-changes/electronic-source');
@@ -253,7 +305,7 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
    await exerciseAdditionalStatement(h.db,()=>h.get(rentUrl),'DESIGNATION');
   }
  }
- assert.equal(await points(),beforePoints+(late?379700:199800));
- assert.equal(await journal(),postings+(late?3:6));
+ assert.equal(await points(),beforePoints+monthPaid+(late?379700:199800));
+ assert.equal(await journal(),postings+(monthPaid?1:0)+(late?3:6));
  assert.ok((await checkChain()).ready);
 }

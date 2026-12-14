@@ -17,6 +17,26 @@ const make=(events=returned,at=end,choice:Parameters<typeof advanceSlot>[1]=rota
  return slot&&advanceIntent(source,slot);
 };
 
+test('specified vehicle and each direction of exchange have separate renewal proofs and actual custody boundaries',()=>{
+ const out={...rotation,kind:'OUTBOUND' as const,until:end+3*day};
+ const back={...rotation,kind:'RECOVERY' as const};
+ const active={...rotation,kind:'DESIGNATED' as const,until:end+day};
+ assert.equal(make(first,end-1,active),null);
+ assert.equal(make(first,end,active)?.sequence,2);
+ assert.equal(make(first,end+day,active),null);
+ assert.equal(make(first,end,out),null);
+ assert.equal(make(first,end,back),null);
+ assert.equal(make(returned,end,active),null);
+ assert.equal(make(returned,end,out)?.kind,'OUTBOUND');
+ assert.equal(make(returned,end,back)?.kind,'RECOVERY');
+ assert.notEqual(make(returned,end,out)?.sourceHash,make(returned,end,{...out,kind:'RECOVERY'})?.sourceHash);
+ assert.equal(make(returned,end,{...out,from:end+1}),null);
+ assert.equal(make(returned,end+3*day,out),null);
+ const paused:FlexEvent[]=[...returned,{kind:'PAUSE',at:end,plannedAt:end,requestedAt:end-3*day,approval:'paused'}];
+ assert.equal(make(paused,end+7*day,back),null);
+ assert.equal(make(paused,end,active),null);
+});
+
 test('an R5 renewal needs exhausted prepaid use and a live continuation, never time alone',()=>{
  const offer=make()!;
  assert.equal(offer.sequence,2);

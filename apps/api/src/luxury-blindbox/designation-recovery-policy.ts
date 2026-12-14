@@ -11,9 +11,9 @@ export function selectRecoveryInventory(scope:PoolModel[],stock:StockVehicle[],p
  return preferred.length?{kind:'ORIGINAL_MODEL' as const,vehicles:preferred}:{kind:'PACKAGE_REDRAW' as const,vehicles:eligible};
 }
 
-export function returnWindow(due:Date,segmentEnd:Date,receipt:Date|null){
+export function returnWindow(due:Date,segmentEnd:Date,receipt:Date|null,signedEnd=+segmentEnd){
  const startsAt=new Date(Math.max(+due,receipt?+receipt:+due));
- const endsAt=new Date(Math.min(+segmentEnd,+startsAt+720*3600000));
+ const endsAt=new Date(Math.min(+segmentEnd,signedEnd,+startsAt+720*3600000));
  ensure(startsAt<endsAt,409,'BLIND_BOX_RETURN_WINDOW','当前用车段已结束，请按实际收车办理本段结算');
  return {startsAt,endsAt};
 }

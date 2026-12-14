@@ -31,7 +31,7 @@ export async function prepareRotationCars(h:JourneyHarness,first:Vehicle,deferAg
 }
 
 import {flexRule,flexMillis} from '../src/luxury-blindbox/flex-policy';
-export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|'RETAIN'|'PAUSE'|'FINAL'|'OVERDUE'|null=null,adjustRent=false,renewalFleet:readonly string[]=[]){
+export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|'RETAIN'|'PAUSE'|'FINAL'|'OVERDUE'|null=null,adjustRent=false,renewalFleet:readonly string[]=[],boundary?:'IN_USE'|'BACK'|'OUT'){
  ctx.mock.timers.enable({apis:['Date'],now:Date.now()});
  const writer=new ContractPdfArtifactWriterService(h.db);
  // The 90 days of use plus a 15-day pause outlast the original 90-day fixture session.
@@ -395,17 +395,45 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   assert.equal(currentMonths.length,1);
   assert.equal(firstClock.end,+used.deliveredAt+flexMillis.period);
   assert.equal(+used.segmentEndAt,+used.deliveredAt+plan.months*flexMillis.period);
+  const renewal='/customer/luxury/blind-box/orders/'+order.id+'/advance';
+  const readAdvance=()=>h.get(renewal,customer);
+  async function payMonth(quote:{sequence:number;state:string;sourceHash:string;amountFen:number}){
+   assert.equal(quote.state,'DUE');
+   const body={sequence:quote.sequence,sourceHash:quote.sourceHash,idempotencyKey:randomUUID()};
+   const charge=await h.post(renewal,body,customer);
+   assert.deepEqual(await h.post(renewal,body,customer),charge);
+   assert.equal(charge.amountFen,quote.amountFen);
+   const {BillingService}=await import('../src/billing/billing');
+   const service=new BillingService(h.db,h.payment,()=>new Date());
+   const channel={appId:order.originAppId,payerOpenId:identity.openId,merchantId:'synthetic-merchant'};
+   const payment=await h.db.payment.create({data:{billId:charge.billId,customerId:customer.id,amount:quote.amountFen,status:'PENDING',
+    idempotencyKey:randomUUID(),...channel}});
+   ctx.mock.timers.tick(1000);
+   const paid={...channel,amount:quote.amountFen,transactionId:'r5-next-'+randomUUID(),status:'SUCCEEDED' as const,succeededAt:new Date().toISOString()};
+   const settled=await service.settle(payment.id,paid);
+   assert.equal(settled.reconciliationRequired,false,settled.reconciliationReason??'');
+   await service.settle(payment.id,paid);
+   assert.equal((await readAdvance()).state,'PREPAID');
+  }
   if(exchange==='LATE'||exchange==='DELIVER'){
    const options=await h.get('/customer/luxury/blind-box/orders/'+order.id+'/designations',customer);
    assert.equal(Date.parse(options.current.paidUntil),+used.deliveredAt+flexMillis.period);
-   await designationJourney(h,used,customer,other,archive,exchange,ctx,{sign:drawAndSign,deliver,adjustRent});
+   await designationJourney(h,used,customer,other,archive,exchange,ctx,{sign:drawAndSign,deliver,adjustRent,
+    crossing:boundary?{boundary,pay:async()=>{
+     const due=await readAdvance();
+     assert.equal(due.state,'DUE','足额用完首月且有合格车辆才能启用次月');
+     assert.equal(due.kind,boundary==='OUT'?'OUTBOUND':boundary==='BACK'?'RECOVERY':'DESIGNATED');
+     assert.equal(due.sequence,2);
+     await payMonth(due);
+     return due.amountFen;
+    }}:undefined});
    const live=await userCalendar();
    const last=await h.db.luxuryBlindBoxCustody.findFirstOrThrow({where:{orderId:order.id,returnedAt:null}});
    assert.equal(live.balance.state,'ACTIVE');
-   assert.equal(live.balance.paidMonths,1);
+   assert.equal(live.balance.paidMonths,boundary?2:1);
    assert.equal(live.balance.continuousMs,live.balance.usedMs);
    assert.ok(live.balance.continuousMs>flexMillis.day);
-   assert.equal(live.balance.paidLeftMs,Math.max(0,flexMillis.period-live.balance.usedMs));
+   assert.equal(live.balance.paidLeftMs,Math.max(0,(boundary?2:1)*flexMillis.period-live.balance.usedMs));
    assert.equal(live.balance.totalLeftMs,3*flexMillis.period-live.balance.usedMs);
    assert.equal(live.balance.firstAt,+used.deliveredAt);
    assert.equal(live.balance.rotationAt,+last.deliveredAt+flexMillis.period);
@@ -423,8 +451,6 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   assert.equal(customerView.balance.paidLeftMs,20*flexMillis.day);
   assert.equal(customerView.balance.totalLeftMs,(plan.months*30-10)*flexMillis.day);
   assert.equal(await h.db.bill.count({where:{orderId:order.id}}),2);
-  const renewal='/customer/luxury/blind-box/orders/'+order.id+'/advance';
-  const readAdvance=()=>h.get(renewal,customer);
   await h.reject(renewal,undefined,other,'NOT_FOUND');
   assert.equal((await readAdvance()).state,'PREPAID');
   const customerPause='/customer/luxury/blind-box/orders/'+order.id+'/flex-pause';
@@ -577,24 +603,6 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    ctx.mock.timers.setTime(plannedAt);
    assert.equal((await userCalendar()).balance.state,'PAUSED');
    return {plannedAt,id,get};
-  }
-  async function payMonth(quote:{sequence:number;state:string;sourceHash:string;amountFen:number}){
-   assert.equal(quote.state,'DUE');
-   const body={sequence:quote.sequence,sourceHash:quote.sourceHash,idempotencyKey:randomUUID()};
-   const charge=await h.post(renewal,body,customer);
-   assert.deepEqual(await h.post(renewal,body,customer),charge);
-   assert.equal(charge.amountFen,quote.amountFen);
-   const {BillingService}=await import('../src/billing/billing');
-   const service=new BillingService(h.db,h.payment,()=>new Date());
-   const channel={appId:order.originAppId,payerOpenId:identity.openId,merchantId:'synthetic-merchant'};
-   const payment=await h.db.payment.create({data:{billId:charge.billId,customerId:customer.id,amount:quote.amountFen,status:'PENDING',
-    idempotencyKey:randomUUID(),...channel}});
-   ctx.mock.timers.tick(1000);
-   const paid={...channel,amount:quote.amountFen,transactionId:'r5-next-'+randomUUID(),status:'SUCCEEDED' as const,succeededAt:new Date().toISOString()};
-   const settled=await service.settle(payment.id,paid);
-   assert.equal(settled.reconciliationRequired,false,settled.reconciliationReason??'');
-   await service.settle(payment.id,paid);
-   assert.equal((await readAdvance()).state,'PREPAID');
   }
   if(exchange==='RETAIN'){
    const stay=await retain(used),due=+used.rotationDueAt;

@@ -4,18 +4,21 @@ import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {flexDue,flexMillis,flexRule,type FlexBalance,type FlexEvent} from './flex-policy';
 
-export type NextUse={kind:'ROTATION'|'RESUME'|'ACTIVE';proof:string;allocationId:string;from:number;until:number};
+const purposes={
+ ROTATION:'RETURNED',RESUME:'PAUSED',ACTIVE:'ACTIVE',
+ OUTBOUND:'RETURNED',DESIGNATED:'ACTIVE',RECOVERY:'RETURNED',
+} as const;
+export type NextUse={kind:keyof typeof purposes;proof:string;allocationId:string;from:number;until:number};
 type Scope={orderId:string;customerId:string;appId:string;contractId:string;ruleVersionId:string;
  reservationId:string;packageHash:string;amountFen:number};
 type Slot=NextUse&{sequence:number};
 const validTime=(n:number)=>Number.isSafeInteger(n)&&n>0;
-const kinds={ACTIVE:'ACTIVE',RETURNED:'ROTATION',PAUSED:'RESUME'} as const;
 
 // A due subscription month is not by itself permission to collect money.
 // A return requires a fresh confirmed car. An overdue VIN is not a continuation.
 export function advanceSlot(s:FlexBalance,choice:NextUse|null):Slot|null{
  if(!choice||!s.paidMonths||!s.firstAt||!s.expiresAt||!['ACTIVE','RETURNED','PAUSED'].includes(s.state)||
-  kinds[s.state as keyof typeof kinds]!==choice.kind||!choice.proof||!choice.allocationId||
+  purposes[choice.kind]!==s.state||!choice.proof||!choice.allocationId||
   !validTime(choice.from)||!validTime(choice.until)||s.asOf<choice.from||s.asOf>=choice.until||
   s.unpaidUsedMs>=flexMillis.period)return null;
  const sequence=flexDue(s,true);
@@ -29,7 +32,7 @@ export function advanceIntent(scope:Scope,slot:Slot){
  ensure(ruleVersionId===flexRule&&appId===luxuryAppId&&orderId&&customerId&&contractId&&reservationId&&allocationId&&proof&&
   /^[a-f0-9]{64}$/.test(packageHash)&&Number.isSafeInteger(amountFen)&&amountFen>0&&amountFen<=2147483647&&
   Number.isInteger(sequence)&&sequence>=2&&sequence<=12&&validTime(from)&&validTime(until)&&until>from&&
-  ['ROTATION','RESUME','ACTIVE'].includes(kind),409,'DRAW_ADVANCE_SOURCE','请核对续月用途及原签约依据');
+  Object.hasOwn(purposes,kind),409,'DRAW_ADVANCE_SOURCE','请核对续月用途及原签约依据');
  const body={orderId,customerId,appId,contractId,ruleVersionId,reservationId,packageHash,amountFen,
   sequence,kind,proof,allocationId,from,until};
  return {...body,sourceHash:canonicalHash(body)};

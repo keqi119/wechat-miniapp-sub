@@ -5,12 +5,12 @@ import {useRead} from './workspace';
 
 const labels={PENDING:'待首次交付',ACTIVE:'用车中',RETURNED:'已收车',PAUSED:'已暂停',USED:'时长已用完',EXPIRED:'已到期',TERMINATED:'已解除'};
 type Time={state:keyof typeof labels;totalLeftMs:number;paidLeftMs:number;paidMonths:number;usedMs:number;unpaidUsedMs:number;continuousMs:number;
- earliestResumeAt:number|null;rotationAt:number|null;retainedUntil?:number|null;asOf:number;firstAt:number|null;expiresAt:number|null;validityMonths:number;
+ earliestResumeAt:number|null;rotationAt:number|null;retainedUntil?:number|null;designatedDueAt?:number|null;asOf:number;firstAt:number|null;expiresAt:number|null;validityMonths:number;
  entitlementDays:number;subscriptionMonths:number;minimumShortfallMonths:number;expiredMs:number};
 type Usage={month:number;from:number;to:number;usedMs:number;verifiedKm:number;readingPending:boolean;drives:number;allowance:number};
 export type DrawLedger={ruleVersionId:'BLIND_BOX_FLEX_30D_V1';orderId:string;total:number;minimum:number;kilometers:number;balance:Time;
  expired:boolean;segments:{months:Usage[]}[]};
-type Quote={state:'PENDING'|'DUE'|'REVIEW'|'PAUSED'|'PREPAID'|'CLOSED'|'WAITING';sequence?:number;amountFen?:number;enabled?:boolean};
+type Quote={kind?:'OUTBOUND'|'DESIGNATED'|'RECOVERY'|'ACTIVE'|'ROTATION'|'RESUME';until?:number;state:'PENDING'|'DUE'|'REVIEW'|'PAUSED'|'PREPAID'|'CLOSED'|'WAITING';sequence?:number;amountFen?:number;enabled?:boolean};
 const day=86_400_000;
 function duration(value:number){
  const d=Math.floor(value/day),h=Math.floor(value%day/3600000),m=Math.floor(value%3600000/60000);
@@ -22,6 +22,8 @@ function verify(v:DrawLedger){
  if(!b||!Object.hasOwn(labels,b.state)||![3,6,12].includes(v.total)||v.minimum!==3||b.subscriptionMonths!==v.total||
    b.validityMonths!==(v.total===12?15:12)||b.entitlementDays!==v.total*30||v.segments.length!==1||
    ![b.usedMs,b.totalLeftMs,b.continuousMs,b.paidLeftMs,b.paidMonths,b.asOf,b.unpaidUsedMs].every(n=>Number.isSafeInteger(n)&&n>=0)||
+   b.designatedDueAt!=null&&(!Number.isSafeInteger(b.designatedDueAt)||!b.rotationAt||!b.firstAt||!b.expiresAt||
+    b.designatedDueAt>b.expiresAt||b.designatedDueAt>b.rotationAt||b.designatedDueAt<=b.firstAt||b.retainedUntil!=null)||
    b.retainedUntil!=null&&(!Number.isSafeInteger(b.retainedUntil)||!b.rotationAt||b.retainedUntil<=b.rotationAt||
     !b.expiresAt||b.retainedUntil>b.expiresAt||b.retainedUntil>b.asOf+b.totalLeftMs)||
    b.paidMonths>v.total||b.usedMs>v.total*30*day||b.totalLeftMs!==(['EXPIRED','TERMINATED'].includes(b.state)?0:v.total*30*day-b.usedMs)||
@@ -32,18 +34,27 @@ function verify(v:DrawLedger){
  return true;
 }
 
-function Next({orderId,sequence}:{orderId:string;sequence:number}){
+function Next({orderId,sequence,b}:{orderId:string;sequence:number;b:{state:string;designatedDueAt?:number|null}}){
  const get=useCallback(async(signal?:AbortSignal)=>{
   const q=await api.request<Quote>('/admin/luxury/blind-box/orders/'+encodeURIComponent(orderId)+'/advance',{permission:'luxury.read',signal});
   if(q.state==='DUE'||q.state==='PENDING'){
    if(q.sequence!==sequence||!q.amountFen||!Number.isSafeInteger(q.amountFen)||q.amountFen<=0)throw Error('续月账单已变化，请刷新服务月。');
    const fee=(q.amountFen/100).toLocaleString('zh-CN',{style:'currency',currency:'CNY'});
-   return '第 '+q.sequence+' 个月 · '+fee+'　'+(!q.enabled?'暂未开放付款':q.state==='DUE'?'待客户确认继续用车':'客户已确认，待付款');
+   const stages={OUTBOUND:'交付指定车前',DESIGNATED:'指定车使用中',RECOVERY:'换回套餐车辆前',ACTIVE:'',ROTATION:'',RESUME:''};
+   const roles={OUTBOUND:'RETURNED',DESIGNATED:'ACTIVE',RECOVERY:'RETURNED',ROTATION:'RETURNED',ACTIVE:'ACTIVE',RESUME:'PAUSED'};
+   if(q.kind!==undefined&&(roles[q.kind]!==b.state||!!b.designatedDueAt!==(q.kind==='DESIGNATED')||
+    q.kind==='DESIGNATED'&&(!q.until||q.until>b.designatedDueAt!)))throw Error('续月与交接状态不符，请刷新。');
+   const stage=q.kind&&stages[q.kind];
+   return <span className="draw-next-month">
+    <span>{stage&&<span>{stage}　·　</span>}第 {q.sequence} 个月订阅费</span>
+    <b>{fee}</b>
+    <span>{!q.enabled?'暂未开放付款':q.state==='DUE'?'待客户确认继续用车':'客户已确认，待付款'}</span>
+   </span>;
   }
   if(q.state==='REVIEW')return '续月依据已变化，核对原账单后再办理。';
   if(q.state==='WAITING'||q.state==='PAUSED')return '请先核对原车交还和接下来的用车安排，暂不收取下一月费用。';
   return '用车情况已变化，请刷新服务月。';
- },[orderId,sequence]);
+ },[orderId,sequence,b.state,b.designatedDueAt]);
  const r=useRead(get);
  return r.error?<ErrorNotice error={r.error} retry={r.retry}/>:<p role="status">{r.value??'正在核对续月账单…'}</p>;
 }
@@ -61,9 +72,9 @@ export function DrawBalance({v,reload}:{v:DrawLedger;reload:()=>void}){
     [b.state==='ACTIVE'?'本次连续用车':'本次启用已用',duration(b.continuousMs)],['累计已付',b.paidMonths+' 个月']].map(([key,value])=>
      <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
   <p className="draw-ledger-dates">{b.expiresAt?<span>有效至 {stamp(b.expiresAt)}</span>:<span>首次实际交付起 {b.validityMonths} 个月内有效</span>}
-   {b.rotationAt&&<span>本车满 720 小时　{stamp(b.rotationAt)}</span>}{b.retainedUntil&&<span>已确认留用至　{stamp(b.retainedUntil)}</span>}{b.earliestResumeAt&&<span>最早恢复　{stamp(b.earliestResumeAt)}</span>}</p>
+   {b.designatedDueAt?<span>指定车约定归还　{stamp(b.designatedDueAt)}</span>:b.rotationAt&&<span>本车满 720 小时　{stamp(b.rotationAt)}</span>}{b.retainedUntil&&<span>已确认留用至　{stamp(b.retainedUntil)}</span>}{b.earliestResumeAt&&<span>最早恢复　{stamp(b.earliestResumeAt)}</span>}</p>
   {b.state==='EXPIRED'&&<p className="draw-ledger-warning">到期失效 {duration(b.expiredMs)}，最低付费承诺待核对 {b.minimumShortfallMonths} 个月。</p>}
-  {!b.paidLeftMs&&b.totalLeftMs>0&&b.paidMonths>0&&<Next key={b.asOf} orderId={v.orderId} sequence={b.paidMonths+1}/>}
+  {!b.paidLeftMs&&b.totalLeftMs>0&&b.paidMonths>0&&<Next key={b.asOf} b={b} orderId={v.orderId} sequence={b.paidMonths+1}/>}
   {!!v.segments[0].months.length&&<ol>
    {v.segments[0].months.map(m=><li key={m.month}>
     <div><b>第 {m.month} 个月</b><small>{stamp(m.from)} 起</small></div>
