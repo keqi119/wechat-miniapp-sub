@@ -1,6 +1,7 @@
 import type {LuxuryBlindBoxRequest,Prisma} from '@prisma/client';
 import type {StaffActor} from '../auth/staff.types';
 import {requireCurrentStaff} from '../auth/staff-session';
+import {requestedTerm} from './term-plan';
 import {acceptConsents,requireCurrentConsents} from '../auth/consents';
 import {luxuryApplicationType,requireRequestConsents} from '../luxury-maincar/application-notices';
 import {luxuryAppId} from '../business-scope/policy';
@@ -104,13 +105,14 @@ export async function submitInitialBlindBoxRequest(tx:InitialTx,{customerId,appI
    409,'ACTIVE_APPLICATION','已有进行中的盲盒订阅申请');
   const pack=await blindBoxReservationStore(tx).readPublishedPackage(input.poolVersionId);
   ensure(pack.snapshotHash===input.packageHash,409,'BLIND_BOX_PACKAGE_CHANGED','盲盒包版本已更新，请重新核对');
-  ensure(input.segmentMonths>=pack.minimumSegmentMonths&&input.segmentMonths<=pack.validityMonths,
+  const segmentMonths=requestedTerm(pack.ruleVersionId,input);
+  ensure(segmentMonths>=pack.minimumSegmentMonths&&segmentMonths<=pack.validityMonths,
    400,'BLIND_BOX_RESERVATION_WINDOW','请选择本次启用的完整服务月数');
   await requireCurrentConsents(tx,owner.customerId,['terms','privacy']);
   await acceptConsents(tx,owner.customerId,input.consents,[luxuryApplicationType],'BLIND_BOX_REQUEST');
   const row=await tx.luxuryBlindBoxRequest.create({data:{
    ...owner,poolVersionId:input.poolVersionId,packageSnapshot:pack,packageHash:pack.snapshotHash,
-   requestedStartDate:input.requestedStartDate,segmentMonths:input.segmentMonths,consents:input.consents,
+   requestedStartDate:input.requestedStartDate,segmentMonths,consents:input.consents,
   }});
   await audit(tx,owner.customerId,'SUBMIT',initialResource,row.id,{poolVersionId:row.poolVersionId,packageHash:row.packageHash},'CUSTOMER');
   return initialRequestView(tx,row,false,now);

@@ -1,3 +1,4 @@
+import {initialMonths} from './term-plan';
 import type {Prisma} from '@prisma/client';
 import {receivableCash} from '../billing/receivable-cash';
 import type {BlindBoxReservation} from './reservations';
@@ -9,14 +10,14 @@ type FundingPayment={
 };
 type FundingBill={id:string;orderId:string;customerId:string;type:string;sequence:number;amount:number;paidAmount:number;status:string;payments:FundingPayment[]};
 type FundingFacts=Pick<BlindBoxReservation,'orderId'|'customerId'|'appId'|'segmentMonths'|'expiresAt'>&{
- packageSnapshot:Pick<BlindBoxReservation['packageSnapshot'],'depositFen'|'monthlyFen'>;
+ packageSnapshot:Pick<BlindBoxReservation['packageSnapshot'],'depositFen'|'monthlyFen'>&{ruleVersionId?:string};
 };
 
 /** Use only existing payments whose app/merchant/amount/identity were recorded by verified settlement. */
 export function readBlindBoxInitialFunds(row:FundingFacts,bills:FundingBill[],payerOpenId:string,contractEffectiveAt:Date){
  const {customerId,orderId,appId,segmentMonths,expiresAt,packageSnapshot:{depositFen,monthlyFen}}=row;
  const ordered=[...bills].sort((left,right)=>left.sequence-right.sequence);
- if(!orderId||!payerOpenId||!Number.isFinite(+contractEffectiveAt)||ordered.length!==segmentMonths+1)return null;
+ if(!orderId||!payerOpenId||!Number.isFinite(+contractEffectiveAt)||ordered.length!==initialMonths(row.packageSnapshot,segmentMonths)+1)return null;
  const paymentIds:string[]=[],transactions=new Set<string>();
  for(const [sequence,bill] of ordered.entries()){
   const type=sequence===0?'DEPOSIT':'SUBSCRIPTION';
