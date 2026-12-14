@@ -4,19 +4,19 @@ import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {insuredWindowVersions,singleVehicleDisclosureFiles} from '../insurance/delivery-coverage';
 import {lockOrder} from '../offline-documents/readiness';
-import {requireSignedBlindBoxR4} from './r4-contract';
+import {requireSignedDraw} from './r4-contract';
 import type {DrawCandidateSnapshot} from './draw';
-import {blindBoxR4RuleVersion} from './r4-documents';
+import {drawRules} from './draw-release';
 
 type Tx=Prisma.TransactionClient;
 type Owner={customerId:string;appId:string};
 const resource='luxury-blind-box-allocations';
 export async function allocationDisclosure(tx:Tx,id:string,owner:Owner){
- const row=await tx.luxuryBlindBoxAllocation.findFirst({where:{id,customerId:owner.customerId,appId:owner.appId,ruleVersionId:blindBoxR4RuleVersion,status:{in:['DRAWN','CONFIRMED']}},
+ const row=await tx.luxuryBlindBoxAllocation.findFirst({where:{id,customerId:owner.customerId,appId:owner.appId,ruleVersionId:{in:[...drawRules]},status:{in:['DRAWN','CONFIRMED']}},
   include:{draws:{orderBy:{revision:'desc'},take:1}}});
  ensure(row,404,'NOT_FOUND','本人当前配车单不存在');
- const signed=await requireSignedBlindBoxR4(tx,row.orderId),draw=row.draws[0];
- ensure(draw&&signed.contractId===row.contractId&&draw.vehicleId===row.currentVehicleId,409,'BLIND_BOX_DISCLOSURE_CHANGED','配车单已更新，请刷新');
+ const signed=await requireSignedDraw(tx,row.orderId),draw=row.draws[0];
+ ensure(draw&&signed.ruleVersionId===row.ruleVersionId&&signed.customerId===row.customerId&&signed.contractId===row.contractId&&draw.vehicleId===row.currentVehicleId,409,'BLIND_BOX_DISCLOSURE_CHANGED','配车单已更新，请刷新');
  const snapshot=draw.candidateSnapshot as unknown as DrawCandidateSnapshot;
  const car=snapshot.items.find(i=>i.key===draw.modelKey)?.vehicles.find(v=>v.vehicleId===draw.vehicleId);
  const vehicle=await tx.vehicle.findUniqueOrThrow({where:{id:draw.vehicleId}});

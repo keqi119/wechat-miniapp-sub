@@ -29,11 +29,13 @@ export async function prepareRotationCars(h:JourneyHarness,first:Vehicle,deferAg
  return {owner,second};
 }
 
+import {flexRule,flexMillis} from '../src/luxury-blindbox/flex-policy';
 export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|'RETAIN'|'PAUSE'|null=null,adjustRent=false){
  ctx.mock.timers.enable({apis:['Date'],now:Date.now()});
  const writer=new ContractPdfArtifactWriterService(h.db);
  const expiration=new Date(+startsAt+90*86400000);
  const plan=order.finalPlanSnapshot;
+ const flex=plan.blindBoxPackageSnapshot.ruleVersionId===flexRule;
  await h.db.adminSession.updateMany({where:{adminId:{in:[h.maker.id,h.finance.id,h.reviewer.id]}},data:{expiresAt:expiration}});
  await h.db.customerSession.updateMany({where:{customerId:{in:[customer.id,other.id]}},data:{expiresAt:expiration}});
  async function archive(kind:'SUBSCRIPTION'|AllocationDocumentKind|DesignationKind|'VEHICLE_SWAP'|'BLIND_BOX_CROSS_RETENTION',resourceId:string,revision:number){
@@ -127,10 +129,18 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  const lookup='/customer/luxury/blind-box/orders/'+order.id+'/allocations';
  const allocationSummary=await h.get(lookup,customer);
  assert.equal(allocationSummary.serviceCalendarVersion,1);
- assert.ok(allocationSummary.items.some((row:any)=>row.id===allocation.id&&row.ruleVersionId==='BLIND_BOX_R4'));
+ assert.ok(allocationSummary.items.some((row:any)=>row.id===allocation.id&&row.ruleVersionId===plan.blindBoxPackageSnapshot.ruleVersionId));
  await h.reject(lookup,undefined,other,'NOT_FOUND');
  const pre=await staffCalendar();
- assert.equal(pre.total,3);assert.equal(pre.minimum,3);
+ assert.equal(pre.total,plan.months);assert.equal(pre.minimum,3);
+ if(flex){
+  assert.equal(pre.ruleVersionId,flexRule);
+  assert.equal(pre.balance.firstAt,null);
+  assert.equal(pre.balance.expiresAt,null);
+  assert.equal(pre.balance.paidLeftMs,flexMillis.period);
+  assert.equal(pre.balance.paidMonths,1);
+  assert.equal(pre.balance.totalLeftMs,plan.months*flexMillis.period);
+ }
  assert.equal(pre.segments[0].state,'NOT_DELIVERED');assert.deepEqual(pre.segments[0].months,[]);
  await h.reject('/customer'+calendarUrl,undefined,other,'NOT_FOUND');
  assert.equal(await h.db.luxuryBlindBoxCustody.count({where:{orderId:order.id}}),0);
@@ -169,6 +179,23 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
  assert.equal(firstClock.reservationId,used.segmentReservationId);
  const windows=await h.db.usageSegment.findMany({where:{assignmentId:used.assignmentId},orderBy:{startAt:'asc'}});
  assert.deepEqual(windows.map(s=>+s.startAt),currentMonths.map(p=>drawUsageBoundary(p)!.start));
+ if(flex){
+  assert.equal(currentMonths.length,1);
+  assert.equal(firstClock.end,+used.deliveredAt+flexMillis.period);
+  assert.equal(+used.segmentEndAt,+used.deliveredAt+plan.months*flexMillis.period);
+  ctx.mock.timers.setTime(+used.deliveredAt+10*flexMillis.day);
+  const admin=await staffCalendar(),customerView=await userCalendar();
+  assert.deepEqual(customerView.balance,admin.balance);
+  assert.equal(customerView.orderId,undefined);
+  assert.equal(customerView.balance.validityMonths,plan.months===12?15:12);
+  assert.equal(customerView.balance.rotationAt,+used.rotationDueAt);
+  assert.equal(customerView.balance.firstAt,+used.deliveredAt);
+  assert.equal(customerView.balance.usedMs,10*flexMillis.day);
+  assert.equal(customerView.balance.paidLeftMs,20*flexMillis.day);
+  assert.equal(customerView.balance.totalLeftMs,(plan.months*30-10)*flexMillis.day);
+  assert.equal(await h.db.bill.count({where:{orderId:order.id}}),2);
+  return;
+ }
  assert.equal(drawUsageBoundary(currentMonths[2])!.end,+used.segmentEndAt);
  if(exchange==='PAUSE'){
   const route='/luxury/blind-box/orders/'+order.id+'/pause';

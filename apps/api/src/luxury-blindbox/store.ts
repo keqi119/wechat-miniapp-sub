@@ -9,7 +9,7 @@ import {blindBoxKind,type BlindBoxPromotionProof,type BlindBoxReservation} from 
 import {blindBoxReservationStore} from './reservations-store';
 import {lockBlindBoxVehicles,readBlindBoxSegmentCapacity,readBlindBoxStock,requireOwnedBlindBoxHold} from './stock';
 import {blindBoxSupplyWindows} from './supply-cycles';
-import {blindBoxR4RuleVersion} from './r4-documents';
+import {isDrawRule} from './draw-release';
 import {rotationProof,rotationWindow,type RotationProof} from './rotation-policy';
 import {requireLiveRotation,rotationSource} from './rotation-service';
 import {allocationDisclosure} from './allocation-disclosure';
@@ -143,7 +143,7 @@ export function blindBoxDrawStore(tx:Tx,points?:BlindBoxPoints):DrawStore{
    ensure(facts&&verifiedAt,409,'BLIND_BOX_ORDER_NOT_READY','订单尚未满足开盒条件');
    const held=await requireOwnedBlindBoxHold(tx,allocation);
    const frozen=facts.recovery?.proof.fallback??facts.rotation?.proof.fallback??facts.reservation.supplySnapshot;
-   if(!facts.recovery&&!facts.rotation&&allocation.ruleVersionId===blindBoxR4RuleVersion){
+   if(!facts.recovery&&!facts.rotation&&isDrawRule(allocation.ruleVersionId)){
     const segment={...allocation,endsAt:facts.reservation.endsAt};
     const ownHold=held?{id:held.id,vehicleId:held.vehicleId}:undefined;
     verifiedCandidates=(await readBlindBoxSegmentCapacity(tx,segment,allocation.ruleVersionId,verifiedAt,{ownHold})).vehicles;
@@ -192,7 +192,7 @@ export function blindBoxDrawStore(tx:Tx,points?:BlindBoxPoints):DrawStore{
    await points.spend(tx,allocation.customerId,{allocationId:allocation.id,orderId:allocation.orderId,drawId},at);
   },
   async persistDraw(allocation,receipt,current){
-   if(allocation.ruleVersionId===blindBoxR4RuleVersion){
+   if(isDrawRule(allocation.ruleVersionId)){
     const displayed=await tx.auditLog.findFirst({where:{actorType:'CUSTOMER',actorId:allocation.customerId,action:'BLIND_BOX_DRAW_DISCLOSED',
      resourceId:allocation.id,resourceType:'luxury-blind-box-allocations',data:{path:['fingerprint'],equals:receipt.candidateSnapshot.fingerprint}}});
     ensure(displayed,409,'BLIND_BOX_DRAW_DISCLOSURE_REQUIRED','请阅读本次抽取所列候选车型、年款及概率');
@@ -211,7 +211,7 @@ export function blindBoxDrawStore(tx:Tx,points?:BlindBoxPoints):DrawStore{
    }});
   },
   async confirm(allocation){
-   if(allocation.ruleVersionId===blindBoxR4RuleVersion){
+   if(isDrawRule(allocation.ruleVersionId)){
     const disclosure=await allocationDisclosure(tx,allocation.id,{customerId:allocation.customerId,appId:allocation.appId});
     ensure(disclosure.receiptAt,409,'BLIND_BOX_DISCLOSURE_REQUIRED','请本人核对并确认收到本车保险及车况披露');
    }

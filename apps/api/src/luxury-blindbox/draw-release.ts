@@ -14,8 +14,13 @@ const roles=Object.keys(drawFlexDocumentTypes) as Role[];
 export const blindBoxR5Texts=privateRelease<Role|'notice'>([...roles,'notice'],
  'd9f6985238bae9fa933318107ab517664d0607e83eef350e60bce076ace562e1',()=>readFileSync(join(__dirname,'r5-texts.json'),'utf8'),'R5');
 
+export const drawRules=[blindBoxR4RuleVersion,flexRule] as const;
+export function isDrawRule(rule:unknown):rule is typeof drawRules[number]{
+ return rule===blindBoxR4RuleVersion||rule===flexRule;
+}
+
 export function drawRelease(rule:string){
- ensure(rule===blindBoxR4RuleVersion||rule===flexRule,409,'DRAW_RELEASE','订阅规则版本无法核实');
+ ensure(isDrawRule(rule),409,'DRAW_RELEASE','订阅规则版本无法核实');
  const types=rule===flexRule?drawFlexDocumentTypes:blindBoxDocumentTypes;
  const texts=rule===flexRule?blindBoxR5Texts:blindBoxR4Texts;
  return {

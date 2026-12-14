@@ -1,0 +1,41 @@
+import type {Prisma} from '@prisma/client';
+import {ensure} from '../common/errors';
+import {flexBalance,flexRule,type FlexEvent} from './flex-policy';
+import {parseBlindBoxPackageSnapshot} from './package-policy';
+import {blindBoxFundingInclude,readBlindBoxInitialFunds} from './reservations-funding';
+import type {DrawUse} from './segment-source';
+
+type Tx=Prisma.TransactionClient;
+
+export async function flexAccount(tx:Tx,proof:DrawUse,at:Date,customer:boolean){
+ const {signed,r,order,facts,assignments,drivers}=proof;
+ const pkg=parseBlindBoxPackageSnapshot(r.packageSnapshot);
+ ensure(signed.ruleVersionId===flexRule&&pkg.ruleVersionId===flexRule&&signed.packageHash===pkg.snapshotHash&&
+  facts.terms.totalMonths===r.segmentMonths,409,'DRAW_FLEX_SOURCE','请核对本单订阅期限和签约版本');
+ const events:FlexEvent[]=[];
+ if(r.status==='PROMOTED'){
+  const {customerId,appId,orderId}=signed;
+  const [identity,bills]=await Promise.all([
+   tx.wechatIdentity.findUnique({where:{customerId_appId:{customerId,appId}}}),
+   tx.bill.findMany({where:{orderId,customerId,OR:[{type:'DEPOSIT',sequence:0},{type:'SUBSCRIPTION',sequence:1}]},include:blindBoxFundingInclude})
+  ]);
+  const funds=identity&&readBlindBoxInitialFunds({...r,packageSnapshot:pkg},bills,identity.openId,signed.effectiveAt);
+  ensure(funds,409,'DRAW_FLEX_SOURCE','请核对首月订阅费、保证金和实际收款记录');
+  const paidAt=Math.max(...bills.flatMap(b=>b.payments.filter(p=>funds.paymentIds.includes(p.id)).map(p=>+p.succeededAt!)));
+  events.push({kind:'PAY',billId:funds.paidBillIds[1],at:paidAt,sequence:1});
+ }
+ for(const a of assignments){
+  const supply=drivers.get(a.id)!;
+  ensure(a.deliveryHandoverId,409,'DRAW_FLEX_SOURCE','缺少本次实际交付凭据');
+  events.push({kind:'DELIVER',at:+a.startAt,vin:supply.vin,proof:a.deliveryHandoverId});
+  if(a.endAt){
+   ensure(a.returnHandoverId,409,'DRAW_FLEX_SOURCE','缺少本次实际交还凭据');
+   events.push({kind:'RETURN',at:+a.endAt,proof:a.returnHandoverId});
+  }
+ }
+ const balance=flexBalance(r.segmentMonths,events,+at);
+ return {ruleVersionId:flexRule,total:balance.subscriptionMonths,minimum:balance.minimumMonths,kilometers:pkg.kilometersPerMonth,
+  effective:balance.firstAt,expiresAt:balance.expiresAt,expired:balance.state==='EXPIRED',balance,
+  ...(customer?{}:{orderId:order.id}),segments:[{...(customer?{}:{id:r.id}),state:balance.firstAt===null?'NOT_DELIVERED':balance.state,
+    reservedFrom:+r.startsAt,delivered:balance.firstAt,months:[]}]};
+}

@@ -1,3 +1,4 @@
+import {isDrawRule} from '../luxury-blindbox/draw-release';
 import {isSegmentedMainCar} from '../luxury-maincar/segmented-policy';
 import {segmentChainBaseline} from '../luxury-scenarios/service-source';
 import {electronicRenewalChainNode} from '../order-renewals/electronic-chain';
@@ -73,7 +74,7 @@ export async function requireElectronicSwapChain(tx:any,order:any,verifiedSuppli
   }
  }
  const replayed:typeof verifiedSupplies=verifiedSupplies?[]:undefined;
- if(order.businessKind==='LUXURY_BLIND_BOX'&&order.finalPlanSnapshot?.blindBoxPackageSnapshot?.ruleVersionId==='BLIND_BOX_R4'){
+ if(order.businessKind==='LUXURY_BLIND_BOX'&&isDrawRule(order.finalPlanSnapshot?.blindBoxPackageSnapshot?.ruleVersionId)){
   ensure(!versions.length,409,'ELECTRONIC_EFFECTIVE_CHAIN_REQUIRED','请核对抽卡合同生效版本与后续变更');
   const {verifiedCustodyHead}=await import('../luxury-blindbox/custody-chain');
   const head=await verifiedCustodyHead(tx,order,ready.contractId,original.partiesSnapshot,new Date(),replayed);

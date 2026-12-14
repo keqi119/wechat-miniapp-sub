@@ -15,7 +15,7 @@ import {blindBoxKind,blindBoxReservationOrderSource,type BlindBoxReservation,typ
 import {blindBoxFundingInclude,readBlindBoxInitialFunds} from './reservations-funding';
 import {lockBlindBoxVehicles,readBlindBoxSegmentCapacity} from './stock';
 import {blindBoxSupplyWindows} from './supply-cycles';
-import {blindBoxR4RuleVersion} from './r4-documents';
+import {isDrawRule} from './draw-release';
 
 type Tx=Prisma.TransactionClient;
 const reservationHoldKind='LUXURY_BLIND_BOX_RESERVATION';
@@ -95,10 +95,10 @@ export function blindBoxReservationStore(tx:Tx):BlindBoxReservationStore{
    return snapshot;
   },
   async lockEligibleStock(vehicleId,packageSnapshot,window,now){
-   if(packageSnapshot.ruleVersionId===blindBoxR4RuleVersion)await lockBlindBoxVehicles(tx,{scope:packageSnapshot.scope,current:null});
+   if(isDrawRule(packageSnapshot.ruleVersionId))await lockBlindBoxVehicles(tx,{scope:packageSnapshot.scope,current:null});
    else await lockVehicle(tx,vehicleId);
    const capacity=await readBlindBoxSegmentCapacity(tx,{...window,scope:packageSnapshot.scope},packageSnapshot.ruleVersionId,now,{vehicleId});
-   if(packageSnapshot.ruleVersionId===blindBoxR4RuleVersion)reviewedWindows=capacity.evidence;
+   if(isDrawRule(packageSnapshot.ruleVersionId))reviewedWindows=capacity.evidence;
    return capacity.vehicles[0]??null;
   },
   async createReservation(draft){

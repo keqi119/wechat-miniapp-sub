@@ -62,7 +62,8 @@ export function approvedElectronicBody(template:any,kind:ElectronicDocumentKind,
  }
  if(allocationDocumentKind(kind)){
   const role=allocationDocumentLabels[kind].role;
-  ensure(template?.type===blindBoxDocumentTypes[role]&&template.status==='PUBLISHED'&&template.confirmedBy&&template.confirmedAt&&matchesBlindBoxR4Document(role,template),409,'BLIND_BOX_ALLOCATION_DOCUMENT_TEMPLATE','本次配车须使用已启用的R4正文');
+  const release=releaseByType(role,template?.type);
+  ensure(release&&template.status==='PUBLISHED'&&template.confirmedBy&&template.confirmedAt&&release.matches(role,template),409,'BLIND_BOX_ALLOCATION_DOCUMENT_TEMPLATE','本次配车须使用已启用的对应版本正文');
   return template.content as string;
  }
  if(template?.type===blindBoxDocumentTypes.designated)return retentionBody(template,kind,retention);
@@ -96,6 +97,10 @@ export function buildElectronicPrintModel(input:ElectronicPrintInput){
   ensure(isDraw&&release?.rule===flexRule&&input.blindBoxPrintFacts?.ruleVersionId===flexRule,409,'DRAW_CONTRACT_EDITION','抽卡订阅版本、文书和订单字段不一致');
  }
  const allocation=allocationDocumentKind(input.kind);
+ if(allocationDocumentKind(input.kind)){
+  const rule=releaseByType(allocationDocumentLabels[input.kind].role,input.template?.type)?.rule;
+  ensure(rule&&input.allocationFacts?.ruleVersionId===rule,409,'DRAW_CONTRACT_EDITION','配车依据与本次签署的文书版本不一致');
+ }
  ensure(!allocation||input.allocationFacts,409,'BLIND_BOX_ALLOCATION_DOCUMENT_SOURCE','本次配车文书缺少冻结来源');
  const designation=designationKind(input.kind);
  ensure(!designation||input.designationFacts,409,'BLIND_BOX_DESIGNATION_FIELDS','缺少本次指定换用资料');
