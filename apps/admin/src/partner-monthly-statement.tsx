@@ -1,4 +1,5 @@
 import {DesignationChange,RentAdjustment} from './partner-rent-adjustment';
+import {SceneRentLine} from './partner-scene-rent-line';
 import {AdditionalRentLine} from './partner-extra-rent-line';
 import {BaseRentLine} from './partner-base-rent-line';
 import {createPortal} from 'react-dom';
@@ -64,6 +65,7 @@ function CorrectionSummary({row,change:x,paper,reviewed,paid}:{row:Row;change:Ro
  </>;
 }
 function LineDetail({row,line,paper,payment}:{row:Row;line:Row;paper:boolean;payment?:Row}){
+ if(line.sourceType==='C03_SCENE')return <SceneRentLine line={line} payment={payment} paper={paper}/>;
  if(line.sourceType==='C03_ADJUSTMENT')return <DesignationChange row={row} line={line} paper={paper}/>;
  if(line.sourceType==='C03_ADDITIONAL')return <AdditionalRentLine line={line} payment={payment} paper={paper}>
   {!paper&&<RentAdjustment key={row.id+'-'+row.revision+'-'+line.id} row={row} line={line}/>}
@@ -110,9 +112,10 @@ function Statement({row,paper=false}:{row:Row;paper?:boolean}){
  const {statementHash,confirmation:proof}=row.c04;
  const {parties,adjustment}=row.lines[0].sourceSnapshot;
  const amended=row.lines[0].sourceType==='C03_ADJUSTMENT';
- const extra=row.lines[0].sourceType==='C03_ADDITIONAL',rent=extra||amended||row.lines[0].sourceType==='C03_BASE';
+ const scene=row.lines[0].sourceType==='C03_SCENE';
+ const extra=row.lines[0].sourceType==='C03_ADDITIONAL',rent=scene||extra||amended||row.lines[0].sourceType==='C03_BASE';
  const types=new Set(extra?row.lines.map((l:Row)=>l.sourceSnapshot.preview.kind):[]);
- const kind=amended?'指定租金调整':extra?(types.size>1?'指定及留用租金分成':types.has('RETENTION')?'留用租金分成':'指定租金分成'):rent?'基础月租分成':'固定保底';
+ const kind=scene?'主驾场景补差分成':amended?'指定租金调整':extra?(types.size>1?'指定及留用租金分成':types.has('RETENTION')?'留用租金分成':'指定租金分成'):rent?'基础月租分成':'固定保底';
  const title=amended?'指定租金调整单':adjustment?'固定保底更正单':'月度对账单';
  const basis=rent?row.lines.reduce((n:number,l:Row)=>n+l.sourceShareAmount,0):0;
  const pending=rent?0:row.lines.reduce((n:number,l:Row)=>n+l.sourceSnapshot.preview.calculation.reviewCeilingFen,0);

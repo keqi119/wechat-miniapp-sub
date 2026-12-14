@@ -19,7 +19,9 @@ interface SharedRent {
 }
 export type VehicleStatement=SettlementAgreement&(
  (FixedRent&({kind:'FIXED'}|({kind:'FIXED_ADJUSTMENT'}&ChangedCharge)))|
- (SharedRent&({kind:'BASE';serviceMonth:number}|{kind:'DESIGNATION'}|{kind:'RETENTION';minutes:number}|
+ (SharedRent&({kind:'BASE';serviceMonth:number}|
+  {kind:'SCENE'|'EXTENSION';days:number;chargedDays:number;dailyUpgradeFen:number;reductionFen:number;scheduled:{from:string;to:string}}|
+  {kind:'DESIGNATION'}|{kind:'RETENTION';minutes:number}|
   ({kind:'DESIGNATION_ADJUSTMENT';previousBasisFen:number;updatedBasisFen:number}&ChangedCharge)))
 );
 export interface SettlementLine {

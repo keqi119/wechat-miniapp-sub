@@ -7,6 +7,7 @@ import {requireSignedSceneAmendment} from '../luxury-scenarios/amendment-proof';
 import {requireScenarioAgreement} from '../luxury-scenarios/contracts';
 import {customerChargeAmount} from '../luxury-scenarios/finance';
 import {requireScenarioLegSource} from '../luxury-scenarios/source';
+import {sceneClaimKey} from './rent-scene-claim';
 import {postingMonth} from './rent-base-claim';
 import {scopedRentDrive} from './rent-service-preview';
 import {sceneFunds,type ReductionRef} from './rent-scene-funds';
@@ -38,7 +39,7 @@ async function verifiedScene(tx:Tx,{focus:{drive:d,proof},now}:Context){
  const reduction=await sceneReduction(tx,d,booking.id,charge,due,now);
  if(!reduction)return {state:'REVIEW'} as const;
 
- async function entry(b:Bill,base:SceneCharge,archiveId:string,decision:ReductionRef|null,repriced?:Parameters<typeof sceneIncome>[3]){
+ async function entry(b:Bill,base:SceneCharge,archiveId:string,scheduled:{from:string;to:string},decision:ReductionRef|null,repriced?:Parameters<typeof sceneIncome>[3]){
   const line=sceneIncome(d,proof.term,base,repriced);
   const paymentId={in:b.payments.map(p=>p.id)};
   if(await tx.partnerRevenueEvent.count({where:{paymentId}}))return null;
@@ -46,9 +47,9 @@ async function verifiedScene(tx:Tx,{focus:{drive:d,proof},now}:Context){
   const funds=sceneFunds(b,debts,d,line,decision,now);
   if(!funds)return null;
   const trace={schema:'C03_SCENE_V1',drive:d.digest,bookingId:booking.id,archiveId,line,decision,...funds};
-  return {line:{...line,sourceHash:canonicalHash(trace)},bookingId:booking.id,archiveId,decision,...funds};
+  return {line:{...line,sourceHash:canonicalHash(trace)},bookingId:booking.id,archiveId,scheduled,decision,...funds};
  }
- const primary=await entry(bill,charge,contract.archiveVersionId,reduction.decision,reduction.amounts);
+ const primary=await entry(bill,charge,contract.archiveVersionId,{from:s.startAt,to:s.endAt},reduction.decision,reduction.amounts);
  if(!primary)return {state:'FUNDS'} as const;
  const entries=primary.line.basisFen?[primary]:[];
  const amendments=await tx.orderChange.findMany({where:{scenarioId:booking.id,kind:sceneAmendmentKind,status:'APPLIED'},
@@ -69,7 +70,7 @@ async function verifiedScene(tx:Tx,{focus:{drive:d,proof},now}:Context){
   sceneCheck(extension&&extension.amount===x.amountFen);
   const extra=await entry(extension,{kind:'EXTENSION',assignmentId:d.id,quoteId:ext.q.id,quoteHash:ext.q.commercialHash,
    billId:extension.id,days:x.days,dailyUpgradeFen:x.dailyUpgradeFen,grossFen:x.amountFen,upgradeFen:x.amountFen,
-   serviceFen:0,transportFen:0},ext.proof.archiveVersionId,null);
+   serviceFen:0,transportFen:0},ext.proof.archiveVersionId,{from:new Date(x.fromAt).toISOString(),to:new Date(x.toAt).toISOString()},null);
   if(!extra)return {state:'FUNDS'} as const;
   entries.push(extra);
  }
@@ -92,7 +93,10 @@ export async function previewSceneRent(tx:Tx,ownerId:string,raw:unknown){
  const {identity,focus,now,result}=await reviewedSceneRent(tx,ownerId,raw);
  const view={...identity,driveHash:focus.drive.digest};
  if(result.state!=='READY')return {...view,result};
- const lines=result.entries.map(({line,payments})=>({...line,
-  posting:postingMonth({grossFen:line.grossFen,cashFen:line.grossFen,depositFen:0},payments,+now)}));
+ const claimed=await tx.partnerSettlementLine.findMany({where:{ownerId,rentClaimKey:{in:result.entries.map(r=>sceneClaimKey(r.line.billId))}},
+  select:{rentClaimKey:true}});
+ const keys=new Set(claimed.map(l=>l.rentClaimKey));
+ const lines=result.entries.map(({line,payments})=>({...line,posting:keys.has(sceneClaimKey(line.billId))?{state:'CLAIMED'}:
+  postingMonth({grossFen:line.grossFen,cashFen:line.grossFen,depositFen:0},payments,+now)}));
  return {...view,result:{state:result.state,lines}};
 }

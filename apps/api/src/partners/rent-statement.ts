@@ -3,6 +3,8 @@ import {requirePartnerCapability} from './capabilities';
 import {ensure} from '../common/errors';
 import {audit} from '../common/data';
 import {canonicalHash} from '../customers/types';
+import {sceneClaimType,sceneDraftInput} from './rent-scene-claim';
+import {sceneLine,replaySceneLine} from './rent-scene-statement';
 import {additionalClaimType,additionalDraftInput} from './rent-additional-claim';
 import {baseClaimType,baseDraftInput} from './rent-base-claim';
 import {baseLine,replayBaseLine} from './rent-base-statement';
@@ -15,26 +17,30 @@ import {financeCommand,requireFinance,type RevenueActor} from './revenue-types';
 type Tx=Prisma.TransactionClient;
 
 export function createBaseDraft(tx:Tx,actor:RevenueActor,ownerId:string,raw:unknown){
- return createIncomeDraft(tx,actor,ownerId,raw,false);
+ return createIncomeDraft(tx,actor,ownerId,raw,'base');
 }
 export function createAdditionalDraft(tx:Tx,actor:RevenueActor,ownerId:string,raw:unknown){
- return createIncomeDraft(tx,actor,ownerId,raw,true);
+ return createIncomeDraft(tx,actor,ownerId,raw,'additional');
 }
 
-async function createIncomeDraft(tx:Tx,actor:RevenueActor,ownerId:string,raw:unknown,extra:boolean){
+export function createSceneDraft(tx:Tx,actor:RevenueActor,ownerId:string,raw:unknown){
+ return createIncomeDraft(tx,actor,ownerId,raw,'scene');
+}
+
+async function createIncomeDraft(tx:Tx,actor:RevenueActor,ownerId:string,raw:unknown,mode:'base'|'additional'|'scene'){
  await requireFinance(tx,actor);
  await requireFinance(tx,actor,false);
  await requirePartnerCapability(tx,actor,'partner.accounts.read');
- const input=extra?additionalDraftInput.parse(raw):baseDraftInput.parse(raw);
- const action=extra?'settlement.rent.additional':'settlement.rent.base';
- const event=extra?'PARTNER_C04_ADDITIONAL_DRAFT':'PARTNER_C04_BASE_DRAFT';
- const title=extra?'指定和留用租金分成':'基础月租分成';
+ const input=mode==='scene'?sceneDraftInput.parse(raw):mode==='additional'?additionalDraftInput.parse(raw):baseDraftInput.parse(raw);
+ const action='settlement.rent.'+mode;
+ const event={base:'PARTNER_C04_BASE_DRAFT',additional:'PARTNER_C04_ADDITIONAL_DRAFT',scene:'PARTNER_C04_SCENE_DRAFT'}[mode];
+ const title={base:'基础月租分成',additional:'指定和留用租金分成',scene:'主驾场景补差分成'}[mode];
  return financeCommand(tx,actor,ownerId,action,input,async()=>{
   ensure(input.revision===0,409,'REVISION_CONFLICT','新增对账单须从版本 0 开始');
   const {accountVersionId}=input,account=await monthlyAccount(tx,ownerId,accountVersionId);
   const parts=[],keys=new Set<string>();
   for(const item of input.items){
-   const x='kind' in item?await additionalLine(tx,ownerId,item):await baseLine(tx,ownerId,item);
+   const x='quoteId' in item?await sceneLine(tx,ownerId,item):'kind' in item?await additionalLine(tx,ownerId,item):await baseLine(tx,ownerId,item);
    ensure(!keys.has(x.line.sourceId),409,'C04_DUPLICATE','请勿从不同交接记录重复选择同一笔租金');
    keys.add(x.line.sourceId);parts.push(x);
   }
@@ -54,7 +60,7 @@ async function createIncomeDraft(tx:Tx,actor:RevenueActor,ownerId:string,raw:unk
 }
 
 export function isRentShare(type:string){
- return type===baseClaimType||type===additionalClaimType;
+ return type===baseClaimType||type===additionalClaimType||type===sceneClaimType;
 }
 
 export async function validateRentStatement(tx:Tx,row:PartnerSettlement,lines:PartnerSettlementLine[]){
@@ -65,6 +71,7 @@ export async function validateRentStatement(tx:Tx,row:PartnerSettlement,lines:Pa
   fresh(stored.settlementId===row.id&&stored.sourceType===type&&!stored.originalSettlementLineId&&
    !stored.ruleVersionId&&!stored.ruleSnapshot);
   const {period,line,partyKey}=type===baseClaimType?await replayBaseLine(tx,row.ownerId,stored):
+   type===sceneClaimType?await replaySceneLine(tx,row.ownerId,stored):
    await replayAdditionalLine(tx,row.ownerId,stored,!!row.reviewedAt&&!!row.reviewedBy&&
     ['APPROVED','PAYMENT_RECORDED','PAID','SETTLED'].includes(row.status));
   party??=partyKey;

@@ -10,7 +10,7 @@ import {RevenueRuleService,PartnerAccountService} from './revenue-rules';
 import {recoveryOptions,recordRecovery,resolveRecovery} from './statement-recoveries';
 import {previewRentAdjustment,createRentAdjustment} from './rent-adjustments';
 import {adjustRent} from './fixed-rent-adjustments';
-import {createBaseDraft,createAdditionalDraft} from './rent-statement';
+import {createBaseDraft,createAdditionalDraft,createSceneDraft} from './rent-statement';
 import {createFixedDraft,confirmRent,discardRent,serialMonthly} from './monthly-statements';
 import {SettlementService} from './settlements';
 import {withPaymentProgress} from './statement-transfer-progress';
@@ -48,6 +48,9 @@ export class PartnerSettlementController{
  @Post()create(@Req()r:any,@Body()raw:unknown){const{ownerId,...body}=ownerBody.parse(raw);return this.db.serial(tx=>this.settlements.create(tx,r.admin,ownerId,body));}
  @Post('owners/:ownerId/additional-rent')additionalDraft(@Req()r:any,@Param('ownerId')ownerId:string,@Body()body:unknown){
   return serialMonthly(this.db,tx=>createAdditionalDraft(tx,r.admin,ownerId,body));
+ }
+ @Post('owners/:ownerId/scene-rent')sceneDraft(@Req()r:any,@Param('ownerId')ownerId:string,@Body()body:unknown){
+  return serialMonthly(this.db,tx=>createSceneDraft(tx,r.admin,ownerId,body));
  }
  @Post('owners/:ownerId/base-rent')baseDraft(@Req()r:any,@Param('ownerId')ownerId:string,@Body()body:unknown){
   return serialMonthly(this.db,tx=>createBaseDraft(tx,r.admin,ownerId,body));

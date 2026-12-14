@@ -1,5 +1,13 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 主驾场景补差制单 1.4.17
+
+`POST /admin/partner-settlements/owners/:ownerId/scene-rent` 需要结算编制、查看和已复核收款账户的查看权限。提交 `revision=0`、`idempotencyKey`、`accountVersionId` 与 1 至 20 项 `items`。每项仅传 `vehicleId`、`assignmentId`、`agreementVersionId`、`quoteId` 和原试算 `sourceHash`。不接受金额、比例、账期、客户身份、付款流水和费用类型。
+
+服务端逐项重验 1.4.16 的原签、交接、报价、收款及冲减，按报价取对应补差行。只有同合作商、同签约双方、同一已结束的收款月才能并单。每笔原账单的补差只允许占用一次。以 `C03_SCENE` 冻结对应账单和配车证据。试算行的 `posting.state` 在占用后为 `CLAIMED`。草稿撤回或复核退回保留原记录、释放本次占用。原手工分配与补差制单互斥。服务费和运输费单列，延期不重复计入。
+
+沿用 C04 的提交、双方确认凭证、独立复核及逐行付款流程。合作商本人从 1.4.15 的只读详情查看已复核的原预约 `SCENE` 或签约延期 `EXTENSION`。摘要含收款月、实际履约、约定区间、原订和核定天数、日补差、补差冲减、核定基数、原签比例及应付进度。无客户、内部订单、支付标识、收款凭证或其他合作商信息。
+
 ## 主驾场景补差分成试算 1.4.16
 
 实车履约清单在场景车记录上返回 `canReviewScene`。合作业务的经办人发起 `GET /admin/partners/:ownerId/scene-rent?agreementVersionId=…&vehicleId=…&assignmentId=…`。沿用履约核对的权限与事务内身份校验。三个参数均必填，不允许传金额、比例或客户资料。按已关闭的实际交接、原签 C03 及该车签署范围查找，其他合作商、车辆、订单类型或主驾交接均不可代查。

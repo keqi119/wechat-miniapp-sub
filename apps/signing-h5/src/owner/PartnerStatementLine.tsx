@@ -16,7 +16,7 @@ function duration(ms:number){
  }
  return parts.join(' ');
 }
-const labels={BASE:'基础月租',DESIGNATION:'指定换用',RETENTION:'原车留用',FIXED:'固定保底',
+const labels={SCENE:'原预约补差',EXTENSION:'签约延期补差',BASE:'基础月租',DESIGNATION:'指定换用',RETENTION:'原车留用',FIXED:'固定保底',
  FIXED_ADJUSTMENT:'固定保底更正',DESIGNATION_ADJUSTMENT:'指定租金调整'};
 function Fact({label,children}:{label:string;children:ReactNode}){
  return <div><dt>{label}</dt><dd>{children}</dd></div>;
@@ -35,18 +35,31 @@ function Calculation({data:s}:{data:VehicleStatement}){
   </dl>
   {!!s.reviewMs&&<p className="fineprint">待核部分尚未计入应付。</p>}
  </>;
+ const scene=s.kind==='SCENE'||s.kind==='EXTENSION';
  const adjusted=s.kind==='DESIGNATION_ADJUSTMENT';
  return <>
   <dl className="c04-facts">
    {s.kind==='BASE'&&<Fact label="使用期">第 {s.serviceMonth} 服务月</Fact>}
    {s.kind==='RETENTION'&&<Fact label="实际留用">{Number.isInteger(s.minutes)?s.minutes+' 分钟':duration(Math.round(s.minutes*60000))}</Fact>}
+   {scene&&<>
+    <Fact label="每日补差">{partnerMoney(s.dailyUpgradeFen)}</Fact>
+    <Fact label={s.kind==='EXTENSION'?'延期天数':'原订天数'}>{s.days} 天</Fact>
+    <Fact label="核定天数">{s.chargedDays} 天</Fact>
+    {s.reductionFen>0&&<Fact label="补差冲减">{partnerMoney(s.reductionFen)}</Fact>}
+   </>}
    <Fact label={adjusted?'原收款月':'收款月'}>{s.postedMonth}</Fact>
    <Fact label="原签比例">{s.rateBps/100}%</Fact>
    {adjusted&&<Fact label="调整前基数">{partnerMoney(s.previousBasisFen)}</Fact>}
    <Fact label={adjusted?'调整后基数':'分成基数'}>{partnerMoney(s.basisFen)}</Fact>
   </dl>
+  {scene&&<>
+   <p className="fineprint">仅按核定补差分成，不含服务费和运输费。</p>
+   <div className="c04-period-title"><h5>{s.kind==='EXTENSION'?'延期计费区间':'原预约区间'}</h5><span>北京时间</span></div>
+   <ol className="c04-periods"><li><div><time dateTime={s.scheduled.from}>{localTime(s.scheduled.from)}</time>
+    <span>至</span><time dateTime={s.scheduled.to}>{localTime(s.scheduled.to)}</time></div></li></ol>
+  </>}
   {(adjusted||s.kind==='DESIGNATION')&&<p className="fineprint">分成仅计指定租金，不含服务费和运输费。</p>}
-  <div className="c04-period-title"><h5>{s.kind==='RETENTION'?'留用区间':'履约区间'}</h5><span>北京时间</span></div>
+  <div className="c04-period-title"><h5>{s.kind==='RETENTION'?'留用区间':scene?'本次实际用车':'履约区间'}</h5><span>北京时间</span></div>
   <ol className="c04-periods">{s.periods.map(p=><li key={p.from}>
    <div><time dateTime={p.from}>{localTime(p.from)}</time><span>至</span><time dateTime={p.to}>{localTime(p.to)}</time></div>
    {s.periods.length>1&&p.basisFen!==undefined&&p.partnerFen!==undefined&&<dl className="c04-facts">

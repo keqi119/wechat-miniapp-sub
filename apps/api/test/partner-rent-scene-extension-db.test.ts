@@ -42,6 +42,13 @@ test('R4 signed extension keeps a dedicated upgrade bill and never pays the serv
    assert.equal(last.kind,'EXTENSION');assert.equal(last.quoteId,proposed.quoteId);assert.equal(last.billId,bill.id);
    assert.equal(last.basisFen,160006);assert.equal(last.partnerFen,121605);assert.equal(last.platformFen,38401);
    assert.equal(last.serviceFen,0);assert.equal(last.transportFen,0);assert.notEqual(first.sourceHash,last.sourceHash);
+    const {exerciseSceneStatement}=await import('./partner-base-statement-fixture');
+   t.mock.timers.setTime(returnAt+35*86400000);await refreshTestIdentity();
+   const current=()=>h.get('/admin/partners/'+row.ownerId+'/scene-rent?'+query);
+   await exerciseSceneStatement(db,current,1);
+   assert.equal((await load()).lines[0].posting.state,'ELIGIBLE');
+   await exerciseSceneStatement(db,current,0);
+   assert.equal((await load()).lines[1].posting.state,'CLAIMED');
    await db.payment.update({where:{id:pay.paymentId},data:{reconciliationRequired:true}});
    assert.deepEqual(await load(),{state:'FUNDS'});
  },'CUSTOMER_SCENE',false,3,true,false,{dailyRent:true,signedScene:true});

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {exerciseSceneRent} from './partner-scene-statement-fixture.ts';
 import {exerciseExtraRent} from './partner-extra-statement-fixture.ts';
 import {exerciseBaseRent} from './partner-base-statement-fixture.ts';
 import assert from 'node:assert/strict';
@@ -15,6 +16,7 @@ test('保底试算生成独立 C04 草稿，分步确认、退回、复核并核
  import {createRoot} from 'react-dom/client';
  import {api} from '/src/core';
  import {PartnerFinance} from '/src/partner-finance';
+ import {SceneRent} from '/src/scene-rent';
  import {AdditionalRent} from '/src/additional-rent';
  import {ServiceRent} from '/src/service-rent';
  import {FixedRentPreview} from '/src/partner-fixed-rent';
@@ -27,6 +29,7 @@ test('保底试算生成独立 C04 草稿，分步确认、退回、复核并核
   const [hash,set]=React.useState(location.hash);
   React.useEffect(()=>{const on=()=>set(location.hash);window.addEventListener('hashchange',on);return()=>window.removeEventListener('hashchange',on);},[]);
   const tag=new URLSearchParams(location.search).get('rent'),r=tag==='retain';
+  if(!hash&&tag==='scene')return React.createElement('div',{className:'lux-terms-read fixed-block'},React.createElement(SceneRent,{identity:{...identity,partnerRateBps:7800},focus:{orderId:'ND-SCENE-1101',assignmentId:'LEG-S',digest:'8'.repeat(64),source:'SCENE',deliveredAt:'2026-11-03T02:00:00Z',returnedAt:location.search.includes('extend')?'2026-11-08T02:00:00Z':'2026-11-05T02:00:00Z'}}));
   if(!hash&&(tag==='assign'||r))return React.createElement('div',{className:'lux-terms-read fixed-block'},React.createElement(AdditionalRent,{identity:{...identity,partnerRateBps:7800},focus:{orderId:'ND-EXTRA-1101',assignmentId:r?'LEG-B':'LEG-A',digest:'8'.repeat(64),source:r?'DRAW':'DESIGNATED',deliveredAt:r?'2026-10-18T02:00:00Z':'2026-11-17T02:00:00Z',returnedAt:r?'2026-11-17T04:00:00Z':'2026-11-20T02:00:00Z'}}));
   if(!hash&&new URLSearchParams(location.search).get('rent')==='base')return React.createElement('div',{className:'lux-terms-read fixed-block'},React.createElement(ServiceRent,{identity:{...identity,partnerRateBps:7800},focus:{orderId:'ND-TEST-1101',assignmentId:'DRIVE-A',digest:'a'.repeat(64),source:'MAIN',deliveredAt:'2026-11-01T02:00:00Z',returnedAt:'2026-11-11T02:00:00Z'}}));
   return hash.startsWith('#partner-settlements')?React.createElement(PartnerFinance,{rules:false}):React.createElement('div',{className:'lux-terms-read'},React.createElement(FixedRentPreview,{identity,monthlyAmountFen:3000000}));
@@ -175,6 +178,7 @@ test('保底试算生成独立 C04 草稿，分步确认、退回、复核并核
    await exerciseTransfer(page,bank,out,width,writes,fit,upload);
    await exerciseBaseRent(page,out,width,fit,account);
    await exerciseExtraRent(page,out,width,fit,account);
+   await exerciseSceneRent(page,out,width,fit,account);
    assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
    await page.close();
   }
