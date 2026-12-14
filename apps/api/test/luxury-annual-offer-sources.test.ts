@@ -28,6 +28,55 @@ function fixture(){
  const tx:any={productVersion:read('products',[price]),modelDefinition:read('models',models),legalDocument:read('docs',docs)};
  return {price,models,docs,row,tx,calls};
 }
+test('year view checks listed cars and owner evidence once per set, never borrowing authority from another VIN',async()=>{
+ const {price,row,models}=fixture();
+ const cases=Array.from({length:120},(_,index)=>{
+  const id='v'+index,listing={id:'l'+index,source:'LEGACY_MIGRATED',revision:1,vehicleId:id,
+   subscriptionPlanId:'s'+index,productVersionId:price.id,status:'PUBLISHED',visible:true};
+  return {id,modelDefinitionId:'m',modelDefinition:models[0],vin:String(index).padStart(17,'1'),status:'PUBLISHED',
+   catalogPublished:true,assignments:[],conditionAssessment:{fireDamage:false,floodDamage:false,structuralDamage:false},
+   plans:[{id:'s'+index,vehicleId:id,productVersionId:price.id,productVersion:price,listing,active:true}]};
+ });
+ const calls:string[]=[];
+ const one=(name:string,rows:unknown[])=>({findMany:async()=>{calls.push(name);return rows;}});
+ let blocked=true;
+ const privateCount=(name:string)=>({count:async({where}:any)=>{
+  calls.push(name);
+  return blocked&&name==='quarantine'&&where.fileId.in.includes('e9')?1:0;
+ }});
+ const bindings=cases.map(({id},i)=>({vehicleId:id,ownerId:'o',agreementId:'a'+i,agreementVersionId:'b'+i}));
+ const agreements=bindings.map(b=>({id:b.agreementId,ownerId:b.ownerId,currentVersionId:b.agreementVersionId,status:'ACTIVE'}));
+ const versions=bindings.map((b,i)=>({id:b.agreementVersionId,agreementId:b.agreementId,ownerId:b.ownerId,vehicleIds:[b.vehicleId],
+  status:'ACTIVE',executionMode:'OFFLINE',partnerRateBps:7600,validFrom:'2026-10-30',validUntil:'2026-12-29',fileIds:['e'+i]}));
+ const files=cases.map((_,i)=>({id:'e'+i,adminId:'ops',customerId:null,purpose:'contract',mimeType:'application/pdf',sha256:'a'.repeat(64)}));
+ const tx:any={vehicle:one('vehicles',cases),partnerAgreementVehicle:one('binding',bindings),
+  partnerAgreement:one('agreement',agreements),partnerAgreementVersion:one('version',versions),
+  vehicleOwner:one('owner',[{id:'o',status:'ACTIVE'}]),storedFile:{...one('file',files),...privateCount('inspectionPurpose')},
+  vehicleInspectionFile:privateCount('inspection'),assetPrivateFile:privateCount('private'),vehicleDocumentFile:privateCount('document'),
+  electronicFileQuarantine:privateCount('quarantine')};
+ cases[0].plans[0].listing.visible=false;
+ cases[1].conditionAssessment.structuralDamage=true;
+ cases[2].plans[0].listing.productVersionId='other';
+ cases[3].modelDefinition={...models[0],modelYear:2025};
+ versions[4].vehicleIds=['v1'];
+ agreements[5].currentVersionId='b2';
+ versions[6].validUntil='2026-09-30';
+ files[7].purpose='vehicle-inspection';
+ versions[8].fileIds=['e8','e8'];
+ const {readAnnualCandidates}=await import('../src/luxury-scenarios/inventory');
+ const available=await readAnnualCandidates(tx,[row.snapshot],{fromDate:'2026-12-01',throughDate:'2026-12-31'});
+ assert.deepEqual(available.map(c=>c.vehicleId),cases.slice(10).map(c=>c.id));
+ assert.ok(available.every(c=>c.validUntil==='2026-12-29'));
+ assert.equal(calls.filter(q=>q==='vehicles').length,1);
+ assert.equal(calls.filter(q=>q==='binding').length,1);
+ assert.ok(calls.length<100);
+ calls.length=0;
+ blocked=false;
+ const good=await readAnnualCandidates(tx,Array(120).fill(row.snapshot),{fromDate:'2026-12-01',throughDate:'2026-12-31'});
+ assert.deepEqual(good.map(c=>c.vehicleId),cases.slice(9).map(c=>c.id));
+ assert.ok(calls.length<=11);
+});
+
 test('the annual forecast validates frozen offer references once per set of sources within the transaction',async()=>{
  const {price,models,docs,row,tx,calls}=fixture();
  const ready=async()=> (await readAnnualOfferSources(tx,Array(150).fill(row))).has(row.id);

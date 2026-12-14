@@ -224,14 +224,48 @@ test('R4 first-car calendar uses its stock window and preserves the end of the p
  assert.equal(source.reservation.endsAt.toISOString(),dayAt('2027-03-25'));
 });
 
+test('new draw orders label the correct booked leg outside the first supply window, never another customer or edition',async()=>{
+ const hash='a'.repeat(64),ruleVersionId='BLIND_BOX_FLEX_30D_V1';
+ for(const cycle of ['INITIAL','ROTATION','RECOVERY','RESUME'] as const){
+  const item=blindBoxSources('case','CONFIRMED'),a=item.allocation!,r=item.reservation;
+  Object.assign(r,{ruleVersionId,packageHash:hash,endsAt:new Date(+r.startsAt+720*3600000)});
+  Object.assign(a,{ruleVersionId,endsAt:r.endsAt});
+  const read=async()=>(await blindBoxInventoryFixture([item],[{id:'prior',reservation:r}]).read()).vehicles[0];
+  if(cycle!=='INITIAL'){
+   const common={custodyId:'prior',segmentReservationId:r.id,packageHash:hash,handoverLocation:'一号交接点',
+    fallback:{id:item.vehicle.id,modelId:'model',agreementVersionId:'version',agreementHash:hash,lessorId:'owner',lessorName:'测试出租方'}};
+   const proof=cycle==='RESUME'?{...common,kind:'R5_RESUME',approvalHash:hash,pauseHash:hash,receiptId:'evt',returnLocation:'二号交接点',
+     receiver:'agent',segmentEndAt:+r.endsAt+90*86400000,scarce:false}:
+    cycle==='ROTATION'?{...common,kind:'R4_ROTATION',vehicleId:'other'}:
+    {...common,kind:'R4_DESIGNATION_RETURN',designationId:'design',checkoutId:'checkout',vehicleId:'other',priorAllocationId:'initial',
+     priorModelKey:'A',offerHash:hash,transferHash:hash,originalHoldId:'held',mechanism:'ORIGINAL_MODEL',commandHash:hash,
+     createdBy:'agent',preparedAfterReceipt:true};
+   const sourceKey=cycle==='RESUME'?'resume:'+hash:cycle.toLowerCase()+':prior';
+   Object.assign(a,{sourceKey,readinessSnapshot:proof,reservations:[],startsAt:r.endsAt,endsAt:new Date(+r.endsAt+720*3600000)});
+   r.allocationId='initial';
+  }
+  const hold=(await read()).blindBoxHold;
+  assert.equal(hold?.cycle,cycle);assert.equal(hold?.startsAt,a.startsAt.toISOString());
+  assert.equal(hold?.endsAt,a.endsAt.toISOString());assert.equal(hold?.allocationId,a.id);
+  if(cycle==='INITIAL')continue;
+  r.customerId='other';
+  assert.equal((await read()).blindBoxHold,undefined);
+  r.customerId=a.customerId;r.ruleVersionId='BLIND_BOX_R4';
+  assert.equal((await read()).blindBoxHold,undefined);
+  r.ruleVersionId=ruleVersionId;
+  Object.assign(r,{packageHash:'b'.repeat(64)});
+  assert.equal((await read()).blindBoxHold,undefined);
+ }
+});
+
 test('annual inventory shows the rotation reservation on its own VIN and the physical custody deadline on a separate VIN',async()=>{
  const replacement=blindBoxSources('new','CONFIRMED'),driven=blindBoxSources('original','HELD');
  driven.hold.status='RELEASED';
  driven.vehicle.status='IN_USE';
  const source=replacement.allocation!;
- Object.assign(replacement.reservation,{ruleVersionId:'BLIND_BOX_R4',allocationId:'initial-allocation'});
+ Object.assign(replacement.reservation,{ruleVersionId:'BLIND_BOX_R4',packageHash:'a'.repeat(64),allocationId:'initial-allocation'});
  Object.assign(source,{sourceKey:'rotation:custody-original',ruleVersionId:'BLIND_BOX_R4',reservations:[],
-  readinessSnapshot:{kind:'R4_ROTATION',custodyId:'custody-original',vehicleId:driven.vehicle.id,
+  endsAt:new Date(+blindBoxStart+720*3600000),readinessSnapshot:{kind:'R4_ROTATION',custodyId:'custody-original',vehicleId:driven.vehicle.id,
    segmentReservationId:replacement.reservation.id,packageHash:'a'.repeat(64),handoverLocation:'一号交接点',
    fallback:{id:replacement.vehicle.id,modelId:'model',agreementVersionId:'version',agreementHash:'b'.repeat(64),
     lessorId:'owner',lessorName:'订阅出租方'}}});

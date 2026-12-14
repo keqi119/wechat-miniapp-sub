@@ -1,3 +1,4 @@
+import {flexRule} from './flex-policy';
 import {ensure} from '../common/errors';
 import type {ArchiveParty} from '../offline-documents/parties';
 import type {DesignationSource} from './designation-document-source';
@@ -52,7 +53,7 @@ export function fillPlannedReturn(body:string,f:DesignationSource,number:string,
   '计时起点':[restore,ref+' / '+number],
  };
  const later:Record<string,[number,string]>={
-  '正常轮换准备':[5,'本次为指定换用返程，未发生正常轮换通知。需抽卡时另按 B02 记录。'],
+  '正常轮换准备':[f.ruleVersionId===flexRule?6:5,'本次为指定换用返程，未发生正常轮换通知。需抽卡时另按 B02 记录。'],
   '不能恢复原因':[4,'如发生不能恢复，另存原因、责任、首次通知与方案。'],
   '临时代步同意':[5,'未在本确认单选择代步车。须另行取得客户确认。'],
   '无车时段':[4,'按实际无车时间与接收记录另行核算。'],

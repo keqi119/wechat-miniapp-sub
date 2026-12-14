@@ -11,6 +11,12 @@
 .road-caption{position:relative;padding:90rpx 36rpx 16rpx;max-width:100%}
 .road .luxury-title{font-size:max(23px,48rpx);letter-spacing:.02em}
 .intro{margin:4rpx 0 24rpx}
+.estimate{padding:28rpx 0 0}
+.estimate .detail{border:0;padding:0 0 8rpx;align-items:baseline}
+.estimate .detail .est-price{color:#f8f5ef;font:500 46rpx/1.25 Georgia,serif}
+.prepaid{margin:0 0 28rpx}
+.prepaid.upcoming{color:#e9c899}
+.transport{margin-top:26rpx}
 .feedback{color:#edd4ac;padding:12rpx 0 24rpx}
 .times,.schedule,.tools,.car,.section,.detail,.place{display:flex;align-items:center}
 .times,.schedule{border-top:1px solid #33363b;border-bottom:1px solid #33363b;margin:6rpx 0 16rpx}

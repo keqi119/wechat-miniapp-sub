@@ -395,6 +395,23 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   assert.equal(currentMonths.length,1);
   assert.equal(firstClock.end,+used.deliveredAt+flexMillis.period);
   assert.equal(+used.segmentEndAt,+used.deliveredAt+plan.months*flexMillis.period);
+  if(exchange==='LATE'||exchange==='DELIVER'){
+   const options=await h.get('/customer/luxury/blind-box/orders/'+order.id+'/designations',customer);
+   assert.equal(Date.parse(options.current.paidUntil),+used.deliveredAt+flexMillis.period);
+   await designationJourney(h,used,customer,other,archive,exchange,ctx,{sign:drawAndSign,deliver,adjustRent});
+   const live=await userCalendar();
+   const last=await h.db.luxuryBlindBoxCustody.findFirstOrThrow({where:{orderId:order.id,returnedAt:null}});
+   assert.equal(live.balance.state,'ACTIVE');
+   assert.equal(live.balance.paidMonths,1);
+   assert.equal(live.balance.continuousMs,live.balance.usedMs);
+   assert.ok(live.balance.continuousMs>flexMillis.day);
+   assert.equal(live.balance.paidLeftMs,Math.max(0,flexMillis.period-live.balance.usedMs));
+   assert.equal(live.balance.totalLeftMs,3*flexMillis.period-live.balance.usedMs);
+   assert.equal(live.balance.firstAt,+used.deliveredAt);
+   assert.equal(live.balance.rotationAt,+last.deliveredAt+flexMillis.period);
+   assert.equal(h.esignCalls+h.externalCalls,0);
+   return;
+  }
   ctx.mock.timers.setTime(+used.deliveredAt+10*flexMillis.day);
   const admin=await staffCalendar(),customerView=await userCalendar();
   assert.deepEqual(customerView.balance,admin.balance);

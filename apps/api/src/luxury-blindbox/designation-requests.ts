@@ -9,7 +9,9 @@ import {designatedOptionsQuery,readDesignatedAvailability} from './designated-pr
 import {offerSummary,verifiedOffer} from './designation-offer-state';
 import {expireOrderOffer,releaseHeldOffer} from './designation-offer-release';
 import {designationSubtotal} from './designated-price';
-import {requireSignedBlindBoxR4} from './r4-contract';
+import {designationLimits} from './flex-designation';
+import {flexRule} from './flex-policy';
+import {requireSignedDraw} from './r4-contract';
 
 type Tx=Prisma.TransactionClient;
 type Availability=Awaited<ReturnType<typeof readDesignatedAvailability>>;
@@ -80,7 +82,7 @@ export function requestView(row:LuxuryBlindBoxDesignation&{offers?:LuxuryBlindBo
 }
 
 export async function listDesignations(tx:Tx,orderId:string,now:Date){
- const signed=await requireSignedBlindBoxR4(tx,orderId);
+ const signed=await requireSignedDraw(tx,orderId);
  const scope={orderId,customerId:signed.customerId,appId:signed.appId,contractId:signed.contractId};
  const rows=await tx.luxuryBlindBoxDesignation.findMany({where:scope,include:lastOffer,orderBy:[{createdAt:'desc'},{id:'desc'}]});
  const reviews=await tx.luxuryBlindBoxDesignationCheckout.findMany({
@@ -137,11 +139,13 @@ export async function listDesignations(tx:Tx,orderId:string,now:Date){
  if(rotation&&rotation.status!=='CANCELLED')return blocked('已有轮换安排，请先完成本次交接。');
  if(await tx.luxuryBlindBoxRetention.findFirst({where:{custodyId:custody.id,status:{in:['REVIEW','AWAITING_SIGNATURE','EFFECTIVE']}}}))
   return blocked('原车留用办理中或已确认，请先核对留用和交还安排。');
- const latest=Math.min(+custody.rotationDueAt,+custody.segmentEndAt-3*DAY_MS);
+ const limits=signed.ruleVersionId===flexRule?await designationLimits(tx,orderId,custody.id,now):custody;
+ if(!limits)return blocked('请先核对已付时长和交还安排。');
+ const latest=Math.min(+custody.rotationDueAt,+limits.segmentEndAt-3*DAY_MS);
  if(latest<=+now)return blocked('当前档期已无法安排至少 3 个完整用车日，请核对用车段及轮换时间。');
  if(process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED!=='true')return blocked('暂未开放指定换车申请。');
- return {...base,current:{custodyId:custody.id,latestStartAt:new Date(latest).toISOString(),
-  segmentEndAt:custody.segmentEndAt.toISOString(),rotationDueAt:custody.rotationDueAt.toISOString()},message:''};
+ return {...base,current:{custodyId:custody.id,...('paidUntil' in limits?{paidUntil:limits.paidUntil.toISOString()}:{}),latestStartAt:new Date(latest).toISOString(),
+  segmentEndAt:limits.segmentEndAt.toISOString(),rotationDueAt:custody.rotationDueAt.toISOString()},message:''};
 }
 
 // The order lock is acquired by the calling command. No assignment, hold or bill is created here.

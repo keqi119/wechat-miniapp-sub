@@ -9,7 +9,8 @@ import {lockOfferVehicles} from './designation-offer-release';
 import {assertOfferHolds} from './designation-offer-state';
 import {readTransferFacts,type TransferFacts,vehicleFor} from './designation-transfer-facts';
 import {checkTransferWindow,validTransfer,type Leg} from './designation-transfer-policy';
-import {requireSignedBlindBoxR4} from './r4-contract';
+import {flexRule} from './flex-policy';
+import {requireSignedDraw} from './r4-contract';
 import {readBlindBoxWindowStock} from './stock';
 
 type Tx=Prisma.TransactionClient;
@@ -19,7 +20,9 @@ export async function transferSource(tx:Tx,orderId:string,designationId:string,n
  const custody=await tx.luxuryBlindBoxCustody.findFirst({where:{id:d.custodyId,orderId,customerId:d.customerId,
   contractId:d.contractId,assignmentId:f.prior.assignmentId,vehicleId:f.prior.vehicleId,deliveryHandoverId:f.prior.handoverId,
   vin:f.prior.vin,segmentReservationId:original.segmentId}});
- validTransfer(custody&&+custody.deliveredAt===Date.parse(f.prior.deliveredAt)&&+custody.segmentEndAt===original.quote.terms.segmentEndAt&&
+ validTransfer(custody&&+custody.deliveredAt===Date.parse(f.prior.deliveredAt)&&(f.ruleVersionId===flexRule?
+   +custody.segmentEndAt>=original.quote.terms.segmentEndAt&&Date.parse(f.segmentEndAt)===original.quote.terms.segmentEndAt:
+   +custody.segmentEndAt===original.quote.terms.segmentEndAt)&&
   (s.active.length?custody.returnHandoverId===s.active[0].handoverId&&custody.receiptEventId===s.originalReceipt&&
    custody.returnKind==='EXCHANGE_RETURN':!custody.returnHandoverId&&!custody.returnedAt));
  return {...s,custody};
@@ -48,8 +51,8 @@ export async function lockedTransferVehicle(tx:Tx,s:TransferFacts,leg:Leg,at:Dat
   if(leg==='ORIGINAL_RETURN')ensure(v.stage==='BOOKED',409,'BLIND_BOX_TRANSFER_PENDING','换车取消申请尚待处理，请先核对客户意愿和实际交接安排');
   return {vehicle,assignment,hold:null} as const;
  }
- const signed=await requireSignedBlindBoxR4(tx,orderId);
- validTransfer(signed.contractId===d.contractId&&signed.customerId===d.customerId&&signed.packageHash===original.packageHash&&
+ const signed=await requireSignedDraw(tx,orderId);
+ validTransfer((signed.ruleVersionId!==flexRule||f.ruleVersionId===flexRule)&&signed.contractId===d.contractId&&signed.customerId===d.customerId&&signed.packageHash===original.packageHash&&
   order.status==='ACTIVE'&&!order.currentAssignmentId&&order.vehicleId===f.prior.vehicleId);
  ensure(v.stage==='BOOKED'&&!v.cash.hasConflict&&!v.cash.reserved&&!p.reconciliationRequired&&bill.status==='PAID'&&
   bill.paidAmount===checkout.amountFen&&p.amount===bill.paidAmount,409,'BLIND_BOX_TRANSFER_PAYMENT','指定换车预付款或退款待核对，请先核实本次到账');

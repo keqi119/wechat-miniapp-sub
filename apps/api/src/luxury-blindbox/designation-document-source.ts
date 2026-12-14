@@ -3,7 +3,7 @@ import {audit,hash} from '../common/data';
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {periods,shanghaiDay} from '../usage/rules';
-import {requireSignedBlindBoxR4} from './r4-contract';
+import {requireSignedDraw} from './r4-contract';
 import {requireCurrentQualification} from '../customers/qualifications';
 import {depositApplicationInclude,depositPaymentCapacity} from '../billing/deposit-applications';
 import {archiveCommand} from '../offline-documents/command';
@@ -12,7 +12,8 @@ import {requireCurrentStaff} from '../auth/staff-session';
 import type {DrawCandidateSnapshot} from './draw';
 import {parseBlindBoxR4Terms} from './r4-order-terms';
 import {approvedBlindBoxDocument,parseBlindBoxPackageSnapshot} from './package-policy';
-import {matchesBlindBoxR4Document,matchesBlindBoxR4Ref} from './r4-documents';
+import {drawRelease} from './draw-release';
+import {flexRule} from './flex-policy';
 import {readDesignationDisclosure} from './designation-disclosure';
 import {checkedFeeTerms,signingTerms,type ConfirmedFees} from './designation-terms';
 import {designationKinds,designationLabels} from './designation-document-kinds';
@@ -45,6 +46,9 @@ export async function buildSigningSource(tx:Tx,d:Disclosure,terms:ConfirmedFees,
  const order=await tx.order.findUniqueOrThrow({where:{id:s.orderId}});
  const plan=order.finalPlanSnapshot as any,pkg=parseBlindBoxPackageSnapshot(plan.blindBoxPackageSnapshot);
  const baseTerms=parseBlindBoxR4Terms(plan.blindBoxQuote.orderTerms,plan.months);
+ const release=drawRelease(pkg.ruleVersionId);
+ ensure(release.rule!==flexRule||(current.ruleVersionId===flexRule&&current.contractEndAt&&baseTerms.totalMonths===plan.months),
+  409,'DRAW_CONTRACT_EDITION','本次指定换用与原签订阅期限不一致');
  const parties=await designationParties(tx,d);
  const qualification=await requireCurrentQualification(tx,s.customerId,undefined,d.row.endsAt);
  const held=await tx.luxuryBlindBoxCustody.findUniqueOrThrow({where:{id:s.custodyId},include:{
@@ -62,7 +66,7 @@ export async function buildSigningSource(tx:Tx,d:Disclosure,terms:ConfirmedFees,
  for(const kind of designationKinds(m.requiresB03,!!m.returnWindow)){
   const role=designationLabels[kind].role,ref=pkg.documents[role];
   const doc=await tx.legalDocument.findUniqueOrThrow({where:{id:ref.id}});
-  ensure(matchesBlindBoxR4Ref(role,ref)&&matchesBlindBoxR4Document(role,doc)&&
+  ensure(release.matchesRef(role,ref)&&release.matches(role,doc)&&
    canonicalHash(approvedBlindBoxDocument(doc,role,now)??null)===canonicalHash(ref),
    409,'BLIND_BOX_DESIGNATION_TEMPLATE','请核对此单原签版本对应的指定换用、跨出租方及返程文书');
   templates.push({kind,ref,bodyHash:hash(doc.content)});
@@ -72,16 +76,16 @@ export async function buildSigningSource(tx:Tx,d:Disclosure,terms:ConfirmedFees,
  // A revision cannot add documents to an already frozen signing source.
  let returnBasis;
  if(m.returnWindow){
-  const {effectiveAt,contractId}=await requireSignedBlindBoxR4(tx,s.orderId);
+  const {effectiveAt,contractId}=await requireSignedDraw(tx,s.orderId);
   const day=shanghaiDay(effectiveAt);
-  const contractEndAt=new Date(+effectiveAt+(+periods(day,12).at(-1)!.endDate-Date.parse(day)));
+  const contractEndAt=current.contractEndAt??new Date(+effectiveAt+(+periods(day,12).at(-1)!.endDate-Date.parse(day)));
   ensure(d.presentation&&d.presentation.createdAt<=receipt.receivedAt&&contractId===s.contractId&&contractEndAt>=current.segmentEndAt&&s.legs[1]?.role==='RETURN'&&
    m.returnWindow.startsAt===m.endsAt&&Date.parse(m.returnWindow.endsAt)<=+current.segmentEndAt,
    409,'BLIND_BOX_RETURN_WINDOW','本次返程须与有效合同、用车段及留车期间一致');
   returnBasis={allocationId:held.allocationId,contractEndsAt:contractEndAt.toISOString(),presentedAt:d.presentation.createdAt.toISOString(),
    returnHoldId:s.legs[1].holdId,originalModelId:current.originalModelId};
  }
- return {kind:'R4_DESIGNATION_SIGNING' as const,orderId:s.orderId,offerId:d.row.id,designationId:request.id,appId:s.appId,customerId:s.customerId,
+ return {kind:'R4_DESIGNATION_SIGNING' as const,...(release.rule===flexRule?{ruleVersionId:release.rule}:{}),orderId:s.orderId,offerId:d.row.id,designationId:request.id,appId:s.appId,customerId:s.customerId,
   receiptId:receipt.id,receivedAt:receipt.receivedAt.toISOString(),fingerprint:d.fingerprint,offerHash:d.row.sourceHash,offerRevision:d.row.revision,
   contractId:s.contractId,ownerId:s.ownerId,packageName:pkg.name,packageVersion:pkg.version,packageHash:s.packageHash,segmentId:s.segmentId,
   segmentEndAt:current.segmentEndAt.toISOString(),monthlyFen:pkg.monthlyFen,kilometersPerMonth:pkg.kilometersPerMonth,depositFen:pkg.depositFen,

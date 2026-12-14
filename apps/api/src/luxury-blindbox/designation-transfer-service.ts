@@ -12,6 +12,8 @@ import {designationLabels} from './designation-document-kinds';
 import {transferFact,vehicleFor} from './designation-transfer-facts';
 import {transferCommand,transferLabel,validTransfer,type Leg} from './designation-transfer-policy';
 import {lockedTransferVehicle,transferSource} from './designation-transfer-source';
+import {flexRule} from './flex-policy';
+import {fundedDelivery,reconnectMonth} from './flex-month';
 import {originalFiles} from './physical-handover';
 
 type Tx=Prisma.TransactionClient;
@@ -116,8 +118,10 @@ export async function completeDesignationDelivery(tx:Tx,h:Handover,actor:string,
  await requireOnlineConfirmation(tx,h);
  await requireElectronicCustomerIdentity(tx,customerId);
  validTransfer(await tx.usageAccount.count({where:{orderId,customerId}}));
+ const continued=s.v.f.ruleVersionId===flexRule?await fundedDelivery(tx,orderId,h.actualAt):null;
  const a=await tx.vehicleAssignment.create({data:{orderId,customerId,vehicleId:h.vehicleId,deliveryHandoverId:h.id,
   startAt:h.actualAt,startReadingKm:h.readingKm}});
+ if(continued)await reconnectMonth(tx,a,continued);
  await openSegments(tx,a);
  await tx.vehicleHold.update({where:{id:hold.holdId,status:'HELD',capacityRole:'OUTBOUND'},data:{status:'CONSUMED',releasedAt:now}});
  await tx.vehicle.update({where:{id:h.vehicleId,holdId:hold.holdId},data:{status:'IN_USE',holdId:null,reservedOrderId:orderId,

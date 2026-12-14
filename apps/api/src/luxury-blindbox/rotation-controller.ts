@@ -204,6 +204,7 @@ export class LuxuryBlindBoxRotationController{
    const rows=await tx.luxuryBlindBoxAllocation.findMany({where:{
     orderId,customerId:owner.customerId,appId:owner.appId,status:{in:['READY','DRAWN','CONFIRMED']},contract:{status:'SIGNED'},
    },orderBy:[{createdAt:'desc'},{id:'desc'}],include:{draws:{orderBy:{revision:'desc'},take:1},
+    custodies:{where:{orderId,customerId:owner.customerId},select:{assignmentId:true,contractId:true,returnedAt:true,deliveryHandoverId:true}},
     handovers:{where:{customerId:owner.customerId,status:{in:['PUBLISHED','CUSTOMER_CONFIRMED','COMPLETED','OBJECTION_SUBMITTED']}},
      select:{id:true,status:true,blindBoxLeg:true},orderBy:{createdAt:'desc'}}}});
    const items=[];
@@ -234,8 +235,11 @@ export class LuxuryBlindBoxRotationController{
     const docs=row.status==='CONFIRMED'?await tx.electronicSigningTask.findMany({where:{
      orderId,customerId:owner.customerId,archiveVersion:{archive:{subjectType:'BLIND_BOX_ALLOCATION',subjectId:row.id}},
     },select:{id:true,kind:true,status:true}}):[];
+    const c=row.custodies.length===1?row.custodies[0]:null;
+    const vehicleUse=c?.contractId===row.contractId&&c&&row.handovers.some(h=>h.id===c.deliveryHandoverId&&h.status==='COMPLETED'&&h.blindBoxLeg==='DELIVERY')?
+     c.returnedAt?'RETURNED':order.status==='ACTIVE'&&order.currentAssignmentId===c.assignmentId?'ACTIVE':'PENDING':'PENDING';
     items.push({
-     id:row.id,orderId,ruleVersionId:row.ruleVersionId,kind:resumed?'RESUME':returning?'RETURN':rotation?'ROTATION':'INITIAL',status:row.status,revision:row.revision,redrawCount:row.redrawCount,handovers:row.handovers,documents:docs,
+     id:row.id,orderId,vehicleUse,ruleVersionId:row.ruleVersionId,kind:resumed?'RESUME':returning?'RETURN':rotation?'ROTATION':'INITIAL',status:row.status,revision:row.revision,redrawCount:row.redrawCount,handovers:row.handovers,documents:docs,
      ...(resumed?.success?{location:resumed.data.handoverLocation}:{}),
      ...(proof?.success?{location:proof.data.handoverLocation,designationId:proof.data.designationId}:{}),
      startsAt:row.startsAt,endsAt:row.endsAt,...(current&&parsed.success?{

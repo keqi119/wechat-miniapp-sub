@@ -10,7 +10,9 @@ import {quoteDesignatedVehicle} from './designated-price';
 import {initialId} from './initial-input';
 import {frozenBlindBoxSigningSource} from './initial-signing-source';
 import type {BlindBoxPackageSnapshot} from './package-policy';
-import {requireSignedBlindBoxR4,blindBoxR4RuleVersion} from './r4-contract';
+import {designationLimits} from './flex-designation';
+import {flexRule} from './flex-policy';
+import {requireSignedDraw,blindBoxR4RuleVersion} from './r4-contract';
 import {blindBoxReservationStore} from './reservations-store';
 import {readBlindBoxWindowStock} from './stock';
 import {blindBoxSupplyWindows} from './supply-cycles';
@@ -32,7 +34,7 @@ type StockWindow={scope:PoolModel[];startsAt:Date;endsAt:Date};
 export type DesignatedSource=Pick<BlindBoxPackageSnapshot,'designatedScope'|'scope'>&{
  orderId:string;contractId:string;customerId:string;ownerId:string;custodyId:string;vehicleId:string;
  originalModelId:string;assignmentId:string;deliveryHandoverId:string;segmentId:string;packageHash:string;
- deliveredAt:Date;segmentEndAt:Date;rotationDeadline:Date;
+ deliveredAt:Date;segmentEndAt:Date;rotationDeadline:Date;ruleVersionId?:typeof flexRule;contractEndAt?:Date;
 };
 
 type Retention={status:string;archiveVersionId:string|null;startsAt:Date;endsAt:Date};
@@ -47,9 +49,9 @@ export function designatedDeadline(dueAt:Date,startsAt:Date,rotationStatus:strin
  return deadline;
 }
 
-/** Only an actual, open R4 delivery can originate a paid designation. No draw, vesting or extension is performed. */
+/** Only an actual, open delivery can originate a paid designation. No draw, vesting or extension is performed. */
 export async function readDesignationSource(tx:Tx,orderId:string,custodyId:string,startsAt:Date,now:Date):Promise<DesignatedSource>{
- const signed=await requireSignedBlindBoxR4(tx,orderId);
+ const signed=await requireSignedDraw(tx,orderId);
  const order=await tx.order.findUniqueOrThrow({where:{id:orderId}});
  const c=await tx.luxuryBlindBoxCustody.findFirst({
   where:{id:custodyId,orderId,customerId:signed.customerId,contractId:signed.contractId,returnedAt:null},
@@ -68,10 +70,13 @@ export async function readDesignationSource(tx:Tx,orderId:string,custodyId:strin
   segment.ruleVersionId===signed.ruleVersionId&&segment.packageHash===signed.packageHash&&c.allocation.poolVersionId===segment.poolVersionId,
   409,'BLIND_BOX_DESIGNATED_SEGMENT','当前用车段与签约套餐不一致');
  frozenBlindBoxSigningSource(order,segment);
- assertActualDelivery(c.delivery,c.assignment,segment,now);
+ const flex=signed.ruleVersionId===flexRule;
+ const limits=flex?await designationLimits(tx,orderId,c.id,now):null;
+ ensure(!flex||limits,409,'BLIND_BOX_DESIGNATED_SEGMENT','请先核对当前订阅月已付时长和交还安排');
+ assertActualDelivery(c.delivery,c.assignment,flex?{startsAt:segment.startsAt,endsAt:c.segmentEndAt}:segment,now);
  const pkg=segment.packageSnapshot,originalModelId=c.assignment.vehicle.modelDefinitionId;
  ensure(pkg.scope.some(group=>group.key===c.allocation.currentModelKey&&group.years.some(y=>y.modelId===originalModelId))&&
-  +c.segmentEndAt===Math.min(+segment.endsAt,+annualExpiry(signed.effectiveAt))&&
+  (flex||+c.segmentEndAt===Math.min(+segment.endsAt,+annualExpiry(signed.effectiveAt)))&&
   +c.rotationDueAt===+custodyClock(c.deliveredAt,c.segmentEndAt).rotationDueAt,
   409,'BLIND_BOX_DESIGNATED_SEGMENT','请核对实际交付车型、用车段和单车使用周期');
  const rotation=await tx.luxuryBlindBoxAllocation.findUnique({where:{sourceKey:'rotation:'+c.id},select:{status:true}});
@@ -81,7 +86,8 @@ export async function readDesignationSource(tx:Tx,orderId:string,custodyId:strin
  return {
   orderId,contractId:signed.contractId,customerId:signed.customerId,ownerId:segment.supplySnapshot.lessorId,
   custodyId,vehicleId:c.vehicleId,originalModelId,assignmentId:c.assignmentId,deliveryHandoverId:c.deliveryHandoverId,
-  segmentId:segment.id,packageHash:signed.packageHash,deliveredAt:c.deliveredAt,segmentEndAt:c.segmentEndAt,rotationDeadline,
+  segmentId:segment.id,packageHash:signed.packageHash,deliveredAt:c.deliveredAt,segmentEndAt:limits?.segmentEndAt??c.segmentEndAt,rotationDeadline,
+  ...(limits?{ruleVersionId:flexRule,contractEndAt:limits.contractEndAt}:{}),
   designatedScope:pkg.designatedScope,scope:pkg.scope,
  };
 }
@@ -110,7 +116,7 @@ export async function designatedAvailability(source:DesignatedSource,query:Query
  const scope=source.designatedScope.map(({modelId,label,year})=>({key:modelId,label,years:[{modelId,year}]}));
  const targets=scope.length?await readStock({scope,startsAt,endsAt}):[];
  const returnWindow=endsAt<source.segmentEndAt?{scope:source.scope,
-  ...blindBoxSupplyWindows(blindBoxR4RuleVersion,{startsAt:endsAt,endsAt:source.segmentEndAt})[0]}:undefined;
+  ...blindBoxSupplyWindows(source.ruleVersionId??blindBoxR4RuleVersion,{startsAt:endsAt,endsAt:source.segmentEndAt})[0]}:undefined;
  const returnStock=targets.length&&returnWindow?await readStock(returnWindow):[];
  const common={orderId:source.orderId,custodyId:source.custodyId,startsAt:startsAt.toISOString(),endsAt:endsAt.toISOString(),
   checkedAt:now.toISOString(),canPay:false,locked:false};

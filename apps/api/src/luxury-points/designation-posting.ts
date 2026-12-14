@@ -9,7 +9,7 @@ import {checkedObligations} from '../luxury-blindbox/designation-refunds';
 import {intact,settlementSource,type Settlement} from '../luxury-blindbox/designation-settlement-source';
 import {verifyExchangeHead} from '../luxury-blindbox/designation-transfer-facts';
 import {transferSource} from '../luxury-blindbox/designation-transfer-source';
-import {requireSignedBlindBoxR4} from '../luxury-blindbox/r4-contract';
+import {requireSignedDraw} from '../luxury-blindbox/r4-contract';
 import {lockOrder} from '../offline-documents/readiness';
 import {designationCashReturn,designationConsumption} from './designation-projection';
 import {pointsCommandKey,type PointsCommand} from './ledger';
@@ -52,11 +52,11 @@ export async function recordDesignationDeliveryPoints(tx:Tx,v:Settlement,handove
   const facts=await transferSource(tx,v.d.orderId,v.d.id,now);
   const {p,bill}=facts.v,identity=await tx.wechatIdentity.findUnique({
    where:{customerId_appId:{customerId:p.customerId,appId:luxuryAppId}},select:{openId:true}});
-  const signed=await requireSignedBlindBoxR4(tx,v.d.orderId);
+  const signed=await requireSignedDraw(tx,v.d.orderId);
   const head=await verifyExchangeHead(tx,facts.custody,facts);
   const drive=facts.active[1];
   intact(v.binding===facts.v.binding&&signed.customerId===p.customerId&&signed.contractId===v.d.contractId&&
-   signed.packageHash===facts.original.packageHash&&p.succeededAt&&signed.effectiveAt<=p.succeededAt&&
+   signed.packageHash===facts.original.packageHash&&signed.ruleVersionId===(v.f.ruleVersionId??'BLIND_BOX_R4')&&p.succeededAt&&signed.effectiveAt<=p.succeededAt&&
    bill.status==='PAID'&&bill.paidAmount===p.amount&&identity?.openId===p.payerOpenId&&!p.reconciliationRequired&&
    !facts.v.cash.reserved&&!facts.v.cash.hasConflict&&facts.v.stage==='BOOKED'&&head.count===1&&!head.returnedAt&&
    drive?.handoverId===handoverId&&drive.handover.status==='COMPLETED'&&drive.handover.completedAt&&

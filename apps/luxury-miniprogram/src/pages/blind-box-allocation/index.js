@@ -18,7 +18,8 @@ Page({
   },
   openDesignation(){
     const row=this.data.current;
-    if(this.loadedOwner&&this.loadedOwner===service.blindBoxRequestOwner()&&row?.ruleVersionId==='BLIND_BOX_R4'&&row.status==='CONFIRMED')
+    if(this.visible&&!this.data.busy&&!this.data.outdated&&this.loadedOwner&&this.loadedOwner===service.blindBoxRequestOwner()&&
+      row?.canDesignate&&row.orderId===this.orderId)
       go('/exchange/request/index?orderId='+encodeURIComponent(this.orderId));
   },
   openMonths(event){

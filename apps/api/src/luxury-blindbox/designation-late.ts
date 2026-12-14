@@ -9,7 +9,7 @@ import {performanceFor} from './designation-performance-source';
 import {intact,safeFile,settlementSource,type Scope,type Settlement} from './designation-settlement-source';
 import {lateAuthorization} from './designation-sheets';
 import {assertNoOtherOverdue} from './rotation-settlement';
-import {requireSignedBlindBoxR4} from './r4-contract';
+import {requireSignedDraw} from './r4-contract';
 
 type Tx=Prisma.TransactionClient;
 type Usage=NonNullable<Awaited<ReturnType<typeof performanceFor>>>;
@@ -19,7 +19,7 @@ function valid(ok:unknown):asserts ok{
 }
 async function assess(tx:Tx,v:Settlement,usage:Usage,reviewer:string,intervals:LateRow[],at:Date){
  const {p,d,f,checkout}=v,{facts,quote}=usage;
- const signed=await requireSignedBlindBoxR4(tx,d.orderId);
+ const signed=await requireSignedDraw(tx,d.orderId);
  const vin=f.manifest.vin,orderId=d.orderId,customerId=d.customerId;
  valid(signed.contractId===f.contractId&&signed.customerId===customerId&&signed.appId===f.appId&&
   signed.packageHash===f.packageHash&&f.stock.lessorName===f.manifest.lessorName&&

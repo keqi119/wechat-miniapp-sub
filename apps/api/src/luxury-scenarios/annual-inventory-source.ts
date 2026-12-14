@@ -4,7 +4,7 @@ import {archivedRetention} from '../luxury-blindbox/retention-policy';
 import {readAnnualOfferSources,type CandidateOffer} from './annual-offer-sources';
 import {catalogSnapshot} from '../luxury-maincar/views';
 import {shanghaiDay} from '../usage/rules';
-import {readCandidates} from './inventory';
+import {readAnnualCandidates} from './inventory';
 import {DAY_MS} from './pricing-types';
 import {readAnnualBlindBoxHolds} from './annual-inventory-blindbox';
 import {annualInventoryRange,businessMidnight,projectAnnualVehicle,serviceMidnight,type AnnualInventoryRange,type AssetCustody,type InventoryFact,type InventoryWindow} from './annual-inventory';
@@ -21,13 +21,11 @@ async function availableWindows(tx:Prisma.TransactionClient,rows:CandidateOffer[
  const latest=new Map<string,CandidateOffer>();
  for(const row of rows)if(!latest.has(row.offerId))latest.set(row.offerId,row);
  const ready=await readAnnualOfferSources(tx,[...latest.values()]);
- for(const snapshot of ready.values()){
-  const candidates=await readCandidates(tx,snapshot,{fromDate,throughDate},true);
-  for(const {vehicleId,validFrom,validUntil,authorizedFrom,authorizedUntil} of candidates){
-   const list=result.get(vehicleId)??[];
-   list.push({start:authorizedFrom??(validFrom?businessMidnight(validFrom):range.start),end:authorizedUntil??(validUntil?new Date(+businessMidnight(validUntil)+DAY_MS):range.end)});
-   result.set(vehicleId,list);
-  }
+ const candidates=await readAnnualCandidates(tx,[...ready.values()],{fromDate,throughDate});
+ for(const {vehicleId,validFrom,validUntil,authorizedFrom,authorizedUntil} of candidates){
+  const list=result.get(vehicleId)??[];
+  list.push({start:authorizedFrom??(validFrom?businessMidnight(validFrom):range.start),end:authorizedUntil??(validUntil?new Date(+businessMidnight(validUntil)+DAY_MS):range.end)});
+  result.set(vehicleId,list);
  }
  return result;
 }

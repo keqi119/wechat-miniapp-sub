@@ -1,3 +1,5 @@
+import type {Prisma} from '@prisma/client';
+import {HttpException} from '@nestjs/common';
 import {assertLegacyReplacement,readSignedWindow} from './luxury-periods';
 import {readLuxuryTerms,vehicleTermFor,type TermRange} from './luxury-terms';
 import {canonicalHash} from '../customers/types';
@@ -342,6 +344,53 @@ export async function readLuxuryInventoryWindow(tx:any,vehicleId:string,from:Dat
  if(!(from<until))return null;
  return currentAgreement(tx,vehicleId,true,{startsAt:from,endsAt:until},undefined,true);
 }
+// Use the same per-VIN agreement, archive and file checks as the booking
+// reader. These projections live for one calendar read and never grant a hold.
+export async function readLuxuryInventoryWindows(tx:Prisma.TransactionClient,vehicles:Map<string,Prisma.VehicleGetPayload<{include:{modelDefinition:true}}>>,from:Date,until:Date){
+ const result=new Map<string,LuxuryAgreementSnapshot>();
+ if(!vehicles.size||!(from<until))return result;
+ const bindings=await tx.partnerAgreementVehicle.findMany({where:{vehicleId:{in:[...vehicles.keys()]},releasedAt:null}});
+ if(!bindings.length)return result;
+ const ids=(key:'agreementId'|'agreementVersionId'|'ownerId')=>[...new Set(bindings.map(b=>b[key]))];
+ const [a,v,o]=await Promise.all([
+  tx.partnerAgreement.findMany({where:{id:{in:ids('agreementId')}}}),
+  tx.partnerAgreementVersion.findMany({where:{id:{in:ids('agreementVersionId')}}}),
+  tx.vehicleOwner.findMany({where:{id:{in:ids('ownerId')}},select:{id:true,status:true}}),
+ ]);
+ const byId=<T extends {id:string}>(rows:T[])=>new Map(rows.map(r=>[r.id,r]));
+ const agreements=byId(a),versions=byId(v),owners=byId(o);
+ const paper=[...new Set(v.filter(r=>r.executionMode!=='ELECTRONIC').flatMap(r=>r.fileIds))];
+ const files=paper.length?await tx.storedFile.findMany({where:{id:{in:paper}},select:{id:true,adminId:true,customerId:true,purpose:true,mimeType:true,sha256:true}}):[];
+ const fileIds=new Set(files.filter(validFile).map(f=>f.id));
+ // Isolate a blocked document without hiding the remaining fleet. Failures
+ // unrelated to a private-file restriction still abort the read.
+ async function checkFiles(batch:string[]):Promise<void>{
+  if(!batch.length)return;
+  try{await assertNotAssetFiles(tx,batch);}
+  catch(error){
+   if(!(error instanceof HttpException&&error.getStatus()===403))throw error;
+   if(batch.length===1){fileIds.delete(batch[0]);return;}
+   const mid=Math.floor(batch.length/2);
+   await checkFiles(batch.slice(0,mid));await checkFiles(batch.slice(mid));
+  }
+ }
+ await checkFiles([...fileIds]);
+ const proofs=new Map<string,ReturnType<typeof requireElectronicCooperationProof>>();
+ const proof:Listing['proof']=version=>{
+  if(!proofs.has(version.id))proofs.set(version.id,requireElectronicCooperationProof(tx,version));
+  return proofs.get(version.id)!;
+ };
+ for(const binding of bindings){
+  const {vehicleId,agreementId,agreementVersionId,ownerId}=binding;
+  const window=await currentAgreement(tx,vehicleId,true,{startsAt:from,endsAt:until},{
+   binding,vehicle:vehicles.get(vehicleId),owner:owners.get(ownerId),agreement:agreements.get(agreementId),
+   version:versions.get(agreementVersionId),fileIds,proof,
+  },true);
+  if(window)result.set(vehicleId,window);
+ }
+ return result;
+}
+
 const chinaDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'});
 async function currentAgreement(tx:any,vehicleId:string,allowLuxury:boolean,range?:TermRange,list?:Listing,forecast=false,perVehicleRange?:TermRange):Promise<LuxuryAgreementSnapshot|null>{
  const binding=list?list.binding:await tx.partnerAgreementVehicle?.findUnique({where:{vehicleId}});if(!binding||binding.releasedAt)return null;

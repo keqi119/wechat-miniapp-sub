@@ -7,6 +7,7 @@ export type InventoryInterval={startAt:string;endAt:string;status:IntervalStatus
 const blindBoxStages=['BOOKED_OUTBOUND','BOOKED_RETURN','DESIGNATION_OUTBOUND','DESIGNATION_RETURN','RESERVATION_HELD','AWAITING_DRAW','DRAWN','CONFIRMED'] as const;
 type BlindBoxHold={
  holdId:string;reservationId:string;allocationId:string|null;orderId:string|null;poolVersionId:string;
+ cycle?:'INITIAL'|'ROTATION'|'RESUME'|'RECOVERY'|'DESIGNATION';
  stage:typeof blindBoxStages[number];startsAt:string;endsAt:string;expiresAt:string|null;expiryReviewRequired:boolean;globallyBlocksAdmission:true;
 };
 export type BlindBoxDayStage=BlindBoxHold['stage']|'LOCKED';
@@ -29,6 +30,7 @@ function range(value:Record<string,unknown>){
 function validBlindBoxHold(value:unknown){
  if(!record(value)||!string(value.holdId)||!string(value.reservationId)||!string(value.poolVersionId)||
    !instant(value.startsAt)||!instant(value.endsAt)||Date.parse(value.startsAt)>=Date.parse(value.endsAt)||
+   (value.cycle!==undefined&&(!string(value.cycle)||!['INITIAL','ROTATION','RESUME','RECOVERY','DESIGNATION'].includes(value.cycle)))||
    !blindBoxStages.includes(value.stage as BlindBoxHold['stage'])||
    value.globallyBlocksAdmission!==true||typeof value.expiryReviewRequired!=='boolean')return false;
  if(value.stage==='DESIGNATION_OUTBOUND'||value.stage==='DESIGNATION_RETURN')return string(value.allocationId)&&
