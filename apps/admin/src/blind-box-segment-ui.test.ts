@@ -25,6 +25,12 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
  let scenario='early',reads=0;
  const errors:string[]=[];
  let readsPause=0,paused=false,flaky=true;
+ const flexCommands:any[]=[];
+ const flexApproval=()=>({orderId:'demo',state:flexCommands.length?'APPROVED':'REQUESTED',
+   asOf:at('2027-03-12'),enabled:true,revision:flexCommands.length+1,sourceHash:'e'.repeat(64),
+   requestedAt:at('2027-03-11'),plannedAt:at('2027-03-14'),actions:flexCommands.length?[]:['APPROVE','DECLINE'],
+   location:flexCommands[0]?.location??'',receiver:flexCommands[0]?.receiver??'',reason:'',
+   effectiveAt:null,approvedAt:flexCommands.length?at('2027-03-12'):null,earliestResumeAt:null});
  const commands:Array<{action:string;reason:string;idempotencyKey:string;revision:number;sourceHash:string}>=[];
  function pause(){
   const blocked=scenario==='stale',custody=scenario==='arrange',closed=scenario==='closed';
@@ -75,6 +81,10 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
    if(p==='/api/admin/luxury/blind-box/orders/demo/segments'&&req.method()==='GET'){
     reads++;return route.fulfill({json:fixture()});
    }
+   if(p==='/api/admin/luxury/blind-box/orders/demo/flex-pause'){
+    if(req.method()==='POST')flexCommands.push(req.postDataJSON());
+    return route.fulfill({json:flexApproval()});
+   }
    if(p==='/api/admin/luxury/blind-box/orders/demo/pause'){
     if(req.method()==='GET'){readsPause++;return route.fulfill({json:pause()});}
     if(req.method()==='POST'){
@@ -105,6 +115,28 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
     await expect(panel).toContainText('40 天');
     await expect(panel).not.toContainText('本段预约');
     await expect(panel).not.toContainText('提前还车待核对');
+    const book=panel.locator('.draw-flex-pause');
+    await expect(book).toContainText('待安排收车');
+    await expect(book).toContainText('2027-03-14');
+    const approve=book.getByRole('button',{name:'确认收车安排'});
+    await expect(approve).toBeDisabled();
+    await book.getByLabel('交还地点').fill('本地交接点');
+    await book.getByLabel('接收服务点或人员').fill('合成服务点');
+    await expect(approve).toBeEnabled();
+    for(const width of [1440,768,390,320]){
+     await page.setViewportSize({width,height:820});
+     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+     await book.screenshot({path:dir+'/requested-'+width+'.png'});
+    }
+    await approve.click();
+    await expect(book).toContainText('待实际收车');
+    await expect(book).toContainText('本地交接点');
+    await expect(book).not.toContainText('暂停已生效');
+    assert.equal(flexCommands.length,1);
+    const input=flexCommands[0];
+    assert.equal(input.revision,1);assert.equal(input.sourceHash,'e'.repeat(64));
+    assert.equal(input.action,'APPROVE');assert.equal(input.receiver,'合成服务点');assert.ok(input.idempotencyKey.length>=8);
+
    }
    if(key==='wrong')continue;
    for(const width of [1440,768,390,320]){

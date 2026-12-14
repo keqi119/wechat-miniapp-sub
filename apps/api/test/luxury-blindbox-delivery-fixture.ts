@@ -208,7 +208,76 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   const readAdvance=()=>h.get(renewal,customer);
   await h.reject(renewal,undefined,other,'NOT_FOUND');
   assert.equal((await readAdvance()).state,'PREPAID');
-  if(plan.months===12)return;
+  const customerPause='/customer/luxury/blind-box/orders/'+order.id+'/flex-pause';
+  const staffPause='/admin/luxury/blind-box/orders/'+order.id+'/flex-pause';
+  async function prebook(plannedAt:number){
+   ctx.mock.timers.setTime(plannedAt-72*flexMillis.hour);
+   const fresh=await h.get(customerPause,customer);
+   assert.equal(fresh.state,'NONE');
+   assert.equal(fresh.actions.includes('REQUEST'),true);
+   assert.equal(fresh.window.from,plannedAt);
+   await h.reject(customerPause,undefined,other,'NOT_FOUND');
+   await h.reject(staffPause,undefined,h.finance,'FORBIDDEN');
+   assert.doesNotMatch(JSON.stringify(fresh),/customerId|contractId|orderId|allocationId|partyId|reservationId|receiptEventId|vehicleId/);
+   const request={action:'REQUEST',plannedAt,sourceHash:fresh.sourceHash,revision:fresh.revision,idempotencyKey:randomUUID()};
+   await h.reject(customerPause,{...request,plannedAt:plannedAt-1},customer,'DRAW_PAUSE_WINDOW');
+   await h.reject(customerPause,request,other,'NOT_FOUND');
+   const [one,two]=await Promise.all([h.post(customerPause,request,customer),h.post(customerPause,request,customer)]);
+   assert.deepEqual(one,two);
+   assert.equal(one.state,'REQUESTED');
+   assert.equal(one.plannedAt,plannedAt);
+   assert.equal(one.requestedAt,Date.now());
+   const review=await h.get(staffPause,h.maker);
+   assert.equal(review.plannedAt,plannedAt);
+   const approve={action:'APPROVE',sourceHash:review.sourceHash,revision:review.revision,
+    receiver:'合成服务点',location:'本地换车场地',idempotencyKey:randomUUID()};
+   await h.reject(staffPause,{...approve,revision:0},h.maker,'REVISION_CONFLICT');
+   await h.reject(staffPause,{...approve,sourceHash:'0'.repeat(64)},h.maker,'DRAW_PAUSE_CHANGED');
+   const confirmed=await h.post(staffPause,approve);
+   assert.deepEqual(await h.post(staffPause,approve),confirmed);
+   assert.equal(confirmed.state,'APPROVED');
+   const agreed=await h.get(customerPause,customer);
+   assert.equal(agreed.location,approve.location);
+   assert.equal(agreed.effectiveAt,null);
+   assert.equal((await userCalendar()).balance.state,'ACTIVE');
+  }
+  async function checkPause(allocationId:string,at:number,km:number,paid:number,remaining:number,bills:number){
+   ctx.mock.timers.setTime(at);
+   assert.equal((await userCalendar()).balance.state,'ACTIVE');
+   assert.equal((await h.get(customerPause,customer)).effectiveAt,null);
+   await receive(allocationId,'SEGMENT_RETURN',km);
+   const receipt=await h.get(customerPause,customer);
+   assert.equal(receipt.state,'PAUSED');
+   assert.equal(receipt.effectiveAt,at);
+   assert.equal(receipt.earliestResumeAt,at+7*flexMillis.day);
+   ctx.mock.timers.tick(5*flexMillis.day);
+   const after=await userCalendar();
+   assert.equal(after.balance.state,'PAUSED');
+   assert.equal(after.balance.paidLeftMs,paid*flexMillis.day);
+   assert.equal(after.balance.totalLeftMs,remaining*flexMillis.day);
+   assert.equal(after.balance.earliestResumeAt,receipt.earliestResumeAt);
+   assert.equal(after.balance.firstAt,+used.deliveredAt);
+   assert.equal(after.balance.expiresAt,customerView.balance.expiresAt);
+   assert.equal(after.balance.rotationAt,null);
+   assert.equal((await readAdvance()).state,paid?'PREPAID':'PAUSED');
+   await h.reject(renewal,{sequence:bills,sourceHash:'0'.repeat(64),idempotencyKey:randomUUID()},customer,'DRAW_ADVANCE_NOT_DUE');
+   assert.equal(await h.db.bill.count({where:{orderId:order.id}}),bills);
+   assert.equal(await h.db.luxuryDrawPause.count({where:{orderId:order.id}}),3);
+   assert.equal(await h.db.luxuryBlindBoxCustody.count({where:{orderId:order.id,returnedAt:null}}),0);
+   assert.deepEqual((await staffCalendar()).balance,after.balance);
+   return after;
+  }
+  if(plan.months===12){
+   const body={custodyId:used.id,exchangeAt:used.rotationDueAt.toISOString(),handoverLocation:'本地换车场地'};
+   const scheduled=await h.post('/admin/luxury/blind-box/orders/'+order.id+'/rotations',body);
+   await prebook(+used.rotationDueAt);
+   const after=await checkPause(allocation.id,+used.rotationDueAt,640,0,330,2);
+   assert.equal(after.balance.validityMonths,15);
+   assert.equal((await h.db.luxuryBlindBoxAllocation.findUniqueOrThrow({where:{id:scheduled.id}})).status,'CANCELLED');
+   assert.equal(await h.db.vehicleHold.count({where:{blindBoxAllocationId:scheduled.id,status:'HELD'}}),0);
+   assert.equal(after.segments[0].months.length,1);
+   return;
+  }
   const createRotation='/admin/luxury/blind-box/orders/'+order.id+'/rotations';
   const requestRotation={custodyId:used.id,exchangeAt:used.rotationDueAt.toISOString(),handoverLocation:'本地换车场地'};
   const rotation=await h.post(createRotation,requestRotation);
@@ -277,6 +346,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   const next=await deliver(rotation.id,700);
   assert.notEqual(next.vehicleId,used.vehicleId);
   assert.equal(+next.rotationDueAt,+next.deliveredAt+flexMillis.period);
+  await prebook(+next.deliveredAt+10*flexMillis.day);
   ctx.mock.timers.setTime(+next.deliveredAt+10*flexMillis.day);
   const later=await userCalendar();
   assert.equal(later.balance.continuousMs,40*flexMillis.day);
@@ -296,6 +366,11 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   assert.equal(drawUsageBoundary(months[1])!.start,+next.deliveredAt);
   assert.equal(months[1].startReadingKm,700);
   assert.equal(await h.db.usageSegment.count({where:{assignmentId:next.assignmentId}}),1);
+  const rested=await checkPause(rotation.id,+next.deliveredAt+10*flexMillis.day,735,20,50,3);
+  assert.equal(rested.segments[0].months[1].verifiedKm,35);
+  assert.equal(rested.segments[0].months[1].allowance,1500);
+  assert.equal(rested.segments[0].months[1].readingPending,false);
+  assert.equal(rested.balance.continuousMs,40*flexMillis.day);
   assert.equal(await h.db.bill.count({where:{orderId:order.id}}),3);
   return;
  }

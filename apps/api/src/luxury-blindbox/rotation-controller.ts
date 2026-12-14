@@ -10,6 +10,7 @@ import {initialId} from './initial-input';
 import {customerRotationInbox,rotationQueue} from './rotation-queue';
 import {publishRotationNotice,receiveRotationNotice} from './rotation-notices';
 import {blindBoxKind} from './reservations';
+import {readFlexPause,changeFlexPause} from './flex-pause-service';
 import {readPause,changePause} from './pause-service';
 import {advanceView,requestAdvance} from './flex-advance';
 import {readSegmentLedger} from './segment-source';
@@ -54,6 +55,29 @@ export class LuxuryBlindBoxRotationController{
    if(prepared.status==='READY')await publishRotationNotice(tx,orderId,prepared.id,new Date());
    return prepared;
   });
+ }
+
+ @Get('admin/luxury/blind-box/orders/:id/flex-pause')
+ inspectPause(@Param('id') id:string,@Req() req:unknown){
+  return this.db.serial(async tx=>{
+   await staffActor(tx,req,false);
+   return readFlexPause(tx,initialId.parse(id));
+  });
+ }
+
+ @Get('customer/luxury/blind-box/orders/:id/flex-pause')
+ myFlexPause(@Param('id') id:string,@Req() req:unknown){
+  return this.db.serial(async tx=>readFlexPause(tx,initialId.parse(id),await customerScope(tx,req)));
+ }
+
+ @Post('admin/luxury/blind-box/orders/:id/flex-pause')
+ decidePause(@Param('id') id:string,@Body() value:unknown,@Req() req:unknown){
+  return this.db.serial(async tx=>changeFlexPause(tx,initialId.parse(id),{staffId:(await staffActor(tx,req,true)).id},value));
+ }
+
+ @Post('customer/luxury/blind-box/orders/:id/flex-pause')
+ askPause(@Param('id') id:string,@Body() value:unknown,@Req() req:unknown){
+  return this.db.serial(async tx=>changeFlexPause(tx,initialId.parse(id),{customer:await customerScope(tx,req)},value));
  }
 
  @Get('admin/luxury/blind-box/orders/:id/pause')

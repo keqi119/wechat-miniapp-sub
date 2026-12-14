@@ -30,8 +30,11 @@ test('a signed R5 plan exposes insurance, current time and renewal routes only t
  assert.deepEqual(await api.drawAdvance('sub-01'),intent);
  assert.deepEqual(calls.at(-1),['GET','https://test.invalid/api/customer/luxury/blind-box/orders/sub-01/advance']);
  for(const id of ['..','bad/path','x?orderId=else',''])await assert.rejects(async()=>api.drawAdvance(id));
+ assert.deepEqual(await api.drawPause('sub-01'),intent);
+ assert.deepEqual(calls.at(-1),['GET','https://test.invalid/api/customer/luxury/blind-box/orders/sub-01/flex-pause']);
+ await assert.rejects(async()=>api.drawPause('../other'));
  session.token='';await assert.rejects(async()=>api.drawAdvance('sub-01'));
- assert.equal(calls.length,2);
+ assert.equal(calls.length,3);
 });
 test('service time distinguishes 50 days of rights from 20 paid, with a separate VIN deadline',()=>{
  const v=model.calendar(drawLedger());
@@ -80,4 +83,43 @@ test('unexpected advance response preserves verified use while disabling the pay
  assert.equal(p.page.data.view.totalLeft,'60 天');
  assert.equal(p.page.data.advance,null);assert.ok(p.page.data.advanceError);
  await p.page.renew();assert.equal(p.count(),0);
+});
+const clockPause=Date.parse('2027-03-02T09:00:22+08:00');
+const draftPause={asOf:clockPause-75*3600000,sourceHash:'e'.repeat(64),revision:0,enabled:true,actions:['REQUEST'],
+ state:'NONE',directAt:clockPause,window:{from:clockPause,through:clockPause+30*86400000}};
+test('R5 pause picker keeps the exact VIN deadline, renders Shanghai time and rejects invented dates',()=>{
+ const ui=model.pauseView(draftPause);
+ assert.equal(ui.date,'2027-03-02');assert.equal(ui.time,'09:00');assert.equal(ui.selectedAt,clockPause);
+ assert.match(ui.scheduled,/09:00:22/);assert.equal(ui.direct,true);
+ assert.equal(model.selectPause(ui,'date','2027-03-03').direct,false);
+ assert.equal(model.selectPause(ui,'time','09:01').selectedAt,clockPause+38000);
+ for(const [key,value] of [['date','2027-02-30'],['time','09:00'],['time','24:00'],['date','2028-03-01']])
+  assert.throws(()=>model.selectPause(ui,key,value));
+ assert.throws(()=>model.pauseView({...draftPause,actions:['APPROVE']}));
+ assert.throws(()=>model.pauseView({...draftPause,window:{from:draftPause.asOf,through:clockPause}}));
+});
+test('R5 pause binds the signed session and revision, withdrawal is a separate action',async()=>{
+ const p=instance(),commands=[];
+ p.service.getDrawServiceMonths=async()=>drawLedger(27,1);
+ let row=draftPause;
+ p.service.drawPause=async(id,input)=>{
+  if(!input)return row;
+  assert.equal(id,'sub-01');assert.equal(input.revision,row.revision);
+  assert.equal(input.sourceHash,row.sourceHash);assert.ok(input.idempotencyKey.length>=8);
+  commands.push(input);
+  row=input.action==='REQUEST'?{...row,state:'REQUESTED',revision:1,actions:['WITHDRAW'],window:null,directAt:null,
+   requestedAt:row.asOf,plannedAt:input.plannedAt}:{...draftPause,revision:2,state:'WITHDRAWN'};
+  return row;
+ };
+ await p.page.onShow();
+ assert.doesNotMatch(JSON.stringify(p.page.data),/sourceHash/);
+ const req={currentTarget:{dataset:{action:'REQUEST'}}};
+ await Promise.all([p.page.changePause(req),p.page.changePause(req)]);
+ assert.equal(commands.length,1);assert.equal(commands[0].plannedAt,clockPause);
+ assert.deepEqual(Object.keys(commands[0]).sort(),['action','idempotencyKey','plannedAt','revision','sourceHash']);
+ assert.equal(p.page.data.pause.withdraw,true);
+ await p.page.changePause({currentTarget:{dataset:{action:'WITHDRAW'}}});
+ assert.equal(commands[1].action,'WITHDRAW');assert.equal(commands[1].plannedAt,undefined);
+ p.change();await p.page.changePause(req);
+ assert.equal(commands.length,2);assert.equal(p.page.data.view,null);
 });

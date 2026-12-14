@@ -3,6 +3,7 @@ import {api} from '../core';
 import {ErrorNotice} from '../ui';
 import {useRead} from './workspace';
 import './segment-calendar.css';
+import {DrawPause} from './draw-pause';
 import {DrawBalance,type DrawLedger} from './draw-balance';
 import {PauseReview} from './pause-review';
 
@@ -66,7 +67,10 @@ function LedgerContent({orderId,refreshKey,write=false,onChanged}:CalendarProps)
  const r=useRead(load),v=r.value;
  if(r.error)return <ErrorNotice error={r.error} retry={r.retry}/>;
  if(!v)return <p role="status">正在核对签署和实车交还凭据…</p>;
- if(v.ruleVersionId==='BLIND_BOX_FLEX_30D_V1')return <DrawBalance v={v} reload={r.retry}/>;
+ if(v.ruleVersionId==='BLIND_BOX_FLEX_30D_V1')return <>
+  <DrawBalance v={v} reload={r.retry}/>
+  {['ACTIVE','RETURNED','PAUSED'].includes(v.balance?.state)&&<DrawPause orderId={orderId} write={write} onChanged={onChanged}/>}
+ </>;
  return <>
   <div className="draw-ledger-line">
    <h4>订阅时长与里程</h4><button type="button" className="button" onClick={r.retry}>刷新服务月</button>

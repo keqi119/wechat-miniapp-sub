@@ -2453,6 +2453,25 @@ model LuxuryBlindBoxPauseEvent {
  @@index([orderId,customerId,revision],map:"LBBPause_customer_idx")
 }
 
+model LuxuryDrawPause {
+ id String @id @default(cuid())
+ reservationId String
+ orderId String
+ customerId String
+ appId String
+ reservation LuxuryBlindBoxReservation @relation(fields:[reservationId,orderId,customerId,appId],references:[id,orderId,customerId,appId],onDelete:Restrict,onUpdate:Restrict,map:"LDPause_reservation_fkey")
+ revision Int
+ actorType String
+ actorId String
+ action String
+ occurredAt DateTime @db.Timestamp(3)
+ priorHash String?
+ eventHash String @unique
+ source Json
+ @@unique([reservationId,revision],map:"LDPause_revision_key")
+ @@index([orderId,revision],map:"LDPause_order_idx")
+}
+
 model LuxuryDrawAdvance {
  billId String @id
  orderId String
@@ -2472,6 +2491,7 @@ model LuxuryDrawAdvance {
  @@unique([customerId,appId,idempotencyKey],map:"LDAdvance_request_key")
 }
 model LuxuryBlindBoxReservation {
+ flexPauses LuxuryDrawPause[]
  advances LuxuryDrawAdvance[]
  pauseEvents LuxuryBlindBoxPauseEvent[]
  @@unique([id,orderId,customerId,appId],map:"LBBReservation_pause_key")

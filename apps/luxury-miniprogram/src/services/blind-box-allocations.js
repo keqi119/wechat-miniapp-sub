@@ -149,6 +149,15 @@ function createBlindBoxAllocationApi(config, request, platform) {
     check(revision(sequence)&&sequence>=2&&sequence<=12&&sha256(sourceHash)&&text(idempotencyKey));
     return call('POST',path,{sequence,sourceHash,idempotencyKey});
   }
-  return {getDrawServiceMonths,drawAdvance,designationOrders,designationRequest,getRotationNotices:inbox,getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
+  async function drawPause(id,input){
+    check(typeof id==='string' && /^[\w-]{1,128}$/.test(id));
+    const path=base+'orders/'+pathId(id)+'/flex-pause';
+    if(input===undefined)return call('GET',path);
+    const {action,revision:r,sourceHash,idempotencyKey,plannedAt}=input;
+    check(revision(r)&&sha256(sourceHash)&&text(idempotencyKey)&&
+      (action==='WITHDRAW'||action==='REQUEST'&&Number.isSafeInteger(plannedAt)));
+    return call('POST',path,{action,revision:r,sourceHash,idempotencyKey,...(action==='REQUEST'?{plannedAt}:{})});
+  }
+  return {getDrawServiceMonths,drawAdvance,drawPause,designationOrders,designationRequest,getRotationNotices:inbox,getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
 }
 module.exports={createBlindBoxAllocationApi};

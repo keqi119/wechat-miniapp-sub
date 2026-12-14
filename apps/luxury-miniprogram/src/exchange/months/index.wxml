@@ -37,6 +37,39 @@
         <view wx:if="{{view.state === 'ACTIVE'}}" class="pair"><text>本次连续用车</text><text>{{view.continuous}}</text></view>
         <view wx:if="{{view.rotation}}" class="pair"><text>本车满 30 天</text><text>{{view.rotation}}</text></view>
       </view>
+      <view wx:if="{{pause || pauseError}}" class="pause-plan" id="plan-pause">
+        <view class="heading"><text>{{pause.title || '暂停用车'}}</text><text wx:if="{{pause.request || pause.withdraw}}">免费</text></view>
+        <block wx:if="{{pause.request}}">
+          <view class="clock-note">请提前 72 小时预约。本次连续用车满 30 天后可暂停，实际收车后至少暂停 7 天。</view>
+          <view class="date-pair">
+            <picker mode="date" value="{{pause.date}}" bindchange="pickPause" data-field="date" start="{{pause.start}}" end="{{pause.end}}">
+              <view class="date-cell"><text>交还日期</text><view>{{pause.date}}</view></view>
+            </picker>
+            <picker mode="time" value="{{pause.time}}" bindchange="pickPause" data-field="time">
+              <view class="date-cell"><text>北京时间</text><view>{{pause.time}}</view></view>
+            </picker>
+          </view>
+          <button wx:if="{{pause.directAt}}" class="at-rotation" bindtap="pickPause" data-field="rotation" disabled="{{busy}}">{{pause.direct ? '已选本车轮换时间' : '选本车轮换时间'}} · {{pause.rotationLabel}}</button>
+          <view class="luxury-note" wx:if="{{pause.direct}}">可在轮换时直接交还，无需先抽车或预付下一月。</view>
+          <view class="clock-note" wx:else>最早可约 {{pause.earliest}}。以平台同意并实际收车的时间为准。</view>
+          <view class="clock-note" wx:if="{{pause.reason}}">{{pause.reason}}</view>
+        </block>
+        <block wx:elif="{{pause.state === 'APPROVED' || pause.state === 'REQUESTED'}}">
+          <view class="pair"><text>计划交还</text><text>{{pause.scheduled}}</text></view>
+          <view class="pair" wx:if="{{pause.location}}"><text>地点</text><text>{{pause.location}}</text></view>
+          <view class="pair" wx:if="{{pause.receiver}}"><text>接收方</text><text>{{pause.receiver}}</text></view>
+          <view class="clock-note">实际收车后才暂停计时，剩余时长和本订阅月的里程余额会保留。</view>
+        </block>
+        <block wx:elif="{{pause.state === 'PAUSED'}}">
+          <view class="pair"><text>已收车</text><text>{{pause.received}}</text></view>
+          <view class="clock-note">恢复时先用已付余额，从原套餐的可用车源中免费抽取，车辆可能与上次不同。</view>
+        </block>
+        <view class="clock-note" wx:elif="{{pause.state === 'REVIEW'}}">已登记交还，暂停安排仍待核对。请联系运营。</view>
+        <view class="clock-note" wx:elif="{{pause}}">{{pause.enabled ? '本次用车已无可预约的暂停时段。' : '暂停申请暂未开放。'}}</view>
+        <view wx:if="{{pauseError}}" class="trial" role="alert">{{pauseError}}</view>
+        <button wx:if="{{pause.request}}" class="luxury-primary" bindtap="changePause" data-action="REQUEST" loading="{{busy}}" disabled="{{busy || pauseInvalid}}">预约暂停用车</button>
+        <button wx:if="{{pause.withdraw}}" class="luxury-secondary" bindtap="changePause" data-action="WITHDRAW" disabled="{{busy}}">撤回暂停申请</button>
+      </view>
       <view class="heading"><text>用车与里程</text><text>{{view.basis}}</text></view>
       <view wx:if="{{!view.months.length}}" class="luxury-note">实际交付后开始累计用车时长和里程。</view>
       <view wx:for="{{view.months}}" wx:key="month" class="month flex-month">

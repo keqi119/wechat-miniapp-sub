@@ -1,0 +1,10 @@
+.draw-flex-pause{margin-top:14px;padding-top:12px;border-top:1px solid #d2dde7;overflow-wrap:anywhere}
+.draw-flex-pause .draw-ledger-line strong{font-size:13px;color:#835408}
+.draw-flex-pause .flex-appointments{display:flex;align-items:end;flex-wrap:wrap;gap:12px;margin-top:12px}
+.draw-flex-pause .flex-appointments>div,.draw-flex-pause .flex-appointments>label{flex:1 1 165px;min-width:0;color:#566a82}
+.draw-flex-pause .flex-appointments b{display:block;color:#132f4b;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.draw-flex-pause label{display:block}
+.draw-flex-pause input,.draw-flex-pause select{margin-top:4px;width:100%;min-width:0;max-width:100%;border:1px solid #b6cadc;border-radius:5px;padding:6px 10px;background:#fff;min-height:34px}
+.draw-flex-pause summary{cursor:pointer;color:#33577f}
+.draw-flex-pause details{padding:10px 0}
+.draw-flex-pause details label{margin:8px 0}
