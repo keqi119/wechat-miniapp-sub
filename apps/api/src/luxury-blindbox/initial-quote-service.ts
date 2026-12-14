@@ -3,7 +3,7 @@ import {blindBoxSupplyWindows} from './supply-cycles';
 import type {StaffActor} from '../auth/staff.types';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {currentDocuments} from '../auth/consents';
-import {requireRequestConsents} from '../luxury-maincar/application-notices';
+import {requireDrawNotice} from './draw-notice';
 import {CREDIT_RULE,requireCredit} from '../applications/credit-review';
 import {requireCurrentRisk} from '../applications/risk-review';
 import {dateOnly} from '../billing/rules';
@@ -45,7 +45,7 @@ async function initialTradingSources(tx:InitialTx,row:LuxuryBlindBoxRequest,now:
  const published=await store.readPublishedPackage(reservation.poolVersionId);
  ensure(published.snapshotHash===row.packageHash,409,'BLIND_BOX_PACKAGE_CHANGED','盲盒包版本已更新，请重新核对');
  await store.requireHeldStock(reservation,now);
- await requireRequestConsents(tx,row.customerId,row.consents);
+ await requireDrawNotice(tx,row.customerId,row.consents,reservation.ruleVersionId);
  const signing=await initialParties(tx,reservation,now);
  const quote=buildBlindBoxInitialQuote(row,reservation,now,{
   lessorName:signing.lessorSnapshot.name,platformName:signing.platformLegalEntityName,orderTerms,

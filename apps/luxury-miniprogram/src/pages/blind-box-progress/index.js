@@ -167,7 +167,7 @@ Page({
     try {
       if (!pending) {
         const confirmed = action === 'confirm' ?
-          await confirm('确认首段方案？', '确认后可查看本单后续签署及费用安排。') :
+          await confirm(entry.flex?'确认订阅方案？':'确认首段方案？', '确认后可查看本单后续签署及费用安排。') :
           await confirm('取消盲盒申请？', '如需订阅，请重新提交申请并核对新档期。');
         if (!confirmed || !this.visible || owner !== service.blindBoxRequestOwner()) return;
         if (action === 'confirm' && Date.now() >= entry.quote.expiresAt) throw Error('本方案已过期，请重新读取。');

@@ -1,3 +1,4 @@
+const term=require('./draw-term');
 const { sceneTransport } = require('./maincar');
 
 const base = '/customer/luxury/blind-box/requests';
@@ -43,22 +44,26 @@ function isBlindBoxSigningTask(task, orderId) {
 }
 function quoteView(quote, row) {
   const {segmentMonths} = row;
+  const flex=row.ruleVersionId===term.rule;
+  check(flex===(quote.ruleVersionId===term.rule));
+  if(flex)check(term.validTier(quote.subscription,segmentMonths)&&quote.validityMonths===quote.subscription.validityMonths&&
+    quote.minimumMonths===3&&quote.orderTerms?.totalMonths===segmentMonths&&Date.parse(quote.endsAt)-Date.parse(quote.startsAt)===2592000000);
   const {monthlyFen, depositFen, minimumMonths, minimumRentFen, validityMonths, kilometersPerMonth,
     excessMileageFen, segmentRentFen, totalFen, startsAt, endsAt, expiresAt} = quote;
   check(quote.requestId === row.id && quote.poolVersionId === row.poolVersionId && quote.packageHash === row.packageHash &&
     quote.packageKey === row.packageKey && quote.packageName === row.packageName && positive(quote.packageVersion) &&
-    ['subscription', 'allocation', 'crossLessor', 'designated', 'return'].every(role => {
+    ['subscription', 'allocation', 'crossLessor', 'designated', 'return',...(flex?['drawRules','settlement','handoverRules']:[])].every(role => {
       const document = quote.documents?.[role];
       return id(document?.id) && text(document.type) && positive(document.version) && sha256(document.contentHash);
     }) && [monthlyFen, depositFen, minimumMonths, minimumRentFen, validityMonths, kilometersPerMonth, excessMileageFen,
     segmentRentFen, totalFen].every(positive) && quote.segmentMonths === segmentMonths &&
     depositFen === monthlyFen * 2 && minimumRentFen === monthlyFen * minimumMonths &&
-    validityMonths >= Math.max(minimumMonths, segmentMonths) && segmentRentFen === monthlyFen * segmentMonths &&
+    validityMonths >= Math.max(minimumMonths, segmentMonths) && segmentRentFen === monthlyFen * (flex?1:segmentMonths) &&
     totalFen === segmentRentFen + depositFen && [startsAt, endsAt, expiresAt].every(timestamp) &&
     Date.parse(expiresAt) <= Date.parse(startsAt) && Date.parse(startsAt) < Date.parse(endsAt) &&
     text(quote.lessorName) && text(quote.platformName));
   let orderTerms;
-  if(quote.ruleVersionId==='BLIND_BOX_R4'){
+  if(flex||quote.ruleVersionId==='BLIND_BOX_R4'){
     const terms=quote.orderTerms;
     check(terms&&positive(terms.totalMonths)&&terms.totalMonths>=Math.max(segmentMonths,minimumMonths)&&terms.totalMonths<=validityMonths&&
       ['customerAddress','handoverLocation','payee','refundPayer','collectionAgent','refundAgent','channel','platformContact','authorityReference'].every(key=>text(terms[key])));
@@ -79,7 +84,7 @@ function requestView(row) {
   check(row && id(row.id) && integer(row.revision) && Object.hasOwn(labels, row.status) &&
     ['PERFORMANCE', 'BUSINESS'].includes(row.packageKey) && text(row.packageName) &&
     id(row.poolVersionId) && sha256(row.packageHash) && date(row.requestedStartDate) &&
-    positive(row.segmentMonths) && row.segmentMonths <= 12 &&
+    positive(row.segmentMonths) && row.segmentMonths <= 12 && (row.ruleVersionId!==term.rule||term.months.includes(row.segmentMonths)) &&
     (row.note == null || typeof row.note === 'string') && timestamp(row.createdAt) && timestamp(row.updatedAt) &&
     (row.applicationId == null || id(row.applicationId)) && (row.orderId == null || id(row.orderId)) &&
     (row.status === 'CONFIRMED' ? id(row.orderId) : row.orderId == null));
@@ -94,6 +99,7 @@ function requestView(row) {
   return {
     id:row.id, revision:row.revision, status:row.status, statusText:labels[row.status],
     packageKey:row.packageKey, packageName:row.packageName, poolVersionId:row.poolVersionId, packageHash:row.packageHash,
+    ...(row.ruleVersionId===term.rule?{flex:true,days:row.segmentMonths*30,validity:row.segmentMonths===12?15:12}:{}),
     requestedStartDate:row.requestedStartDate, segmentMonths:row.segmentMonths, note:row.note || '',
     createdAtText:shanghai(Date.parse(row.createdAt)), updatedAtText:shanghai(Date.parse(row.updatedAt)),
     quote, quoteHash:row.quoteHash ?? null, applicationId:row.applicationId ?? null, orderId:row.orderId ?? null,
@@ -103,14 +109,16 @@ function requestView(row) {
 }
 function submitBody(input) {
   const consent = input?.consents?.[0];
+  const flex=input?.ruleVersionId===term.rule;
   if (!id(input?.poolVersionId) || !sha256(input.packageHash) || !date(input.requestedStartDate) ||
       input.requestedStartDate < shanghai(Date.now()).slice(0, 10) ||
-      !positive(input.segmentMonths) || input.segmentMonths > 12 ||
+      (flex?(!term.months.includes(input.subscriptionMonths)||input.segmentMonths!==undefined):
+        (!positive(input.segmentMonths)||input.segmentMonths>12||input.subscriptionMonths!==undefined||input.ruleVersionId!==undefined)) ||
       !Array.isArray(input.consents) || input.consents.length !== 1 || !id(consent?.documentId) || !positive(consent.version)) {
     throw failure('VALIDATION', '请选择有效的起租日和首段月数，并同意当前申请说明。');
   }
   return {poolVersionId:input.poolVersionId, packageHash:input.packageHash, requestedStartDate:input.requestedStartDate,
-    segmentMonths:input.segmentMonths, consents:[{documentId:consent.documentId, version:consent.version}]};
+    ...(flex?{ruleVersionId:term.rule,subscriptionMonths:input.subscriptionMonths}:{segmentMonths:input.segmentMonths}), consents:[{documentId:consent.documentId, version:consent.version}]};
 }
 function mutationBody(action, input) {
   if (!integer(input?.revision)) throw failure('VALIDATION', '请重新读取当前申请。');
@@ -126,7 +134,7 @@ function mutationBody(action, input) {
 }
 function matchesSubmission(row, body) {
   return row.poolVersionId === body.poolVersionId && row.packageHash === body.packageHash &&
-    row.requestedStartDate === body.requestedStartDate && row.segmentMonths === body.segmentMonths;
+    row.requestedStartDate === body.requestedStartDate && row.segmentMonths === (body.subscriptionMonths||body.segmentMonths) && !!row.flex===(body.ruleVersionId===term.rule);
 }
 
 function createBlindBoxRequestApi(config, request, platform) {

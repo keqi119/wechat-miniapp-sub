@@ -1,7 +1,7 @@
 const services=require('../../services/index');
 const {load}=require('../../utils/page');
 const {notice,creditType,published,getNotice}=require('../../services/luxury-notice');
-const ordinary=['privacy','terms','mileage-pack','owner-rental-contract','owner-data-sharing'];
+const ordinary=['luxury-draw-application','privacy','terms','mileage-pack','owner-rental-contract','owner-data-sharing'];
 function resolveType(type){
   if(type==='application'||type===notice.type)return notice.type;
   if(type==='credit-verification'||type===creditType)return creditType;
@@ -22,7 +22,7 @@ Page({
         application?await getNotice(services):await services.getLegal(this.type);
       const local=this.local||(application&&remote===null);
       const doc=local?notice:remote;
-      const dedicated=[notice.type,creditType].includes(this.type);
+      const dedicated=[notice.type,creditType,'luxury-draw-application'].includes(this.type);
       if(!local && (!doc?.id || !Number.isInteger(doc.version) || doc.version<1 ||
          typeof doc.content!=='string' || !doc.content.trim() ||
          (!this.preview && (doc.type!==this.type || (dedicated&&!published(doc,this.type)))))){

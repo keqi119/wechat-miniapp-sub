@@ -22,14 +22,21 @@
     </view>
     <view class="detail-price-band">
       <view class="detail-price-line"><text class="detail-amount">{{entry.monthlyFeeText}}</text><text class="detail-unit">/ 月</text></view>
-      <view class="detail-price-note">{{entry.validityMonths}} 个月内分段用车 · 最低付费 {{entry.minimumMonths}} 个月</view>
+      <view class="detail-price-note">{{entry.flex ? '每累计 30 天一个月' : entry.validityMonths + ' 个月内分段用车'}} · 最低付费 {{entry.minimumMonths}} 个月</view>
     </view>
     <view class="detail-body">
       <view class="detail-section">
         <view class="detail-heading">费用与期限</view>
         <view class="detail-row"><text class="detail-key">保证金</text><text class="detail-value">{{entry.depositText}}</text></view>
         <view class="detail-row"><text class="detail-key">最低租金承诺</text><text class="detail-value">{{entry.minimumRentText}} / {{entry.minimumMonths}} 个月</text></view>
-        <view class="detail-row"><text class="detail-key">分段用车</text><text class="detail-value">每段至少 {{entry.minimumSegmentMonths}} 个完整服务月</text></view>
+        <block wx:if="{{entry.flex}}">
+          <view class="detail-row"><text class="detail-key">订阅周期</text><text class="detail-value">3 / 6 / 12 个月</text></view>
+          <view class="detail-row"><text class="detail-key">首期合计</text><text class="detail-value">{{entry.firstText}}</text></view>
+          <view class="detail-copy">首期为首月订阅费及履约保证金。每累计用满 30 天，继续用车前预付下月。</view>
+          <view class="detail-copy">首次交付起，90 天或 180 天可在 12 个月内使用，360 天可在 15 个月内使用。暂停不顺延，到期未用时长失效。</view>
+          <view class="detail-copy">每次启用连续用满 30 天，可免费暂停至少 7 天。请至少提前 72 小时申请，平台同意并收车后，保留已付时长与当月剩余里程。恢复需预约，按原套餐重新免费首抽。</view>
+        </block>
+        <view wx:else class="detail-row"><text class="detail-key">分段用车</text><text class="detail-value">每段至少 {{entry.minimumSegmentMonths}} 个完整服务月</text></view>
         <view class="detail-row"><text class="detail-key">每服务月里程</text><text class="detail-value">{{entry.kilometersPerMonth}} 公里</text></view>
         <view class="detail-row"><text class="detail-key">普通车型超里程</text><text class="detail-value">{{entry.excessText}} / 公里</text></view>
       </view>
@@ -46,7 +53,7 @@
       </view>
       <view class="detail-section">
         <view class="detail-heading">抽卡与取消</view>
-        <view class="detail-copy">签署及首段款项核验完成后，首次抽卡免费。确认车辆前，本次配车最多重抽一次，成功重抽扣 1 积分。当次候选范围和概率以抽卡页为准。</view>
+        <view class="detail-copy">签署及首期款项核验完成后，首次抽卡免费。确认车辆前，本次配车最多重抽一次，成功重抽扣 1 积分。当次候选范围和概率以抽卡页为准。</view>
         <view class="detail-copy">预约确认前免费取消。预约确认后至交付前，客户取消时按实际发生、无法避免且可举证的成本结算，扣除已避免或已退回的费用。</view>
       </view>
       <view wx:if="{{entry.hasRotationRule}}" class="detail-section">

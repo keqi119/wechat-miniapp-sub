@@ -4,7 +4,7 @@ import {canonicalHash} from '../customers/types';
 import {luxuryAppId} from '../business-scope/policy';
 import {NINDA_PLATFORM_LEGAL_ENTITY} from '../common/platform-legal-entity';
 import {lessorIdentityHash} from '../owner-signing/lessor';
-import {requireRequestConsents} from '../luxury-maincar/application-notices';
+import {requireDrawNotice} from './draw-notice';
 import {confirmCustomerProfileSnapshot} from '../customers/profile';
 import {requireCurrentQualification} from '../customers/qualifications';
 import type {ElectronicSection} from '../electronic-documents/print';
@@ -123,7 +123,7 @@ export async function currentBlindBoxSigningSource(tx:any,order:SourceOrder&{sta
  ensure(hash(body)===source.templateHash,409,'BLIND_BOX_SUBSCRIPTION_TEMPLATE_CHANGED','盲盒订阅冻结正文摘要不一致');
  const identity=await tx.wechatIdentity.findUnique({where:{customerId_appId:{customerId:order.customerId,appId:luxuryAppId}},select:{id:true}});
  ensure(identity,409,'BLIND_BOX_ORDER_SOURCE','客户豪车小程序身份绑定已变化');
- await requireRequestConsents(tx,order.customerId,requestConsents);
+ await requireDrawNotice(tx,order.customerId,requestConsents,row.ruleVersionId);
  const frozenNotice=plan.lessorSnapshot.sharingNotice;
  const notice=await tx.legalDocument.findUnique({where:{id:frozenNotice.id}});
  ensure(notice?.type==='owner-data-sharing'&&['PUBLISHED','RETIRED'].includes(notice.status)&&notice.version===frozenNotice.version&&

@@ -11,23 +11,23 @@ function published(doc,type=notice.type){
     Number.isSafeInteger(doc.version) && doc.version>0 && typeof doc.confirmedAt==='string' && Number.isFinite(Date.parse(doc.confirmedAt)) &&
     typeof doc.title==='string' && !!doc.title.trim() && typeof doc.content==='string' && !!doc.content.trim();
 }
-async function getNotice(service){
+async function getNotice(service,type=notice.type){
   let doc;
-  try{doc=await service.getLegal(notice.type);}
+  try{doc=await service.getLegal(type);}
   catch(error){
     if(error?.statusCode===404 && error.code==='NOT_FOUND')return null;
     throw error;
   }
-  if(!published(doc))throw Error('豪车申请说明尚未核实，请重新读取。');
+  if(!published(doc,type))throw Error('豪车申请说明尚未核实，请重新读取。');
   return doc;
 }
-function unchanged(previous,next){
-  return published(next) && previous?.id===next.id && previous.version===next.version &&
+function unchanged(previous,next,type=notice.type){
+  return published(next,type) && previous?.type===type && previous?.id===next.id && previous.version===next.version &&
     previous.title===next.title && previous.content===next.content && previous.confirmedAt===next.confirmedAt;
 }
-function reader(service,doc){
-  if(!doc)return previewUrl;
-  if(!published(doc))throw Error('申请说明已变化，请重新读取。');
+function reader(service,doc,type=notice.type){
+  if(!doc&&type===notice.type)return previewUrl;
+  if(!published(doc,type))throw Error('申请说明已变化，请重新读取。');
   return service.previewLegalDocument(doc);
 }
 module.exports={notice,creditType,published,getNotice,unchanged,reader};

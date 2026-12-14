@@ -14,7 +14,7 @@ const statusNames={
 } as const;
 const candidateStatuses:Record<string,string>={DRAFT:'待风险审核',APPROVED:'风险审核通过',NEEDS_INFO:'待补资料',REJECTED:'审核未通过'};
 type RequestStatus=keyof typeof statusNames;
-const termLabels={customerAddress:'承租人联系地址',handoverLocation:'首段交付地点',platformContact:'平台服务联系方式',payee:'收款权利人',collectionAgent:'代收主体（无代收填“无”）',refundPayer:'退款义务人',refundAgent:'代退主体（无代退填“无”）',channel:'收退款渠道',authorityReference:'收退款授权依据'} as const;
+const termLabels={customerAddress:'承租人联系地址',handoverLocation:'首次交付地点',platformContact:'平台服务联系方式',payee:'收款权利人',collectionAgent:'代收主体（无代收填“无”）',refundPayer:'退款义务人',refundAgent:'代退主体（无代退填“无”）',channel:'收退款渠道',authorityReference:'收退款授权依据'} as const;
 type TermKey=keyof typeof termLabels;
 type OrderTerms=Record<TermKey,string>&{totalMonths:number};
 type InitialRequest={
@@ -56,8 +56,15 @@ function beijing(value:string){
  }
  return value+':00+08:00';
 }
+export function drawTierSummary(row:InitialRequest){
+ if(row.ruleVersionId!=='BLIND_BOX_FLEX_30D_V1')return null;
+ if(![3,6,12].includes(row.segmentMonths))throw Error('订阅档位已变化，请重新读取。');
+ return {days:30*row.segmentMonths,validity:row.segmentMonths===12?15:12};
+}
+
 export function reservationCreateBody(row:InitialRequest,vehicleInput:string,startInput:string,expiryInput:string,now=Date.now()){
  validateRequest(row);
+ drawTierSummary(row);
  if(!canReserve(row))throw Error('请重新读取本单可预留的审核状态。');
  const vehicleId=vehicleInput.trim(),startsAt=beijing(startInput),expiresAt=beijing(expiryInput);
  if(!id(vehicleId))throw Error('请从年度库存核对并填写预留实车编号。');
@@ -68,6 +75,7 @@ export function reservationCreateBody(row:InitialRequest,vehicleInput:string,sta
 export function requireMatchingReservation(row:Reservation,request:InitialRequest,selectedId:string,now=Date.now()){
  if(!row||!id(row.id)||row.id!==selectedId||row.customerId!==request.customerId||row.appId!==luxuryAppId||
   row.poolVersionId!==request.poolVersionId||row.packageHash!==request.packageHash||row.segmentMonths!==request.segmentMonths||
+  (drawTierSummary(request)&&Date.parse(row.endsAt)-Date.parse(row.startsAt)!==720*3600000)||
   row.status!=='HELD'||!revision(row.revision)||!id(row.vehicleId)||row.orderId!==null||row.allocationId!==null||
   !(Date.parse(row.expiresAt)>now&&Date.parse(row.expiresAt)<=Date.parse(row.startsAt)&&Date.parse(row.startsAt)<Date.parse(row.endsAt))){
   throw Error('当前预留与本申请来源不一致，或已到期、已关联订单。');
@@ -200,8 +208,10 @@ export function BlindBoxInitialQueue({refreshVersion,write,onLockedChange}:{refr
 
 function InitialDetail({row,write,locked,execute,createdId}:{row:InitialRequest;write:boolean;locked:boolean;execute:(work:Work)=>Promise<void>;createdId?:string}){
  const [note,setNote]=useState(''),[confirmQuote,setConfirmQuote]=useState(false);
- const [terms,setTerms]=useState<Partial<OrderTerms>>(()=>row.orderTerms??{});
- const r4=row.ruleVersionId==='BLIND_BOX_R4';
+ const tier=drawTierSummary(row);
+ const [inputs,setTerms]=useState<Partial<OrderTerms>>(()=>row.orderTerms??{});
+ const terms=tier?{...inputs,totalMonths:row.segmentMonths}:inputs;
+ const r4=!!tier||row.ruleVersionId==='BLIND_BOX_R4';
  const termKeys=Object.keys(termLabels) as TermKey[];
  const termsReady=!r4||(termKeys.every(key=>terms[key]?.trim())&&Number.isInteger(terms.totalMonths)&&terms.totalMonths!>=Math.max(3,row.segmentMonths)&&terms.totalMonths!<=12);
  const user=api.session?.user,permissions=user?.permissions||[];
@@ -219,7 +229,7 @@ function InitialDetail({row,write,locked,execute,createdId}:{row:InitialRequest;
  return <>
   <div className="luxury-publishing-table"><table aria-label="盲盒申请资料"><tbody>
    <tr><th scope="row">订阅包</th><td>{row.packageName} · 版本 {row.poolVersionId}</td><th scope="row">状态</th><td>{statusNames[row.status]}</td></tr>
-   <tr><th scope="row">客户编号</th><td>{row.customerId}</td><th scope="row">用车意向</th><td>{row.requestedStartDate} · {row.segmentMonths} 个月</td></tr>
+   <tr><th scope="row">客户编号</th><td>{row.customerId}</td><th scope="row">{tier?'订阅意向':'用车意向'}</th><td>{row.requestedStartDate} · {row.segmentMonths} 个月</td></tr>
    <tr><th scope="row">预留</th><td>{row.reservation?<>{row.reservation.id} · {held(row)?'已占位':'待核对'} · 截止 {date(row.reservation.expiresAt)}</>:'待关联'}</td>
     <th scope="row">关联记录</th><td className="luxury-workbench-row-actions">
      {row.applicationId&&can(permissions,'applications.read')?<GuidanceLink href={resourceHref('applications',row.applicationId,row.candidate?'risk':'credit')}>资格、信用与风险审核</GuidanceLink>:null}
@@ -229,7 +239,8 @@ function InitialDetail({row,write,locked,execute,createdId}:{row:InitialRequest;
     </td></tr>
    {row.note?<tr><th scope="row">客户可见说明</th><td colSpan={3}>{row.note}</td></tr>:null}
   </tbody></table></div>
-  {row.quote?<p>首段租金 {money(row.quote.segmentRentFen)} · 保证金 {money(row.quote.depositFen)} · 合计 {money(row.quote.totalFen)} · 订阅合同出租方 {row.quote.lessorName} · {date(row.quote.startsAt)} 至 {date(row.quote.endsAt)} · 确认截止 {date(row.quote.expiresAt)}</p>:null}
+  {tier?<p>首次实车交付起 {tier.validity} 个月内可用 {tier.days} 天。首车预留 720 小时，首期仅收首月订阅费及履约保证金。续费按累计使用天数办理。</p>:null}
+  {row.quote?<p>{tier?'首月订阅费':'首段租金'} {money(row.quote.segmentRentFen)} · 保证金 {money(row.quote.depositFen)} · 合计 {money(row.quote.totalFen)} · 订阅合同出租方 {row.quote.lessorName} · {date(row.quote.startsAt)} 至 {date(row.quote.endsAt)} · 确认截止 {date(row.quote.expiresAt)}</p>:null}
   {write&&reviewable?<details className="luxury-workbench-guide" open={row.status==='SUBMITTED'||undefined}>
    <summary>申请审核</summary>
    <label>客户可见说明 <input maxLength={500} value={note} disabled={locked} onChange={e=>setNote(e.target.value)}/></label>
@@ -243,7 +254,7 @@ function InitialDetail({row,write,locked,execute,createdId}:{row:InitialRequest;
   {row.candidate?<p>候选方案第 {row.candidate.revision} 版 · {candidateStatuses[row.candidate.reviewStatus]||'状态待核对'}</p>:null}
   {r4&&write&&candidateReady?<fieldset className="luxury-workbench-guide"><legend>本单签约与交付参数</legend>
    <div className="form-grid">{termKeys.map(key=><label key={key}>{termLabels[key]}<input value={terms[key]??''} required maxLength={200} disabled={locked} onChange={e=>setTerms({...terms,[key]:e.target.value})}/></label>)}
-   <label>总可用服务月<input type="number" required min={Math.max(3,row.segmentMonths)} max={12} value={terms.totalMonths??''} disabled={locked} onChange={e=>setTerms({...terms,totalMonths:e.target.value===''?undefined:Number(e.target.value)})}/></label></div>
+   <label>{tier?'客户选定的订阅周期（月）':'总可用服务月'}<input type="number" required min={Math.max(3,row.segmentMonths)} max={12} value={terms.totalMonths??''} disabled={locked||!!tier} onChange={e=>setTerms({...terms,totalMonths:e.target.value===''?undefined:Number(e.target.value)})}/></label></div>
   </fieldset>:null}
   {write&&(candidateReady||quoteReady)?<div className="luxury-workbench-row-actions">
    {candidateReady?<button type="button" className="button" disabled={locked||!termsReady} onClick={prepareCandidate}>{row.candidate?'重新准备风险审核方案':'准备风险审核方案'}</button>:null}

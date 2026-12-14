@@ -207,3 +207,16 @@ test('public action requires an explicit availability flag and a valid current p
   f.setItems([{...pkg,canApply:true,packageHash:'unknown'}]);
   assert.equal((await f.api.getBlindBoxPackage(pkg.id)).canApply,false);
 });
+
+test('draw tiers require all verified deadlines, no hardcoded twelve-month label for the annual plan',async()=>{
+ const tiers=[3,6,12].map(subscriptionMonths=>({subscriptionMonths,entitlementDays:subscriptionMonths*30,
+  validityMonths:subscriptionMonths===12?15:12,minimumMonths:3,daysPerMonth:30,payment:'MONTHLY_ADVANCE',
+  pauseNoticeHours:72,minimumPauseDays:7}));
+ const data={...pkg,ruleVersionId:'BLIND_BOX_FLEX_30D_V1',tiers};
+ const [{flex,tiers:selected}]=(await apiFixture([data]).api.getBlindBoxPackages()).items;
+ assert.equal(flex,true);assert.deepEqual(selected,[3,6,12]);
+ await assert.rejects(apiFixture([{...data,tiers:tiers.slice(0,2)}]).api.getBlindBoxPackages());
+ await assert.rejects(apiFixture([{...data,tiers:tiers.map(t=>({...t,validityMonths:12}))}]).api.getBlindBoxPackages());
+ const markup=fs.readFileSync(path.join(src,'pages/blind-box-package/index.wxml'),'utf8');
+ assert.doesNotMatch(markup,/class="detail-price-note">{{entry.validityMonths}}/);
+});

@@ -1,5 +1,9 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 新版随机抽卡目录及申请须知 1.4.24
+
+仅新版套餐返回 `tiers`，顺序为 3、6、12 个月。每档含 `subscriptionMonths`、`entitlementDays`、`validityMonths`、`daysPerMonth`、`minimumMonths`、`payment`、`pauseNoticeHours` 和 `minimumPauseDays`。申请使用独立的 `luxury-draw-application` 已发布文书。提交、预留、报价和签署均按订单套餐规则核验版本及客户同意。主驾、旧抽卡的须知类型和旧请求结构保持原样。档位与历史字段不能混传。
+
 ## 新版随机抽卡首期规则 1.4.23
 
 新版仅接受 `ruleVersionId=BLIND_BOX_FLEX_30D_V1` 和 `subscriptionMonths=3|6|12`，与原 `segmentMonths` 请求互斥。要求套餐冻结规则和申请版本一致，不能自行改变产品版本。原预约表的月数字段在新版中存所选档位。新版报价的 `subscription` 记录总天数、档位、有效期和暂停规则，首期只含首月和履约保证金，首台车先按 720 小时核对。总有效期在首次实际交付后起算，不用签署日或预留日代替。此阶段未开放新版套餐发布。

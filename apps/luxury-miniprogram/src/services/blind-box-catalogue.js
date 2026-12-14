@@ -1,3 +1,4 @@
+const term=require('./draw-term');
 const {sceneTransport}=require('./maincar');
 const {sha256}=require('./blind-box-requests');
 const {groupPresentation}=require('./vehicle-presentation');
@@ -36,15 +37,19 @@ function packageView(row){
     return {key:model.key,label:model.label,scarce:model.scarce,yearsText:[...model.years].sort((a,b)=>a-b).join('、')+' 款',
       poster:groupPresentation(model.key,model.years)};
   });
+  const flex=row.ruleVersionId===term.rule;
+  if(flex)check(row.minimumMonths===3&&Array.isArray(row.tiers)&&row.tiers.length===3&&
+    term.months.every((n,i)=>term.validTier(row.tiers[i],n)));
   const art=packageFeatures[row.key];
   const editorial=row.models.some(model=>model.key===art.group&&model.years.includes(art.year))?art.feature:null;
   return {
+    ...(flex?{flex,ruleVersionId:term.rule,tiers:term.months,firstText:money(row.monthlyFen+row.depositFen)}:{}),
     editorial,id:row.id,key:row.key,name:row.name,version:row.version,
     monthlyFeeText:money(row.monthlyFen),depositText:money(row.depositFen),minimumRentText:money(row.minimumRentFen),
     validityMonths:row.validityMonths,minimumMonths:row.minimumMonths,minimumSegmentMonths:row.minimumSegmentMonths,
     kilometersPerMonth:row.kilometersPerMonth,excessText:money(row.excessMileageFen),models,
     canApply:row.canApply===true&&sha256(row.packageHash),
-    hasRotationRule:row.ruleVersionId==='BLIND_BOX_R4',
+    hasRotationRule:flex||row.ruleVersionId==='BLIND_BOX_R4',
     packageHash:sha256(row.packageHash)?row.packageHash:null,
   };
 }

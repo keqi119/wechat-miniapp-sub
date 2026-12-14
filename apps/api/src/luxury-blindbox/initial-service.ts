@@ -3,7 +3,7 @@ import type {StaffActor} from '../auth/staff.types';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {requestedTerm} from './term-plan';
 import {acceptConsents,requireCurrentConsents} from '../auth/consents';
-import {luxuryApplicationType,requireRequestConsents} from '../luxury-maincar/application-notices';
+import {drawNotice,requireDrawNotice} from './draw-notice';
 import {luxuryAppId} from '../business-scope/policy';
 import {audit,hash} from '../common/data';
 import {ensure} from '../common/errors';
@@ -109,7 +109,7 @@ export async function submitInitialBlindBoxRequest(tx:InitialTx,{customerId,appI
   ensure(segmentMonths>=pack.minimumSegmentMonths&&segmentMonths<=pack.validityMonths,
    400,'BLIND_BOX_RESERVATION_WINDOW','请选择本次启用的完整服务月数');
   await requireCurrentConsents(tx,owner.customerId,['terms','privacy']);
-  await acceptConsents(tx,owner.customerId,input.consents,[luxuryApplicationType],'BLIND_BOX_REQUEST');
+  await acceptConsents(tx,owner.customerId,input.consents,[drawNotice(pack.ruleVersionId)],'BLIND_BOX_REQUEST');
   const row=await tx.luxuryBlindBoxRequest.create({data:{
    ...owner,poolVersionId:input.poolVersionId,packageSnapshot:pack,packageHash:pack.snapshotHash,
    requestedStartDate:input.requestedStartDate,segmentMonths,consents:input.consents,
@@ -180,7 +180,7 @@ export async function reserveInitialBlindBoxRequest(tx:InitialTx,actor:StaffActo
   ensure(!await tx.luxuryBlindBoxRequest.count({where:{reservationId:reservation.id}}),
    409,'BLIND_BOX_RESERVATION_BOUND','档期预留已用于其他盲盒申请');
   await store.requireHeldStock(reservation,now);
-  await requireRequestConsents(tx,row.customerId,row.consents);
+  await requireDrawNotice(tx,row.customerId,row.consents,reservation.ruleVersionId);
   const profile=applicationProfile(await captureCustomerProfileSnapshot(tx,row.customerId,'APPLICATION_SUBMISSION'),null);
   const app=await tx.application.create({data:{
    customerId:row.customerId,originAppId:row.appId,businessKind:blindBoxKind,vehicleId:reservation.vehicleId,status:'IN_REVIEW',
