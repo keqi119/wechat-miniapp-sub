@@ -8,17 +8,19 @@ import {requireOnlineConfirmation} from '../operations/online-handover';
 import {periods,shanghaiDay} from '../usage/rules';
 import {currentSwapReceipt} from '../vehicle-changes/swap-receipt';
 import {assertActualDelivery,assertPriorCustody,custodyClock} from './custody-facts';
-import {blindBoxR4RuleVersion,requireSignedBlindBoxR4} from './r4-contract';
+import {flexRule,flexMillis} from './flex-policy';
+import {isDrawRule} from './draw-release';
+import {requireSignedDraw} from './r4-contract';
 import {blindBoxKind} from './reservations';
 
 type Tx=Prisma.TransactionClient;
 export function hasR4CustodyTerms(order:{businessKind?:string|null;finalPlanSnapshot:unknown}){
  const plan=order.finalPlanSnapshot as {blindBoxPackageSnapshot?:{ruleVersionId?:string}}|null;
- return order.businessKind===blindBoxKind&&plan?.blindBoxPackageSnapshot?.ruleVersionId===blindBoxR4RuleVersion;
+ return order.businessKind===blindBoxKind&&isDrawRule(plan?.blindBoxPackageSnapshot?.ruleVersionId);
 }
 
 export async function readBlindBoxCustodies(tx:Tx,orderId:string,signedScope?:SignedScope){
- const scope=signedScope??await requireSignedBlindBoxR4(tx,orderId);
+ const scope=signedScope??await requireSignedDraw(tx,orderId);
  ensure(scope.orderId===orderId,409,'BLIND_BOX_CUSTODY_SCOPE');
  return tx.luxuryBlindBoxCustody.findMany({where:{orderId,contractId:scope.contractId,customerId:scope.customerId},orderBy:[{deliveredAt:'desc'},{id:'desc'}]});
 }
@@ -26,7 +28,7 @@ export async function readBlindBoxCustodies(tx:Tx,orderId:string,signedScope?:Si
 /** Reconcile only recorded facts. Neither an operator-provided timestamp nor a draw can create custody. */
 export async function reconcileBlindBoxHandover(tx:Tx,orderId:string,handoverId:string,actorId:string,now=new Date()){
  await lockOrder(tx,orderId);
- const scope=await requireSignedBlindBoxR4(tx,orderId);
+ const scope=await requireSignedDraw(tx,orderId);
  const event=await tx.handover.findFirst({where:{id:handoverId,orderId,customerId:scope.customerId}});
  ensure(event?.vehicleId&&event.assignmentId,409,'BLIND_BOX_HANDOVER_REQUIRED','请先完成本订单车辆交接并绑定实车分配');
  if(event.type==='RETURN'||event.type==='SWAP_RETURN')return reconcileReturn(tx,event.id,scope,actorId,now);
@@ -47,7 +49,9 @@ export async function reconcileBlindBoxHandover(tx:Tx,orderId:string,handoverId:
  ensure(reservation?.allocationId&&at>=scope.effectiveAt,409,'BLIND_BOX_ACTIVE_SEGMENT_REQUIRED','交付时缺少对应已生效合同与有效用车段');
  const day=shanghaiDay(scope.effectiveAt);
  const expiry=+scope.effectiveAt+(+periods(day,12).at(-1)!.endDate-Date.parse(day));
- const segmentEndAt=new Date(Math.min(expiry,+reservation.endsAt));
+ const segmentEndAt=scope.ruleVersionId===flexRule?
+  previous?.segmentEndAt??new Date(+at+reservation.segmentMonths*flexMillis.period):
+  new Date(Math.min(expiry,+reservation.endsAt));
  assertActualDelivery(event,assignment,{startsAt:reservation.startsAt,endsAt:segmentEndAt},now);
  await requireOnlineConfirmation(tx,event);
  const returning=previous?.segmentReservationId===reservation.id&&previous.returnKind==='EXCHANGE_RETURN';
@@ -79,7 +83,7 @@ export async function reconcileBlindBoxHandover(tx:Tx,orderId:string,handoverId:
  return custody;
 }
 
-type SignedScope=Awaited<ReturnType<typeof requireSignedBlindBoxR4>>;
+type SignedScope=Awaited<ReturnType<typeof requireSignedDraw>>;
 async function reconcileReturn(tx:Tx,handoverId:string,scope:SignedScope,actorId:string,now:Date){
  const event=await tx.handover.findUniqueOrThrow({where:{id:handoverId}});
  const custody=await tx.luxuryBlindBoxCustody.findFirst({where:{orderId:scope.orderId,contractId:scope.contractId,

@@ -7,7 +7,7 @@ import {customerInsuredWindow} from '../insurance/delivery-coverage';
 import type {StockVehicle} from './candidates';
 import type {Allocation} from './draw';
 import {blindBoxSupplyWindows,viableInitialVehicles} from './supply-cycles';
-import {blindBoxR4RuleVersion} from './r4-documents';
+import {isDrawRule} from './draw-release';
 
 type StockWindow=Pick<Allocation,'scope'|'startsAt'|'endsAt'>;
 type StockOptions={vehicleId?:string;lessorId?:string;ownHold?:{id:string;vehicleId:string};rotationFromVehicleId?:string;requireInsurance?:boolean};
@@ -62,8 +62,8 @@ export async function readBlindBoxWindowStock(
 }
 
 export async function readBlindBoxSegmentCapacity(tx:Prisma.TransactionClient,segment:StockWindow,ruleVersion:string,at:Date,options:StockOptions){
- const windows=blindBoxSupplyWindows(ruleVersion,segment),r4=ruleVersion===blindBoxR4RuleVersion;
- const first=await readBlindBoxWindowStock(tx,{...segment,...windows[0]},at,{...options,requireInsurance:r4});
+ const windows=blindBoxSupplyWindows(ruleVersion,segment),controlled=isDrawRule(ruleVersion);
+ const first=await readBlindBoxWindowStock(tx,{...segment,...windows[0]},at,{...options,requireInsurance:controlled});
  const evidence=[{startsAt:windows[0].startsAt,endsAt:windows[0].endsAt,vehicleIds:first.map(v=>v.id)}];
  if(!first.length||windows.length===1)return {vehicles:first,evidence};
  for(const window of windows.slice(1)){
@@ -77,7 +77,7 @@ export async function readBlindBoxSegmentCapacity(tx:Prisma.TransactionClient,se
 
 export function readBlindBoxStock(tx:Prisma.TransactionClient,allocation:Allocation,lessorId:string,ownedHoldId:string|null,at:Date){
  const ownHold=ownedHoldId&&allocation.current?{id:ownedHoldId,vehicleId:allocation.current.vehicleId}:undefined;
- return readBlindBoxWindowStock(tx,allocation,at,{lessorId:allocation.ruleVersionId===blindBoxR4RuleVersion?undefined:lessorId,
+ return readBlindBoxWindowStock(tx,allocation,at,{lessorId:isDrawRule(allocation.ruleVersionId)?undefined:lessorId,
   ownHold,rotationFromVehicleId:allocation.rotation?.vehicleId??allocation.recovery?.vehicleId});
 }
 

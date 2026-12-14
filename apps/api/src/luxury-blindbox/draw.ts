@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
-import {blindBoxR4RuleVersion} from './r4-documents';
+import {isDrawRule} from './draw-release';
 import {
  buildCandidateSnapshot,disclosedGroups,selectVehicle,type CandidateSnapshot,type CandidateVehicle,type PoolModel,type RandomIndex,type StockVehicle,
 } from './candidates';
@@ -112,7 +112,7 @@ export async function drawAllocation(store:DrawStore,owner:OwnerScope,id:string,
  ensure(allocation.revision===command.revision,409,'REVISION_CONFLICT','配车单已更新，请刷新后重试');
  await store.verifyReady(allocation,at);
  const redraw=command.round==='REDRAW';
- if(!redraw&&allocation.ruleVersionId===blindBoxR4RuleVersion&&allocation.rotation){
+ if(!redraw&&isDrawRule(allocation.ruleVersionId)&&allocation.rotation){
   const notice=allocation.rotation.notice;
   // Late notice does not prevent free rotation. Its timing is separate evidence for any liability review.
   ensure(notice&&notice.revision===allocation.revision&&notice.candidateFingerprint===command.candidateFingerprint&&Date.parse(notice.receivedAt)<=+at,

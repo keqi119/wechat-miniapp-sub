@@ -60,6 +60,23 @@ export function fillAllocationDocument(kind:AllocationDocumentKind,body:string,f
   '履约保证金与退款':[f.terms.payee,(f.depositPaid/100).toFixed(2),(f.depositAvailable/100).toFixed(2),'本单不新增、扣划或跨主体抵扣保证金',f.terms.refundPayer+' / '+f.terms.channel],
   '丙方代收退权限':['按原签合同 '+authority,'本次配车无新增代收退或跨主体抵扣授权','本次新增授权范围为空'],
  };
+ if(f.term){
+  const t=f.term;
+  ensure(!rot&&!f.recovery,409,'DRAW_BALANCE_SOURCE','换车及恢复配车须先核对已付时长和实际交还记录');
+  const balance=t.entitlementDays+' 天，自首次实际交付起 '+t.validityMonths+' 个月内有效';
+  const paid='首月已付 30 天，尚未交付';
+  const use='第 1 个月，已用 0 天';
+  if(allocationDocumentLabels[kind].role==='allocation'){
+   fields['套餐及版本'][3]='R5，随原签约版本 '+f.packageHash;
+   fields['本次单车供给区间'][2]=balance;
+   fields['轮换通知与选择']=Array(8).fill('首配不适用');
+   fields['余量、里程与费用']=[balance,paid,use,'尚未启用',f.kilometersPerMonth+' / 0 / '+f.kilometersPerMonth+' 公里','无'];
+  }else{
+   fields['本次用车'][2]=pendingHandover;
+   fields['本次用车'][5]=[use,paid,'首次启用待实际交付'].join('，');
+   fields['返程安排'][0]='原套餐抽卡、有效留用或符合条件时归还暂停、订阅结束';
+  }
+ }
  return body.split('\n').map(line=>{
   if(!line.includes('【'))return line;
   const key=line.split(' ｜ ')[0],values=fields[key];

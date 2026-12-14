@@ -1,3 +1,5 @@
+import {flexRule,flexMillis} from './flex-policy';
+import {initialMonths} from './term-plan';
 import {drawClockRows} from './usage-clock';
 import type {Prisma} from '@prisma/client';
 import {ensure} from '../common/errors';
@@ -15,7 +17,7 @@ import {requireVehicleUnrestricted} from '../vehicles/operational-restrictions';
 import {custodyClock} from './custody-facts';
 import {reconcileBlindBoxHandover} from './custody-service';
 import {deliveryPartyScope,proofCommand} from './handover-input';
-import {requireSignedBlindBoxR4} from './r4-contract';
+import {requireSignedDraw} from './r4-contract';
 import {freezeUsagePricing} from '../usage/pricing';
 import {blindBoxFundingInclude,readBlindBoxInitialFunds} from './reservations-funding';
 import {blindBoxReservationStore} from './reservations-store';
@@ -24,7 +26,7 @@ import {requireBlindBoxDeliveryDocuments} from './allocation-signing';
 
 type Tx=Prisma.TransactionClient;
 async function deliverySource(tx:Tx,orderId:string,allocationId:string,at:Date){
- const contract=await requireSignedBlindBoxR4(tx,orderId);
+ const contract=await requireSignedDraw(tx,orderId);
  const order=await tx.order.findUniqueOrThrow({where:{id:orderId}});
  const row=await tx.luxuryBlindBoxAllocation.findFirst({where:{id:allocationId,orderId,customerId:contract.customerId,contractId:contract.contractId,
   appId:contract.appId,ruleVersionId:contract.ruleVersionId,status:'CONFIRMED'}});
@@ -45,7 +47,7 @@ async function deliverySource(tx:Tx,orderId:string,allocationId:string,at:Date){
  ensure(reservation?.orderId===orderId&&reservation.customerId===order.customerId&&reservation.status==='PROMOTED'&&reservation.packageHash===contract.packageHash&&
   (!initial||reservation.allocationId===row.id)&&reservation.startsAt<=at&&at<reservation.endsAt,409,'BLIND_BOX_ACTIVE_SEGMENT_REQUIRED','本段档期预留与签约来源不一致');
  const [identity,bills]=await Promise.all([tx.wechatIdentity.findUnique({where:{customerId_appId:{customerId:order.customerId,appId:contract.appId}}}),
-  tx.bill.findMany({where:{orderId,customerId:order.customerId,OR:[{type:'DEPOSIT',sequence:0},{type:'SUBSCRIPTION',sequence:{gte:1,lte:reservation.segmentMonths}}]},include:blindBoxFundingInclude})]);
+  tx.bill.findMany({where:{orderId,customerId:order.customerId,OR:[{type:'DEPOSIT',sequence:0},{type:'SUBSCRIPTION',sequence:{gte:1,lte:initialMonths(reservation.packageSnapshot,reservation.segmentMonths)}}]},include:blindBoxFundingInclude})]);
  ensure(identity&&readBlindBoxInitialFunds(reservation,bills,identity.openId,contract.effectiveAt),409,'BLIND_BOX_DELIVERY_FUNDS_REQUIRED','请核对本段订阅租金及保证金的有效到账');
  const vehicleId=row.currentVehicleId;
  await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id=${vehicleId} FOR UPDATE`;
@@ -56,7 +58,7 @@ async function deliverySource(tx:Tx,orderId:string,allocationId:string,at:Date){
  ensure(draw,409,'BLIND_BOX_DRAW_SOURCE_INVALID','缺少当前版本抽取结果');
  await requireVehicleUnrestricted(tx,vehicleId,'DELIVERY');
  const day=shanghaiDay(contract.effectiveAt),expiry=+contract.effectiveAt+(+periods(day,12).at(-1)!.endDate-Date.parse(day));
- const segmentEnd=new Date(Math.min(+reservation.endsAt,expiry));
+ const segmentEnd=new Date(contract.ruleVersionId===flexRule?+at+flexMillis.period:Math.min(+reservation.endsAt,expiry));
  ensure(at<segmentEnd,409,'BLIND_BOX_ACTIVE_SEGMENT_REQUIRED','交付时本段或合同已届满');
  const end=new Date(Math.min(+segmentEnd,+custodyClock(at,segmentEnd).rotationDueAt));
  const stock=await readBlindBoxWindowStock(tx,{startsAt:at,endsAt:end,scope:reservation.packageSnapshot.scope},new Date(),
@@ -83,7 +85,7 @@ export async function originalFiles(tx:Tx,actorId:string,orderId:string,ids:stri
 export async function recordBlindBoxHandover(tx:Tx,orderId:string,actorId:string,raw:unknown,now=new Date()){
  const input=proofCommand.parse(raw);
  await lockOrder(tx,orderId);
- const scope=await requireSignedBlindBoxR4(tx,orderId);
+ const scope=await requireSignedDraw(tx,orderId);
  const requestHash=canonicalHash({...input,actorId});
  const prior=await tx.handover.findFirst({where:{orderId,blindBoxRequestKey:input.idempotencyKey}});
  if(prior){ensure(prior.blindBoxRequestHash===requestHash,409,'IDEMPOTENCY_CONFLICT','重复提交的交接事实已变化');return {id:prior.id,status:prior.status};}

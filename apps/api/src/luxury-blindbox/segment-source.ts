@@ -3,7 +3,9 @@ import {ensure} from '../common/errors';
 import type {Supply} from '../partners/rent-performance-policy';
 import {requireElectronicSwapChain} from '../vehicle-changes/electronic-source';
 import {readBlindBoxSigningSource} from './initial-signing-source';
-import {requireSignedBlindBoxR4} from './r4-contract';
+import {requireSignedDraw,blindBoxR4RuleVersion} from './r4-contract';
+import {flexRule,flexMillis} from './flex-policy';
+import {flexAccount} from './flex-account';
 import {segmentLedger,type SegmentFacts} from './segment-policy';
 import {blindBoxKind} from './reservations';
 
@@ -15,11 +17,11 @@ function evidence(ok:unknown):asserts ok{
 
 // Only a verified physical assignment affects elapsed time. A draw, a paid
 // reservation, an online signature or the scheduled end alone cannot do so.
-export async function segmentProof(tx:Tx,id:string,asOf:Date,customer?:Scope){
+export async function verifiedDrawUse(tx:Tx,id:string,asOf:Date,customer?:Scope){
  const order=await tx.order.findFirst({where:{id,businessKind:blindBoxKind,
   ...(customer?{customerId:customer.customerId,originAppId:customer.appId}:{})}});
  ensure(order,404,'NOT_FOUND','未找到本订单');
- const signed=await requireSignedBlindBoxR4(tx,order.id);
+ const signed=await requireSignedDraw(tx,order.id);
  const original=await readBlindBoxSigningSource(tx,order);
  const facts=original.printFacts;
  evidence(facts&&original.packageHash===signed.packageHash&&facts.ruleVersionId===signed.ruleVersionId);
@@ -45,7 +47,8 @@ export async function segmentProof(tx:Tx,id:string,asOf:Date,customer?:Scope){
   const c=custodies.find(c=>c.assignmentId===a.id);
   let kind:null|'SEGMENT_RETURN'|'ROTATION'|'EXCHANGE_RETURN'|'DESIGNATED_RETURN'=null;
   if(proof.source==='DRAW'){
-   evidence(c&&c.segmentReservationId===r.id&&+c.segmentEndAt===+r.endsAt&&+c.deliveredAt===+a.startAt&&
+   evidence(c&&c.segmentReservationId===r.id&&+c.segmentEndAt===(signed.ruleVersionId===flexRule?
+    +assignments[0].startAt+r.segmentMonths*flexMillis.period:+r.endsAt)&&+c.deliveredAt===+a.startAt&&
     c.returnedAt?.getTime()===a.endAt?.getTime());
    const k=c.returnKind;
    evidence(k===null||k==='SEGMENT_RETURN'||k==='ROTATION'||k==='EXCHANGE_RETURN');kind=k;
@@ -55,12 +58,25 @@ export async function segmentProof(tx:Tx,id:string,asOf:Date,customer?:Scope){
   }
   return {assignmentId:a.id,start:+a.startAt,end:a.endAt?.getTime()??null,kind};
  });
+ return {signed,facts,order,r,original,custodies,assignments,drivers,drives};
+}
+
+export type DrawUse=Awaited<ReturnType<typeof verifiedDrawUse>>;
+
+function legacyProof({signed,facts,order,r,original,custodies,assignments,drives}:DrawUse,asOf:Date){
+ ensure(signed.ruleVersionId===blindBoxR4RuleVersion,409,'BLIND_BOX_R4_CONTRACT_REQUIRED','本操作仅适用于已签 R4 订单');
  const ledger=segmentLedger({effective:+signed.effectiveAt,total:facts.terms.totalMonths,kilometers:facts.kilometersPerMonth,
   asOf:+asOf,segments:[{id:r.id,months:r.segmentMonths,start:+r.startsAt,end:+r.endsAt,drives}]});
  return {ledger,custodies,order,signed,original,assignments};
 }
 
+export async function segmentProof(tx:Tx,id:string,asOf:Date,customer?:Scope){
+ return legacyProof(await verifiedDrawUse(tx,id,asOf,customer),asOf);
+}
+
 export async function readSegmentLedger(tx:Tx,id:string,customer?:Scope){
- const {ledger}=await segmentProof(tx,id,new Date(),customer);
+ const at=new Date(),proof=await verifiedDrawUse(tx,id,at,customer);
+ if(proof.signed.ruleVersionId===flexRule)return flexAccount(tx,proof,at,!!customer);
+ const {ledger}=legacyProof(proof,at);
  return customer?{...ledger,segments:ledger.segments.map(({id,...row})=>row)}:{...ledger,orderId:id};
 }

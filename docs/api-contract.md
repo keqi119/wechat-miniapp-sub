@@ -1,5 +1,11 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 新版随机抽卡首次实际交付 1.4.26
+
+新签抽卡订单的配车披露、配车签署与实际交接沿用现有订单入口，按冻结的 B01、B02 及适用的 B03 校验。仅实际交接产生用车时长。原签 R4 仍按原用车段结算。
+
+`GET /{customer|admin}/luxury/blind-box/orders/:orderId/segments` 对新版返回 `ruleVersionId`、`balance`，其中 `firstAt` 和 `expiresAt` 在首次实际交付前均为空。时间点和余额均为毫秒。总余量 `totalLeftMs` 与已付余量 `paidLeftMs` 分列。本人查询不含内部配车依据，按客户及小程序隔离。首月按实际交付起累计 30 天计量。
+
 ## 新版随机抽卡工作台与发布 1.4.25
 
 沿用 `/admin/luxury/blind-box/packages`。配置页面为 `#luxury-product-workbench?line=blind-box`。后台创建新草稿显式传 `ruleVersionId=BLIND_BOX_FLEX_30D_V1`，跨版本追加不得沿用旧文书。未传版本的既有命令按原规则处理，历史签约快照不改写。

@@ -9,7 +9,8 @@ import {verifyDeliveryArchives} from './allocation-signing';
 import {assertActualDelivery,assertPriorCustody,custodyClock} from './custody-facts';
 import type {DrawCandidateSnapshot} from './draw';
 import {parseBlindBoxPackageSnapshot} from './package-policy';
-import {blindBoxR4RuleVersion} from './r4-documents';
+import {flexRule,flexMillis} from './flex-policy';
+import {isDrawRule} from './draw-release';
 
 type Tx=Prisma.TransactionClient;
 const mismatch='BLIND_BOX_CHAIN_MISMATCH';
@@ -31,7 +32,7 @@ export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,pa
  const original=parties.find(p=>p.role==='OWNER');
  const plan=order.finalPlanSnapshot as any,pkg=parseBlindBoxPackageSnapshot(plan.blindBoxPackageSnapshot);
  ensure(original&&original.partyId===plan.lessorSnapshot.ownerId&&parties.some(p=>p.role==='CUSTOMER'&&p.partyId===order.customerId)&&
-  parties.some(p=>p.role==='PLATFORM')&&pkg.ruleVersionId===blindBoxR4RuleVersion,409,mismatch,message);
+  parties.some(p=>p.role==='PLATFORM')&&isDrawRule(pkg.ruleVersionId),409,mismatch,message);
  let prior:typeof rows[number]|null=null;
  let supply:{custodyId:string;assignmentId:string;vehicleId:string;vin:string;lessorId:string;
   allocationId:string;cooperationVersionId:string;allocationArchiveId:string;crossArchiveId:string|null;actualOwner:ArchiveParty}|null=null;
@@ -43,7 +44,8 @@ export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,pa
   ensure(c.customerId===order.customerId&&c.contractId===contractId&&a.contractId===contractId&&a.customerId===c.customerId&&
    a.appId===order.originAppId&&a.ruleVersionId===pkg.ruleVersionId&&a.status==='CONFIRMED'&&a.currentVehicleId===c.vehicleId&&
    a.startsAt<=c.deliveredAt&&a.endsAt>c.deliveredAt&&s.orderId===order.id&&s.customerId===order.customerId&&
-   s.appId===a.appId&&s.packageHash===pkg.snapshotHash&&s.ruleVersionId===a.ruleVersionId&&s.endsAt>=c.segmentEndAt&&
+   s.appId===a.appId&&s.packageHash===pkg.snapshotHash&&s.ruleVersionId===a.ruleVersionId&&(a.ruleVersionId===flexRule?
+    +c.segmentEndAt===+rows[0].deliveredAt+s.segmentMonths*flexMillis.period:s.endsAt>=c.segmentEndAt)&&
    h.blindBoxLeg==='DELIVERY'&&h.blindBoxAllocationId===a.id&&+assignment.startAt===+c.deliveredAt&&
    +c.rotationDueAt===+custodyClock(c.deliveredAt,c.segmentEndAt).rotationDueAt&&draw&&draw.revision+1===a.revision&&
    draw.vehicleId===c.vehicleId&&draw.holdId===a.currentHoldId&&draw.modelKey===a.currentModelKey&&draw.createdAt<=c.deliveredAt,

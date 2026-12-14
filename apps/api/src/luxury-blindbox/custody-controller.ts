@@ -9,7 +9,7 @@ import {initialId} from './initial-input';
 import {rotationProof} from './rotation-policy';
 import {archivedRetention,custodyRotationView} from './retention-policy';
 import {recordBlindBoxHandover} from './physical-handover';
-import {requireSignedBlindBoxR4} from './r4-contract';
+import {requireSignedDraw} from './r4-contract';
 import {requireCurrentStaff} from '../auth/staff-session';
 
 const reconciliation=z.object({handoverId:initialId}).strict();
@@ -34,7 +34,7 @@ export class LuxuryBlindBoxCustodyController{
  list(@Param('id') id:string,@Req() request:unknown){
   return this.db.serial(async tx=>{
    await staffActor(tx,request,false);
-   const scope=await requireSignedBlindBoxR4(tx,initialId.parse(id));
+   const scope=await requireSignedDraw(tx,initialId.parse(id));
    const items=await readBlindBoxCustodies(tx,id,scope);
    const confirmed=await tx.luxuryBlindBoxAllocation.findMany({where:{orderId:id,contractId:scope.contractId,customerId:scope.customerId,
     appId:scope.appId,status:'CONFIRMED',ruleVersionId:scope.ruleVersionId},orderBy:{createdAt:'desc'},

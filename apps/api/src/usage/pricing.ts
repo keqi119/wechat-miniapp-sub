@@ -6,18 +6,18 @@ import { isQuarterPolicy, mainCarQuarterVersion,mainCarMonthlyVersion, usagePoli
 import {readServiceStage,readServiceStageAt,readPeriodServiceStage} from '../order-service-stages/readiness';
 import {assertPackageSnapshot} from '../luxury/policy';
 import {parseBlindBoxPackageSnapshot} from '../luxury-blindbox/package-policy';
-import {blindBoxR4RuleVersion} from '../luxury-blindbox/r4-documents';
+import {drawRules,isDrawRule} from '../luxury-blindbox/draw-release';
 
-export type UsagePricing={policyVersion:'USAGE_V1'|'USAGE_V2'|'LUXURY_QUARTER_V1'|'LUXURY_MAINCAR_QUARTER_V1'|'LUXURY_MAINCAR_MONTHLY_V1'|typeof blindBoxR4RuleVersion;baseAllowanceKm:number;excessPriceAmount:number;sourceHash:string;settlementMonths?:3;quarterAllowanceKm?:4500};
+export type UsagePricing={policyVersion:'USAGE_V1'|'USAGE_V2'|'LUXURY_QUARTER_V1'|'LUXURY_MAINCAR_QUARTER_V1'|'LUXURY_MAINCAR_MONTHLY_V1'|typeof drawRules[number];baseAllowanceKm:number;excessPriceAmount:number;sourceHash:string;settlementMonths?:3;quarterAllowanceKm?:4500};
 export const isQuarterlyPricing=(pricing:UsagePricing)=>isQuarterPolicy(pricing.policyVersion);
 
 // The original signed order policy is the authority. Current products never price existing usage.
 export function freezeUsagePricing(terms:any):UsagePricing{
- if(terms?.blindBoxPackageSnapshot?.ruleVersionId===blindBoxR4RuleVersion){
+ if(isDrawRule(terms?.blindBoxPackageSnapshot?.ruleVersionId)){
   const pkg=parseBlindBoxPackageSnapshot(terms.blindBoxPackageSnapshot);
   ensure(terms.blindBoxReservation?.packageHash===pkg.snapshotHash&&terms.mileagePerMonthKm===pkg.kilometersPerMonth&&
    terms.excessMileagePriceAmount===pkg.excessMileageFen,409,'USAGE_POLICY','本单已签月度里程与抽卡套餐快照不一致');
-  return {policyVersion:blindBoxR4RuleVersion,sourceHash:pkg.snapshotHash,baseAllowanceKm:pkg.kilometersPerMonth,excessPriceAmount:pkg.excessMileageFen};
+  return {policyVersion:terms.blindBoxPackageSnapshot.ruleVersionId,sourceHash:pkg.snapshotHash,baseAllowanceKm:pkg.kilometersPerMonth,excessPriceAmount:pkg.excessMileageFen};
  }
  usagePolicyAppendix(terms?.usagePolicy);
  const policy=terms.usagePolicy;
@@ -72,7 +72,7 @@ async function verifyEffectiveStagePricing(tx:any,order:any){
 export async function readUsagePricing(tx:any,order:any,account:any,period?:any,at=new Date()){
  // The account remains anchored to the original policy, even after a later stage activates.
  resolveUsagePricing(order,account);
- if(account.policyVersion===blindBoxR4RuleVersion)return resolveUsagePricing(order,account,period);
+ if(isDrawRule(account.policyVersion))return resolveUsagePricing(order,account,period);
  if(account.policyVersion===mainCarMonthlyVersion){
   const pricing=resolveUsagePricing(order,account,period);
   if(period){const segment=period.luxurySegmentId&&await tx.luxuryServiceSegment.findUnique({where:{id:period.luxurySegmentId}});ensure(segment?.orderId===order.id&&segment.customerId===order.customerId&&['ACTIVE','RETURNED'].includes(segment.status)&&period.segmentSequence>=1&&period.segmentSequence<=segment.months,409,'USAGE_SEGMENT_SOURCE');}
@@ -89,7 +89,7 @@ export async function readUsagePricing(tx:any,order:any,account:any,period?:any,
  return pricing;
 }
 
-export function usagePricingView(pricing:UsagePricing){return {policyVersion:pricing.policyVersion,baseAllowanceKm:pricing.baseAllowanceKm,excessPriceAmount:pricing.excessPriceAmount,...(pricing.policyVersion===mainCarMonthlyVersion||pricing.policyVersion===blindBoxR4RuleVersion?{settlementScope:'MONTH',monthlyAllowanceKm:pricing.baseAllowanceKm,allowanceLabel:'每服务月独立结算，未用额度不结转'}:{}),...(isQuarterlyPricing(pricing)?{settlementScope:'QUARTER',settlementMonths:3,quarterAllowanceKm:4500,allowanceLabel:'每季度4500公里，按月核验，季度统一结算'}:{})};}
+export function usagePricingView(pricing:UsagePricing){return {policyVersion:pricing.policyVersion,baseAllowanceKm:pricing.baseAllowanceKm,excessPriceAmount:pricing.excessPriceAmount,...(pricing.policyVersion===mainCarMonthlyVersion||isDrawRule(pricing.policyVersion)?{settlementScope:'MONTH',monthlyAllowanceKm:pricing.baseAllowanceKm,allowanceLabel:'每服务月独立结算，未用额度不结转'}:{}),...(isQuarterlyPricing(pricing)?{settlementScope:'QUARTER',settlementMonths:3,quarterAllowanceKm:4500,allowanceLabel:'每季度4500公里，按月核验，季度统一结算'}:{})};}
 
 export function usageExcessAmount(km:number,price:number){
  ensure(validUsageInteger(km)&&validUsageInteger(price),409,'USAGE_AMOUNT','超额里程和单价须为有效非负整数');

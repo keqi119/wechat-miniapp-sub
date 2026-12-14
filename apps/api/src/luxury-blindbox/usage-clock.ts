@@ -1,6 +1,8 @@
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {day,periods,shanghaiDay} from '../usage/rules';
+import {flexRule,flexMillis,flexTerms} from './flex-policy';
+import {isDrawRule} from './draw-release';
 import {blindBoxR4RuleVersion} from './r4-documents';
 import {serviceBounds,voluntaryKilometers} from './segment-policy';
 
@@ -13,6 +15,11 @@ function valid(ok:unknown):asserts ok{
 
 export function drawClockRows(reservation:Source,deliveryId:string,actual:Date,pricing:{policyVersion:string}){
  const {id,startsAt,endsAt,segmentMonths}=reservation;
+ if(pricing.policyVersion===flexRule){
+  flexTerms(segmentMonths);
+  valid(id&&deliveryId&&actual>=startsAt&&actual<endsAt&&+endsAt===+startsAt+flexMillis.period);
+  return [flexClockRow(id,deliveryId,+actual,1,pricing)];
+ }
  valid(id&&deliveryId&&pricing.policyVersion===blindBoxR4RuleVersion&&actual>=startsAt&&actual<endsAt&&
   serviceBounds(+startsAt,segmentMonths).at(-1)!.end===+endsAt);
  const anchor=+actual,limit=+endsAt;
@@ -27,6 +34,16 @@ export function drawClockRows(reservation:Source,deliveryId:string,actual:Date,p
  });
 }
 
+// A future month is not opened by the initial payment. A real delivery
+// (or a prepaid continuation) provides its own exact instant.
+export function flexClockRow(reservationId:string,deliveryId:string,anchor:number,month:number,pricing:{policyVersion:string}){
+ valid(reservationId&&deliveryId&&Number.isSafeInteger(anchor)&&anchor>0&&Number.isInteger(month)&&month>0&&month<=12&&pricing.policyVersion===flexRule);
+ const limit=anchor+flexMillis.period;
+ const drawClock={schema:'PAID_USAGE_30D_V1',reservationId,deliveryId,anchor,limit,month};
+ const endDate=new Date(shanghaiDay(new Date(limit)));
+ return {sequence:month,startDate:new Date(shanghaiDay(new Date(anchor))),endDate,effectiveEndDate:endDate,pricingSnapshot:{...pricing,drawClock}};
+}
+
 export function drawUsageBoundary(p:Row){
  const pricing=p.pricingSnapshot as {policyVersion?:string;drawClock?:any;baseAllowanceKm?:number}|null;
  const hasPause=p.drawPauseEventId!=null||p.drawPauseAt!=null||p.drawPauseAllowanceKm!=null;
@@ -34,6 +51,14 @@ export function drawUsageBoundary(p:Row){
   valid(!hasPause);return null;
  }
  const c=pricing.drawClock;
+ if(pricing.policyVersion===flexRule){
+  valid(c?.schema==='PAID_USAGE_30D_V1'&&typeof c.deliveryId==='string'&&typeof c.reservationId==='string'&&!hasPause);
+  const slot=flexClockRow(c.reservationId,c.deliveryId,c.anchor,c.month,{policyVersion:flexRule});
+  valid(p.sequence===slot.sequence&&p.startDate&&+p.startDate===+slot.startDate&&p.endDate&&+p.endDate===+slot.endDate&&
+   p.effectiveEndDate&&+p.effectiveEndDate===+slot.endDate&&c.limit===slot.pricingSnapshot.drawClock.limit);
+  return {start:c.anchor as number,end:c.limit as number,nominalEnd:c.limit as number,limited:false,pause:undefined,
+   anchor:c.anchor as number,deliveryId:c.deliveryId as string,reservationId:c.reservationId as string};
+ }
  valid(pricing.policyVersion===blindBoxR4RuleVersion&&c?.schema==='ACTUAL_DELIVERY_V1'&&
   typeof c.deliveryId==='string'&&c.deliveryId&&typeof c.reservationId==='string'&&c.reservationId&&
   c.month===p.sequence&&Number.isSafeInteger(c.limit)&&c.limit>c.anchor);
@@ -59,7 +84,7 @@ export function drawUsageBoundary(p:Row){
 /** A date-only R4 snapshot is still readable. Do not guess a midnight handover. */
 export function needsDrawClock(p:Row & {account?:{policyVersion?:string}}){
  const pricing=p.pricingSnapshot as {policyVersion?:string}|null;
- return (pricing?.policyVersion===blindBoxR4RuleVersion||p.account?.policyVersion===blindBoxR4RuleVersion)
+ return (isDrawRule(pricing?.policyVersion)||isDrawRule(p.account?.policyVersion))
   &&!drawUsageBoundary(p);
 }
 

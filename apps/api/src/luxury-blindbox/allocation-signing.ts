@@ -8,8 +8,9 @@ import type {ArchiveParty} from '../offline-documents/parties';
 import {readLuxuryAgreementSnapshot} from '../partners/simple-agreements';
 import {allocationDocumentKinds,allocationDocumentLabels,type AllocationDocumentKind} from './allocation-document-kinds';
 import {approvedBlindBoxDocument,parseBlindBoxPackageSnapshot,type BlindBoxPackageSnapshot} from './package-policy';
-import {matchesBlindBoxR4Ref,matchesBlindBoxR4Document,blindBoxR4Texts} from './r4-documents';
-import {requireSignedBlindBoxR4} from './r4-contract';
+import {drawRelease,releaseByType} from './draw-release';
+import {flexRule,flexTerms} from './flex-policy';
+import {requireSignedDraw} from './r4-contract';
 import type {DrawCandidateSnapshot} from './draw';
 import {rotationProof} from './rotation-policy';
 import {parseBlindBoxR4Terms} from './r4-order-terms';
@@ -26,7 +27,7 @@ export async function readAllocationSigningSource(tx:Tx,allocationId:string){
  const draw=row?.draws.at(-1);
  ensure(row&&row.status==='CONFIRMED'&&row.currentVehicleId&&draw&&draw.vehicleId===row.currentVehicleId&&draw.holdId===row.currentHoldId&&
   draw.revision+1===row.revision&&draw.modelKey===row.currentModelKey,409,'BLIND_BOX_DOCUMENT_VEHICLE_REQUIRED','请先由客户确认本次抽取的实车');
- const signed=await requireSignedBlindBoxR4(tx,row.orderId);
+ const signed=await requireSignedDraw(tx,row.orderId);
  ensure(signed.appId===row.appId&&signed.customerId===row.customerId&&signed.contractId===row.contractId&&signed.ruleVersionId===row.ruleVersionId,
   409,'BLIND_BOX_ALLOCATION_DOCUMENT_SOURCE','配车单与本次已签合同不匹配');
  const plan=row.order.finalPlanSnapshot as any,pkg=parseBlindBoxPackageSnapshot(plan.blindBoxPackageSnapshot);
@@ -67,7 +68,9 @@ export async function readAllocationSigningSource(tx:Tx,allocationId:string){
  const depositPaid=depositPayments.reduce((sum,p)=>sum+p.amount,0);
  const depositAvailable=depositPayments.reduce((sum,p)=>sum+depositPaymentCapacity(p,p.depositApplications),0);
  const deadline=prior?await readEffectiveRotationDeadline(tx,prior):null;
+ const flex=pkg.ruleVersionId===flexRule;
  const facts={
+  ...(flex?{term: flexTerms(plan.months)}:{}),
   orderId:row.orderId,customerId:row.customerId,allocationId:row.id,allocationRevision:row.revision,mainContractId:row.contractId,mainNumber:base.archiveVersion.contractNumber,
   packageName:pkg.name,packageVersion:pkg.version,poolVersionId:row.poolVersionId,packageHash:pkg.snapshotHash,ruleVersionId:pkg.ruleVersionId,
   segmentId,segmentEndAt:segment.endsAt.toISOString(),startsAt:row.startsAt.toISOString(),endsAt:row.endsAt.toISOString(),confirmedAt:row.updatedAt.toISOString(),
@@ -106,7 +109,8 @@ export async function allocationPreparation(tx:Tx,kind:AllocationDocumentKind,al
  ensure(source.kinds.includes(kind),409,'BLIND_BOX_ALLOCATION_DOCUMENT_KIND','请按实际出租方选择本次配车文书');
  const role=allocationDocumentLabels[kind].role,ref=source.package.documents[role];
  const doc=await tx.legalDocument.findUniqueOrThrow({where:{id:ref.id}});
- ensure(matchesBlindBoxR4Ref(role,ref)&&matchesBlindBoxR4Document(role,doc)&&
+ const release=drawRelease(source.package.ruleVersionId);
+ ensure(release.matchesRef(role,ref)&&release.matches(role,doc)&&
   canonicalHash(approvedBlindBoxDocument(doc,role,new Date())??null)===canonicalHash(ref),409,'BLIND_BOX_ALLOCATION_DOCUMENT_TEMPLATE','请启用本单冻结的配车文书版本');
  const archive=await tx.documentArchive.findUnique({where:{subjectType_subjectId_kind:{subjectType,subjectId:allocationId,kind}}});
  const contract=archive?await tx.contract.findFirst({where:{kind,offlineArchiveId:archive.id,orderId:f.orderId,customerId:f.customerId},orderBy:{createdAt:'desc'},include:{electronicTask:{include:{parties:true}}}}):null;
@@ -125,10 +129,11 @@ type DeliveryBinding=Pick<AllocationFacts,typeof bindingFields[number]>;
 
 export function assertFrozenAllocationDocument(kind:AllocationDocumentKind,ref:FrozenTemplate,version:FrozenVersion,identity:DeliveryBinding){
  const role=allocationDocumentLabels[kind].role;
- const scope=version.scopeSnapshot as {templateHash?:string;allocationDocument?:{kind:string;allocationId:string;template:unknown;facts?:DeliveryBinding}}|null;
+ const scope=version.scopeSnapshot as {templateHash?:string;allocationDocument?:{kind:string;allocationId:string;template:unknown;facts?:DeliveryBinding&{ruleVersionId?:string}}}|null;
  const document=scope?.allocationDocument,facts=document?.facts;
- ensure(matchesBlindBoxR4Ref(role,ref)&&version.templateId===ref.id&&version.templateVersion===ref.version&&
-  scope?.templateHash===hash(blindBoxR4Texts[role].content)&&document?.kind===kind&&document.allocationId===identity.allocationId&&
+ const release=releaseByType(role,ref.type);
+ ensure(release?.matchesRef(role,ref)&&(facts?.ruleVersionId===release.rule||(!facts?.ruleVersionId&&release.rule!==flexRule))&&version.templateId===ref.id&&version.templateVersion===ref.version&&
+  scope?.templateHash===hash(release.texts[role].content)&&document?.kind===kind&&document.allocationId===identity.allocationId&&
   canonicalHash(document.template??null)===canonicalHash(ref)&&facts&&bindingFields.every(field=>facts[field]===identity[field])&&
   Array.isArray(version.partiesSnapshot)&&canonicalHash({kind,ref,facts,parties:version.partiesSnapshot})===version.businessSnapshotHash,
   409,'BLIND_BOX_DELIVERY_DOCUMENT_SOURCE','签署时冻结的文书、实车、保险披露或出租方与本次交付不一致');
