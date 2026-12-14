@@ -65,6 +65,8 @@ function flexView(raw){
  check(b.totalLeftMs===(expired||b.state==='TERMINATED'?0:total*period-b.usedMs)&&
   b.paidLeftMs===Math.min(b.totalLeftMs,Math.max(0,b.paidMonths*period-b.usedMs))&&
   (b.rotationAt===null?b.noticeBy===null:instant(b.rotationAt)&&b.rotationAt>=b.firstAt+period&&b.noticeBy===b.rotationAt-3*day)&&
+  (b.retainedUntil==null||instant(b.retainedUntil)&&b.rotationAt&&b.retainedUntil>b.rotationAt&&b.retainedUntil<=b.expiresAt&&
+   b.retainedUntil<=b.asOf+b.totalLeftMs)&&
   (paused?instant(b.earliestResumeAt):b.earliestResumeAt===null));
  check(Array.isArray(segments[0].months)&&segments[0].months.length<=b.paidMonths);
  const months=segments[0].months.map((m,i)=>{
@@ -77,6 +79,7 @@ function flexView(raw){
  return {flex:true,status:flexStates[b.state],state:b.state,total,first:pending?'交付后起算':clock(b.firstAt),
   expiresAt:pending?'首次交付起 '+b.validityMonths+' 个月内':clock(b.expiresAt),basis:'每月 '+number(kilometers)+' 公里',
   totalLeft:span(b.totalLeftMs),paidLeft:span(b.paidLeftMs),continuous:span(b.continuousMs),
+  retained:b.retainedUntil?clock(b.retainedUntil):'',
   rotation:b.rotationAt===null?'':clock(b.rotationAt),resume:paused?clock(b.earliestResumeAt):'',
   lastUse:b.totalLeftMs<period,paidMs:b.paidLeftMs,remainingMs:b.totalLeftMs,expiryMs:b.expiresAt,earliestMs:b.earliestResumeAt,
   paidMonths:b.paidMonths,months,focus:months.length,asOf:clock(b.asOf),
@@ -210,4 +213,4 @@ function resumeView(row,view,scarce=row?.window?.scarce){
   from,through,earliest:clock(from),start:clock(from).slice(0,10).replace(/\./g,'-'),end:clock(through).slice(0,10).replace(/\./g,'-')},
   selectedAt<=through?selectedAt:from);
 }
-module.exports={calendar,resumeView,nextMonth,checkedBill,pauseView,selectPause};
+module.exports={clock,calendar,resumeView,nextMonth,checkedBill,pauseView,selectPause};

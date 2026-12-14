@@ -5,7 +5,7 @@ import {useRead} from './workspace';
 
 const labels={PENDING:'待首次交付',ACTIVE:'用车中',RETURNED:'已收车',PAUSED:'已暂停',USED:'时长已用完',EXPIRED:'已到期',TERMINATED:'已解除'};
 type Time={state:keyof typeof labels;totalLeftMs:number;paidLeftMs:number;paidMonths:number;usedMs:number;unpaidUsedMs:number;continuousMs:number;
- earliestResumeAt:number|null;rotationAt:number|null;asOf:number;firstAt:number|null;expiresAt:number|null;validityMonths:number;
+ earliestResumeAt:number|null;rotationAt:number|null;retainedUntil?:number|null;asOf:number;firstAt:number|null;expiresAt:number|null;validityMonths:number;
  entitlementDays:number;subscriptionMonths:number;minimumShortfallMonths:number;expiredMs:number};
 type Usage={month:number;from:number;to:number;usedMs:number;verifiedKm:number;readingPending:boolean;drives:number;allowance:number};
 export type DrawLedger={ruleVersionId:'BLIND_BOX_FLEX_30D_V1';orderId:string;total:number;minimum:number;kilometers:number;balance:Time;
@@ -22,6 +22,8 @@ function verify(v:DrawLedger){
  if(!b||!Object.hasOwn(labels,b.state)||![3,6,12].includes(v.total)||v.minimum!==3||b.subscriptionMonths!==v.total||
    b.validityMonths!==(v.total===12?15:12)||b.entitlementDays!==v.total*30||v.segments.length!==1||
    ![b.usedMs,b.totalLeftMs,b.continuousMs,b.paidLeftMs,b.paidMonths,b.asOf,b.unpaidUsedMs].every(n=>Number.isSafeInteger(n)&&n>=0)||
+   b.retainedUntil!=null&&(!Number.isSafeInteger(b.retainedUntil)||!b.rotationAt||b.retainedUntil<=b.rotationAt||
+    !b.expiresAt||b.retainedUntil>b.expiresAt||b.retainedUntil>b.asOf+b.totalLeftMs)||
    b.paidMonths>v.total||b.usedMs>v.total*30*day||b.totalLeftMs!==(['EXPIRED','TERMINATED'].includes(b.state)?0:v.total*30*day-b.usedMs)||
    b.paidLeftMs!==Math.min(b.totalLeftMs,Math.max(0,b.paidMonths*30*day-b.usedMs))||
    !Array.isArray(months)||months.length>b.paidMonths||months.some((m,i)=>m.month!==i+1||m.allowance!==v.kilometers||
@@ -59,7 +61,7 @@ export function DrawBalance({v,reload}:{v:DrawLedger;reload:()=>void}){
     [b.state==='ACTIVE'?'本次连续用车':'本次启用已用',duration(b.continuousMs)],['累计已付',b.paidMonths+' 个月']].map(([key,value])=>
      <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
   <p className="draw-ledger-dates">{b.expiresAt?<span>有效至 {stamp(b.expiresAt)}</span>:<span>首次实际交付起 {b.validityMonths} 个月内有效</span>}
-   {b.rotationAt&&<span>本车满 720 小时　{stamp(b.rotationAt)}</span>}{b.earliestResumeAt&&<span>最早恢复　{stamp(b.earliestResumeAt)}</span>}</p>
+   {b.rotationAt&&<span>本车满 720 小时　{stamp(b.rotationAt)}</span>}{b.retainedUntil&&<span>已确认留用至　{stamp(b.retainedUntil)}</span>}{b.earliestResumeAt&&<span>最早恢复　{stamp(b.earliestResumeAt)}</span>}</p>
   {b.state==='EXPIRED'&&<p className="draw-ledger-warning">到期失效 {duration(b.expiredMs)}，最低付费承诺待核对 {b.minimumShortfallMonths} 个月。</p>}
   {!b.paidLeftMs&&b.totalLeftMs>0&&b.paidMonths>0&&<Next key={b.asOf} orderId={v.orderId} sequence={b.paidMonths+1}/>}
   {!!v.segments[0].months.length&&<ol>

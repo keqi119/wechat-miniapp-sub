@@ -36,6 +36,7 @@
         <view wx:if="{{view.resume}}" class="pair"><text>最早恢复时间</text><text>{{view.resume}}</text></view>
         <view wx:if="{{view.state === 'ACTIVE'}}" class="pair"><text>本次连续用车</text><text>{{view.continuous}}</text></view>
         <view wx:if="{{view.rotation}}" class="pair"><text>本车满 30 天</text><text>{{view.rotation}}</text></view>
+        <view wx:if="{{view.retained}}" class="pair"><text>已确认留用至</text><text>{{view.retained}}</text></view>
       </view>
       <view wx:if="{{pause || pauseError}}" class="pause-plan" id="plan-pause">
         <view class="heading"><text>{{pause.title || '暂停用车'}}</text><text wx:if="{{pause.request || pause.withdraw}}">免费</text></view>

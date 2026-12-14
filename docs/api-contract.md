@@ -1,5 +1,13 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 随机抽卡的原车留用 1.4.31
+
+新版 30 天计月订单使用 GET /api/{customer|admin}/luxury/blind-box/orders/:id/flex-stay。返回 state、actions、revision、sourceHash、startsAt、requestThrough、endsAt 和 estimatedFen 等。起点取实车轮换截止或已生效的留用届满时刻，申请不得超出该段剩余权益、有效期或已确认的更早暂停安排。时间为 Unix 毫秒，费用为整数分。运营端按权限查看订单和实车，客户仅能读取所属应用本人的订单。
+
+POST 同路径须携带 action、revision、sourceHash 和 idempotencyKey。客户 REQUEST 提交 endsAt，报价前可 WITHDRAW。运营 DECLINE 提供 reason，或在复核合格车源与交接安排后 OFFER 提供 handoverLocation，生成独立留用报价，随后由客户通过原有 retentions 流程确认并签署 B04。操作留痕并核验版本、归属和业务开关。申请、运营报价和支付订阅费均不能代替双方确认及所需签署。
+
+余额中的 rotationAt 表示本车满 720 小时的原始时间，retainedUntil 单列有效留用期限。判断留用中能否开启下一付费月时，复核本车、本次交付与有效签署档案的对应关系。实际留用仍占订阅时长，另按每天 999 元按实际分钟合计计租，不收 800 元服务费，不适用超期宽限。留用结束不会自动延长订阅有效期。
+
 ## 随机抽卡的恢复预约与再次交付 1.4.30
 
 只适用已签累计 30 天计月条款的随机抽卡订单。GET /api/{customer|admin}/luxury/blind-box/orders/:id/flex-resume 根据归属或运营权限返回 state、actions、revision、sourceHash、普通和稀缺预约窗口 window 与 rareWindow、剩余总时长 totalLeftMs、已付未用 paidLeftMs、到期时点及适用的预约和配车信息。客户响应不返回内部库存清单。普通预约使用有效排期日历提前 3 个工作日，稀缺安排提前 7 个自然日。正常暂停还需满足自实际收车起至少 7 天。按证据核准的非自愿中断另行处理。无可用日历或到期后不得开放相应预约。

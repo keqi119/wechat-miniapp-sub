@@ -32,6 +32,10 @@ async function continuedUse(tx:Tx,p:DrawUse,s:FlexBalance):Promise<NextUse|null>
   // Time still available on the present VIN (e.g. a resumed part-used month).
   // An unsigned stay after its deadline must never be converted into a renewal.
   const from=s.asOf-s.unpaidUsedMs;
+  if(from>=+c.rotationDueAt){
+   const slot=await (await import('./retention-advance')).retainedSlot(tx,c,from,s.asOf);
+   return slot?{kind:'ACTIVE',from,allocationId:c.allocationId,...slot}:null;
+  }
   return {kind:'ACTIVE',proof:c.deliveryHandoverId,allocationId:c.allocationId,
    from,until:Math.min(+c.rotationDueAt,+c.segmentEndAt,from+flexMillis.period)};
  }

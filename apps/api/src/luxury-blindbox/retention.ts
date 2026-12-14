@@ -11,7 +11,9 @@ import {readLuxuryAgreementSnapshot} from '../partners/simple-agreements';
 import {depositApplicationInclude,depositPaymentCapacity} from '../billing/deposit-applications';
 import {lockOrder} from '../offline-documents/readiness';
 import {archiveCommand} from '../offline-documents/command';
-import {requireSignedBlindBoxR4} from './r4-contract';
+import {requireSignedDraw} from './r4-contract';
+import {flexRule} from './flex-policy';
+import {drawRelease} from './draw-release';
 import {verifiedCustodyHead} from './custody-chain';
 import {requireDeliverySupply} from './retention-supply';
 import {parseBlindBoxPackageSnapshot} from './package-policy';
@@ -26,9 +28,9 @@ export const retentionInput=z.object({custodyId:initialId,startsAt:instant,endsA
 export const retentionConfirmation=z.object({revision:z.number().int().nonnegative(),sourceHash:z.string().regex(/^[a-f0-9]{64}$/),idempotencyKey:key}).strict();
 export const retentionBillType='BLIND_BOX_RETENTION_RENT';
 const fmt=(at:Date)=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium',hourCycle:'h23'}).format(at);
-export async function retentionSource(tx:any,orderId:string,input:Pick<z.infer<typeof retentionInput>,'custodyId'|'startsAt'|'endsAt'|'handoverLocation'>,now:Date,except?:string){
+export async function retentionSource(tx:any,orderId:string,input:Pick<z.infer<typeof retentionInput>,'custodyId'|'startsAt'|'endsAt'|'handoverLocation'>,now:Date,except?:string,stayRequestHash?:string){
  await lockOrder(tx,orderId);
- const signed=await requireSignedBlindBoxR4(tx,orderId);
+ const signed=await requireSignedDraw(tx,orderId);
  const order=await tx.order.findUniqueOrThrow({where:{id:orderId}});
  const custody=await tx.luxuryBlindBoxCustody.findFirst({where:{id:input.custodyId,orderId,customerId:signed.customerId,contractId:signed.contractId}});
  ensure(custody&&!custody.returnedAt&&order.status==='ACTIVE'&&order.currentAssignmentId===custody.assignmentId,409,'BLIND_BOX_RETENTION_CUSTODY','留用只可办理当前实际在用车辆');
@@ -67,10 +69,28 @@ export async function retentionSource(tx:any,orderId:string,input:Pick<z.infer<t
  const depositAvailable=depositPayments.reduce((n:number,p:any)=>n+depositPaymentCapacity(p,p.depositApplications),0);
  const template=await tx.legalDocument.findUnique({where:{id:pkg.documents.designated.id}});
  retentionBody(template,'VEHICLE_SWAP',true);
- ensure(template.version===pkg.documents.designated.version,409,'BLIND_BOX_RETENTION_TEMPLATE');
+ ensure(template.type===pkg.documents.designated.type&&template.version===pkg.documents.designated.version&&
+  drawRelease(signed.ruleVersionId).matchesRef('designated',pkg.documents.designated),409,'BLIND_BOX_RETENTION_TEMPLATE');
  const terms=parseBlindBoxR4Terms(plan.blindBoxQuote.orderTerms,plan.months);
  const preview=previewRetentionRent({vehicleId,handoverId:custody.deliveryHandoverId,returnedAt:null,deliveredAt:+custody.deliveredAt,serviceEndAt:+custody.segmentEndAt},+startsAt,+endsAt);
- const source={kind:'R4_RETENTION',...(crossSupply?{crossSupply}:{}),orderId,customerId:signed.customerId,contractId:signed.contractId,packageHash:pkg.snapshotHash,packageName:pkg.name,
+ let duration;
+ if(signed.ruleVersionId===flexRule){
+  const proof=await (await import('./segment-source')).verifiedDrawUse(tx,orderId,now);
+  const pause=await (await import('./flex-pause-events')).pauseLog(tx,proof);
+  const request=(await (await import('./flex-stay-events')).stayLog(tx,pause.head)).byCar.get(custody.id);
+  if(!except)ensure(request?.action==='REQUEST'?request.eventHash===stayRequestHash:!stayRequestHash,
+   409,'DRAW_STAY_PENDING','请从客户原车留用申请核对时间并出具报价');
+  if(pause.last?.action==='APPROVE'){
+   const plan=pause.last.source as {plannedAt:number};
+   ensure(+endsAt<=plan.plannedAt,409,'DRAW_STAY_PAUSE','留用不能超过已安排的暂停交还时间');
+  }
+  const {balance:b}=await (await import('./flex-account')).flexAccount(tx,proof,now,false,pause);
+  const remainingAtStartMs=b.totalLeftMs-(+startsAt-+now);
+  ensure(b.state==='ACTIVE'&&proof.custodies.at(-1)?.id===custody.id&&b.expiresAt&&+endsAt<=b.expiresAt&&
+   +endsAt-+startsAt<=remainingAtStartMs,409,'DRAW_RETENTION_DURATION','留用须在剩余订阅用时和原使用有效期内');
+  duration={remainingAtStartMs,expiresAt:b.expiresAt};
+ }
+ const source={...(duration?{kind:'R5_RETENTION',duration,...(stayRequestHash?{stayRequestHash}:{})}:{kind:'R4_RETENTION'}),...(crossSupply?{crossSupply}:{}),orderId,customerId:signed.customerId,contractId:signed.contractId,packageHash:pkg.snapshotHash,packageName:pkg.name,
   custodyId:custody.id,segmentId:custody.segmentReservationId,deliveryId:custody.deliveryHandoverId,vehicleId,vin:custody.vin,plate:car.plateNumber,
   model:car.modelDefinition.name,year:car.modelDefinition.modelYear,ownerId:owner.id,ownerName:owner.name,agreementId:agreement.agreementVersionId,agreementHash:agreement.contentHash,
   ...(agreement.luxuryTerm?{cooperationTermHash:agreement.luxuryTerm.termHash,cooperationArchiveId:agreement.luxuryTerm.archiveVersionId}:{}),
@@ -80,10 +100,10 @@ export async function retentionSource(tx:any,orderId:string,input:Pick<z.infer<t
   returnPlan:+endsAt===+custody.segmentEndAt?'用车段末归还原车':'原套餐内正常轮换，提前72小时通知并提供可执行的交接安排',collection:{payee:terms.payee,collectionAgent:terms.collectionAgent,refundPayer:terms.refundPayer,refundAgent:terms.refundAgent,channel:terms.channel,authorityReference:terms.authorityReference}};
  return {source,sourceHash:canonicalHash(source),order,custody,template};
 }
-export async function createRetentionOffer(tx:any,orderId:string,body:unknown,actor:{id:string;role:string},now:Date){
+export async function createRetentionOffer(tx:any,orderId:string,body:unknown,actor:{id:string;role:string},now:Date,stayRequestHash?:string){
  const input=retentionInput.parse(body);
  return archiveCommand(tx,actor,orderId,'BLIND_BOX_RETENTION_OFFER',{...input,startsAt:input.startsAt.toISOString(),endsAt:input.endsAt.toISOString()},async()=>{
-  const {source,sourceHash}=await retentionSource(tx,orderId,input,now);
+  const {source,sourceHash}=await retentionSource(tx,orderId,input,now,undefined,stayRequestHash);
   const existing=await tx.luxuryBlindBoxRetention.findUnique({where:{orderId_sourceHash:{orderId,sourceHash}}});
   if(existing)return {id:existing.id,revision:existing.revision,status:existing.status};
   const offer=await tx.luxuryBlindBoxRetention.create({data:{id:'b04_'+randomUUID(),orderId,customerId:source.customerId,custodyId:source.custodyId,vehicleId:source.vehicleId,ownerId:source.ownerId,
@@ -93,7 +113,7 @@ export async function createRetentionOffer(tx:any,orderId:string,body:unknown,ac
  });
 }
 export async function verifyRetentionOffer(tx:any,offer:any,at:Date){
- const verified=await retentionSource(tx,offer.orderId,{custodyId:offer.custodyId,startsAt:offer.startsAt,endsAt:offer.endsAt,handoverLocation:offer.source.handoverLocation},at,offer.id);
+ const verified=await retentionSource(tx,offer.orderId,{custodyId:offer.custodyId,startsAt:offer.startsAt,endsAt:offer.endsAt,handoverLocation:offer.source.handoverLocation},at,offer.id,offer.source.stayRequestHash);
  ensure(verified.sourceHash===offer.sourceHash&&canonicalHash(offer.source)===offer.sourceHash,409,'BLIND_BOX_RETENTION_CHANGED','车辆、档期、保险或商务条件有变化，请重新报价确认');
  return verified;
 }

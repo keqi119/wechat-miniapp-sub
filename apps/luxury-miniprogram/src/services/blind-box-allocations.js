@@ -150,14 +150,15 @@ function createBlindBoxAllocationApi(config, request, platform) {
     check(revision(sequence)&&sequence>=2&&sequence<=12&&sha256(sourceHash)&&text(idempotencyKey));
     return call('POST',path,{sequence,sourceHash,idempotencyKey});
   }
-  async function drawPause(id,input){
+  async function period(id,input,stay=false){
     check(typeof id==='string' && /^[\w-]{1,128}$/.test(id));
-    const path=base+'orders/'+pathId(id)+'/flex-pause';
+    const path=base+'orders/'+pathId(id)+(stay?'/flex-stay':'/flex-pause');
     if(input===undefined)return call('GET',path);
-    const {action,revision:r,sourceHash,idempotencyKey,plannedAt}=input;
+    const {action,revision:r,sourceHash,idempotencyKey}=input;
+    const field=stay?'endsAt':'plannedAt',stamp=input[field];
     check(revision(r)&&sha256(sourceHash)&&text(idempotencyKey)&&
-      (action==='WITHDRAW'||action==='REQUEST'&&Number.isSafeInteger(plannedAt)));
-    return call('POST',path,{action,revision:r,sourceHash,idempotencyKey,...(action==='REQUEST'?{plannedAt}:{})});
+      (action==='WITHDRAW'||action==='REQUEST'&&Number.isSafeInteger(stamp)));
+    return call('POST',path,{action,revision:r,sourceHash,idempotencyKey,...(action==='REQUEST'?{[field]:stamp}:{})});
   }
   async function drawResume(id,input){
     check(typeof id==='string'&&/^[\w-]{1,128}$/.test(id));
@@ -168,6 +169,6 @@ function createBlindBoxAllocationApi(config, request, platform) {
       (action==='WITHDRAW'||action==='REQUEST'&&Number.isSafeInteger(plannedAt)&&text(location)&&typeof scarce==='boolean'));
     return call('POST',path,{action,revision:r,sourceHash,idempotencyKey,...(action==='REQUEST'?{plannedAt,location,scarce}:{})});
   }
-  return {getDrawServiceMonths,drawResume,drawAdvance,drawPause,designationOrders,designationRequest,getRotationNotices:inbox,getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
+  return {getDrawServiceMonths,drawResume,drawAdvance,drawPause:(id,p)=>period(id,p),drawStay:(id,p)=>period(id,p,true),designationOrders,designationRequest,getRotationNotices:inbox,getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
 }
 module.exports={createBlindBoxAllocationApi};

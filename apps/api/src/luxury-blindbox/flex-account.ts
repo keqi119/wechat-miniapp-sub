@@ -1,5 +1,6 @@
 import type {Prisma} from '@prisma/client';
 import {ensure} from '../common/errors';
+import {readEffectiveRotationDeadline} from './retention-policy';
 import {pauseLog} from './flex-pause-events';
 import {flexBalance,flexRule,type FlexEvent} from './flex-policy';
 import {parseBlindBoxPackageSnapshot} from './package-policy';
@@ -41,8 +42,12 @@ export async function flexAccount(tx:Tx,proof:DrawUse,at:Date,customer:boolean,v
  const history=verified??await pauseLog(tx,proof);
  const balance=flexBalance(r.segmentMonths,orderFlexEvents([...events,...history.events],receipts),+at);
  const months=await flexMonthViews(tx,proof,balance);
+ const c=proof.custodies.at(-1);
+ const deadline=c&&!c.returnedAt&&balance.rotationAt===+c.rotationDueAt&&balance.state==='ACTIVE'?
+  +(await readEffectiveRotationDeadline(tx,c)):null;
+ const retainedUntil=deadline&&balance.rotationAt&&deadline>balance.rotationAt?deadline:null;
  return {ruleVersionId:flexRule,total:balance.subscriptionMonths,minimum:balance.minimumMonths,kilometers:pkg.kilometersPerMonth,
-  effective:balance.firstAt,expiresAt:balance.expiresAt,expired:balance.state==='EXPIRED',balance,
+  effective:balance.firstAt,expiresAt:balance.expiresAt,expired:balance.state==='EXPIRED',balance:{...balance,retainedUntil},
   ...(customer?{}:{orderId:order.id}),segments:[{...(customer?{}:{id:r.id}),state:balance.firstAt===null?'NOT_DELIVERED':balance.state,
     reservedFrom:+r.startsAt,delivered:balance.firstAt,months}]};
 }

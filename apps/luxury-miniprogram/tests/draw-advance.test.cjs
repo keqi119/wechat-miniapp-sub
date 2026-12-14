@@ -15,6 +15,16 @@ function drawLedger(days=40,paid=2){
  return {ruleVersionId:'BLIND_BOX_FLEX_30D_V1',total:3,minimum:3,kilometers:1500,effective:first,expiresAt,expired:false,
   balance,segments:[{state:balance.state,delivered:first,reservedFrom:first-60_000,months}]};
 }
+test('R5 retains the initial 720h clock while showing the separately confirmed later return',()=>{
+ const r=drawLedger(),b=r.balance;
+ b.retainedUntil=b.rotationAt+7200000;
+ assert.equal(model.calendar(r).retained,'2027.04.01 11:00');
+ assert.equal(model.calendar(r).rotation,'2027.04.01 09:00');
+ b.retainedUntil=b.rotationAt-1;
+ assert.throws(()=>model.calendar(r));
+ b.retainedUntil=b.expiresAt+1;
+ assert.throws(()=>model.calendar(r));
+});
 const intent={state:'DUE',sequence:2,amountFen:4_512_300,until:Date.parse('2027-04-02T09:00:00+08:00'),enabled:true,sourceHash:'f'.repeat(64)};
 test('a signed R5 plan exposes insurance, current time and renewal routes only to this session',async()=>{
  const calls=[],session={token:'test',customer:{id:'a'},expiresAt:'2099-01-01'};
