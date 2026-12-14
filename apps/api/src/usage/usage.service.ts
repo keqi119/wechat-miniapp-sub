@@ -45,10 +45,14 @@ function periodDue(period:any,at:Date){
  return boundary?boundary.end<=+at:day(period.effectiveEndDate)<=shanghaiDay(at);
 }
 export function periodView(period:any,now:Date,orderStatus:string,financial=false,operational=false,pricing?:UsagePricing){
- const missing=needsDrawClock(period)||pricing?.policyVersion===blindBoxR4RuleVersion&&!drawUsageBoundary(period);
+ const draw=drawUsageBoundary(period);
+ const pause=draw?.pause;
+ const missing=needsDrawClock(period)||pricing?.policyVersion===blindBoxR4RuleVersion&&!draw;
  const due=!missing&&periodDue(period,now),boundary=monthlyBoundary(period),active=!missing&&['ACTIVE','SETTLING'].includes(orderStatus);
  const fields=['id','orderId','sequence','serviceStageId','stageSequence','revision','startReadingKm','endReadingKm','usedKm','baseUsedKm','packUsedKm','excessKm','excessAmount','billId','readingId','reviewNote','settledAt','createdAt'] as const;
- return {...(boundary?{effectiveEndAt:new Date(boundary.end).toISOString()}:{}),...Object.fromEntries(fields.map(k=>[k,period[k]])) as Record<(typeof fields)[number],any>,...(pricing?usagePricingView(pricing):{}),...(pricing&&isQuarterlyPricing(pricing)?{isReadingOnly:true,settlementActionLabel:'冻结本月读数，季度统一结算'}:{}),startDate:day(period.startDate),endDate:day(period.endDate),effectiveEndDate:day(period.effectiveEndDate),status:period.status==='OPEN'&&due?'AWAITING_READING':period.status,canSubmit:!(boundary&&boundary.start===boundary.end)&&['OPEN','AWAITING_READING'].includes(period.status)&&due&&active,canSettle:financial&&!drawUsageBoundary(period)?.limited&&period.status==='READY'&&due&&active,canRequestEvidence:operational&&active&&['READY','REVIEW_PENDING'].includes(period.status)};
+ return {...(boundary?{effectiveEndAt:new Date(boundary.end).toISOString()}:{}),...Object.fromEntries(fields.map(k=>[k,period[k]])) as Record<(typeof fields)[number],any>,...(pricing?usagePricingView(pricing):{}),...(pricing&&isQuarterlyPricing(pricing)?{isReadingOnly:true,settlementActionLabel:'冻结本月读数，季度统一结算'}:{}),startDate:day(period.startDate),endDate:day(period.endDate),effectiveEndDate:pause?shanghaiDay(new Date(pause.returnedAt)):day(period.effectiveEndDate),
+  ...(pause?{approvedDrawPause:true,contractBaseAllowanceKm:pricing?.baseAllowanceKm,baseAllowanceKm:pause.allowance}:{}),
+  status:period.status==='OPEN'&&due?'AWAITING_READING':period.status,canSubmit:!(boundary&&boundary.start===boundary.end)&&['OPEN','AWAITING_READING'].includes(period.status)&&due&&active,canSettle:financial&&!missing&&!draw?.limited&&period.status==='READY'&&due&&active,canRequestEvidence:operational&&active&&!pause&&['READY','REVIEW_PENDING'].includes(period.status)};
 }
 /** Customer-safe money facts are read from this purchase's bill, never a cached create response. */
 export function mileagePackView(p:any,bill:any,now:Date,currentPeriodId:string|undefined,activeScope:boolean){
@@ -152,13 +156,14 @@ export class UsageService {
     ensure(!await tx.usagePeriod.count({where:{orderId:p.orderId,sequence:{lt:p.sequence},status:{notIn:['SETTLED','CANCELLED']}}}),409,'MISSING_PRIOR_READING','之前月份尚未结算，不可跨月估算');
     const previous=p.sequence>1?await tx.usagePeriod.findFirst({where:{orderId:p.orderId,accountId:account.id,sequence:{lt:p.sequence},status:{not:'CANCELLED'}},orderBy:{sequence:'desc'}}):null;
     if(p.sequence>1)ensure(!previous&&pricing.policyVersion===segmentedMonthlyVersion&&p.segmentSequence===1||previous&&previous.status==='SETTLED'&&(pricing.policyVersion===segmentedMonthlyVersion&&previous.luxurySegmentId!==p.luxurySegmentId||previous.endDate.getTime()===p.startDate.getTime()&&previous.effectiveEndDate.getTime()===previous.endDate.getTime()),409,'USAGE_PERIOD_CONTINUITY','前一实际服务月与本月日期不连续，请先核对已生效租期');
-    if(pricing.policyVersion===blindBoxR4RuleVersion)await (await import('../luxury-blindbox/usage-guards')).verifyDrawMonth(tx,p,this.clock());
+    const drawAllowance=pricing.policyVersion===blindBoxR4RuleVersion?
+     await (await import('../luxury-blindbox/usage-guards')).verifyDrawMonth(tx,p,this.clock()):undefined;
     const segmented=(await segmentUsage(tx,p,previous))||gap,start=segmented?segmented.start:previous?.endReadingKm??p.startReadingKm;ensure(segmented||start!==null&&p.endReadingKm!==null&&p.endReadingKm>=start,409,'MILEAGE_REGRESSION','月界读数不完整或倒退');
     ensure(!await tx.mileagePurchase.count({where:{accountId:account.id,status:'REFUND_PENDING'}}),409,'PACK_REFUND_PENDING','里程包退款待核实，额度已冻结，请先核对渠道退款结果');
     await voidUnpaidQuotes(tx,account.id,account.returnedOn?undefined:p.sequence);
     const quarterly=isQuarterlyPricing(pricing);if(quarterly)ensure(!await tx.mileagePurchase.count({where:{accountId:account.id,status:{notIn:['VOID','REFUNDED']}}}),409,'QUARTERLY_PACK_UNSUPPORTED','季度用量不能使用月度里程包');
-    const allowance=await readSegmentPeriodAllowance(tx,p,pricing),used=segmented?segmented.used:p.endReadingKm!-start!,base=quarterly?0:Math.min(allowance,used);let rest=quarterly?0:used-base,packUsed=0;
-    const packs=quarterly||pricing.policyVersion===segmentedMonthlyVersion?[]:(await tx.mileagePurchase.findMany({where:{accountId:account.id,status:'ACTIVE',remainingKm:{gt:0},applicableFromSequence:{lte:p.sequence}},orderBy:[{paidAt:'asc'},{id:'asc'}]})).filter(pack=>packApplicableToPeriod(pack,p));
+    const allowance=drawAllowance??await readSegmentPeriodAllowance(tx,p,pricing),used=segmented?segmented.used:p.endReadingKm!-start!,base=quarterly?0:Math.min(allowance,used);let rest=quarterly?0:used-base,packUsed=0;
+    const packs=quarterly||pricing.policyVersion===segmentedMonthlyVersion||pricing.policyVersion===blindBoxR4RuleVersion?[]:(await tx.mileagePurchase.findMany({where:{accountId:account.id,status:'ACTIVE',remainingKm:{gt:0},applicableFromSequence:{lte:p.sequence}},orderBy:[{paidAt:'asc'},{id:'asc'}]})).filter(pack=>packApplicableToPeriod(pack,p));
     for(const pack of packs){const take=Math.min(rest,pack.remainingKm);if(!take)continue;await tx.mileagePurchase.update({where:{id:pack.id},data:{remainingKm:{decrement:take}}});await tx.mileageLedger.create({data:{accountId:account.id,packId:pack.id,periodId:id,type:'CONSUME',deltaKm:-take,sourceKey:`period:${id}:pack:${pack.id}`}});rest-=take;packUsed+=take;}
     const amount=usageExcessAmount(rest,pricing.excessPriceAmount);let billId:string|null=null;
     if(amount){const bill=await tx.bill.create({data:{orderId:p.orderId,customerId:account.customerId,type:'MILEAGE_EXCESS',luxurySegmentId:p.luxurySegmentId,sequence:p.sequence,amount,dueDate:new Date(shanghaiDay(this.clock())),description:`第${p.sequence}订阅月：已核验${used}公里，基础${base}公里，加购${packUsed}公里，超额${rest}公里×${pricing.excessPriceAmount}分`,createdBy:actorId,evidenceFileIds:segmented?segmented.evidence:(await tx.mileage.findUniqueOrThrow({where:{id:p.readingId!}})).fileIds}});billId=bill.id;}

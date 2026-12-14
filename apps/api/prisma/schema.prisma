@@ -1302,6 +1302,10 @@ model UsageAccount {
 }
 model UsagePeriod {
  luxurySegmentId String?
+ drawPauseEventId String? @unique(map:"UsagePeriod_drawPause_key")
+ drawPauseAt DateTime?
+ drawPauseAllowanceKm Int?
+ drawPauseEvent LuxuryBlindBoxPauseEvent? @relation(fields:[drawPauseEventId],references:[id],onUpdate:Restrict,onDelete:Restrict,map:"UsagePeriod_drawPause_fkey")
  segmentSequence Int?
  luxurySegment LuxuryServiceSegment? @relation(fields:[luxurySegmentId,orderId],references:[id,orderId],onDelete:Restrict,onUpdate:Restrict)
  serviceStageId String?
@@ -2426,6 +2430,7 @@ model LuxuryBlindBoxPackageVersion {
 
 // R4 B08 records customer intent, actual-receipt acceptance and operational review independently.
 model LuxuryBlindBoxPauseEvent {
+ finalUsagePeriod UsagePeriod?
  id String @id @default(cuid())
  reservationId String
  orderId String

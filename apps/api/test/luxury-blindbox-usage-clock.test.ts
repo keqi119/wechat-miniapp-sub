@@ -111,3 +111,34 @@ test('every row must match the verified physical assignment, odometer, and hando
   {endReadingKm:79},{endAt:second},{startAt:new Date(+split-1)}])assert.throws(()=>verify([x,{...y,...m}]));
  for(const m of [{endHandoverId:'another'},{endReadingKm:9410},{status:'OPEN'}])assert.throws(()=>verify([{...x,...m},y]));
 });
+
+test('approved R4 early receipt uses real time, rounds allowance up once and never changes the signed slot',()=>{
+ const periods=create();
+ const actual=d('2027-03-10');
+ const paused={...periods[1],status:'READY',drawPauseEventId:'approved-event',drawPauseAt:actual,drawPauseAllowanceKm:484};
+ const boundary=drawUsageBoundary(paused)!;
+ assert.equal(boundary.end,+actual);
+ assert.equal(boundary.nominalEnd,+d('2027-03-31'));
+ assert.equal(boundary.start,+second);
+ assert.equal(boundary.limited,false);
+ const asAdmin=(at:Date)=>periodView(paused,at,'ACTIVE',true,true,pricing as any) as any;
+ assert.equal(asAdmin(new Date(+actual-1)).canSettle,false);
+ assert.equal(asAdmin(actual).canSettle,true);
+ assert.equal(asAdmin(actual).canRequestEvidence,false);
+ assert.equal(asAdmin(actual).baseAllowanceKm,484);
+ assert.equal(asAdmin(actual).contractBaseAllowanceKm,1500);
+ assert.equal(asAdmin(actual).effectiveEndAt,actual.toISOString());
+ assert.equal(asAdmin(actual).effectiveEndDate,'2027-03-10');
+ assert.equal(asAdmin(actual).endDate,'2027-03-31');
+ assert.equal(JSON.stringify(asAdmin(actual)).includes('approved-event'),false);
+ assert.equal(canRecordDrawBoundary(paused,actual),false);
+ const withPause=[periods[0],paused,{...periods[2],status:'CANCELLED'}];
+ assert.equal(drawSlotSource(withPause,src,{deliveryHandoverId:'delivery',deliveredAt:first},pricing).anchor,+first);
+ assert.equal(drawUsageBoundary(periods[1])!.end,+d('2027-03-31'));
+ for(const invalid of [{drawPauseAt:null},{drawPauseEventId:null},{drawPauseAllowanceKm:null},
+  {drawPauseAllowanceKm:483},{drawPauseAt:new Date(+actual+1)},{drawPauseAt:first},{drawPauseAt:d('2027-03-31')},
+  {drawPauseAt:second},{drawPauseAt:new Date(NaN)},{pricingSnapshot:pricing}]){
+  assert.throws(()=>drawUsageBoundary({...paused,...invalid}));
+ }
+ assert.throws(()=>drawSlotSource([periods[0],paused,periods[2]],src,{deliveryHandoverId:'delivery',deliveredAt:first},pricing));
+});

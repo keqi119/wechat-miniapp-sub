@@ -14,7 +14,7 @@ function verify(ok:unknown):asserts ok{
  ensure(ok,409,'BLIND_BOX_PAUSE_SOURCE','请先核对本段实际交还凭据、服务月或里程记录');
 }
 
-async function receiptProof(tx:Tx,data:Verified){
+export async function receiptProof(tx:Tx,data:Verified){
  const {ledger,custodies,order,original,assignments}=data;
  const s=ledger.segments[0],c=custodies.at(-1),last=assignments.at(-1);
  if(s.returned===null)return null;
@@ -74,7 +74,7 @@ export async function pauseSource(tx:Tx,data:Verified){
   rulesHash:original.baseAttachments.handoverRules.contentHash,orderId:order.id,reservationId:s.id,
   total:ledger.total,expiresAt:ledger.expiresAt,limit:s.limit,first:s.first,paidMonths:s.reservedMonths,
   currentId:current?.id??null,receipt,preview,funds,segmentHash:receipt?canonicalHash(s):null};
- return {basis,sourceHash:canonicalHash(basis),inCar,live,usage,
+ return {basis,sourceHash:canonicalHash(basis),inCar,live,usage,assignments:data.assignments,
   blocked:!live?'CLOSED':receipt&&!funds?'FUNDS':receipt&&!preview?'CHECK':!receipt&&!inCar?'HANDOVER':null};
 }
 
@@ -90,4 +90,25 @@ export async function closePauseProjections(tx:Tx,source:Awaited<ReturnType<type
  const count=await tx.usagePeriod.updateMany({where:{orderId:basis.orderId,id:{in:ids},status:'OPEN',
   segments:{none:{}},mileages:{none:{}}},data:{status:'CANCELLED',revision:{increment:1},reviewNote:'本段已暂停，后续未用月份不新增里程额度'}});
  verify(count.count===ids.length);
+}
+
+// Only a real, verified receipt and the matching customer confirmation can
+// close the shortened month. Keep the original signed calendar untouched.
+export async function bindPauseMeter(tx:Tx,source:Awaited<ReturnType<typeof pauseSource>>,eventId:string){
+ const {basis,usage,assignments}=source,{preview,receipt}=basis;
+ verify(preview&&receipt);
+ if(!preview.partial)return;
+ const p=usage[preview.used-1];
+ verify(p&&p.status==='AWAITING_READING'&&!p.readingId&&!p.billId&&!p.settledAt&&
+  !p.drawPauseEventId&&p.endReadingKm===null&&p.orderId===basis.orderId);
+ const data={drawPauseAt:new Date(receipt.returnedAt),drawPauseAllowanceKm:preview.allowance,
+  drawPauseEventId:eventId,status:'READY' as const,endReadingKm:receipt.readingKm};
+ const rows=await tx.usageSegment.findMany({where:{periodId:p.id},orderBy:{startAt:'asc'}});
+ verify(rows.at(-1)?.endHandoverId===receipt.handoverId&&rows.every(r=>!r.readingId&&!!r.endHandoverId));
+ const {assertDrawReadings}=await import('./usage-guards');
+ assertDrawReadings({...p,...data},assignments,rows);
+ const update=await tx.usagePeriod.updateMany({where:{id:p.id,orderId:p.orderId,revision:p.revision,
+  status:'AWAITING_READING',readingId:null,drawPauseEventId:null,settledAt:null,billId:null},
+  data:{...data,reviewNote:'本段实际收车，里程按已核对的服务天数折算',revision:{increment:1}}});
+ verify(update.count===1);
 }
