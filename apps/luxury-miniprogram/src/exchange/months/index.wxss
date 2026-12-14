@@ -74,3 +74,10 @@
  .horizon{min-height:280px}
  .cabin{top:-100rpx}
 }
+
+.pause-plan+.resume-plan{border-top:0;padding-top:0}
+.resume-plan input{height:46px;font-size:max(16px,32rpx);color:#fff}
+.select-mode{display:flex;gap:38rpx;margin:28rpx 0 18rpx;border-bottom:1rpx solid #393b3d}
+.select-mode button,.select-mode button[disabled]{background:transparent;min-height:44px;padding:0 0 4rpx;margin:0;border:0;border-radius:0;font:400 max(14px,29rpx)/44px system-ui,sans-serif;color:#b9bdc1}
+.select-mode button.chosen[disabled]{color:#efd7b0;border-bottom:3rpx solid #efd7b0}
+.select-mode button::after{border:0}

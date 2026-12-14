@@ -1,5 +1,13 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 随机抽卡的恢复预约与再次交付 1.4.30
+
+只适用已签累计 30 天计月条款的随机抽卡订单。GET /api/{customer|admin}/luxury/blind-box/orders/:id/flex-resume 根据归属或运营权限返回 state、actions、revision、sourceHash、普通和稀缺预约窗口 window 与 rareWindow、剩余总时长 totalLeftMs、已付未用 paidLeftMs、到期时点及适用的预约和配车信息。客户响应不返回内部库存清单。普通预约使用有效排期日历提前 3 个工作日，稀缺安排提前 7 个自然日。正常暂停还需满足自实际收车起至少 7 天。按证据核准的非自愿中断另行处理。无可用日历或到期后不得开放相应预约。
+
+POST 同路径要求 action、revision、sourceHash 和 idempotencyKey。客户 REQUEST 提交 plannedAt（毫秒时间戳）、location 及 scarce，待确认可 WITHDRAW。运营 APPROVE 填 receiver 和 returnLocation，复查时间、原签套餐范围与车源并事务内预留车辆，创建可免费首抽的配车单。运营 DECLINE 须说明 reason，已批准但车辆尚未确认时可 CANCEL 并说明 reason，释放相应占用。撤回与取消仅针对本次预约，保持暂停。不同操作不可复用幂等键。
+
+恢复首抽允许再次取得之前真实交还的车辆。配车、签署或大致安排均不能启动计时。交付时重验交还证据、预约、确认单、车源及已付款项。先续用已付时长和本期里程，实际交还至再次实交之间的间隔不计用车。余额为零时，约定时间已到、车辆已确认并完成必要签署后，才允许在交付前另行预付一个月。交付重启该次连续启用及该车的 720 小时周期，绝不推迟原到期时间。
+
 ## 随机抽卡预约暂停与实车收回 1.4.29
 
 仅适用于新版累计 30 天计月的抽卡订单。历史抽卡仍走原 `/pause`，主驾接口和已签版本不变。客户端和运营端分别使用 `/api/customer/luxury/blind-box/orders/:id/flex-pause` 与 `/api/admin/luxury/blind-box/orders/:id/flex-pause`。

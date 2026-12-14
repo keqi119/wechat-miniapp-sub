@@ -54,7 +54,7 @@ function Arrangement({s,path,write,onChanged,refresh}:{s:Data;path:string;refres
  }
  return <section className="draw-flex-pause">
   <div className="draw-ledger-line"><h4>暂停用车</h4><strong>{labels[s.state]}</strong>
-   <button type="button" className="button" onClick={refresh} disabled={busy}>刷新暂停记录</button></div>
+  </div>
   {s.requestedAt&&s.plannedAt&&<div className="flex-appointments">
    <div>申请时间（北京）<b>{time(s.requestedAt)}</b></div>
    <div>计划交还（北京）<b>{time(s.plannedAt)}</b></div>

@@ -37,7 +37,7 @@ export async function verifyDrawMonth(tx:Prisma.TransactionClient,p:UsagePeriod,
   const row=await tx.usagePeriod.findUnique({where:{id:p.id}});
   valid(month&&month.usedMs===flexMillis.period&&!month.readingPending&&month.from===b.start&&month.to===b.end&&
    row&&row.orderId===p.orderId&&row.sequence===p.sequence&&row.accountId===p.accountId&&row.revision===p.revision&&
-   canonicalHash(row.pricingSnapshot)===canonicalHash(p.pricingSnapshot));
+   canonicalHash(row.drawGaps??[])===canonicalHash(p.drawGaps??[])&&canonicalHash(row.pricingSnapshot)===canonicalHash(p.pricingSnapshot));
   const segments=await tx.usageSegment.findMany({where:{periodId:p.id},orderBy:{startAt:'asc'}});
   assertDrawReadings(p,proof.assignments,segments);
   await verifiedReadings(tx,segments,p,proof.order.customerId,b.end);

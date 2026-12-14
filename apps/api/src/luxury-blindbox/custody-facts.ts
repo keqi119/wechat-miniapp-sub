@@ -1,5 +1,6 @@
 import {requireRecoveryBridge,type ExchangeHead} from './designation-recovery-policy';
 import {ensure} from '../common/errors';
+import type {ResumeBridge} from './flex-resume-policy';
 import {rotationSchedule} from './rotation-pricing';
 
 export function custodyClock(deliveredAt:Date,segmentEndAt:Date){
@@ -20,8 +21,15 @@ export function assertActualDelivery(event:Handover,assignment:Assignment,segmen
 }
 
 type Prior={id:string;vehicleId:string;segmentReservationId:string;returnedAt:Date|null;returnKind:string|null};
-export function assertPriorCustody(prior:Prior|null,vehicleId:string,segmentId:string,sourceKey:string,at:Date,exchange?:ExchangeHead|null){
+export function assertPriorCustody(prior:Prior|null,vehicleId:string,segmentId:string,sourceKey:string,at:Date,exchange?:ExchangeHead|null,resume?:ResumeBridge|null){
  ensure(!prior||prior.returnedAt&&prior.returnedAt<=at,409,'BLIND_BOX_PREVIOUS_RETURN_REQUIRED','原车实际归还后方可起算新车周期');
+ if(resume){
+  ensure(!exchange&&prior?.returnKind==='SEGMENT_RETURN'&&prior.segmentReservationId===segmentId&&
+   resume.reservationId===segmentId&&resume.custodyId===prior.id&&sourceKey===resume.sourceKey&&
+   /^resume:[a-f0-9]{64}$/.test(sourceKey)&&+at>=resume.from&&+at<resume.until,
+   409,'DRAW_RESUME_CHANGED','请先核对已生效暂停以及本次预约时段');
+  return;
+ }
  if(prior?.returnKind==='EXCHANGE_RETURN'&&prior.segmentReservationId===segmentId)
   return requireRecoveryBridge(prior,exchange,{vehicleId,segmentId,sourceKey,at});
  ensure(!exchange,409,'BLIND_BOX_RECOVERY_SOURCE','指定换车交接须关联对应的返程配车单');

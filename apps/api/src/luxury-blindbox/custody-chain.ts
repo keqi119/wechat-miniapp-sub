@@ -52,7 +52,8 @@ export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,pa
    +c.rotationDueAt===+custodyClock(c.deliveredAt,c.segmentEndAt).rotationDueAt&&draw&&draw.revision+1===a.revision&&
    draw.vehicleId===c.vehicleId&&draw.holdId===a.currentHoldId&&draw.modelKey===a.currentModelKey&&draw.createdAt<=c.deliveredAt,
    409,mismatch,message);
-  assertPriorCustody(prior,c.vehicleId,c.segmentReservationId,a.sourceKey,c.deliveredAt,extra);
+  const resumed=a.sourceKey.startsWith('resume:')?await (await import('./flex-resume-events')).resumeEvidence(tx,a,prior):null;
+  assertPriorCustody(prior,c.vehicleId,c.segmentReservationId,a.sourceKey,c.deliveredAt,extra,resumed?.bridge);
   if(extra){
    const {source}=await (await import('./designation-recovery')).readRecovery(tx,a,now);
    ensure(source.s.v.d.status==='CLOSED'&&source.s.v.offer.status==='COMPLETED'&&source.s.custody.id===prior?.id,409,mismatch,message);
@@ -73,6 +74,7 @@ export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,pa
    parties:lessorId===original.partyId?parties:[...parties,{role:'ACTUAL_OWNER',partyId:lessorId}],
    facts:{orderId:order.id,customerId:order.customerId,mainContractId:contractId,allocationId:a.id,allocationRevision:a.revision,
     packageHash:pkg.snapshotHash,vehicleId:c.vehicleId,vin:c.vin,originalLessorId:original.partyId,actualLessorId:lessorId,
+    ...(resumed?(await import('./flex-resume-events')).resumeArchive(resumed):{}),
     agreementVersionId,agreementHash,disclosureHash:fingerprint}},c.deliveredAt);
   const checklist=h.checklist as {label:string;value:string}[];
   ensure(Array.isArray(checklist)&&checklist.some(i=>i.label==='车辆确认单档案版本'&&i.value===docs.allocation.archiveVersionId)&&

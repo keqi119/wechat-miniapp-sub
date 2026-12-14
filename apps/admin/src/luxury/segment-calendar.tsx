@@ -3,6 +3,7 @@ import {api} from '../core';
 import {ErrorNotice} from '../ui';
 import {useRead} from './workspace';
 import './segment-calendar.css';
+import {DrawResume} from './draw-resume';
 import {DrawPause} from './draw-pause';
 import {DrawBalance,type DrawLedger} from './draw-balance';
 import {PauseReview} from './pause-review';
@@ -69,7 +70,13 @@ function LedgerContent({orderId,refreshKey,write=false,onChanged}:CalendarProps)
  if(!v)return <p role="status">正在核对签署和实车交还凭据…</p>;
  if(v.ruleVersionId==='BLIND_BOX_FLEX_30D_V1')return <>
   <DrawBalance v={v} reload={r.retry}/>
-  {['ACTIVE','RETURNED','PAUSED'].includes(v.balance?.state)&&<DrawPause orderId={orderId} write={write} onChanged={onChanged}/>}
+  {['ACTIVE','RETURNED'].includes(v.balance?.state)&&<DrawPause orderId={orderId} write={write} onChanged={()=>{if(v.balance?.state==='RETURNED')r.retry();onChanged?.();}}/>}
+  {v.balance?.state==='PAUSED'&&<>
+   <DrawResume orderId={orderId} write={write} onChanged={onChanged}/>
+   <details className="draw-pause-history"><summary>上次交还记录</summary>
+    <DrawPause orderId={orderId} write={false}/>
+   </details>
+  </>}
  </>;
  return <>
   <div className="draw-ledger-line">

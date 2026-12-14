@@ -33,7 +33,7 @@
         <view class="pair"><text>首次交车</text><text>{{view.first}}</text></view>
         <view class="pair"><text>订阅有效期至</text><text>{{view.expiresAt}}</text></view>
         <view wx:if="{{view.expiredTime}}" class="pair"><text>到期失效</text><text>{{view.expiredTime}}</text></view>
-        <view wx:if="{{view.resume}}" class="pair"><text>最早恢复</text><text>{{view.resume}}</text></view>
+        <view wx:if="{{view.resume}}" class="pair"><text>最早恢复时间</text><text>{{view.resume}}</text></view>
         <view wx:if="{{view.state === 'ACTIVE'}}" class="pair"><text>本次连续用车</text><text>{{view.continuous}}</text></view>
         <view wx:if="{{view.rotation}}" class="pair"><text>本车满 30 天</text><text>{{view.rotation}}</text></view>
       </view>
@@ -69,6 +69,47 @@
         <view wx:if="{{pauseError}}" class="trial" role="alert">{{pauseError}}</view>
         <button wx:if="{{pause.request}}" class="luxury-primary" bindtap="changePause" data-action="REQUEST" loading="{{busy}}" disabled="{{busy || pauseInvalid}}">预约暂停用车</button>
         <button wx:if="{{pause.withdraw}}" class="luxury-secondary" bindtap="changePause" data-action="WITHDRAW" disabled="{{busy}}">撤回暂停申请</button>
+      </view>
+      <view class="pause-plan resume-plan" wx:if="{{resume || resumeError}}" id="plan-resume">
+        <view class="heading"><text>{{resume.title || '恢复用车'}}</text><text wx:if="{{resume.request || resume.action}}">首抽免费</text></view>
+        <block wx:if="{{resume.request}}">
+          <view class="clock-note" wx:if="{{resume.reason}}">{{resume.reason}}</view>
+          <view wx:if="{{resume.canSwitch}}" class="select-mode">
+            <button class="{{!resume.scarce ? 'chosen' : ''}}" bindtap="pickResume" data-field="scarce" disabled="{{!resume.scarce || busy}}">普通预约</button>
+            <button class="{{resume.scarce ? 'chosen' : ''}}" bindtap="pickResume" data-field="scarce" disabled="{{resume.scarce || busy}}">核对稀缺档期</button>
+          </view>
+          <view class="clock-note">{{resume.excused ? '平台已核对上一次交还安排。' : resume.scarce ? '请提前 7 个自然日申请。稀缺车型以档期为准，无法保证抽中。' : '请提前 3 个工作日预约。'}}最早可约 {{resume.earliest}}。</view>
+          <view class="date-pair">
+            <picker mode="date" value="{{resume.date}}" start="{{resume.start}}" end="{{resume.end}}" data-field="date" bindchange="pickResume" disabled="{{busy}}">
+              <view class="date-cell"><text>期望交车日期</text><view>{{resume.date}}</view></view>
+            </picker>
+            <picker mode="time" value="{{resume.time}}" data-field="time" bindchange="pickResume" disabled="{{busy}}">
+              <view class="date-cell"><text>北京时间</text><view>{{resume.time}}</view></view>
+            </picker>
+          </view>
+          <view class="date-cell">
+            <text>期望交车地点</text>
+            <input value="{{place}}" aria-label="期望交车地点" maxlength="120" confirm-type="done" placeholder="城市、街道和交接点" data-field="location" bindinput="pickResume" disabled="{{busy}}" />
+          </view>
+          <view class="trial" wx:if="{{placeMissing}}" role="alert">请先填写交车地点。</view>
+          <view class="clock-note">{{view.lastUse ? '本次可一次用完剩余时长。' : '重新交车后，连续用满 30 天可再次自主暂停。'}}实际交付后开始计时。</view>
+        </block>
+        <block wx:elif="{{resume.state === 'REQUESTED' || resume.state === 'APPROVED'}}">
+          <view class="pair"><text>计划交车</text><text>{{resume.scheduled}}</text></view>
+          <view class="pair"><text>交车地点</text><text>{{resume.location}}</text></view>
+          <view wx:if="{{resume.state === 'REQUESTED'}}" class="clock-note">平台核对原签套餐的可用车辆后确认。等待期间不计时。</view>
+          <block wx:else>
+            <view class="pair"><text>交接方</text><text>{{resume.receiver}}</text></view>
+            <view class="pair"><text>交还地点</text><text>{{resume.returnLocation}}</text></view>
+            <view class="pair"><text>本车安排至</text><text>{{resume.until}}</text></view>
+            <view class="clock-note">{{resume.closed ? '原档期已过，请联系运营重新安排。' : '确认车辆后请核对交付安排。实际交车后继续计时。'}}</view>
+            <button class="luxury-primary" bindtap="openResume" wx:if="{{!resume.closed}}" disabled="{{busy}}">{{resume.action}}</button>
+          </block>
+        </block>
+        <view wx:elif="{{resume}}" class="clock-note">{{resume.enabled ? (resume.state === 'NO_WINDOW' ? '剩余有效期内暂无可约时段，请联系运营核对。' : '工作日历尚待确认，请联系运营核对。') : '恢复预约暂未开放。'}}</view>
+        <view wx:if="{{resumeError}}" class="trial" role="alert">{{resumeError}}</view>
+        <button wx:if="{{resume.request}}" class="luxury-primary" bindtap="changeResume" data-action="REQUEST" loading="{{busy}}" disabled="{{busy || resumeInvalid}}">申请恢复用车</button>
+        <button wx:if="{{resume.withdraw}}" class="luxury-secondary" bindtap="changeResume" data-action="WITHDRAW" disabled="{{busy}}">撤回恢复预约</button>
       </view>
       <view class="heading"><text>用车与里程</text><text>{{view.basis}}</text></view>
       <view wx:if="{{!view.months.length}}" class="luxury-note">实际交付后开始累计用车时长和里程。</view>

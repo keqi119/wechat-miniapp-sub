@@ -1,12 +1,12 @@
 const service=require('../../services/index');
 const {go,confirm}=require('../../utils/page');
-const {calendar,nextMonth,checkedBill,pauseView,selectPause}=require('./model');
-const empty={pause:null,pauseError:'',pauseInvalid:false,advance:null,busy:false,advanceError:'',view:null,openMonth:0,error:'',login:false};
+const {calendar,nextMonth,checkedBill,pauseView,resumeView,selectPause}=require('./model');
+const empty={resume:null,resumeError:'',resumeInvalid:false,placeMissing:false,place:'',pause:null,pauseError:'',pauseInvalid:false,advance:null,busy:false,advanceError:'',view:null,openMonth:0,error:'',login:false};
 Page({
  data:{...empty,loading:true},
  onLoad(query){this.orderId=query?.orderId;this.focusPause=query?.mode==='pause';this.serial=0;},
  onShow(){this.visible=true;return this.reload();},
- onHide(){this.pauseIntent=null;this.intent=null;this.visible=false;this.serial++;this.owner=null;this.setData({...empty,loading:true});},
+ onHide(){this.resumeIntent=null;this.pauseIntent=null;this.intent=null;this.visible=false;this.serial++;this.owner=null;this.setData({...empty,loading:true});},
  onUnload(){this.visible=false;this.serial++;this.owner=null;},
  current(){
   if(this.owner&&this.owner===service.blindBoxRequestOwner())return true;
@@ -17,7 +17,7 @@ Page({
  async reload(){
   if(!this.visible)return;
   const seq=++this.serial,owner=service.blindBoxRequestOwner();
-  this.pauseIntent=null;this.intent=null;this.owner=owner;
+  this.resumeIntent=null;this.pauseIntent=null;this.intent=null;this.owner=owner;
   if(!owner){this.setData({...empty,loading:false,login:true,error:'登录后可查看本单用车记录。'});return;}
   if(!this.orderId){this.setData({...empty,loading:false,error:'请从抽卡与轮换进入本单。'});return;}
   this.setData({...empty,loading:true});
@@ -28,11 +28,72 @@ Page({
    const view=calendar(response);
    this.setData({view,loading:false,openMonth:view.focus});
    await Promise.all([view.needsAdvance?this.loadAdvance(view,active):null,
-    view.flex&&['ACTIVE','PAUSED','RETURNED'].includes(view.state)?this.loadPause(active):null]);
+    view.flex&&['ACTIVE','PAUSED','RETURNED'].includes(view.state)?this.loadPause(active):null,
+    view.flex&&view.state==='PAUSED'?this.loadResume(active):null]);
   }catch(e){
    if(!active())return;
    this.setData({...empty,loading:false,error:e?.statusCode===404?'未找到这笔用车记录，请返回订单核对。':'暂时无法核对用车记录，请重新读取或联系运营。'});
   }
+ },
+ async loadResume(active){
+  try{
+   const raw=await service.drawResume(this.orderId);
+   if(!active())return;
+   const resume=resumeView(raw,this.data.view);
+   this.resumeIntent=raw;
+   this.setData({resume});
+  }catch(e){
+   if(active())this.setData({resumeError:'恢复预约暂时无法核对，请更新用车记录。'});
+  }
+ },
+ pickResume(event){
+  const d=this.data.resume;
+  if(!this.visible||this.data.busy||!d?.request||!this.current())return;
+  const name=event.currentTarget.dataset.field,value=event.detail?.value;
+  if(name==='location'){
+   this.setData({place:String(value||'').slice(0,120),placeMissing:false});
+   return;
+  }
+  try{
+   const resume=name==='scarce'&&d.canSwitch?resumeView(this.resumeIntent,this.data.view,!d.scarce):
+    selectPause(d,name,value);
+   this.setData({resume,resumeInvalid:false,resumeError:''});
+  }catch(e){
+   this.setData({resumeInvalid:true,resumeError:'请选择可预约的交车时间。'});
+  }
+ },
+ async changeResume(event){
+  if(!this.visible||this.data.busy||!this.current()||!this.resumeIntent||!this.data.resume)return;
+  const d=this.data.resume,info=this.resumeIntent,action=event.currentTarget?.dataset?.action,request=action==='REQUEST';
+  if(request?(!d.request||this.data.resumeInvalid):(action!=='WITHDRAW'||!d.withdraw))return;
+  const location=this.data.place.trim(),seq=this.serial;
+  if(request&&!location){this.setData({placeMissing:true});return;}
+  const active=()=>this.visible&&seq===this.serial&&this.current();
+  this.setData({busy:true,resumeError:''});
+  try{
+   if(!await confirm(request?'申请恢复用车？':'撤回恢复预约？',request?
+    '希望在 '+d.scheduled+'（北京时间）于'+location+'接车。平台核实车源后可免费首抽，实际交付后继续计时。':
+    '本次申请将撤回，订阅仍处于暂停中，有效期不变。')||!active())return;
+   const command={action,revision:info.revision,sourceHash:info.sourceHash,
+    idempotencyKey:'dr-'+info.sourceHash.slice(0,30)+'-'+(request?d.selectedAt:'withdraw')};
+   if(request)Object.assign(command,{plannedAt:d.selectedAt,location,scarce:d.scarce});
+   const result=await service.drawResume(this.orderId,command);
+   if(!active())return;
+   if(result.revision!==info.revision+1||(request?result.state!=='REQUESTED':result.state==='REQUESTED'))throw Error();
+   const resume=resumeView(result,this.data.view);
+   this.resumeIntent=result;
+   this.setData({resume,place:'',placeMissing:false,resumeInvalid:false});
+  }catch(e){
+   if(active()){
+    this.resumeIntent=null;
+    this.setData({resume:null,resumeError:'请先更新用车记录，核对最新预约及剩余时长。'});
+   }
+  }finally{if(active())this.setData({busy:false});}
+ },
+ openResume(){
+  const d=this.data.resume;
+  if(!this.visible||this.data.busy||!this.current()||d?.state!=='APPROVED'||d.closed||!d.allocationId)return;
+  go('/pages/blind-box-allocation/index?orderId='+encodeURIComponent(this.orderId)+'&allocationId='+encodeURIComponent(d.allocationId)+'&resume=1');
  },
  async loadPause(active){
   try{

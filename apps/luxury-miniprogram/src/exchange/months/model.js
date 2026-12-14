@@ -78,6 +78,7 @@ function flexView(raw){
   expiresAt:pending?'首次交付起 '+b.validityMonths+' 个月内':clock(b.expiresAt),basis:'每月 '+number(kilometers)+' 公里',
   totalLeft:span(b.totalLeftMs),paidLeft:span(b.paidLeftMs),continuous:span(b.continuousMs),
   rotation:b.rotationAt===null?'':clock(b.rotationAt),resume:paused?clock(b.earliestResumeAt):'',
+  lastUse:b.totalLeftMs<period,paidMs:b.paidLeftMs,remainingMs:b.totalLeftMs,expiryMs:b.expiresAt,earliestMs:b.earliestResumeAt,
   paidMonths:b.paidMonths,months,focus:months.length,asOf:clock(b.asOf),
   needsAdvance:!b.paidLeftMs&&b.totalLeftMs>0&&b.paidMonths>0&&['ACTIVE','RETURNED','PAUSED'].includes(b.state),
   canPause:b.earliestPauseAt!==null,expiredTime:expired?span(b.expiredMs):''};
@@ -173,4 +174,40 @@ function selectPause(d,key,value){
  check(instant(ms)&&clock(ms).slice(0,16)===date.replace(/-/g,'.')+' '+time&&ms>=d.from&&ms<=d.through);
  return draftTime(d,ms);
 }
-module.exports={calendar,nextMonth,checkedBill,pauseView,selectPause};
+const resumeTitles={AVAILABLE:'恢复用车',REQUESTED:'待平台确认',APPROVED:'恢复用车已安排',
+ CALENDAR_REQUIRED:'暂不能选择日期',NO_WINDOW:'暂无可约时间'};
+const place=x=>typeof x==='string'&&x.trim()&&x.length<=120;
+
+function resumeView(row,view,scarce=row?.window?.scarce){
+ check(view?.state==='PAUSED'&&row&&Object.hasOwn(resumeTitles,row.state)&&Array.isArray(row.actions)&&
+  row.actions.every(a=>a==='REQUEST'||a==='WITHDRAW')&&row.actions.length<=1&&
+  typeof row.enabled==='boolean'&&(!row.actions.length||row.enabled)&&integer(row.revision,0,2147483646)&&
+  typeof row.sourceHash==='string'&&/^[a-f0-9]{64}$/.test(row.sourceHash)&&instant(row.asOf)&&
+  row.paidLeftMs===view.paidMs&&row.totalLeftMs===view.remainingMs&&
+  row.expiresAt===view.expiryMs&&row.earliestResumeAt===view.earliestMs);
+ const {state}=row,request=row.actions.includes('REQUEST'),withdraw=row.actions.includes('WITHDRAW');
+ check((!withdraw||state==='REQUESTED')&&(!request||state==='AVAILABLE'));
+ const status={state,title:resumeTitles[state],request,withdraw,reason:row.reason||'',enabled:row.enabled};
+ if(state==='APPROVED'||state==='REQUESTED'){
+  check(instant(row.requestedAt)&&row.requestedAt<=row.asOf&&instant(row.plannedAt)&&row.plannedAt>row.requestedAt&&
+    row.plannedAt>=view.earliestMs&&row.plannedAt<view.expiryMs&&place(row.location)&&typeof row.scarce==='boolean');
+  const selected={...status,scheduled:clock(row.plannedAt),location:row.location,scarce:row.scarce};
+  if(state==='REQUESTED')return selected;
+  check(safeId(row.allocationId)&&place(row.receiver)&&place(row.returnLocation)&&
+    ['READY','DRAWN','CONFIRMED'].includes(row.allocationStatus)&&instant(row.endsAt)&&
+    row.endsAt===Math.min(row.plannedAt+Math.min(period,row.totalLeftMs),row.expiresAt));
+  return {...selected,receiver:row.receiver,returnLocation:row.returnLocation,until:clock(row.endsAt),allocationId:row.allocationId,
+   closed:row.endsAt<=row.asOf,action:row.allocationStatus==='READY'?'免费抽取车辆':row.allocationStatus==='DRAWN'?'查看抽取结果':'查看交付安排'};
+ }
+ if(!request)return status;
+ const w=scarce?row.rareWindow:row.window;
+ check(w&&w.scarce===scarce&&typeof scarce==='boolean'&&typeof w.excused==='boolean'&&instant(w.from)&&instant(w.through)&&
+  w.from>=row.earliestResumeAt&&w.from>row.asOf&&w.through===row.expiresAt-1&&w.from<=w.through);
+ const {from,through}=w;
+ const selectedAt=Math.ceil((from+120000)/60000)*60000;
+ return draftTime({...status,scarce,canSwitch:!!row.rareWindow&&!row.window.scarce&&
+  row.window.from<=through&&row.rareWindow.from<=through,excused:w.excused,
+  from,through,earliest:clock(from),start:clock(from).slice(0,10).replace(/\./g,'-'),end:clock(through).slice(0,10).replace(/\./g,'-')},
+  selectedAt<=through?selectedAt:from);
+}
+module.exports={calendar,resumeView,nextMonth,checkedBill,pauseView,selectPause};

@@ -2,7 +2,7 @@
   <view class="rotation-head" wx:if="{{current && !loading}}">
     <image class="rotation-photo" mode="aspectFill" src="/assets/drive/cabin.jpg" aria-hidden="true"/>
     <view class="rotation-caption"><text class="luxury-tag">{{current.status === 'READY' && current.kind === 'ROTATION' && !current.receivedText ? '待签收通知' : current.statusText}}</text>
-      <view class="luxury-title">{{current.kind === 'ROTATION' ? '本次正常轮换' : current.kind === 'RETURN' ? '指定换车返程' : '本段首配'}}</view></view>
+      <view class="luxury-title">{{current.kind === 'ROTATION' ? '本次正常轮换' : current.kind === 'RETURN' ? '指定换车返程' : current.kind === 'RESUME' ? '恢复用车' : '本段首配'}}</view></view>
   </view>
   <view wx:if="{{loading}}" class="luxury-empty">正在读取本单配车安排…</view>
   <button wx:elif="{{!authenticated}}" class="luxury-primary" bindtap="openProfile">登录查看本单配车</button>
@@ -10,7 +10,7 @@
     <view wx:if="{{error}}" class="luxury-error">{{error}}</view>
     <view wx:if="{{message}}" class="luxury-card">{{message}}</view>
     <view wx:if="{{rows.length > 1}}" class="allocation-list">
-      <button wx:for="{{rows}}" wx:key="id" size="mini" data-id="{{item.id}}" bindtap="select" disabled="{{busy || current.id === item.id}}">{{item.kind === 'ROTATION' ? '轮换' : item.kind === 'RETURN' ? '返程' : '首配'}} · {{item.startsAtText}}</button>
+      <button wx:for="{{rows}}" wx:key="id" size="mini" data-id="{{item.id}}" bindtap="select" disabled="{{busy || current.id === item.id}}">{{item.kind === 'ROTATION' ? '轮换' : item.kind === 'RETURN' ? '返程' : item.kind === 'RESUME' ? '恢复' : '首配'}} · {{item.startsAtText}}</button>
     </view>
     <block wx:if="{{current}}">
       <view class="luxury-card">
@@ -27,6 +27,7 @@
           <button wx:for="{{current.documents}}" wx:key="id" class="luxury-secondary" data-id="{{item.id}}" bindtap="openDocument">{{item.label}}</button>
         </block>
         <view wx:if="{{current.kind === 'RETURN'}}" class="luxury-note">{{current.delivered ? '返程车已交付。新车周期从实际交车起算，服务月和里程继续累计。' : '先归还指定车，再接收返程车。交车后起算新车周期，服务月和里程继续累计。'}}</view>
+        <view wx:if="{{current.kind === 'RESUME'}}" class="luxury-note">这次首抽免费。实际交车后继续使用已付时长与本月剩余里程。</view>
         <view wx:if="{{current.kind === 'ROTATION'}}" class="luxury-note">本次正常轮换首次免费抽取，约定运输由出租方承担。请按约完成实际交还。</view>
       </view>
       <view wx:if="{{pending}}" class="luxury-card">

@@ -4,7 +4,7 @@ const {go,confirm}=require('../../utils/page');
 const cleared={rows:[],current:null,candidates:null,pending:null,message:'',error:'',listError:false,outdated:false};
 Page({
   data:{...cleared,loading:true,busy:false,authenticated:false},
-  onLoad(options){this.orderId=options?.orderId;this.link=options?.allocationId;this.returnOf=options?.returnOf;this.expected=options?.revision;this.sequence=0;},
+  onLoad(options){this.orderId=options?.orderId;this.link=options?.allocationId;this.resume=options?.resume==='1';this.returnOf=options?.returnOf;this.expected=options?.revision;this.sequence=0;},
   onShow(){this.visible=true;return this.reload();},
   onHide(){this.visible=false;this.sequence++;this.setData({...cleared,loading:true,busy:false});},
   onUnload(){this.onHide();},
@@ -55,12 +55,12 @@ Page({
       this.loadedOwner=owner;
       if(this.link||this.returnOf){
         const target=rows.find(row=>row.id===this.link);
-        if(!target||(this.returnOf?target.kind!=='RETURN'||target.designationId!==this.returnOf:target.status!=='READY')||
+        if(!target||(this.resume?target.kind!=='RESUME'||target.delivered:this.returnOf?target.kind!=='RETURN'||target.designationId!==this.returnOf:target.status!=='READY')||
           (this.expected!=null&&String(target.revision)!==String(this.expected))){
-          this.setData({loading:false,outdated:true,message:this.returnOf?'返程安排已更新，请返回本次换车查看。':'这份轮换通知已更新。请返回“用车”查看最新安排。'});
+          this.setData({loading:false,outdated:true,message:this.resume?'本次恢复安排已更新，请返回订单核对。':this.returnOf?'返程安排已更新，请返回本次换车查看。':'这份轮换通知已更新。请返回“用车”查看最新安排。'});
           return;
         }
-        this.link=null;this.returnOf=null;
+        this.link=null;this.returnOf=null;this.resume=false;
         preferred=target.id;
       }
       const current=rows.find(row=>row.id===(preferred||selected))||rows.find(row=>['READY','DRAWN'].includes(row.status))||rows[0]||null;

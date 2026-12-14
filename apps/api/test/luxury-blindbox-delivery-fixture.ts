@@ -31,10 +31,11 @@ export async function prepareRotationCars(h:JourneyHarness,first:Vehicle,deferAg
 }
 
 import {flexRule,flexMillis} from '../src/luxury-blindbox/flex-policy';
-export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|'RETAIN'|'PAUSE'|null=null,adjustRent=false){
+export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|'RETAIN'|'PAUSE'|'FINAL'|null=null,adjustRent=false){
  ctx.mock.timers.enable({apis:['Date'],now:Date.now()});
  const writer=new ContractPdfArtifactWriterService(h.db);
- const expiration=new Date(+startsAt+90*86400000);
+ // The 90 days of use plus a 15-day pause outlast the original 90-day fixture session.
+ const expiration=new Date(+startsAt+120*86400000);
  const plan=order.finalPlanSnapshot;
  const flex=plan.blindBoxPackageSnapshot.ruleVersionId===flexRule;
  await h.db.adminSession.updateMany({where:{adminId:{in:[h.maker.id,h.finance.id,h.reviewer.id]}},data:{expiresAt:expiration}});
@@ -267,6 +268,109 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    assert.deepEqual((await staffCalendar()).balance,after.balance);
    return after;
   }
+  async function bookResume(returned:number,paidDays:number){
+   const base='/luxury/blind-box/orders/'+order.id+'/flex-resume';
+   const path='/customer'+base,staff='/admin'+base;
+   const get=()=>h.get(path,customer);
+   await h.reject(path,undefined,other,'NOT_FOUND');
+   await h.reject(staff,undefined,h.finance,'FORBIDDEN');
+   const scheduling='luxury-scene-scheduling-v1';
+   const previous=await h.db.legalDocument.findFirst({where:{type:scheduling},orderBy:{version:'desc'}});
+   if(!previous){
+    const blocked=await get();
+    assert.equal(blocked.state,'CALENDAR_REQUIRED');
+    assert.deepEqual(blocked.actions,[]);
+    await h.db.legalDocument.create({data:{type:scheduling,status:'PUBLISHED',version:1,title:'隔离核对工作日历',confirmedBy:h.maker.id,
+     confirmedAt:new Date(Date.now()-10),publishedAt:new Date(),content:JSON.stringify({
+      schema:'LUXURY_SCENE_SCHEDULING_V1',scarcityByOfferVersion:{fixture:false},calendar:{
+       fromDate:'2025-01-01',throughDate:'2040-12-31',workingDates:[],closedDates:[]}})}});
+   }
+   const plannedAt=returned+15*flexMillis.day;
+   const fresh=await get();
+   assert.equal(fresh.state,'AVAILABLE');
+   assert.deepEqual(fresh.actions,['REQUEST']);
+   assert.equal(fresh.paidLeftMs,paidDays*flexMillis.day);
+   assert.doesNotMatch(JSON.stringify(fresh),/customerId|contractId|orderId|partyId|reservationId|receiptEventId|vehicleId|pauseId|packageHash/);
+   const ask={action:'REQUEST',plannedAt,scarce:false,location:'本地交接场地',sourceHash:fresh.sourceHash,revision:fresh.revision,idempotencyKey:randomUUID()};
+   await h.reject(path,{...ask,plannedAt:fresh.window.from-1},customer,'DRAW_RESUME_WINDOW');
+   await h.reject(path,ask,other,'NOT_FOUND');
+   const pending=await h.post(path,ask,customer);
+   assert.deepEqual(await h.post(path,ask,customer),pending);
+   assert.equal(pending.state,'REQUESTED');
+   const withdraw={action:'WITHDRAW',sourceHash:pending.sourceHash,revision:pending.revision,idempotencyKey:randomUUID()};
+   const reset=await h.post(path,withdraw,customer);
+   assert.ok(reset.actions.includes('REQUEST'));
+   await h.reject(path,{...ask,idempotencyKey:randomUUID()},customer,'REVISION_CONFLICT');
+   const retry={...ask,sourceHash:reset.sourceHash,revision:reset.revision,idempotencyKey:randomUUID()};
+   await h.post(path,retry,customer);
+   if(exchange==='FINAL'){
+    const review=await h.get(staff);
+    const arranged=await h.post(staff,{action:'APPROVE',sourceHash:review.sourceHash,revision:review.revision,receiver:'本地接车点',
+     returnLocation:'本地交还场地',idempotencyKey:randomUUID()});
+    const where={blindBoxAllocationId:arranged.allocationId,status:'HELD'};
+    assert.equal(await h.db.vehicleHold.count({where}),1);
+    const cancel={action:'CANCEL',sourceHash:arranged.sourceHash,revision:arranged.revision,
+     reason:'尚未抽取，交接时间有变',idempotencyKey:randomUUID()};
+    const available=await h.post(staff,cancel);
+    assert.deepEqual(await h.post(staff,cancel),available);
+    assert.equal(available.state,'AVAILABLE');
+    assert.equal(await h.db.vehicleHold.count({where}),0);
+    assert.equal(await h.db.bill.count({where:{orderId:order.id}}),4);
+    const again=await get();
+    await h.post(path,{...retry,revision:again.revision,sourceHash:again.sourceHash,idempotencyKey:randomUUID()},customer);
+   }
+   const review=await h.get(staff);
+   assert.equal(review.plannedAt,plannedAt);
+   assert.ok(review.actions.includes('APPROVE'));
+   const ok={action:'APPROVE',sourceHash:review.sourceHash,revision:review.revision,receiver:'隔离交接人员',
+    returnLocation:'本地交还场地',idempotencyKey:randomUUID()};
+   await h.reject(staff,{...ok,sourceHash:'f'.repeat(64)},h.maker,'DRAW_RESUME_CHANGED');
+   const approved=await h.post(staff,ok);
+   assert.deepEqual(await h.post(staff,ok),approved);
+   assert.equal(approved.state,'APPROVED');
+   assert.ok(approved.allocationId);
+   const current=await get();
+   assert.equal(current.allocationId,approved.allocationId);
+   assert.equal(current.location,ask.location);
+   const id=current.allocationId;
+   const list=await h.get('/customer/luxury/blind-box/orders/'+order.id+'/allocations',customer);
+   const item=list.items.find((x:any)=>x.id===id);
+   assert.equal(item.kind,'RESUME');
+   assert.equal(item.location,ask.location);
+   assert.equal(Date.parse(item.startsAt),plannedAt);
+   assert.equal(Date.parse(item.endsAt),plannedAt+Math.min(fresh.totalLeftMs,flexMillis.period));
+   await drawAndSign(id,false);
+   const first=await h.db.luxuryBlindBoxDraw.findFirstOrThrow({where:{allocationId:id}});
+   assert.equal(first.round,'FIRST');
+   assert.equal(first.pointsSpent,0);
+   const frozen=await h.db.luxuryBlindBoxAllocation.findUniqueOrThrow({where:{id}});
+   const proof=frozen.readinessSnapshot as any;
+   assert.equal(proof.kind,'R5_RESUME');
+   assert.equal(proof.position.paidLeftMs,paidDays*flexMillis.day);
+   assert.equal((await userCalendar()).balance.state,'PAUSED');
+   assert.equal((await readAdvance()).state,paidDays?'PREPAID':'PAUSED');
+   ctx.mock.timers.setTime(plannedAt);
+   assert.equal((await userCalendar()).balance.state,'PAUSED');
+   return {plannedAt,id,get};
+  }
+  async function payMonth(quote:{sequence:number;state:string;sourceHash:string;amountFen:number}){
+   assert.equal(quote.state,'DUE');
+   const body={sequence:quote.sequence,sourceHash:quote.sourceHash,idempotencyKey:randomUUID()};
+   const charge=await h.post(renewal,body,customer);
+   assert.deepEqual(await h.post(renewal,body,customer),charge);
+   assert.equal(charge.amountFen,quote.amountFen);
+   const {BillingService}=await import('../src/billing/billing');
+   const service=new BillingService(h.db,h.payment,()=>new Date());
+   const channel={appId:order.originAppId,payerOpenId:identity.openId,merchantId:'synthetic-merchant'};
+   const payment=await h.db.payment.create({data:{billId:charge.billId,customerId:customer.id,amount:quote.amountFen,status:'PENDING',
+    idempotencyKey:randomUUID(),...channel}});
+   ctx.mock.timers.tick(1000);
+   const paid={...channel,amount:quote.amountFen,transactionId:'r5-next-'+randomUUID(),status:'SUCCEEDED' as const,succeededAt:new Date().toISOString()};
+   const settled=await service.settle(payment.id,paid);
+   assert.equal(settled.reconciliationRequired,false,settled.reconciliationReason??'');
+   await service.settle(payment.id,paid);
+   assert.equal((await readAdvance()).state,'PREPAID');
+  }
   if(plan.months===12){
    const body={custodyId:used.id,exchangeAt:used.rotationDueAt.toISOString(),handoverLocation:'本地换车场地'};
    const scheduled=await h.post('/admin/luxury/blind-box/orders/'+order.id+'/rotations',body);
@@ -276,6 +380,18 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    assert.equal((await h.db.luxuryBlindBoxAllocation.findUniqueOrThrow({where:{id:scheduled.id}})).status,'CANCELLED');
    assert.equal(await h.db.vehicleHold.count({where:{blindBoxAllocationId:scheduled.id,status:'HELD'}}),0);
    assert.equal(after.segments[0].months.length,1);
+   const back=await bookResume(+used.rotationDueAt,0);
+   assert.equal(await h.db.bill.count({where:{orderId:order.id}}),2);
+   const quote=await readAdvance();
+   assert.equal(quote.sequence,2);
+   await payMonth(quote);
+   assert.equal((await userCalendar()).balance.state,'PAUSED');
+   const restarted=await deliver(back.id,900);
+   const afterRestart=await userCalendar();
+   assert.equal(afterRestart.balance.continuousMs,0);
+   assert.equal(afterRestart.balance.paidLeftMs,flexMillis.period);
+   assert.equal(afterRestart.balance.expiresAt,after.balance.expiresAt);
+   assert.equal(afterRestart.segments[0].months[1].from,+restarted.deliveredAt);
    return;
   }
   const createRotation='/admin/luxury/blind-box/orders/'+order.id+'/rotations';
@@ -346,6 +462,42 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   const next=await deliver(rotation.id,700);
   assert.notEqual(next.vehicleId,used.vehicleId);
   assert.equal(+next.rotationDueAt,+next.deliveredAt+flexMillis.period);
+  if(exchange==='FINAL'){
+   // 70 continuous days over three cars. A last 20 days may be used in one
+   // stretch without a new month or a future rotation hold.
+   ctx.mock.timers.setTime(+next.rotationDueAt-72*flexMillis.hour);
+   const full=await h.post(createRotation,{custodyId:next.id,exchangeAt:next.rotationDueAt.toISOString(),handoverLocation:'本地交接场地'});
+   await drawAndSign(full.id,true);
+   ctx.mock.timers.setTime(+next.rotationDueAt);
+   await receive(rotation.id,'ROTATION_RETURN',760);
+   await payMonth(await readAdvance());
+   const after60=await deliver(full.id,810);
+   const at=+after60.deliveredAt+10*flexMillis.day;
+   await prebook(at);
+   const short=await checkPause(full.id,at,850,20,20,4);
+   assert.equal(short.balance.continuousMs,70*flexMillis.day);
+   const lastBooking=await bookResume(at,20);
+   assert.equal((await readAdvance()).state,'PREPAID');
+   const last=await deliver(lastBooking.id,860);
+   assert.equal(last.noticeDueAt,null);
+   assert.equal(+last.segmentEndAt,+last.deliveredAt+20*flexMillis.day);
+   const cal=await userCalendar();
+   assert.equal(cal.balance.earliestPauseAt,null);
+   assert.equal(cal.balance.continuousMs,0);
+   assert.deepEqual((await h.get(customerPause,customer)).actions,[]);
+   ctx.mock.timers.setTime(+last.segmentEndAt);
+   await receive(last.allocationId,'SEGMENT_RETURN',910);
+   const complete=await userCalendar();
+   assert.equal(complete.balance.state,'USED');
+   assert.equal(complete.balance.usedMs,90*flexMillis.day);
+   assert.equal(complete.balance.paidLeftMs,0);
+   assert.equal(await h.db.bill.count({where:{orderId:order.id}}),4);
+   assert.equal(complete.segments[0].months[2].verifiedKm,90);
+   const third=await h.db.usagePeriod.findFirstOrThrow({where:{orderId:order.id,sequence:3}});
+   const {verifyDrawMonth}=await import('../src/luxury-blindbox/usage-guards');
+   await h.db.serial(tx=>verifyDrawMonth(tx,third,new Date()));
+   return;
+  }
   await prebook(+next.deliveredAt+10*flexMillis.day);
   ctx.mock.timers.setTime(+next.deliveredAt+10*flexMillis.day);
   const later=await userCalendar();
@@ -371,7 +523,68 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   assert.equal(rested.segments[0].months[1].allowance,1500);
   assert.equal(rested.segments[0].months[1].readingPending,false);
   assert.equal(rested.balance.continuousMs,40*flexMillis.day);
+  const resumed=await bookResume(+next.deliveredAt+10*flexMillis.day,20);
+  assert.equal((await readAdvance()).state,'PREPAID');
+  const again=await deliver(resumed.id,800);
+  assert.equal(+again.deliveredAt,resumed.plannedAt);
+  assert.equal(+again.rotationDueAt,resumed.plannedAt+flexMillis.period);
+  assert.equal(+again.segmentEndAt,resumed.plannedAt+50*flexMillis.day);
+  const active=await userCalendar();
+  assert.equal(active.balance.continuousMs,0);
+  assert.equal(active.balance.usedMs,40*flexMillis.day);
+  assert.equal(active.balance.paidLeftMs,20*flexMillis.day);
+  assert.equal(active.balance.earliestPauseAt,+again.rotationDueAt);
+  assert.equal(active.balance.expiresAt,rested.balance.expiresAt);
+  assert.equal(active.segments[0].months.length,2);
+  assert.equal(active.segments[0].months[1].verifiedKm,35);
+  assert.equal(active.segments[0].months[1].readingPending,true);
+  const kept=await h.db.usagePeriod.findFirstOrThrow({where:{orderId:order.id,sequence:2},include:{segments:true}});
+  assert.equal(kept.segments.length,2);
+  assert.equal(drawUsageBoundary(kept)!.end,resumed.plannedAt+20*flexMillis.day);
+  assert.equal((await resumed.get()).state,'IN_USE');
   assert.equal(await h.db.bill.count({where:{orderId:order.id}}),3);
+  ctx.mock.timers.tick(20*flexMillis.day-1);
+  assert.equal((await readAdvance()).state,'PREPAID');
+  ctx.mock.timers.tick(1);
+  const third=await readAdvance();
+  assert.equal(third.state,'DUE');
+  assert.equal(third.sequence,3);
+  assert.equal(third.amountFen,due.amountFen);
+  assert.equal(await h.db.bill.count({where:{orderId:order.id}}),3);
+  await payMonth(third);
+  assert.equal(await h.db.bill.count({where:{orderId:order.id}}),4);
+  const lastMonth=await h.db.usagePeriod.findFirstOrThrow({where:{orderId:order.id,sequence:3}});
+  assert.equal(drawUsageBoundary(lastMonth)!.start,resumed.plannedAt+20*flexMillis.day);
+  assert.equal(drawUsageBoundary(lastMonth)!.end,resumed.plannedAt+50*flexMillis.day);
+  ctx.mock.timers.setTime(+again.rotationDueAt-3*flexMillis.day);
+  const final=await h.post(createRotation,{custodyId:again.id,exchangeAt:again.rotationDueAt.toISOString(),handoverLocation:'本地换车场地'});
+  assert.equal((await userCalendar()).balance.continuousMs,27*flexMillis.day);
+  await drawAndSign(final.id,true);
+  const beforeDue=await userCalendar();
+  // Document archiving advances the fixture clock two minutes per signed file.
+  assert.equal(beforeDue.balance.continuousMs,Date.now()-resumed.plannedAt);
+  assert.equal(beforeDue.balance.earliestPauseAt,+again.rotationDueAt);
+  assert.equal(beforeDue.balance.rotationAt,+again.rotationDueAt);
+  ctx.mock.timers.setTime(+again.rotationDueAt);
+  await receive(again.allocationId,'ROTATION_RETURN',940);
+  const part=await userCalendar();
+  assert.equal(part.balance.totalLeftMs,20*flexMillis.day);
+  assert.equal(part.balance.paidLeftMs,20*flexMillis.day);
+  assert.equal(part.balance.continuousMs,30*flexMillis.day);
+  const last=await deliver(final.id,950);
+  assert.equal(last.noticeDueAt,null);
+  assert.equal(+last.segmentEndAt,+last.deliveredAt+20*flexMillis.day);
+  ctx.mock.timers.setTime(+last.segmentEndAt);
+  await receive(final.id,'SEGMENT_RETURN',980);
+  const end=await userCalendar();
+  assert.equal(end.balance.usedMs,90*flexMillis.day);
+  assert.equal(end.balance.totalLeftMs,0);
+  assert.equal(end.balance.state,'USED');
+  assert.equal((await readAdvance()).state,'CLOSED');
+  assert.equal(await h.db.bill.count({where:{orderId:order.id}}),4);
+  assert.equal(await h.db.luxuryDrawAdvance.count({where:{orderId:order.id}}),2);
+  assert.equal(await h.db.usagePeriod.count({where:{orderId:order.id}}),3);
+  assert.equal(await h.db.luxuryBlindBoxCustody.count({where:{orderId:order.id,returnedAt:null}}),0);
   return;
  }
  assert.equal(drawUsageBoundary(currentMonths[2])!.end,+used.segmentEndAt);

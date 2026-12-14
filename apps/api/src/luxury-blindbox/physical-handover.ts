@@ -36,7 +36,12 @@ async function deliverySource(tx:Tx,orderId:string,allocationId:string,at:Date){
  const previous=await tx.luxuryBlindBoxCustody.findFirst({where:{orderId},orderBy:{deliveredAt:'desc'}});
  const initial=row.sourceKey.startsWith('reservation:');
  const returning=row.sourceKey.startsWith('recovery:');
- if(returning){
+ const resumed=row.sourceKey.startsWith('resume:');
+ if(resumed){
+  const proof=await (await import('./flex-resume-events')).resumeEvidence(tx,row,previous);
+  ensure(!order.currentAssignmentId&&order.status==='ACTIVE'&&at.getTime()>=proof.bridge.from,
+   409,'DRAW_RESUME_STATE','请核对恢复用车时间与上一台实车的交还凭据');
+ }else if(returning){
   const {source}=await (await import('./designation-recovery')).verifyRecoveryDelivery(tx,row,at,new Date());
   ensure(!order.currentAssignmentId&&order.status==='ACTIVE'&&previous?.id===source.s.custody.id,
    409,'BLIND_BOX_RECOVERY_RECEIPT','请核对当前订单的指定车实际归还凭据');
@@ -59,7 +64,7 @@ async function deliverySource(tx:Tx,orderId:string,allocationId:string,at:Date){
  ensure(draw,409,'BLIND_BOX_DRAW_SOURCE_INVALID','缺少当前版本抽取结果');
  await requireVehicleUnrestricted(tx,vehicleId,'DELIVERY');
  const day=shanghaiDay(contract.effectiveAt),expiry=+contract.effectiveAt+(+periods(day,12).at(-1)!.endDate-Date.parse(day));
- const continued=contract.ruleVersionId===flexRule&&!initial?await fundedDelivery(tx,orderId,at):null;
+ const continued=contract.ruleVersionId===flexRule&&!initial?await fundedDelivery(tx,orderId,at,resumed):null;
  const segmentEnd=new Date(continued?Math.min(+at+continued.balance.totalLeftMs,continued.balance.expiresAt!):
   contract.ruleVersionId===flexRule?+at+flexMillis.period:Math.min(+reservation.endsAt,expiry));
  ensure(at<segmentEnd,409,'BLIND_BOX_ACTIVE_SEGMENT_REQUIRED','交付时本段或合同已届满');
@@ -166,6 +171,7 @@ export async function completeBlindBoxDelivery(tx:Tx,handoverId:string,actorId:s
  if(source.continued){
   const {balance,reservationId}=source.continued;
   if(balance.usedMs%flexMillis.period===0)await activeMonth(tx,allocation,reservationId,balance.paidMonths,+h.actualAt);
+  else await (await import('./flex-month')).continuePaidMonth(tx,allocation,balance);
  }
  await openSegments(tx,allocation);
  await tx.vehicleHold.update({where:{id:source.hold.id},data:{status:'CONSUMED',releasedAt:new Date()}});

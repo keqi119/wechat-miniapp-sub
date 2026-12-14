@@ -2,6 +2,7 @@ import type {Prisma} from '@prisma/client';
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {freezeUsagePricing} from '../usage/pricing';
+import {monthlyGaps} from './flex-gaps';
 import {flexMillis,flexRule,type FlexBalance} from './flex-policy';
 import type {DrawUse} from './segment-source';
 import {drawUsageBoundary,flexClockRow} from './usage-clock';
@@ -40,6 +41,7 @@ export async function flexMonthViews(tx:Prisma.TransactionClient,proof:DrawUse,b
   const expected=flexClockRow(r.id,deliveryId,anchor,p.sequence,pricing);
   const span=drawUsageBoundary(p);
   valid(span&&span.start===anchor&&canonicalHash(expected.pricingSnapshot)===canonicalHash(p.pricingSnapshot));
+  valid(canonicalHash(p.drawGaps??[])===canonicalHash(monthlyGaps(proof.assignments,anchor)));
   let verifiedKm=0,readingPending=false;
   for(const row of p.segments){
    const a=proof.assignments.find(a=>a.id===row.assignmentId);
