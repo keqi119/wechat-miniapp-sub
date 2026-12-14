@@ -13,10 +13,10 @@ import {technicalAllowed,technicalSafe} from './technical-acceptance.ts';
 import { staffCommandFields } from './staff.ts';
 import {automaticBill} from './bill-publication.ts';
 import {legalDocumentProductTypeLabel} from './legal-document-product-type.ts';
-import {blindBoxDocuments} from './luxury/blind-box-model.ts';
+import {blindBoxDocuments,drawFlexDocuments} from './luxury/blind-box-model.ts';
 import {mainCarR4Documents} from './luxury-product-workbench-model.ts';
 
-const blindBoxDocumentOptions=Object.values(blindBoxDocuments).map(document=>document.type);
+const blindBoxDocumentOptions=[...Object.values(drawFlexDocuments),...Object.values(blindBoxDocuments)].map(document=>document.type);
 
 export type Field = { key: string; label: string; type?: 'text' | 'number' | 'money' | 'textarea' | 'lines' | 'select' | 'date' | 'files' | 'boolean' | 'password' | 'checklist' | 'commercial' | 'attestation' | 'datetime-local'; required?: boolean; readOnly?: boolean; requireFacts?: boolean; submit?: boolean; creditDerived?: boolean; defaultValue?: string; options?: [string, string][]; source?: string; sourceFilters?: Record<string, string>; sourceWhen?: { field: string; value: string; source: string }; uploadPurpose?: string; hint?: string; min?: number; max?: number; minLength?: number; maxLength?: number };
 export type Action = { label: string; path: string; fields?: Field[]; fixed?: Record<string, unknown>; warning?: string; kind?: 'danger' | 'primary'; writeRoles?: string[] };
@@ -50,6 +50,8 @@ const created = { key: 'createdAt', label: '创建时间', format: 'date' as con
 const note = area('note', '处理备注', true);
 const planFields: Field[] = [text('name', '套餐名称'), num('months', '订阅月数', 1, 120), amount('monthlyFeeAmount', '每月订阅费'), num('mileagePerMonthKm', '每月含里程（km）'), amount('excessMileagePriceAmount', '超里程单价 / km'), area('energyDescription', '能源说明', true), { key: 'benefits', label: '订阅权益', type: 'lines', hint: '每行一项权益' }, area('conditions', '使用与销售条件', true)];
 export const labels: Record<string, string> = {
+  ...Object.fromEntries(Object.values(drawFlexDocuments).map(doc=>[doc.type,'R5 · '+doc.label])),
+  ...Object.fromEntries(Object.values(blindBoxDocuments).map(doc=>[doc.type,'R4 · '+doc.label])),
   DRAFT: '草稿', PUBLISHED: '已发布', AVAILABLE: '可订阅', RESERVED: '已预留', IN_USE: '用车中', UNPUBLISHED: '未上架', RETIRED: '已退出',
   SUBMITTED: '待审核', IN_REVIEW: '审核中', NEEDS_INFO: '待补件', REJECTED: '已拒绝', PENDING_CONFIRMATION: '待确认', CONFIRMED: '已确认', CANCELLED: '已取消',
   PENDING_SIGNATURE: '待签署', SIGNING: '签署中', SIGNED: '已签署', PENDING_PAYMENT: '待支付', PAID: '已支付', ACTIVE: '进行中', COMPLETED: '已完成', CLOSED: '已关闭',

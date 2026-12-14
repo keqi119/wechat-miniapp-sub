@@ -1,3 +1,5 @@
+import {flexRule,flexTerms} from './flex-policy';
+import {blindBoxR5Texts} from './draw-release';
 import {z} from 'zod';
 import {ensure} from '../common/errors';
 import type {ArchiveParty} from '../offline-documents/parties';
@@ -24,16 +26,31 @@ export function fillBlindBoxSubscription(body:string,facts:BlindBoxR4PrintFacts|
  const owner=parties.find(p=>p.role==='OWNER'),customer=parties.find(p=>p.role==='CUSTOMER');
  const t=parseBlindBoxR4Terms(facts.terms,facts.segmentMonths);
  const money=(fen:number)=>(fen/100).toFixed(2);
+ const flex=facts.ruleVersionId===flexRule?flexTerms(facts.segmentMonths):null;
+ if(flex){
+  ensure(t.totalMonths===flex.subscriptionMonths&&body===blindBoxR5Texts.subscription.content&&
+   Number.isSafeInteger(facts.segmentRentFen)&&facts.segmentRentFen>0&&facts.depositFen===facts.segmentRentFen*2,
+   409,'DRAW_ORDER_TERMS','抽卡档位、首期费用或主合同版本与订单不一致');
+ }
  const fields:Record<string,(string|undefined)[]>={
   '订单与版本':[facts.orderId,number,facts.ruleVersionId,facts.poolVersionId+' · 第 '+facts.packageVersion+' 版',facts.packageName],
   '甲方信息与权利声明':[owner?.name,owner?.subjectType==='INDIVIDUAL'?'个人出租方（证件见当事人信息）':owner?.creditCode,facts.ownerAddress,facts.ownerContact],
   '乙方与驾驶人':[customer?.name,customer?.identityNumber,t.customerAddress,customer?.phone,customer?.name],
   '丙方及收退款':[t.platformContact,t.payee,t.collectionAgent,t.refundPayer,t.refundAgent,t.channel],
-  '所选订阅包':[facts.packageName,money(facts.depositFen)],
-  '期限与时长':['三方实际签署完成时，以签署存证为准','自实际生效时点起满12个月',String(t.totalMonths),String(facts.segmentMonths)],
-  '首段款项':[money(facts.segmentRentFen),money(facts.depositFen),'本次报价无其他费用',beijing.format(new Date(facts.expiresAt))+'（北京时间）','待收，按本单后续实际支付流水分项登记'],
-  '里程与使用范围':[facts.kilometersPerMonth+' 公里/服务月','无','上海市内；跨城须另行获准'],
-  '交付承诺与规则':[beijing.format(new Date(facts.startsAt))+'（北京时间）',t.handoverLocation,'本合同所附冻结车型及年款范围',facts.ruleVersionId],
+  ...(flex?{
+   '所选套餐与固定款项':[facts.packageName,money(facts.segmentRentFen),money(facts.depositFen)],
+   '订阅档位与使用有效期':[flex.subscriptionMonths+'个月档',flex.entitlementDays+'日',flex.validityMonths+'个日历月'],
+   '签约应付款':[money(facts.segmentRentFen),money(facts.depositFen),'无',money(facts.segmentRentFen+facts.depositFen),
+    t.channel+'，待收，按后续实际支付流水分项登记'],
+   '里程与使用范围':[String(facts.kilometersPerMonth),'无','上海市内，跨城须另行获准'],
+   '首次交付与附件':[beijing.format(new Date(facts.startsAt))+'（北京时间）',t.handoverLocation,'本合同所附冻结车型及年款范围',facts.ruleVersionId],
+  }:{
+   '所选订阅包':[facts.packageName,money(facts.depositFen)],
+   '期限与时长':['三方实际签署完成时，以签署存证为准','自实际生效时点起满12个月',String(t.totalMonths),String(facts.segmentMonths)],
+   '首段款项':[money(facts.segmentRentFen),money(facts.depositFen),'本次报价无其他费用',beijing.format(new Date(facts.expiresAt))+'（北京时间）','待收，按本单后续实际支付流水分项登记'],
+   '里程与使用范围':[facts.kilometersPerMonth+' 公里/服务月','无','上海市内；跨城须另行获准'],
+   '交付承诺与规则':[beijing.format(new Date(facts.startsAt))+'（北京时间）',t.handoverLocation,'本合同所附冻结车型及年款范围',facts.ruleVersionId],
+  }),
  };
  const pending=new Set(Object.keys(fields));
  const result=body.split('\n').map(line=>{

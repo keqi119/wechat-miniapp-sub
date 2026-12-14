@@ -1,0 +1,85 @@
+import {test} from 'node:test';
+import {missingDocuments} from './private-documents';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {command,JourneyHarness} from './seven-module-journey-fixtures';
+import {legalContentHash} from '../src/operations/legal-template';
+import {luxuryAppId} from '../src/business-scope/policy';
+import {flexRule,flexTerms} from '../src/luxury-blindbox/flex-policy';
+import {blindBoxLaunchPackage} from '../src/luxury-blindbox/package-policy';
+
+test('R5 operator registers nine drafts, activates matching sources and publishes to a read-only catalogue',
+ {skip:process.env.NODE_ENV!=='test'||missingDocuments('launch','blindbox','drawFlex')},async()=>{
+ const h=new JourneyHarness(),root='/admin/luxury/blind-box/packages',url=root+'/BUSINESS';
+ const docs:string[]=[],models:string[]=[];
+ const env=['WECHAT_MINIPROGRAM_APP_ID','WECHAT_ADDITIONAL_MINIPROGRAMS_JSON','LUXURY_BLIND_BOX_CATALOG_ENABLED','LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED'];
+ const before=env.map(key=>process.env[key]);
+ try{
+  await h.start();
+  process.env.WECHAT_MINIPROGRAM_APP_ID='wx_synthetic_test';
+  process.env.WECHAT_ADDITIONAL_MINIPROGRAMS_JSON=JSON.stringify([{appId:luxuryAppId,secret:'synthetic-no-provider-call'}]);
+  process.env.LUXURY_BLIND_BOX_CATALOG_ENABLED='true';
+  delete process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED;
+  const prior=(await h.get(url)).selectedVersion;
+  assert.ok(!prior||prior.status==='RETIRED');
+  const input={...command(prior?.revision??0),baseVersionId:prior?.id??null,ruleVersionId:flexRule};
+  const draft=await h.post(url+'/versions',input);
+  assert.equal(draft.configuration.ruleVersionId,flexRule);
+  assert.deepEqual(await h.post(url+'/versions',input),draft);
+  const needsNotice=(info:any)=>info.publishChecks.blockers.some((x:any)=>x.code==='DRAW_NOTICE_REQUIRED');
+  assert.equal(needsNotice(await h.get(url)),true);
+  const path=root+'/r5/document-drafts',registration={idempotencyKey:randomUUID()};
+  await h.reject(path,registration,h.finance,'FORBIDDEN');
+  const registered=await h.post(path,registration);
+  assert.equal(registered.items.length,9);
+  assert.deepEqual(await h.post(path,registration),registered);
+  const documents:Record<string,string>={};
+  for(const item of registered.items){
+   assert.equal(item.status,'DRAFT');
+   docs.push(item.id);
+   if(item.role!=='notice')documents[item.role]=item.id;
+  }
+  const itemPath=url+'/versions/'+draft.id;
+  const review=await h.get(url);
+  const entries=blindBoxLaunchPackage('BUSINESS').models.map(({reference,brand,label,year})=>({
+   reference,brand,name:label,year,modelId:review.modelOptions.find((m:any)=>m.reference===reference).options[0]?.modelId??null,
+  }));
+  const batch={...command(draft.revision),entries,confirmed:true};
+  const fill=itemPath+'/pool-archives';
+  await h.reject(fill,batch,h.finance,'FORBIDDEN');
+  await h.reject(fill,{...batch,entries:[{...entries[0],year:2001}]},h.maker,'DRAW_ARCHIVE_CHANGED');
+  const prepared=await h.post(fill,batch);
+  const links=prepared.configuration.poolMappings;
+  for(const row of entries)if(row.modelId===null)models.push(links.find((x:any)=>x.reference===row.reference).modelId);
+  assert.equal(links.length,entries.length);
+  assert.deepEqual(await h.post(fill,batch),prepared);
+  await h.reject(fill,{...batch,...command(draft.revision)},h.maker,'REVISION_CONFLICT');
+  const saved=await h.post(itemPath+'/edit',{...command(prepared.revision),configuration:{...prepared.configuration,documents}});
+  for(const id of [...Object.values(documents),registered.items.find((i:any)=>i.role==='notice').id]){
+   const row=await h.db.legalDocument.findUniqueOrThrow({where:{id}});
+   await h.post('/admin/legal-documents/'+id+'/activate',{confirmed:true,expectedVersion:row.version,expectedContentHash:legalContentHash(row),expectedActiveVersionId:null,idempotencyKey:randomUUID()},h.reviewer);
+  }
+  const ready=await h.get(url);
+  assert.deepEqual(ready.publishChecks.blockers,[]);
+  assert.equal(ready.publishChecks.canPublish,true);
+  assert.equal(ready.documentOptions.subscription[0].type,'ELECTRONIC_LUXURY_BLIND_BOX_SUBSCRIPTION_R5');
+  const publish=command(saved.revision),live=await h.post(itemPath+'/publish',publish);
+  assert.deepEqual(await h.post(itemPath+'/publish',publish),live);
+  const catalogue='/public/luxury/blind-box/packages';
+  const visible=await h.get(catalogue,{id:'test',headers:{'X-Miniapp-AppId':luxuryAppId}});
+  const product=visible.items.find((row:any)=>row.id===draft.id);
+  assert.deepEqual(product.tiers,[3,6,12].map(flexTerms));
+  assert.equal(product.canApply,false);
+  assert.equal(product.packageHash,undefined);
+  assert.equal(h.payment.providerCalls+h.esignCalls+h.externalCalls,0);
+ }finally{
+  try{
+   if(h.maker)await h.db.luxuryBlindBoxPackageVersion.deleteMany({where:{packageKey:'BUSINESS',createdBy:h.maker.id}});
+   if(docs.length)await h.db.legalDocument.deleteMany({where:{id:{in:docs}}});
+   if(models.length)await h.db.modelDefinition.deleteMany({where:{id:{in:models}}});
+  }finally{
+   env.forEach((key,i)=>{if(before[i]===undefined)delete process.env[key];else process.env[key]=before[i];});
+   await h.close();
+  }
+ }
+});

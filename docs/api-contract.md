@@ -1,5 +1,13 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 新版随机抽卡工作台与发布 1.4.25
+
+沿用 `/admin/luxury/blind-box/packages`。配置页面为 `#luxury-product-workbench?line=blind-box`。后台创建新草稿显式传 `ruleVersionId=BLIND_BOX_FLEX_30D_V1`，跨版本追加不得沿用旧文书。未传版本的既有命令按原规则处理，历史签约快照不改写。
+
+- `POST /r5/document-drafts` 需要豪车写入和文书写入权限，传 `idempotencyKey`。登记 B01 至 B08 与 N01 的已校验文本或复用同内容版本。启用仍须逐份核对版本及正文摘要。
+- `POST /:key/versions/:versionId/pool-archives` 需要豪车写入及车型写入权限，接收 `revision`、`idempotencyKey`、`confirmed=true` 和 `entries[]`。每项包含 `reference,brand,name,year,modelId`。仅能关联唯一匹配，或在确无匹配且人工确认时以空 ID 新增清单中的燃油车型。拒绝跨包、错年款、覆盖已关联项、重复行和并发版本变化。一个事务内写入车型、草稿及审计，保留原有车辆与库存。
+- 详情只返回当前版本匹配的启用文书，须知缺失或不一致时列出 `DRAW_NOTICE_REQUIRED`。发布时再次检查受控正文、定价、里程及全部车型映射。豪车小程序目录仅展示已发布且文书仍可核对的版本。目录可读与开放申请分别控制。
+
 ## 新版随机抽卡目录及申请须知 1.4.24
 
 仅新版套餐返回 `tiers`，顺序为 3、6、12 个月。每档含 `subscriptionMonths`、`entitlementDays`、`validityMonths`、`daysPerMonth`、`minimumMonths`、`payment`、`pauseNoticeHours` 和 `minimumPauseDays`。申请使用独立的 `luxury-draw-application` 已发布文书。提交、预留、报价和签署均按订单套餐规则核验版本及客户同意。主驾、旧抽卡的须知类型和旧请求结构保持原样。档位与历史字段不能混传。

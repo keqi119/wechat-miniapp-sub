@@ -3,8 +3,8 @@ import type {Prisma} from '@prisma/client';
 import {Db} from '../common/db';
 import {staffActor} from '../luxury-maincar/controller';
 import {blindBoxPackageKey} from './package-policy';
-import {registerBlindBoxR4Drafts} from './r4-registration';
-import {createBlindBoxPackageDraft,editBlindBoxPackageDraft,listBlindBoxPackages,publishBlindBoxPackage,readBlindBoxPackage} from './package-service';
+import {registerBlindBoxR4Drafts,registerDrawFlexDrafts} from './r4-registration';
+import {completePoolArchives,createBlindBoxPackageDraft,editBlindBoxPackageDraft,listBlindBoxPackages,publishBlindBoxPackage,readBlindBoxPackage} from './package-service';
 
 @Controller('admin/luxury/blind-box/packages')
 export class LuxuryBlindBoxPackageController{
@@ -28,9 +28,19 @@ export class LuxuryBlindBoxPackageController{
   return this.mutate(async tx=>createBlindBoxPackageDraft(tx,await staffActor(tx,request,true),blindBoxPackageKey.parse(key),body));
  }
 
+ @Post('r5/document-drafts')
+ registerFlexDocuments(@Body() body:unknown,@Req() request:unknown){
+  return this.mutate(async tx=>registerDrawFlexDrafts(tx,await staffActor(tx,request,true),body));
+ }
+
  @Post('r4/document-drafts')
  registerDocuments(@Body() body:unknown,@Req() request:unknown){
   return this.mutate(async tx=>registerBlindBoxR4Drafts(tx,await staffActor(tx,request,true),body));
+ }
+
+ @Post(':key/versions/:versionId/pool-archives')
+ prepare(@Param('key') key:string,@Param('versionId') id:string,@Body() body:unknown,@Req() request:unknown){
+  return this.mutate(async tx=>completePoolArchives(tx,await staffActor(tx,request,true),blindBoxPackageKey.parse(key),id,body));
  }
 
  @Post(':key/versions/:versionId/edit')

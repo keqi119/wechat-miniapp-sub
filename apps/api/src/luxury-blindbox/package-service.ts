@@ -4,14 +4,18 @@ import {z} from 'zod';
 import {requireCurrentStaff} from '../auth/staff-session';
 import type {StaffActor} from '../auth/staff.types';
 import {allowed} from '../auth/role-policy';
-import {audit,key} from '../common/data';
+import {audit,key,hash} from '../common/data';
+import {modelCommand} from '../vehicles/model-command';
 import {ensure} from '../common/errors';
 import {archiveCommand} from '../offline-documents/command';
 import {blindBoxLaunchBrands} from './launch';
-import {matchesBlindBoxR4Document} from './r4-documents';
+import {releaseByType} from './draw-release';
+import {flexRule} from './flex-policy';
+import {currentDrawNotice} from './draw-notice';
+import {blindBoxTemplateTypes} from './package-documents';
 import {
  approvedBlindBoxDocument,assertBlindBoxDraftReferences,blindBoxDesignatedOptions,blindBoxDocumentRoles,
- blindBoxDocumentTypes,blindBoxLaunchPackage,blindBoxLaunchPackages,blindBoxPackageConfiguration,
+ blindBoxLaunchPackage,blindBoxLaunchPackages,blindBoxPackageConfiguration,
  blindBoxPoolOptions,buildBlindBoxPackagePublication,defaultBlindBoxPackageConfiguration,packageFees,
  parseBlindBoxPackageSnapshot,type BlindBoxPackageConfiguration,type BlindBoxPackageKey,type BlindBoxPackageSources,
 } from './package-policy';
@@ -20,9 +24,9 @@ type Tx=Prisma.TransactionClient;
 const sourceId=z.string().trim().min(1).max(128);
 const revision=z.number().int().nonnegative();
 const command=z.object({idempotencyKey:key,revision}).strict();
-const newDraftInput=command.extend({baseVersionId:sourceId.nullable(),configuration:blindBoxPackageConfiguration.optional()});
+const newDraftInput=command.extend({baseVersionId:sourceId.nullable(),ruleVersionId:z.literal(flexRule).optional(),configuration:blindBoxPackageConfiguration.optional()});
 const editDraftInput=command.extend({configuration:blindBoxPackageConfiguration});
-const documentTypes=Object.values(blindBoxDocumentTypes);
+const documentTypes=blindBoxTemplateTypes;
 const currentLuxuryPricing={
  businessKind:'LUXURY_MAINCAR',status:'PUBLISHED',publishedBy:{not:null},publishedAt:{not:null},
 } satisfies Prisma.ProductVersionWhereInput;
@@ -37,6 +41,7 @@ function recordedConfiguration(row:LuxuryBlindBoxPackageVersion){
  ensure(frozen.snapshotHash===row.snapshotHash&&row.packageKey===frozen.packageKey&&row.version===frozen.version,
   409,'BLIND_BOX_PACKAGE_SOURCE_INVALID','历史订阅包与原发布快照不一致');
  return blindBoxPackageConfiguration.parse({
+  ...(frozen.ruleVersionId===flexRule?{ruleVersionId:flexRule}:{}),
   name:frozen.name,monthlyFen:frozen.monthlyFen,kilometersPerMonth:frozen.kilometersPerMonth,
   poolMappings:frozen.poolMappings.map(({reference,modelId})=>({reference,modelId})),
   designatedModelIds:frozen.designatedScope.map(item=>item.modelId),
@@ -115,6 +120,13 @@ export async function readBlindBoxPackage(tx:Tx,actor:StaffActor,packageKey:Blin
  const sources=await readSources(tx,config,true);
  const now=new Date();
  const blockers=buildBlindBoxPackagePublication(packageKey,selected?.version??1,config,sources,now).blockers;
+ if(config.ruleVersionId===flexRule){
+  try{await currentDrawNotice(tx);}
+  catch(error){
+   if(!(error instanceof HttpException)||error.getStatus()!==409)throw error;
+   blockers.push({code:'DRAW_NOTICE_REQUIRED',message:'请核对并启用 N01 随机抽卡订阅申请须知'});
+  }
+ }
  const canPublish=selected?.status==='DRAFT'&&selected===rows[0]&&blockers.length===0&&
   allowed(actor.role,'luxury',true)&&allowed(actor.role,'goods',true);
  const stockCoverage=config.poolMappings.map(mapping=>{
@@ -129,7 +141,8 @@ export async function readBlindBoxPackage(tx:Tx,actor:StaffActor,packageKey:Blin
   modelOptions:blindBoxPoolOptions(packageKey,sources),designatedOptions:blindBoxDesignatedOptions(sources),stockCoverage,
   documentOptions:Object.fromEntries(blindBoxDocumentRoles.map(role=>[role,sources.documents.flatMap(doc=>{
    const ref=approvedBlindBoxDocument(doc,role,now);
-   return ref&&matchesBlindBoxR4Document(role,doc)?[{...ref,title:doc.title}]:[];
+   const release=releaseByType(role,doc.type);
+   return ref&&release&&(release.rule===flexRule)===(config.ruleVersionId===flexRule)&&release.matches(role,doc)?[{...ref,title:doc.title}]:[];
   })])),
   publishChecks:{canPublish,blockers},
  };
@@ -159,7 +172,10 @@ export async function createBlindBoxPackageDraft(tx:Tx,actor:StaffActor,packageK
    const live=await tx.luxuryBlindBoxPackageVersion.findFirst({where:{packageKey,status:{in:['DRAFT','PUBLISHED']}}});
    ensure(!live,409,'REVISION_CONFLICT','请先核对尚在使用的订阅包版本');
   }
-  const configuration=input.configuration??(previous?.status==='PUBLISHED'?recordedConfiguration(previous):defaultBlindBoxPackageConfiguration(packageKey));
+  const source=input.configuration??(previous?.status==='PUBLISHED'?recordedConfiguration(previous):defaultBlindBoxPackageConfiguration(packageKey));
+  ensure(!input.ruleVersionId||!input.configuration||input.configuration.ruleVersionId===input.ruleVersionId,400,'DRAW_EDITION','请核对订阅包规则版本');
+  const configuration=input.ruleVersionId===flexRule&&source.ruleVersionId!==flexRule
+   ?{...source,ruleVersionId:flexRule,documents:{}}:source;
   assertBlindBoxDraftReferences(packageKey,configuration);
   const row=await tx.luxuryBlindBoxPackageVersion.create({
    data:{packageKey,version:(previous?.version??0)+1,configuration,createdBy:actor.id},
@@ -184,6 +200,55 @@ export async function editBlindBoxPackageDraft(tx:Tx,actor:StaffActor,packageKey
  }) as Promise<ReturnType<typeof versionDto>>;
 }
 
+const archiveBatch=command.extend({
+ confirmed:z.literal(true),
+ entries:z.array(z.object({
+  reference:z.number().int().min(1).max(26),year:z.number().int(),brand:sourceId,name:sourceId,modelId:sourceId.nullable(),
+ }).strict()).min(1).max(26),
+}).strict();
+
+// A reviewed row may bind an unambiguous model or create the precise missing year.
+// Inventory, individual cars and existing model definitions are never written here.
+export async function completePoolArchives(tx:Tx,actor:StaffActor,packageKey:BlindBoxPackageKey,versionId:string,raw:unknown){
+ const input=archiveBatch.parse(raw);
+ await requireCurrentStaff(tx,actor,'model-definitions',true);
+ await lockPackage(tx,packageKey);
+ return archiveCommand(tx,actor,'blind-box-package:'+packageKey+':'+versionId,'POOL_ARCHIVES',input,async()=>{
+  const row=await latest(tx,packageKey);
+  requireLatestDraft(row,versionId,input.revision);
+  const config=blindBoxPackageConfiguration.parse(row.configuration);
+  ensure(config.ruleVersionId===flexRule,409,'DRAW_EDITION','仅新版本草稿可补齐车池档案');
+  const sources=await readSources(tx,config,true);
+  const options=blindBoxPoolOptions(packageKey,sources);
+  const mappings=new Map(config.poolMappings.map(x=>[x.reference,x.modelId]));
+  const created:string[]=[];
+  for(const entry of input.entries){
+   const {reference,brand,name,year,modelId}=entry;
+   const spec=blindBoxLaunchPackage(packageKey).models.find(x=>x.reference===reference);
+   const matches=options.find(x=>x.reference===reference)?.options;
+   ensure(spec&&spec.brand===brand&&spec.label===name&&spec.year===year&&!mappings.has(reference)&&
+    matches&&(modelId===null?matches.length===0:matches.length===1&&matches[0].modelId===modelId),
+    409,'DRAW_ARCHIVE_CHANGED','车型或年款已变化，请刷新车池后逐项核对');
+   if(modelId){mappings.set(reference,modelId);continue;}
+   const data={brand,name,modelYear:year,powertrainType:'FUEL' as const};
+   const child={...data,revision:0,idempotencyKey:hash([versionId,reference,input.idempotencyKey])};
+   const model=await modelCommand(tx,actor,undefined,'CREATE',child,async()=>{
+    const result=await tx.modelDefinition.create({data});
+    await audit(tx,actor.id,'CREATE','model-definitions',result.id,{changes:data,modelYearBefore:null,modelYearAfter:year,revision:result.revision,versionId,reference});
+    return result;
+   });
+   created.push(model.id);mappings.set(reference,model.id);
+  }
+  const configuration=blindBoxPackageConfiguration.parse({...config,poolMappings:[...mappings].map(([reference,modelId])=>({reference,modelId})).sort((a,b)=>a.reference-b.reference)});
+  assertBlindBoxDraftReferences(packageKey,configuration);
+  const saved=await tx.luxuryBlindBoxPackageVersion.update({
+   where:{id:row.id,revision:input.revision,status:'DRAFT'},data:{configuration,revision:{increment:1}},
+  });
+  await audit(tx,actor.id,'POOL_ARCHIVES','luxury-blind-box-packages',row.id,{packageKey,created,version:row.version,revision:saved.revision,links:configuration.poolMappings});
+  return versionDto(saved);
+ }) as Promise<ReturnType<typeof versionDto>>;
+}
+
 async function lockPublicationSources(tx:Tx,config:BlindBoxPackageConfiguration){
  const documents=[...new Set(Object.values(config.documents))].sort();
  if(documents.length)await tx.$queryRaw(Prisma.sql`SELECT id FROM "LegalDocument" WHERE id IN (${Prisma.join(documents)}) ORDER BY id FOR SHARE`);
@@ -200,6 +265,7 @@ export async function publishBlindBoxPackage(tx:Tx,actor:StaffActor,packageKey:B
   requireLatestDraft(row,versionId,input.revision);
   const config=blindBoxPackageConfiguration.parse(row.configuration);
   await lockPublicationSources(tx,config);
+  if(config.ruleVersionId===flexRule)await currentDrawNotice(tx);
   const now=new Date();
   const {snapshot,blockers}=buildBlindBoxPackagePublication(packageKey,row.version,config,await readSources(tx,config),now);
   if(!snapshot)throw new HttpException({error:{code:'BLIND_BOX_PACKAGE_PUBLISH_BLOCKED',message:'请先处理盲盒包的发布阻断项',blockers}},409);
@@ -224,6 +290,7 @@ export async function readPublishedBlindBoxPackage(tx:Tx,versionId:string){
  const snapshot=parseBlindBoxPackageSnapshot(row.snapshot);
  ensure(row.snapshotHash===snapshot.snapshotHash&&row.packageKey===snapshot.packageKey&&row.version===snapshot.version,
   409,'BLIND_BOX_PACKAGE_SOURCE_INVALID','盲盒包版本与冻结来源不一致');
+ if(snapshot.ruleVersionId===flexRule)await currentDrawNotice(tx);
  const sourceDocuments=await tx.legalDocument.findMany({where:{id:{in:Object.values(snapshot.documents).map(doc=>doc.id)}}});
  const now=new Date();
  ensure(blindBoxDocumentRoles.filter(role=>snapshot.documents[role]).every(role=>{

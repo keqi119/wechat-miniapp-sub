@@ -14,7 +14,7 @@ export function blindBoxCatalogView(id:string,source:BlindBoxPackageSnapshot){
   key:group.key,label:group.label,years:[...new Set(group.years.map(row=>row.year))].sort((a,b)=>a-b),scarce:scarceGroups.has(group.key),
  }));
  return {id,key,version,name,ruleVersionId:source.ruleVersionId,monthlyFen,depositFen,minimumRentFen,validityMonths,minimumMonths,minimumSegmentMonths,kilometersPerMonth,excessMileageFen,models,
-  ...(String(source.ruleVersionId)===flexRule?{tiers:[3,6,12].map(flexTerms)}:{}),
+  ...(source.ruleVersionId===flexRule?{tiers:[3,6,12].map(flexTerms)}:{}),
   ...(process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED==='true'?{packageHash:source.snapshotHash,canApply:true}:{canApply:false})};
 }
 

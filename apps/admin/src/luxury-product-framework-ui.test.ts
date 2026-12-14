@@ -36,7 +36,7 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
   }
   if(options.packageWrites&&req.method()==='POST'&&url.pathname.startsWith(packageBase+'/PERFORMANCE/versions')){
    const input=req.postDataJSON();options.packageWrites.push(input);
-   if(!packageVersion||packageVersion.status==='RETIRED')packageVersion={id:'box1',packageKey:'PERFORMANCE',version:(packageVersion?.version??0)+1,revision:0,status:'DRAFT',name:'性能超跑',monthlyFen:3523400,depositFen:7046800,minimumRentFen:10570200,kilometersPerMonth:1500,configuration:{name:'性能超跑',monthlyFen:3523400,kilometersPerMonth:1500,poolMappings:[],designatedModelIds:[],documents:{}}};
+   if(!packageVersion||packageVersion.status==='RETIRED')packageVersion={id:'box1',packageKey:'PERFORMANCE',version:(packageVersion?.version??0)+1,revision:0,status:'DRAFT',name:'性能超跑',monthlyFen:3523400,depositFen:7046800,minimumRentFen:10570200,kilometersPerMonth:1500,configuration:{name:'性能超跑',monthlyFen:3523400,kilometersPerMonth:1500,poolMappings:[],designatedModelIds:[],documents:{},ruleVersionId:input.ruleVersionId}};
    else packageVersion={...packageVersion,revision:1,configuration:input.configuration};
    return route.fulfill({json:packageVersion});
   }
@@ -203,7 +203,7 @@ test('maincar daily upgrade appends a scoped draft with paired policies, preserv
 
 test('blind-box launch review is separate from main-car publishing and links the matching archive',async()=>{
  const page=await fixture();try{
-  await page.getByRole('link',{name:'盲盒订阅',exact:true}).click();
+  await page.getByRole('link',{name:'随机抽卡订阅',exact:true}).click();
   await expect(page.getByRole('table',{name:'首发订阅包'})).toContainText('¥35,234.00');
   await expect(page.getByRole('button',{name:'登记定价'})).toHaveCount(0);
   await page.getByText('性能超跑 · 2 条车型年款',{exact:true}).click();
@@ -245,12 +245,22 @@ test('blind-box operator saves an explicit year mapping as a versioned draft and
  const packageWrites:any[]=[];
  const page=await fixture('#luxury-product-workbench?line=blind-box',undefined,{packageWrites});try{
   await page.getByRole('button',{name:'配置性能超跑'}).click();
+  await expect(page.getByRole('button',{name:'登记 R5 文书'})).toBeVisible();
   await page.getByRole('button',{name:'新建首版草稿'}).click();
+  await expect(page.getByText('R5 · 按月预付',{exact:true})).toBeVisible();
+  assert.equal(packageWrites[0].ruleVersionId,'BLIND_BOX_FLEX_30D_V1');
   await expect(page.getByRole('heading',{name:'性能超跑 · 第 1 版'})).toBeVisible();
+  await page.getByRole('button',{name:'核对并补齐车池档案'}).click();
+  await expect(page.getByRole('button',{name:'确认新增 0 条并关联 0 条'})).toBeDisabled();
+  await page.getByRole('button',{name:'只选已有匹配'}).click();
+  await expect(page.getByRole('button',{name:'确认新增 0 条并关联 1 条'})).toBeEnabled();
+  assert.equal(packageWrites.length,1);
+  await page.getByRole('button',{name:'收起档案核对'}).click();
   await page.getByText('随机车池配置',{exact:false}).click();
   await page.getByLabel('兰博基尼 Urus 2018 款',{exact:true}).selectOption('m1');
   await page.getByRole('button',{name:'保存草稿',exact:true}).click();
   await expect(page.getByRole('status').filter({hasText:'操作已保存并回读'})).toBeVisible();
+  assert.equal(packageWrites[1].configuration.ruleVersionId,'BLIND_BOX_FLEX_30D_V1');
   assert.deepEqual(packageWrites[1].configuration.poolMappings,[{reference:7,modelId:'m1'}]);
   assert.deepEqual(packageWrites[1].configuration.designatedModelIds,[]);
   assert.equal(packageWrites[1].revision,0);

@@ -41,7 +41,7 @@ function SourceWorkbench(){
   {q.notice}
   <nav className="luxury-workbench-row-actions" aria-label="豪车产品线">
    <a className={'button '+(!blindBox?'primary':'')} href="#luxury-product-workbench" aria-current={!blindBox?'page':undefined} aria-disabled={locked} onClick={event=>{if(locked)event.preventDefault();}}>主驾订阅</a>
-   <a className={'button '+(blindBox?'primary':'')} href="#luxury-product-workbench?line=blind-box" aria-current={blindBox?'page':undefined} aria-disabled={locked} onClick={event=>{if(locked)event.preventDefault();}}>盲盒订阅</a>
+   <a className={'button '+(blindBox?'primary':'')} href="#luxury-product-workbench?line=blind-box" aria-current={blindBox?'page':undefined} aria-disabled={locked} onClick={event=>{if(locked)event.preventDefault();}}>随机抽卡订阅</a>
   </nav>
   {blindBox?<BlindBoxLaunchReview refreshVersion={q.refreshVersion} write={rights.write} locked={locked} onLockedChange={setOfferLocked}/>:<LuxuryWorkbenchOverview albumDisabled={q.locked||offerLocked} guardAlbum={setAlbumLocked} section={section} recordId={editRecordId} refreshVersion={q.refreshVersion} locked={locked} canDraft={canDraft} canOffer={rights.write} onPricingRecord={selectSource} executePricing={q.execute}
    savedProductId={q.completedAction?.source&&!q.completedAction.sourcePublication?q.completedResultId:undefined}

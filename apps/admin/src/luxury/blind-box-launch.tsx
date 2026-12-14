@@ -23,9 +23,9 @@ export function BlindBoxLaunchReview({refreshVersion,write,locked,onLockedChange
  const read=useRead(load);
  const versions=useRead(loadVersions);
  if(!read.value)return <ReadState {...read}/>;
- return <section className="luxury-workbench-overview" aria-label="盲盒订阅">
+ return <section className="luxury-workbench-overview" aria-label="随机抽卡订阅">
   <section className="luxury-workbench-card">
-   <header><h2>盲盒首发配置</h2><span className="luxury-workbench-badge">{versions.value?'订阅包版本':'版本状态待核对'}</span></header>
+   <header><h2>抽卡套餐</h2><span className="luxury-workbench-badge">{versions.value?'订阅包版本':'版本状态待核对'}</span></header>
    <div className="luxury-publishing-table"><table aria-label="首发订阅包">
     <thead><tr><th scope="col">订阅包</th><th scope="col">首发月费</th><th scope="col">保证金</th><th scope="col">最低租金承诺</th><th scope="col">月度里程</th><th scope="col">版本状态</th><th scope="col">操作</th></tr></thead>
     <tbody>{read.value.items.map(pkg=>{
@@ -38,7 +38,7 @@ export function BlindBoxLaunchReview({refreshVersion,write,locked,onLockedChange
      <td><button className="button" type="button" aria-expanded={selected===pkg.key} disabled={locked} onClick={()=>setSelected(selected===pkg.key?undefined:pkg.key)}>{selected===pkg.key?'收起配置':(write?'配置':'查看')+pkg.name}</button></td>
     </tr>;})}</tbody>
    </table></div>
-   <p>有效期 {read.value.items[0]?.validityMonths} 个月，每次启用至少 {read.value.items[0]?.minimumSegmentMonths} 个完整服务月。开盒范围按实际档期和合作授权核定。</p>
+   <p>新建套餐使用 R5。订阅 3、6、12 个月分别可用 90、180、360 天，有效期为首次交付起 12、12、15 个月。每累计用车 30 天预付一个月，暂停保留已付余额。已签订阅沿用原规则。</p>
    {read.value.items.map(pkg=><details key={pkg.key} className="luxury-workbench-guide">
     <summary>{pkg.name} · {pkg.models.length} 条车型年款</summary>
     <div className="luxury-publishing-table"><table aria-label={pkg.name+'车型年款'}>
@@ -51,6 +51,10 @@ export function BlindBoxLaunchReview({refreshVersion,write,locked,onLockedChange
     </table></div>
    </details>)}
    <div className="luxury-workbench-row-actions"><GuidanceLink href="#model-definitions">核对车型档案</GuidanceLink>
+    {write&&can(api.session?.user.permissions??[],'legal-documents.write')?<Command label="登记 R5 文书" submitLabel="登记九份文书草稿"
+     path={blindBoxPackagesPath+'/r5/document-drafts'} permission="legal-documents.write" after={onUpdated} disabled={locked}
+     note="登记 B01 至 B08 及 N01 申请须知，复用内容相同的版本。请在合同模板与协议中逐份核对后启用。"
+     successReceipt="R5 文书已登记。" nextStep={<GuidanceLink href="#legal-documents?productType=LUXURY_SUBSCRIPTION">核对并启用 R5 文书</GuidanceLink>}/>:null}
     {write&&can(api.session?.user.permissions??[],'legal-documents.write')?<Command label="登记 R4 文书" submitLabel="登记八份文书草稿"
      path={blindBoxPackagesPath+'/r4/document-drafts'} permission="legal-documents.write" after={onUpdated} disabled={locked}
      note="按审定正文登记随机抽卡订阅文书。已登记的版本可直接复用。"
