@@ -5,11 +5,12 @@ import {ErrorNotice} from '../ui';
 import {useRead} from './workspace';
 import {beijingField,beijingInstant,type Custody} from './blind-box-custody-model';
 
-const reasons={UNVERIFIED:'未能核实',NO_STOCK:'无合格车',ENTRY_OUTAGE:'入口或系统故障',CANNOT_RECEIVE:'无法接车',SUPPLIER:'其他供方原因',
+const reasons={UNVERIFIED:'未能核实',NO_STOCK:'无合格车',ENTRY_OUTAGE:'入口或系统故障',CANNOT_RECEIVE:'供方无法接车',SUPPLIER:'其他供方原因',
  SETTLED:'同一时段已结清',CUSTOMER:'供方可履约，客户未按时还车'};
 type Block={key:number;kind:keyof typeof reasons;startsAt:string;endsAt:string;reason:string;evidenceFileId:string};
 type Assessment={
  custodyId:string;vin:string;returnedAt:string;sourceHash:string;settled:boolean;billId:string|null;amountFen:number;dailyFen:number;
+ exclusions?:{startsAt:string;endsAt:string;kind:Exclude<keyof typeof reasons,'CUSTOMER'>}[];
  notices:{receivedAt:string;deadlineAt:string;exchangeAt:string;timely:boolean}[];
  events:{dueAt:number;endAt:number;attributableMinutes:number;excludedMinutes:number;graceMinutes:number;billableMinutes:number;amountFen:number}[];
 };
@@ -18,8 +19,23 @@ const min=(n:number)=>Number(n.toFixed(3));
 export function lateCustody(c:Custody){
  return !!c.noticeDueAt&&!!c.returnedAt&&Date.parse(c.returnedAt)>Date.parse(c.rotationDueAt);
 }
+function periodsValid(a:Assessment,c:Custody){
+ const returned=Date.parse(c.returnedAt!);
+ let from=Date.parse(c.rotationDueAt);
+ if(!Number.isFinite(from)||!Number.isFinite(returned)||a.events.some(e=>{
+  const invalid=!(e.dueAt>=from&&e.endAt>e.dueAt&&e.endAt<=returned&&[e.attributableMinutes,e.excludedMinutes,e.graceMinutes,
+   e.billableMinutes].every(n=>Number.isFinite(n)&&n>=0)&&Number.isSafeInteger(e.amountFen)&&e.amountFen>=0&&
+   Math.abs(e.attributableMinutes+e.excludedMinutes-(e.endAt-e.dueAt)/60000)<1e-6&&
+   e.graceMinutes===Math.min(e.attributableMinutes,60)&&Math.abs(e.billableMinutes+e.graceMinutes-e.attributableMinutes)<1e-6&&
+   (e.attributableMinutes===0||a.notices.some(n=>n.timely&&Date.parse(n.deadlineAt)===e.dueAt)));
+  from=e.endAt;
+  return invalid;
+ }))return false;
+ return a.exclusions===undefined||Array.isArray(a.exclusions)&&a.exclusions.every(x=>Object.hasOwn(reasons,x.kind)&&String(x.kind)!=='CUSTOMER'&&
+  Date.parse(x.startsAt)<Date.parse(x.endsAt)&&a.events.some(e=>Date.parse(x.startsAt)>=e.dueAt&&Date.parse(x.endsAt)<=e.endAt));
+}
 function checked(a:Assessment,c:Custody){
- if(a.custodyId!==c.id||a.vin!==c.vin||a.returnedAt!==c.returnedAt||a.dailyFen!==99900||!Array.isArray(a.events)||!Array.isArray(a.notices)||
+ if(a.custodyId!==c.id||a.vin!==c.vin||a.returnedAt!==c.returnedAt||a.dailyFen!==99900||!Array.isArray(a.events)||!Array.isArray(a.notices)||!periodsValid(a,c)||
   !Number.isSafeInteger(a.amountFen)||a.amountFen<0||a.events.reduce((s,e)=>s+e.amountFen,0)!==a.amountFen||!/^[a-f0-9]{64}$/.test(a.sourceHash)){
   throw Error('交还或金额与本车不符，请刷新实车记录');
  }
@@ -66,15 +82,26 @@ export function RotationSettlement({row,path,write,close}:{row:Custody;path:stri
    <button type="button" className="button" disabled={busy} onClick={close}>收起</button></header>
   {read.error?<ErrorNotice error={read.error} retry={read.retry}/>:!sheet?<small>正在核对交还和通知记录…</small>:!sheet.events.length?
    <small>无须核算。实际归还未超过适用的轮换或留用期限。</small>:<>
-   {sheet.notices.map(n=><small key={n.receivedAt}>{n.timely?'已提前送达':'未满足提前通知要求'} · 接收 {when(n.receivedAt)} · 约定交接 {when(n.exchangeAt)}</small>)}
+   <div className="b08-schedule">
+    {sheet.notices.map((n,i)=><div key={i}>
+     <span>{n.timely?'已提前 72 小时通知':'未满足通知或交接要求'}</span>
+     <span>送达 {when(n.receivedAt)}</span><span>约定交接 {when(n.exchangeAt)}</span>
+    </div>)}
+    <div><span>实际收车</span><span>{when(sheet.returnedAt)}</span></div>
+   </div>
    {!sheet.notices.some(n=>n.timely)&&<small>无符合提前 72 小时要求的送达记录，本次不向客户计费。</small>}
    {sheet.events.map(e=><div className="b08-event" key={e.dueAt}>
-    <span>{when(e.dueAt)} 至 {when(e.endAt)}</span>
+    <span className="b08-range">截止后占用 · <time>{when(e.dueAt)}</time> 至 <time>{when(e.endAt)}</time></span>
     <span>排除 {min(e.excludedMinutes)} 分钟</span><span>可归责 {min(e.attributableMinutes)} 分钟</span>
     <span>宽限 {min(e.graceMinutes)} 分钟</span><strong>计费 {min(e.billableMinutes)} 分钟</strong>
     {editable&&!sheet.settled&&<button type="button" className="button" disabled={busy||blocks.length>=100} onClick={()=>add(e.dueAt,e.endAt)}>添加时段</button>}
    </div>)}
-   {sheet.settled?<strong>{sheet.billId?'已出账':'已核定免收'} · {money(sheet.amountFen)}</strong>:!editable?
+   {!!sheet.exclusions?.length&&<div className="b08-excluded">
+    <strong>免计时段</strong>
+    {sheet.exclusions.map((x,i)=><div key={i}><span>{reasons[x.kind]}</span><span><time>{when(x.startsAt)}</time> 至 <time>{when(x.endsAt)}</time></span></div>)}
+    {sheet.exclusions.length>1&&<small>同一时段只排除一次。</small>}
+   </div>}
+   {sheet.settled?<div className="b08-final"><span>{sheet.billId?'已出账':'已核定免收'}</span><strong>{money(sheet.amountFen)}</strong></div>:!editable?
     <small>尚未核定。需要具备豪车、账单和凭据上传权限的人员办理。</small>:<>
     <small>只核算有凭据的客户责任时段。重叠时先排除无车、故障、无法接车及已结清时段。每次连续超期只扣一次 60 分钟宽限。</small>
     {blocks.map(b=><fieldset key={b.key} disabled={busy} className="b08-interval">

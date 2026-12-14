@@ -335,7 +335,7 @@ test('flex replay keeps signed tier and rejects conflicting quotes or duplicate 
  const {api,commands}=apiFixture([current,current]);
  const {segmentMonths,...input}=requestInput;
  const flex={...input,ruleVersionId:flexVersion,subscriptionMonths:12};
- await assert.rejects(async()=>api.submitBlindBoxRequest({...flex,segmentMonths}));
+ await assert.rejects(async()=>api.submitBlindBoxRequest({...flex,segmentMonths}),/订阅周期/);
  assert.equal(commands.length,0);
  const saved=await api.submitBlindBoxRequest(flex);
  assert.equal(saved.flex,true);assert.equal(commands[0].body.segmentMonths,undefined);
@@ -348,6 +348,9 @@ test('flex replay keeps signed tier and rejects conflicting quotes or duplicate 
   segmentRentFen:quote.monthlyFen,totalFen:quote.monthlyFen+quote.depositFen,documents,orderTerms:terms,endsAt:'2090-07-09T02:00:00.000Z'};
  const q={...quoted,ruleVersionId:flexVersion,segmentMonths:12,quote:offered};
  assert.equal((await apiFixture([q]).api.getBlindBoxRequest(q.id)).quote.validityMonths,15);
+ assert.equal((await apiFixture([q]).api.getBlindBoxRequest(q.id)).statusText,'待确认订阅方案');
+ const final={...q,status:'CONFIRMED',orderId:'order',actions:{cancel:false,confirm:false}};
+ assert.equal((await apiFixture([final]).api.getBlindBoxRequest(q.id)).statusText,'已确认订阅方案');
  for(const change of [{validityMonths:12},{segmentRentFen:quote.monthlyFen*12},{ruleVersionId:'BLIND_BOX_R4'},
   {subscription:{...selectedTier,entitlementDays:350}},{orderTerms:{...terms,totalMonths:6}},{documents:quote.documents}]){
   await assert.rejects(apiFixture([{...q,quote:{...offered,...change}}]).api.getBlindBoxRequest(q.id));

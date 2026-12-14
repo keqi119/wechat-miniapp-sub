@@ -1,5 +1,11 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 随机抽卡的实车交还与轮换超期复核 1.4.32
+
+沿用 /api/admin/luxury/blind-box/orders/:id/custodies/:custodyId/rotation-settlement 的读取、试算与确认操作。新版订单以首次实交和签署档位确定有效期，按每次实际交付前的历史用量核对该次交付可用的截止时点，不能以首次预约结束时间或合同生效加 12 个月代替。旧版继续使用原合同和原用车段期限。确认与支付复核都验证真实交还、原车留用覆盖、通知签收、候选与交接、供方原因排除和责任凭据。已核定结果的来源摘要保持原格式。
+
+GET /api/customer/luxury/blind-box/orders/:id/rotation-settlements 在原结果上增加 notices 和 exclusions，与后台核算一致。notices 只返回 receivedAt、deadlineAt、exchangeAt、endsAt、timely。exclusions 只返回 startsAt、endsAt 及 kind，不返回内部备注、附件引用或核验人。时间为 ISO 字符串。events 中的 dueAt 和 endAt 仍为毫秒时间戳，amountFen 为整数分。免计记录之间可以重叠，展示的排除总时长以 events 去重后的 excludedMinutes 为准。未经许可的超期责任款不计积分或租金分成。
+
 ## 随机抽卡的原车留用 1.4.31
 
 新版 30 天计月订单使用 GET /api/{customer|admin}/luxury/blind-box/orders/:id/flex-stay。返回 state、actions、revision、sourceHash、startsAt、requestThrough、endsAt 和 estimatedFen 等。起点取实车轮换截止或已生效的留用届满时刻，申请不得超出该段剩余权益、有效期或已确认的更早暂停安排。时间为 Unix 毫秒，费用为整数分。运营端按权限查看订单和实车，客户仅能读取所属应用本人的订单。

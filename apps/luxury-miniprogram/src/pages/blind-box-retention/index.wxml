@@ -6,9 +6,19 @@
  <view wx:for="{{settlements}}" wx:key="custodyId" class="luxury-card">
   <view class="fee-summary"><view>轮换超期费</view><text class="luxury-price">{{item.billId ? '¥' + item.amount : '本次免收'}}</text></view>
   <view class="luxury-note">VIN {{item.vin}} · 北京时间</view>
+  <view class="period receipt"><text>实际收车</text><text>{{item.returned}}</text></view>
   <view wx:for="{{item.events}}" wx:for-item="part" wx:key="dueAt" class="rotation-span">
+   <view wx:for="{{part.notices}}" wx:for-item="notice" wx:key="index" class="notice-block">
+    <view class="period"><text>通知送达</text><text>{{notice.received}}</text></view>
+    <view class="period"><text>约定交接</text><text>{{notice.exchange}}</text></view>
+    <view class="receipt-note">{{notice.timely ? '已提前 72 小时通知' : '未满足提前通知或交接要求'}}</view>
+   </view>
    <view class="period"><text>约定截止</text><text>{{part.start}}</text></view>
    <view class="period"><text>占用计至</text><text>{{part.end}}</text></view>
+   <view wx:for="{{part.exclusions}}" wx:for-item="skip" wx:key="index" class="exclusion">
+    <text>免计 · {{skip.label}}</text>
+    <view>{{skip.from}} 至 {{skip.to}}</view>
+   </view>
    <view class="minutes">
     <view><text>届满后占用</text>{{part.held}} 分钟</view>
     <view><text>排除</text>{{part.excluded}} 分钟</view>
@@ -16,7 +26,7 @@
    </view>
    <view class="luxury-row"><text>计费 {{part.charge}} 分钟</text><text>¥{{part.amount}}</text></view>
   </view>
-  <view class="luxury-note">按每天 999 元折算，排除非本人责任及已结清时段。每次连续超期宽限 60 分钟，同一时段不再收迟还费。</view>
+  <view class="luxury-note">按每天 999 元折算。仅计已核实有车可换、可抽卡、能交接且本人应负责的时段。重叠免计时段只扣一次。每次连续超期宽限 60 分钟，同一时段不再收迟还费。</view>
   <button wx:if="{{item.billId}}" class="luxury-primary" data-id="{{item.billId}}" bindtap="openBill">查看超期账单</button>
  </view>
  <view wx:if="{{items.length && settlements.length}}" class="luxury-card-title">原车留用</view>

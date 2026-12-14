@@ -101,7 +101,7 @@ function overdueEvent(windows: readonly RotationLiabilityWindow[], dueAt: number
   };
 }
 
-/** Price a returned R4 package VIN from verified B04/B08 records. This is a cumulative assessment, never an incremental charge. */
+/** Price a returned draw package VIN from verified B04/B08 records. This is a cumulative assessment, never an incremental charge. */
 export function settleRotationUse(use: RotationUse) {
   source(use.handoverId, 'handoverId');
   source(use.returnId, 'returnId');

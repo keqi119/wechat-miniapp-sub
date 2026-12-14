@@ -11,6 +11,8 @@ import {returnedCustodyFacts} from './retention-billing';
 import {rotationAssessment,rotationOverdueType,rotationReviewInput,type ReviewRow,type ConfirmedWindow} from './rotation-assessment';
 import {deliveryProof,verifyRotationNotice} from './rotation-notice-policy';
 import {rotationProof} from './rotation-policy';
+import {flexRule} from './flex-policy';
+import {verifiedDrawUse} from './segment-source';
 
 type Tx=Prisma.TransactionClient;
 type CustodyFacts=Awaited<ReturnType<typeof returnedCustodyFacts>>;
@@ -27,10 +29,20 @@ async function delivery(tx:Tx,{signed,c}:CustodyFacts,now:Date){
   appId:signed.appId,ruleVersionId:signed.ruleVersionId,packageHash:signed.packageHash}});
  ensure(segment&&handover&&assignment&&assignment.vehicle.vin&&assignment.vehicle.vin===c.vin&&+assignment.startAt===+c.deliveredAt&&c.deliveredAt>=signed.effectiveAt,
   409,changed,stale);
- const day=shanghaiDay(signed.effectiveAt);
- const expires=+signed.effectiveAt+(+periods(day,12).at(-1)!.endDate-Date.parse(day));
- ensure(+c.segmentEndAt===Math.min(expires,+segment.endsAt)&&+c.rotationDueAt===+custodyClock(c.deliveredAt,c.segmentEndAt).rotationDueAt,
-  409,changed,stale);
+ if(signed.ruleVersionId===flexRule){
+  // Verify the original physical delivery and every prior leg. A pause changes
+  // the projected end, never the first delivery or the signed expiry.
+  const proof=await verifiedDrawUse(tx,signed.orderId,now);
+  const leg=proof.custodies.find(item=>item.id===c.id);
+  ensure(proof.r.id===segment.id&&proof.signed.contractId===signed.contractId&&leg&&
+   leg.deliveryHandoverId===handover.id&&leg.assignmentId===assignment.id&&
+   +leg.segmentEndAt===+c.segmentEndAt&&leg.returnedAt&&+leg.returnedAt===+c.returnedAt,409,changed,stale);
+ }else{
+  const day=shanghaiDay(signed.effectiveAt);
+  const expires=+signed.effectiveAt+(+periods(day,12).at(-1)!.endDate-Date.parse(day));
+  ensure(+c.segmentEndAt===Math.min(expires,+segment.endsAt),409,changed,stale);
+ }
+ ensure(+c.rotationDueAt===+custodyClock(c.deliveredAt,c.segmentEndAt).rotationDueAt,409,changed,stale);
  assertActualDelivery(handover,assignment,{startsAt:segment.startsAt,endsAt:c.segmentEndAt},now);
  await requireOnlineConfirmation(tx,handover);
  return {assignmentId:assignment.id,segmentId:segment.id,manifest:handover.manifestHash};
@@ -99,9 +111,17 @@ function details(source:Source){
  return {custodyId:source.custodyId,vin:source.vin,deliveredAt:new Date(source.history.deliveredAt).toISOString(),
   returnedAt:new Date(source.history.actualReturnAt).toISOString(),dailyFen:99900,amountFen:source.amountFen,events:source.events};
 }
+// Build the public timeline from the frozen assessment, never from mutable
+// allocation state. Omit reviewer, file references and internal statements.
+function timeline(source:Source){
+ return {
+  notices:source.notices.map(({receivedAt,deadlineAt,exchangeAt,endsAt,timely})=>({receivedAt,deadlineAt,exchangeAt,endsAt,timely})),
+  exclusions:source.intervals.filter(i=>i.kind!=='CUSTOMER').map(({startsAt,endsAt,kind})=>({startsAt,endsAt,kind}))
+ };
+}
 function view(source:Source,sourceHash:string,billId?:string|null){
  return {...details(source),settled:billId!==undefined,billId:billId??null,sourceHash,
-  notices:source.notices.map(({receivedAt,deadlineAt,exchangeAt,endsAt,timely})=>({receivedAt,deadlineAt,exchangeAt,endsAt,timely}))};
+  ...timeline(source)};
 }
 function readStored(row:{source:unknown;sourceHash:string;customerId:string;orderId:string;custodyId:string;amount:number}){
  const source=row.source as Source;
@@ -156,7 +176,10 @@ export async function settleRotationReview(tx:Tx,orderId:string,custodyId:string
 }
 export async function customerRotationReviews(tx:Tx,orderId:string,customerId:string){
  const rows=await tx.luxuryBlindBoxRotationSettlement.findMany({where:{orderId,customerId},orderBy:[{createdAt:'desc'},{id:'desc'}]});
- return {items:rows.map(r=>({orderId,...details(readStored(r)),billId:r.billId}))};
+ return {items:rows.map(r=>{
+  const source=readStored(r);
+  return {orderId,...details(source),...timeline(source),billId:r.billId};
+ })};
 }
 export function isManualRotationFee(description:string){
  return /迟还|晚还|延迟归还|逾期(?:还车|归还|用车)|超时(?:费|附加|占用|归还|还车)|超期(?:费|附加|占用|用车|归还|还车|违约)|原车留用|轮换(?:超|迟|延|违约|费)/.test(description.replace(/\s/g,''));
