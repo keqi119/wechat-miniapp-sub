@@ -4,7 +4,6 @@ import {ZodError} from 'zod';
 import {requireMainCarProductSnapshot} from '../luxury-maincar/offers';
 import {buildMainCarSnapshot} from '../luxury-maincar/policy';
 import {catalogSnapshot} from '../luxury-maincar/views';
-import {currentLuxuryPricingVersionId} from '../products/model-pricing';
 import {productVersionInclude} from '../products/types';
 
 export type CandidateOffer=Pick<Prisma.MainCarOfferVersionGetPayload<Record<never,never>>,
@@ -27,8 +26,7 @@ export async function readAnnualOfferSources(tx:Prisma.TransactionClient,rows:Ca
  if(!usable.length)return ready;
  const [prices,docs,models]=await Promise.all([
   tx.productVersion.findMany({where:{id:{in:unique(usable.map(({row})=>row.productVersionId))}},include:{
-   ...productVersionInclude,product:{select:{luxuryPricingModelId:true,
-    versions:{where:{businessKind:'LUXURY_MAINCAR'},select:{id:true,status:true,version:true,businessKind:true}}}},
+   ...productVersionInclude,product:{select:{luxuryPricingModelId:true}},
   }}),
   tx.legalDocument.findMany({where:{id:{in:unique(usable.flatMap(({row})=>policyIds(row)))}}}),
   tx.modelDefinition.findMany({where:{id:{in:unique(usable.flatMap(({row})=>row.modelDefinitionIds))}},
@@ -40,8 +38,7 @@ export async function readAnnualOfferSources(tx:Prisma.TransactionClient,rows:Ca
  for(const {row,snapshot} of usable){
   const price=byPrice.get(row.productVersionId),family=price?.product;
   if(!price||price.status!=='PUBLISHED'||!family)continue;
-  if(family.luxuryPricingModelId&&(family.luxuryPricingModelId!==price.modelDefinitionIds[0]||
-   currentLuxuryPricingVersionId(family.versions)!==price.id))continue;
+  if(family.luxuryPricingModelId&&family.luxuryPricingModelId!==price.modelDefinitionIds[0])continue;
   const sources=unique(policyIds(row)).flatMap(id=>byDoc.get(id)??[]);
   const vehicles=unique(row.modelDefinitionIds).flatMap(id=>byModel.get(id)??[]);
   try{

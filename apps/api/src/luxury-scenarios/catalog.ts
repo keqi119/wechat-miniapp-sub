@@ -28,7 +28,7 @@ export function sceneCatalogItem(offer:any,scarce:boolean|null,admission:{enable
  const {id,offerId,version,title,description,category,models,modelDefinitionIds,yearMin,yearMax,conditionStandard,specialRestrictions,monthlyFeeAmount}=offer;
  const blockers:{code:string;message:string}[]=[];
  if(!admission.sourceReady)blockers.push({code:'SCENE_OFFER_UNAVAILABLE',message:'车型产品或政策来源待核定'});
- if(admission.priceCurrent===false)blockers.push({code:'LUXURY_PRICING_NOT_CURRENT',message:'车型已启用新版定价，请核对新版商品'});
+ if(admission.priceCurrent===false)blockers.push({code:'LUXURY_PRICING_NOT_CURRENT',message:'商品定价已停用或与车型不符，请核对所选版本'});
  if(!admission.enabled)blockers.push({code:'SCENE_TRANSACTIONS_DISABLED',message:'场景预约尚未开放'});
  if(scarce===null)blockers.push({code:'SCENE_SCHEDULING_REQUIRED',message:'请核对平台排期日历及该车型的定价类型'});
  else if(admission.schedulingReady===false)blockers.push({code:'SCENE_SCHEDULING_REQUIRED',message:'平台排期日历尚未覆盖预约提前量或查询日期'});

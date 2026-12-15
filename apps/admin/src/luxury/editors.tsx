@@ -225,7 +225,7 @@ function OfferDraftForm({prior,execute,locked,productId,sourceVersionId,data,upg
  }
  return <form className="panel luxury-admin-form" onSubmit={save}><h2>{prior?'追加主驾商品版本':'新建主驾商品草稿'}</h2>{error?<ErrorNotice error={error}/>:null}
  <fieldset disabled={locked}><label>已发布来源产品<select aria-label="已发布来源产品" required disabled={!!sourceVersionId} value={source?.id||''} onChange={e=>selectSource(e.target.value)}><option value="">选择明确产品版本</option>{options.map(v=><option key={v.id} value={v.id}>{v.name} · 第 {v.version} 版 · {termPriceText(v.termMonthlyFees)||money(v.monthlyFeeAmount)+"/月"}</option>)}</select></label>
- {!source&&<p>{inScope.some(version=>version.status==='PUBLISHED'&&(!version.luxuryPricingModelId||version.currentPricingVersionId===version.id&&typeof version.scarceVehicle!=='boolean'))?'请在原定价产品核对具体车型，追加并发布已确认预约分类的版本。':'请选择对应车型当前已发布的定价版本。'} <a href={productWarehouseHref('LUXURY',productId)}>核对定价版本</a></p>}
+ {!source&&<p>{inScope.some(version=>version.status==='PUBLISHED'&&(!version.luxuryPricingModelId||typeof version.scarceVehicle!=='boolean'))?'请在原定价产品核对具体车型，追加并发布已确认预约分类的版本。':'请选择该车型已启用的定价版本。'} <a href={productWarehouseHref('LUXURY',productId)}>核对定价版本</a></p>}
  {source&&<p>月费 {termPriceText(source.termMonthlyFees)||money(source.monthlyFeeAmount)} · 每月包含 {source.mileagePerMonthKm??'待核对'} 公里 · 超里程 {money(source.excessMileagePriceAmount)}/公里</p>}
  <Inputs name="title" label="商品名称" value={prior?.title}/><Inputs name="description" label="商品说明" long max={2000} value={prior?.description}/>
  <label>分类<select aria-label="分类" name="category" defaultValue={prior?.category||''} required><option value="">请选择分类</option><option value="PERFORMANCE">性能</option><option value="BUSINESS">商务</option></select></label>

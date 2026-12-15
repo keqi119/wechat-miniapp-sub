@@ -81,7 +81,7 @@ async function create(tx:any,scope:CustomerBusinessScope|undefined,actor:{id:str
   requireRevision(order,input.revision);
   const terms=await liveTerms(tx,order),scene=await sceneOffer(tx,input.sceneOfferVersionId);
   const eligibleScene=reason==='CUSTOMER_SCENE'?requireSceneOfferModels(terms.main.sceneModelDefinitionIds,scene):scene;
-  if(reason==='CUSTOMER_SCENE')ensure(await offerPriceIsCurrent(tx,scene),409,'LUXURY_PRICING_NOT_CURRENT','车型定价已更新，请选择当前商品版本');
+  if(reason==='CUSTOMER_SCENE')ensure(await offerPriceIsCurrent(tx,scene),409,'LUXURY_PRICING_NOT_CURRENT','该商品引用的定价不可用，请重新选择商品');
   if(input.workOrderId)await replacementSource(tx,input.workOrderId,order,terms.assignment);
   const requestedAt=new Date(),startAt=new Date(input.startAt),endAt=new Date(input.endAt);
   const policy=reason==='CUSTOMER_SCENE'?await schedulingSource(tx,scene,terms.main):null;
@@ -118,7 +118,7 @@ async function commercialSource(tx:any,{booking:b,order,change}:Locked,input:Quo
  const r4Disclosure=frozenQuote?frozenQuote.r4Disclosure:input.r4Disclosure;
  ensure((b.reason==='CUSTOMER_SCENE'&&t.main.documentRelease==='R4')===!!r4Disclosure,400,'MAINCAR_R4_FACTS','请按本单签约版本核对场景车保险及重点条款说明凭证');
  const pricingRule=b.reason==='CUSTOMER_SCENE'?mainCarScenePricingRule(t.main):undefined;
- if(pricingRule&&!frozenQuote)ensure(await offerPriceIsCurrent(tx,scene),409,'LUXURY_PRICING_NOT_CURRENT','车型定价已更新，请按当前商品重新预约报价');
+ if(pricingRule&&!frozenQuote)ensure(await offerPriceIsCurrent(tx,scene),409,'LUXURY_PRICING_NOT_CURRENT','该商品引用的定价不可用，请重新预约报价');
  const startAt=input.startAt?new Date(input.startAt):b.startAt,endAt=input.endAt?new Date(input.endAt):b.endAt;
  const policy=b.reason==='CUSTOMER_SCENE'?(frozenQuote?await frozenSchedulingSource(tx,t.main,frozenQuote,scene):await schedulingSource(tx,scene,t.main)):null;
  const accepted=b.confirmedOutboundQuoteId?await tx.delayQuote.findFirst({where:{id:change.activeQuoteId,changeId:change.id,status:'CONFIRMED'}}):null;

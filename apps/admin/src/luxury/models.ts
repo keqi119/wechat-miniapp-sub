@@ -26,8 +26,8 @@ export function modelSceneDailyRent(monthlyFen:number){
  return Number.isSafeInteger(monthlyFen)&&monthlyFen>0&&monthlyFen<=maximumMainCarMonthlyFee?Math.ceil(monthlyFen/200000)*10000:undefined;
 }
 export function currentMainCarPricing(version:Product){
- return version.status==='PUBLISHED'&&!!version.publishedBy&&!!version.publishedAt&&
-  version.currentPricingVersionId===version.id&&typeof version.scarceVehicle==='boolean'&&
+ return version.businessKind==='LUXURY_MAINCAR'&&version.status==='PUBLISHED'&&!!version.publishedBy&&!!version.publishedAt&&
+  typeof version.scarceVehicle==='boolean'&&
   !!version.luxuryPricingModelId&&version.modelDefinitionIds[0]===version.luxuryPricingModelId;
 }
 export function sourceDraft(input:{name:string;monthlyYuan:string;sixMonthlyYuan:string;twelveMonthlyYuan:string;depositYuan?:DepositInputs;excessYuan:string;energyDescription:string;conditions:string;months?:string;minimumTermMonths?:string;mileagePerMonthKm?:string;modelDefinitionIds:string[];scarceVehicle?:boolean}){

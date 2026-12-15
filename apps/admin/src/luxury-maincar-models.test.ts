@@ -17,13 +17,15 @@ test('后台岗位与授权同时限制操作',()=>{
  assert.deepEqual(mainCarRights({role:'OPERATIONS',permissions:['luxury.read','luxury.write']}),{read:true,write:true,source:false});
  assert.equal(mainCarRights({role:'ADMIN',permissions:['*']}).source,true);
 });
-test('新商品只使用已登记车型当前且已确认预约分类的定价',()=>{
+test('已登记车型允许手动选择仍启用的历史价，停用只影响目标版本',()=>{
  const price={id:'p-v2',productId:'p',version:2,name:'现行定价',status:'PUBLISHED',businessKind:'LUXURY_MAINCAR',publishedBy:'staff',publishedAt:'2026-12-06',monthlyFeeAmount:3000000,excessMileagePriceAmount:1500,modelDefinitionIds:['model'],vehicleIds:[],luxuryPricingModelId:'model'};
  assert.equal(currentMainCarPricing(price),false);
  assert.equal(currentMainCarPricing({...price,currentPricingVersionId:price.id,scarceVehicle:false}),true);
  assert.equal(currentMainCarPricing({...price,currentPricingVersionId:price.id,scarceVehicle:null}),false);
- assert.equal(currentMainCarPricing({...price,currentPricingVersionId:'p-v3',scarceVehicle:true}),false);
- assert.equal(currentMainCarPricing({...price,currentPricingVersionId:null,scarceVehicle:true}),false);
+ assert.equal(currentMainCarPricing({...price,currentPricingVersionId:'p-v3',scarceVehicle:true}),true);
+ assert.equal(currentMainCarPricing({...price,currentPricingVersionId:null,scarceVehicle:true}),true);
+ for(const status of ['DRAFT','SUSPENDED','RETIRED'])assert.equal(currentMainCarPricing({...price,currentPricingVersionId:price.id,scarceVehicle:true,status}),false);
+ assert.equal(currentMainCarPricing({...price,businessKind:'STANDARD_SUBSCRIPTION',scarceVehicle:true,currentPricingVersionId:price.id}),false);
  assert.equal(currentMainCarPricing({...price,currentPricingVersionId:price.id,scarceVehicle:false,modelDefinitionIds:['other']}),false);
 });
 test('真实申请状态优先显示后续取消或拒绝',()=>{

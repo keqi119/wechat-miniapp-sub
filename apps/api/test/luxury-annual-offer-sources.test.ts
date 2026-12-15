@@ -89,8 +89,10 @@ test('the annual forecast validates frozen offer references once per set of sour
  price.product.luxuryPricingModelId='m';
  const next={id:'next',status:'DRAFT',businessKind:'LUXURY_MAINCAR',version:2};
  price.product.versions.push(next);assert.equal(await ready(),true);
- next.status='SUSPENDED';assert.equal(await ready(),false);
- next.status='PUBLISHED';assert.equal(await ready(),false);
+ next.status='SUSPENDED';assert.equal(await ready(),true);
+ next.status='PUBLISHED';assert.equal(await ready(),true);
+ price.status='SUSPENDED';assert.equal(await ready(),false);
+ price.status='PUBLISHED';assert.equal(await ready(),true);
  price.product.luxuryPricingModelId=null;assert.equal(await ready(),true);
  tx.legalDocument.findMany=async()=>{throw Error('source unavailable');};
  await assert.rejects(ready,/source unavailable/);

@@ -54,7 +54,7 @@ async function snapshotFromSources(tx:any,row:any,purpose:'frozen'|'publish'|'ne
   await requireCurrentLuxuryPricingVersion(tx,price);
   requireExplicitSceneModelScope(product.configurationVersion,row.policyDraft?.commercialRevision,row.policyDraft?.sceneModelDefinitionIds);
  }
- if(purpose==='new-request')ensure(await isCurrentPublishedLuxuryPricingVersion(tx,price),409,'LUXURY_PRICING_NOT_CURRENT','该商品定价已更新，等待按当前定价发布商品');
+ if(purpose==='new-request')ensure(await isCurrentPublishedLuxuryPricingVersion(tx,price),409,'LUXURY_PRICING_NOT_CURRENT','该商品引用的定价已停用或与车型不符，请重新选择商品');
  const docs=await readMainCarOfferDocuments(tx,row);
  const models=await readMainCarOfferModels(tx,purpose==='publish'
   ?[...new Set<string>([...row.modelDefinitionIds,...(row.policyDraft?.sceneModelDefinitionIds??[])])]
