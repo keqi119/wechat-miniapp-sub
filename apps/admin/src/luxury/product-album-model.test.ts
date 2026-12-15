@@ -7,6 +7,15 @@ const local={...emptyAlbum(),headline:'城市夜游',city:'上海',walk:'田子�
  sections:[{heading:'早晨',body:'梧桐'},{heading:'傍晚',body:'灯光'}],away:{city:'南京',walk:'秦淮河',caption:'穿过小巷'},
  photos:{cover:{fileId:'PRESET',credit:'AI'},detail:{fileId:'PRESET',credit:'AI'},away:{fileId:'PRESET',credit:'AI'}}} as const;
 const state:AlbumState={scopeKey:'x',models:[],revision:1,preset:{content:structuredClone(local) as any,sources:{cover:'/assets/drive/a.webp',detail:'/assets/drive/b.jpg',away:'/assets/drive/c.jpg'}},draft:null,published:null,publishedAt:null,publishedRevision:null};
+test('编辑图册顺序和隐藏设置会标记未保存，隐藏板块不要求填满',()=>{
+ const first=fromServer(state);
+ const selected={...first,layout:['walk','opening'] as ('walk'|'opening')[],photos:{...first.photos,detail:{...first.photos.detail,fileId:''}}};
+ assert.equal(sameContent(first,selected),false);
+ assert.equal(sameContent(selected,{...selected,layout:['opening','walk']}),false);
+ assert.equal(publicationBlocker(selected),'');
+ assert.match(publicationBlocker({...selected,layout:['detail']}),/特写/);
+ assert.ok(publicationBlocker({...selected,layout:['walk','walk']}));
+});
 test('album starts with editable local art and keeps drafts separate from the live edition',()=>{
  const current=fromServer(state);
  assert.equal(current.headline,local.headline);

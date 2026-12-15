@@ -1428,6 +1428,9 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 
 ## 豪车商品图册与申请文书（1.3.15）
 
+- `GET /admin/luxury/blind-box/packages/:key/album` 按 `PERFORMANCE` 或 `BUSINESS` 定位抽卡套餐图册，返回 `packageKey` 和与下述车型图册相同的版本字段。每个套餐独立维护，各版本共用一份图册，与车型、入池年款、价格和合同版本分开。另校验商品读取权限，修改需商品写权限。沿用下述图片上传、预览、草稿、发布和撤回子路径。套餐图册使用本范围上传的图片，不借用车型内置图。图册操作不改变套餐发布、上架、申请和交易状态。
+- `GET /public/luxury/blind-box/packages` 仅对通过展示、版本及文书校验的套餐附带可选的 `album`。公开图片逐次核对已发布且可见的栏目和对应套餐。下架、撤回或隐藏后原图片地址不再提供该图，管理端按原权限保留。
+- 两类图册的 `content.layout` 可按顺序传入 `opening, detail, features, walk, away` 的不重复子集。缺省沿用全部栏目，空数组仅保留封面。未选栏目只在管理端保留原文及图片，客户端不接收隐藏内容。封面始终可见，公开版仅要求可见栏目完整。
 - `GET /admin/luxury/product-versions/:versionId/album` 按主驾定价版本定位车型，要求有效后台会话、豪车及产品的读取权限。返回 `scopeKey, models, revision, preset, draft, published, publishedRevision, publishedAt`。同一定义集合与年款共用一份图册。品牌、车型或年款的实质变更使用新范围。仅对同标识、品牌和年款的法拉利 Portorfino / Portofino 作同名纠错。车辆档案显示当前定义，旧订单与合同的名称和快照摘要保留。
 - 在上述路径后追加 `/images` 并 POST multipart，包含 `scopeKey` 和单个 `file`。仅接受核验通过的 JPEG 或 PNG，每张最多 5 MiB，同范围按内容摘要复用，返回 `id, name`。管理端凭相同读取权限 GET `/images/:imageId` 预览。
 - 在图册路径后追加 `/draft`、`/publish` 或 `/withdraw` 并 POST，传入 `scopeKey, expectedRevision, idempotencyKey`。所有图册写入另需豪车写权限。仅保存时接收 `content`，包含封面短句、三项亮点、两组正文、本地与下一站短文、`photos.cover/detail/away` 三图的 `fileId` 及来源 `AI/PHOTO/ILLUSTRATION`。内置图标记为 `PRESET` 且来源为 AI。发布须完整、有效，上传图不能重复或跨范围使用。返回 `scopeKey, revision`，版本冲突返回 409。撤回保留草稿。

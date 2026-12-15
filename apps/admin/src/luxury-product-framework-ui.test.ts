@@ -24,7 +24,12 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
  await page.route('**/*',route=>{const req=route.request(),url=new URL(req.url());assert.equal(url.origin,'https://luxury-framework.test');
   if(!options.album&&req.method()==='GET'&&/^\/api\/admin\/luxury\/product-versions\/(?:v[0-9]+|draft-gt)\/album$/.test(url.pathname))
    return route.fulfill({json:{scopeKey:'gt',models:[{id:'m1',brand:'宾利',name:'欧陆 GT',modelYear:2020}],revision:1,preset:null,published:null,draft:null}});
-  if(options.album&&url.pathname.startsWith('/api/admin/luxury/product-versions/v1/album')){
+  if(!options.album&&url.pathname===packageBase+'/PERFORMANCE/album'&&req.method()==='GET')
+   return route.fulfill({json:{scopeKey:'c'.repeat(64),packageKey:'PERFORMANCE',revision:0,models:[],draft:null,preset:null,published:null}});
+  if(url.pathname.startsWith(packageBase+'/PERFORMANCE/album/images/'))
+   return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZQAAAABJRU5ErkJggg==','base64')});
+  if(options.album&&(url.pathname.startsWith('/api/admin/luxury/product-versions/v1/album')||
+    url.pathname.startsWith(packageBase+'/PERFORMANCE/album'))){
    const state=options.album;
    if(req.method()==='POST'){
     const body=req.postDataJSON(),action=url.pathname.split('/').pop();
@@ -369,6 +374,46 @@ test('center detail keeps inline changes through five tabs, compares with live a
   await expect(page.getByRole('button',{name:'保存草稿',exact:true})).toBeDisabled();
   await page.getByLabel('定价版本').selectOption('v1');await expect(input).toHaveCount(0);
   await expect(page.getByRole('table',{name:'订阅周期与首月费用'}).getByText('¥2,700.02',{exact:true})).toBeVisible();
+ }finally{await page.close();}
+});
+test('抽卡商品图册单独保存、预览、发布和撤回，保留未保存的套餐编辑',async()=>{
+ const packageWrites:any[]=[];
+ const packageHistory=[{id:'box1',packageKey:'PERFORMANCE',version:1,revision:0,status:'DRAFT',name:'性能超跑',configuration:{name:'性能超跑',monthlyFen:310000,kilometersPerMonth:1500,ruleVersionId:'BLIND_BOX_FLEX_30D_V1',poolMappings:[],designatedModelIds:[],documents:{}}}];
+ const photos=Object.fromEntries(['cover','detail','away'].map(slot=>[slot,{fileId:'picture-'+slot,credit:'PHOTO'}]));
+ const draft={photos,headline:'沿江看夜色',city:'南京',walk:'秦淮河',walkNote:'河畔',sections:[{heading:'入夜',body:'路灯刚刚亮起。'},{heading:'拐角',body:'巷子里有家书店。'}],features:['城市','周末','长途'],away:{city:'上海',walk:'淮海路',caption:'梧桐树下。'}};
+ const album={scopeKey:'d'.repeat(64),models:[],packageKey:'PERFORMANCE',revision:1,preset:null,draft,published:null,publishedAt:null,publishedRevision:null};
+ const page=await fixture('#luxury-draw-workbench?center=1&package=PERFORMANCE',undefined,{packageHistory,packageWrites,album});
+ try{
+  page.on('dialog',dialog=>dialog.accept());
+  const nav=page.getByRole('navigation',{name:'套餐详情'});
+  const button=(name:string)=>page.getByRole('button',{name,exact:true});
+  await page.getByLabel('月费（元）',{exact:true}).fill('2866.23');
+  await nav.getByText('商品图册').click();
+  await expect(page.locator('.pa-context')).toContainText('性能超跑');
+  await expect(page.locator('.pa img').first()).toHaveAttribute('src',/PERFORMANCE\/album\/images\/picture-cover$/);
+  await page.getByLabel('封面短句').fill('傍晚到江边');
+  await button('上移散步路线').click();
+  await button('隐藏下一站').click();
+  await expect(button('显示下一站')).toBeVisible();
+  await expect(button('发布图册')).toBeDisabled();
+  await button('保存草稿').click();
+  await expect(button('发布图册')).toBeEnabled();
+  await button('手机预览').click();
+  await expect(page.locator('dialog.pa-proof')).toContainText('傍晚到江边');
+  await expect(page.locator('dialog.pa-proof img')).toHaveCount(2);
+  const proof=await page.locator('dialog.pa-proof').innerText();
+  assert.ok(proof.includes('秦淮河')&&proof.indexOf('秦淮河')<proof.indexOf('城市')&&!proof.includes('淮海路'));
+  await button('关闭').click();await button('发布图册').click();
+  await expect(button('查看线上版')).toBeVisible();
+  await nav.getByText('预览与发布').click();
+  await expect(page.locator('.lc-catalog-preview')).toContainText('傍晚到江边');
+  await nav.getByText('商品图册').click();
+  await button('撤回发布').click();
+  await expect(page.getByText('已撤回发布，草稿已保留。',{exact:true})).toBeVisible();
+  await nav.getByText('定价与里程').click();
+  await expect(page.getByLabel('月费（元）',{exact:true})).toHaveValue('2866.23');
+  assert.equal(album.revision,4);assert.equal(album.published,null);
+  assert.deepEqual(packageWrites,[]);
  }finally{await page.close();}
 });
 test('center package detail keeps draw rules and independent designation options when switching sections',async()=>{

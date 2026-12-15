@@ -1,6 +1,7 @@
 import {Body,Controller,Get,Inject,Param,Post,Query,Req,Res,UploadedFile,UseInterceptors} from '@nestjs/common';
 import {FileInterceptor} from '@nestjs/platform-express';
 import {streamFile} from '../files/storage';
+import {drawAlbumScope} from '../luxury-blindbox/package-album';
 import {albumScope,readAlbum,changeAlbum,uploadAlbumImage,readAlbumImage,publicAlbums} from './album-service';
 import {registerApplicationNotices} from './application-notices';
 import {registerMainCarR4Drafts} from './r4-registration';
@@ -42,6 +43,31 @@ function publicScope(req:any){
 @Controller()
 export class MainCarController{
  constructor(@Inject(Db) private db:Db){}
+ @Get('admin/luxury/blind-box/packages/:key/album')
+ drawAlbum(@Param('key') key:string,@Req() req:any){
+  return this.db.serial(async tx=>readAlbum(tx,await drawAlbumScope(tx,await staffActor(tx,req,false),key)));
+ }
+ @Get('admin/luxury/blind-box/packages/:key/album/images/:imageId')
+ async drawImage(@Param('key') key:string,@Param('imageId') imageId:string,@Req() req:any,@Res() res:any){
+  const image=await this.db.serial(async tx=>readAlbumImage(tx,imageId,await drawAlbumScope(tx,await staffActor(tx,req,false),key)));
+  return streamFile(image,res,{relativeToStorageRoot:true});
+ }
+ @Post('admin/luxury/blind-box/packages/:key/album/images')
+ @UseInterceptors(FileInterceptor('file',{limits:{fileSize:5*1024*1024,files:1,fields:1}}))
+ uploadDrawPhoto(@Param('key') key:string,@UploadedFile() file:Express.Multer.File,@Body() body:unknown,@Req() req:any){
+  return this.db.serial(async tx=>{
+   const actor=await staffActor(tx,req,true);
+   return uploadAlbumImage(tx,actor,await drawAlbumScope(tx,actor,key,true),body,file);
+  });
+ }
+ @Post('admin/luxury/blind-box/packages/:key/album/:action')
+ updateDrawAlbum(@Param('key') key:string,@Param('action') action:string,@Body() body:unknown,@Req() req:any){
+  ensure(action==='draft'||action==='publish'||action==='withdraw',404,'NOT_FOUND','无此图册操作');
+  return this.db.serial(async tx=>{
+   const actor=await staffActor(tx,req,true);
+   return changeAlbum(tx,actor,await drawAlbumScope(tx,actor,key,true),action,body);
+  });
+ }
  @Get('admin/luxury/product-versions/:versionId/album')
  album(@Param('versionId') id:string,@Req() req:any){
   return this.db.serial(async tx=>readAlbum(tx,await albumScope(tx,await staffActor(tx,req,false),id)));

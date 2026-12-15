@@ -6,6 +6,7 @@ import {ensure} from '../common/errors';
 import {luxuryAppId} from '../business-scope/policy';
 import {resolveMiniappAppId} from '../integrations/miniapp-config';
 import {blindBoxPackageKey,type BlindBoxPackageSnapshot} from './package-policy';
+import {publishedDrawAlbum} from './package-album';
 import {readPublishedBlindBoxPackage} from './package-service';
 
 export function blindBoxCatalogView(id:string,source:BlindBoxPackageSnapshot){
@@ -39,7 +40,9 @@ export class LuxuryBlindBoxCatalogController{
     const row=rows.find(item=>item.packageKey===key);
     if(!row)continue;
     try{
-     items.push(blindBoxCatalogView(row.id,await readPublishedBlindBoxPackage(tx,row.id)));
+     const product=blindBoxCatalogView(row.id,await readPublishedBlindBoxPackage(tx,row.id));
+     const album=await publishedDrawAlbum(tx,key);
+     items.push(album?{...product,album}:product);
     }catch(error){
      if(!(error instanceof HttpException)||error.getStatus()!==409)throw error;
      // An unpublished or inconsistent source is removed from the catalogue.

@@ -1,5 +1,7 @@
 import {missingDocuments} from './private-documents';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {test} from 'node:test';
 import {blindBoxR4Texts} from '../src/luxury-blindbox/r4-documents';
@@ -21,6 +23,7 @@ test('blind box versions enforce preflight, optimistic revisions, immutable publ
  const publicViewer={id:'catalogue-test',headers:{'X-Miniapp-AppId':luxuryAppId}};
  try{
   await harness.start();
+  assert.equal(await harness.db.luxuryCatalogSetting.count({where:{line:'DRAW',subjectId:'BUSINESS'}}),0);
   process.env.WECHAT_MINIPROGRAM_APP_ID='wx_synthetic_test';
   process.env.WECHAT_ADDITIONAL_MINIPROGRAMS_JSON=JSON.stringify([{appId:luxuryAppId,secret:'synthetic-no-provider-call'}]);
   delete process.env.LUXURY_BLIND_BOX_CATALOG_ENABLED;
@@ -79,6 +82,61 @@ test('blind box versions enforce preflight, optimistic revisions, immutable publ
   assert.equal(live.snapshot.kilometersPerMonth,1800);
   assert.deepEqual(await harness.post(versionPath+'/publish',publish),live);
   await harness.reject(versionPath+'/edit',{...edit,...command(live.revision)},harness.maker,'REVISION_CONFLICT');
+  // Two distinct editorial scopes may share a model or an uploaded file.
+  const albumPath=packagePath+'/album',otherPath='/admin/luxury/blind-box/packages/PERFORMANCE/album';
+  assert.equal((await harness.raw(albumPath,undefined,publicViewer)).status,401);
+  assert.equal((await harness.raw(albumPath,undefined,harness.finance)).status,403);
+  const {scopeKey,packageKey,revision}=await harness.get(albumPath);
+  assert.equal(packageKey,'BUSINESS');assert.equal(revision,0);
+  const otherScope=(await harness.get(otherPath)).scopeKey;
+  assert.notEqual(scopeKey,otherScope);
+  const op=(expectedRevision:number)=>({scopeKey,expectedRevision,idempotencyKey:randomUUID()});
+  const upload=async(name:string)=>{
+   const data=new FormData();
+   const bytes=readFileSync(join(__dirname,'../../luxury-miniprogram/src/assets/drive',name));
+   data.append('file',new Blob([bytes],{type:'image/jpeg'}),name);
+   data.append('scopeKey',scopeKey);
+   return (await harness.post(albumPath+'/images',data)).id;
+  };
+  const cover=await upload('ridge.jpg');
+  assert.equal(await upload('ridge.jpg'),cover);
+  const publicImage='/public/luxury/album-images/'+cover;
+  const img=()=>fetch(harness.base+'/api'+publicImage).then(x=>x.status);
+  assert.equal(await img(),404);
+  assert.equal((await harness.raw(otherPath+'/images/'+cover)).status,404);
+  assert.equal((await harness.raw(albumPath+'/images/'+cover)).status,200);
+  const content={headline:'午后出发',city:'南京',walk:'秦淮河',walkNote:'沿着河畔走一段。',
+   sections:[{heading:'入夜',body:'路灯刚刚亮起。'},{heading:'拐角',body:'巷子里有家书店。'}],
+   features:['城市','周末','长途'],away:{city:'上海',walk:'淮海路',caption:'梧桐树下的街角。'},
+   photos:{cover:{fileId:cover,credit:'AI'},detail:{fileId:await upload('tea.jpg'),credit:'PHOTO'},away:{fileId:await upload('intake.jpg'),credit:'ILLUSTRATION'}}};
+  const draftAlbum={...op(0),content};
+  assert.equal((await harness.raw(otherPath+'/draft',{...op(0),scopeKey:otherScope,content})).status,400);
+  assert.equal((await harness.raw(albumPath+'/draft',draftAlbum,harness.finance)).status,403);
+  assert.equal((await harness.raw(albumPath+'/draft',{...op(0),content:{...content,monthlyFen:100}})).status,400);
+  const savedAlbum=await harness.post(albumPath+'/draft',draftAlbum);
+  assert.deepEqual(await harness.post(albumPath+'/draft',draftAlbum),savedAlbum);
+  assert.equal(await img(),404);
+  await harness.reject(albumPath+'/publish',op(0),harness.maker,'ALBUM_CHANGED');
+  const show=op(1),albumLive=await harness.post(albumPath+'/publish',show);
+  assert.deepEqual(await harness.post(albumPath+'/publish',show),albumLive);
+  assert.equal(await img(),404,'disabled catalogue');
+  const readPackage=async()=>(await harness.get(catalogue,publicViewer)).items.find((v:any)=>v.key==='BUSINESS');
+  process.env.LUXURY_BLIND_BOX_CATALOG_ENABLED='true';
+  const packageBefore=await readPackage();
+  assert.equal(packageBefore.id,live.id);assert.equal(packageBefore.album.cover,publicImage);
+  assert.equal(await img(),200);
+  await harness.post(albumPath+'/draft',{...op(2),content:{...content,headline:'只供预览',layout:['opening','features']}});
+  assert.equal((await readPackage()).album.headline,content.headline);
+  await harness.post(albumPath+'/withdraw',op(3));
+  assert.equal((await readPackage()).album,undefined);
+  assert.equal(await img(),404);
+  await harness.post(albumPath+'/publish',op(4));
+  const hide=await harness.post('/admin/luxury/catalog-settings',{...command(),subjectId:'BUSINESS',line:'DRAW',
+   versionId:live.id,visible:false,recommended:false,sortOrder:1});
+  assert.equal(await readPackage(),undefined);assert.equal(await img(),404);
+  await harness.post('/admin/luxury/catalog-settings',{...command(hide.revision),subjectId:'BUSINESS',line:'DRAW',
+   versionId:live.id,visible:true,recommended:false,sortOrder:1});
+  assert.equal(await img(),200);
   const secondDraft=await harness.post(versionsPath,{...command(live.revision),baseVersionId:live.id});
   assert.equal(secondDraft.version,draft.version+1);
   assert.equal(secondDraft.configuration.kilometersPerMonth,1800);
@@ -99,6 +157,12 @@ test('blind box versions enforce preflight, optimistic revisions, immutable publ
   const result=await harness.get(catalogue,publicViewer);
   const disclosed=result.items.find((item:{key:string})=>item.key==='BUSINESS');
   assert.equal(disclosed.id,newLive.id);
+  assert.equal(disclosed.album.headline,'只供预览');assert.equal(disclosed.album.cover,publicImage);
+  assert.deepEqual(disclosed.album.layout,['opening','features']);assert.equal(disclosed.album.revision,5);
+  assert.equal(disclosed.album.detail,'');assert.equal(disclosed.album.away.photo,'');
+  assert.equal((await fetch(harness.base+'/api/public/luxury/album-images/'+content.photos.detail.fileId)).status,404);
+  assert.equal((await harness.raw(albumPath+'/images/'+content.photos.detail.fileId)).status,200);
+  assert.ok(!JSON.stringify(disclosed.album).includes('storagePath'));
   assert.equal(disclosed.monthlyFen,newLive.monthlyFen);
   assert.equal(disclosed.models.find((item:{key:string})=>item.key==='GHOST').years.length,3);
   assert.equal(Object.hasOwn(disclosed,'documents'),false);
@@ -106,10 +170,16 @@ test('blind box versions enforce preflight, optimistic revisions, immutable publ
   await harness.db.legalDocument.update({where:{id:documents.subscription},data:{status:'RETIRED'}});
   await assert.rejects(harness.db.serial(tx=>readPublishedBlindBoxPackage(tx,newLive.id)),unavailable);
   assert.deepEqual(await sources(year),[]);
+  assert.equal(await img(),404);
   assert.ok(!(await harness.get(catalogue,publicViewer)).items.some((item:{id:string})=>item.id===newLive.id));
   assert.equal(harness.payment.providerCalls+harness.esignCalls+harness.externalCalls,0);
  }finally{
   try{
+   if(harness.maker){
+    await harness.db.luxuryCatalogSetting.deleteMany({where:{line:'DRAW',subjectId:'BUSINESS',updatedBy:harness.maker.id}});
+    await harness.db.luxuryAlbumImage.deleteMany({where:{createdBy:harness.maker.id}});
+    await harness.db.luxuryModelAlbum.deleteMany({where:{updatedBy:harness.maker.id}});
+   }
    if(harness.maker)await harness.db.luxuryBlindBoxPackageVersion.deleteMany({where:{packageKey:'BUSINESS',createdBy:harness.maker.id}});
    if(testDocumentIds.length)await harness.db.legalDocument.deleteMany({where:{id:{in:testDocumentIds}}});
    if(testModelIds.length)await harness.db.modelDefinition.deleteMany({where:{id:{in:testModelIds}}});

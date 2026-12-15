@@ -43,6 +43,9 @@ export class ApiClient {
   private base: string;
   private sessionGeneration = 0;
   constructor(fetcher: typeof fetch = fetch, base = '/api') { this.fetcher = fetcher; this.base = base; }
+  drawAlbumImageUrl(packageKey:'PERFORMANCE'|'BUSINESS',id:string):string {
+    return this.base+'/admin/luxury/blind-box/packages/'+packageKey+'/album/images/'+encodeURIComponent(id);
+  }
   productAlbumImageUrl(versionId:string,id:string):string {
     return this.base+'/admin/luxury/product-versions/'+encodeURIComponent(versionId)+'/album/images/'+encodeURIComponent(id);
   }

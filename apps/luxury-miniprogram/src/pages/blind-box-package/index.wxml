@@ -7,9 +7,10 @@
     <view class="detail-hero draw-hero">
       <view class="detail-capline"><text>随机抽卡订阅</text><text>第 {{entry.version}} 版</text></view>
       <view class="detail-title">{{entry.displayName}}</view>
+      <view wx:if="{{entry.album}}" class="issue-deck">{{entry.album.headline}}</view>
       <view wx:if="{{entry.editorial}}" class="issue-image">
         <image class="issue-car" src="{{entry.editorial.photo}}" mode="aspectFill" binderror="coverFailed" data-id="{{entry.id}}" data-src="{{entry.editorial.photo}}" aria-label="{{entry.editorial.city}}车型示意"/>
-        <view class="issue-mark"><text>{{entry.editorial.city}}</text><text>AI 生成 · 车型示意</text></view>
+        <view class="issue-mark"><text>{{entry.editorial.city}}</text><text>{{entry.editorial.credit || 'AI 生成'}} · 车型示意</text></view>
       </view>
       <view wx:else class="package-art {{entry.key === 'BUSINESS' ? 'package-art-business' : 'package-art-performance'}}" aria-hidden="true">
         <view class="package-card package-card-rear"></view>
@@ -69,6 +70,40 @@
         <view class="detail-copy">如需留用原车，须先确认车源与具体期间。套餐月费继续，留用另按 ¥999/日折算实际分钟。</view>
         <view class="detail-subhead">超期未还</view>
         <view class="detail-copy">供方已落实通知、可用候选和交接安排后，因客户原因超期未还，扣除一次 60 分钟宽限后按 ¥999/日折算。供方原因等候期间免收。</view>
+      </view>
+      <view class="issue-story" wx:if="{{entry.album && entry.album.layout.length}}">
+       <block wx:for="{{entry.album.layout}}" wx:for-item="part" wx:key="*this">
+        <block wx:if="{{part === 'opening'}}">
+          <view class="issue-location">{{entry.album.city}}</view>
+          <view class="detail-heading">{{entry.album.sections[0].heading}}</view>
+          <view class="detail-copy">{{entry.album.sections[0].body}}</view>
+        </block>
+        <block wx:if="{{part === 'detail'}}">
+          <view class="issue-image" wx:if="{{entry.album.detail}}">
+            <image class="issue-car" src="{{entry.album.detail}}" mode="aspectFill" lazy-load binderror="storyFailed" data-id="{{entry.id}}" data-slot="detail" data-src="{{entry.album.detail}}" aria-label="{{entry.album.sections[1].heading}}"/>
+            <view class="issue-mark"><text>{{entry.displayName}}</text><text>{{entry.album.credits.detail}}</text></view>
+          </view>
+          <view class="detail-heading">{{entry.album.sections[1].heading}}</view>
+          <view class="detail-copy">{{entry.album.sections[1].body}}</view>
+        </block>
+        <block wx:if="{{part === 'features'}}">
+          <view class="issue-features"><text wx:for="{{entry.album.features}}" wx:key="index">{{item}}</text></view>
+        </block>
+        <block wx:if="{{part === 'walk'}}">
+          <view class="issue-location">散步灵感　/　{{entry.album.city}}</view>
+          <view class="detail-subhead">{{entry.album.walk}}</view>
+          <view class="detail-copy">{{entry.album.walkNote}}</view>
+        </block>
+        <block wx:if="{{part === 'away'}}">
+          <view class="issue-image" wx:if="{{entry.album.away.photo}}">
+            <image class="issue-car" src="{{entry.album.away.photo}}" mode="aspectFill" lazy-load binderror="storyFailed" data-id="{{entry.id}}" data-slot="away" data-src="{{entry.album.away.photo}}" aria-label="{{entry.album.away.city}}"/>
+            <view class="issue-mark"><text>下一站　/　{{entry.album.away.city}}</text><text>{{entry.album.credits.away}}</text></view>
+          </view>
+          <view wx:else class="issue-location">下一站　/　{{entry.album.away.city}}</view>
+          <view class="detail-subhead">{{entry.album.away.walk}}</view>
+          <view class="detail-copy">{{entry.album.away.caption}}</view>
+        </block>
+       </block>
       </view>
     </view>
     <view class="detail-action-bar">

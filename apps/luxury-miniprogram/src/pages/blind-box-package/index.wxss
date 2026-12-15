@@ -1,6 +1,14 @@
 @import "../../styles/product-detail.wxss";
 
 .draw-hero { overflow: hidden; }
+.issue-deck { margin-top: 16rpx; color: #d6d8da; font-size: 28rpx; line-height: 1.7; letter-spacing: .055em; }
+.issue-story { margin: 72rpx 0 24rpx; border-top: 1rpx solid #34373a; overflow-wrap: anywhere; }
+.issue-story .issue-image { margin-top: 52rpx; margin-bottom: 32rpx; }
+.issue-location { margin: 42rpx 0 28rpx; color: #b7babd; font-size: max(12px,23rpx); letter-spacing: .09em; }
+.issue-features { display: flex; gap: 24rpx; justify-content: space-between; border-top: 1rpx solid #373a3c; border-bottom: 1rpx solid #373a3c; font-size: 25rpx; line-height: 1.7; padding: 28rpx 0; margin: 46rpx 0; }
+.issue-features text { flex: 1; min-width: 0; text-align: center; }
+.issue-features text:first-child { text-align: left; }
+.issue-features text:last-child { text-align: right; }
 .issue-image { margin: 30rpx -34rpx 0; position: relative; }
 .issue-car { width: 100%; height: 500rpx; display: block; }
 .issue-mark { display: flex; align-items: center; justify-content: space-between; position: absolute; bottom: 0; left: 0; right: 0; color: #e2e3e5; font-size: max(11px,22rpx); line-height: 1.5; letter-spacing: .04em; background: linear-gradient(transparent,rgba(7,8,9,.94) 76%,#070809); padding: 52rpx 34rpx 0; }

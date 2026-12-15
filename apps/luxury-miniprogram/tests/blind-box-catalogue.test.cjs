@@ -26,6 +26,24 @@ function apiFixture(items){
   return {calls,api:createBlindBoxCatalogueApi(config,transport.request,platform),setItems:value=>{view=value;}};
 }
 
+test('公开抽卡图册仅使用已发布的本站图片，编辑文案不能覆盖费用、车池或资格',async()=>{
+ const photo=id=>'/public/luxury/album-images/preview-'+id;
+ const album={headline:'午后出发',city:'南京',walk:'秦淮河',walkNote:'河畔',revision:5,cover:photo('cover'),detail:photo('detail'),
+  sections:[{heading:'入夜',body:'路灯刚刚亮起。'},{heading:'拐角',body:'巷子里有家书店。'}],features:['城市','周末','长途'],
+  away:{city:'上海',walk:'淮海路',caption:'梧桐树下。',photo:photo('away')},credits:{cover:'PHOTO',detail:'ILLUSTRATION',away:'AI'},
+  monthlyFen:1,canApply:true,models:[]};
+ const fixture=apiFixture([{...pkg,album}]);
+ const entry=await fixture.api.getBlindBoxPackage(pkg.id);
+ assert.equal(entry.album.headline,album.headline);
+ assert.equal(entry.editorial.photo,'https://example.test/api'+album.cover);
+ assert.equal(entry.editorial.credit,'实拍');assert.equal(entry.album.credits.detail,'效果图');
+ assert.equal(entry.album.canApply,undefined);assert.equal(entry.monthlyFeeText,'¥36,999.00');assert.equal(entry.canApply,false);
+ assert.equal(entry.models.length,2);
+ for(const cover of [album.detail,'https://evil.test/other','/private/preview.jpg','/public/luxury/album-images/../../secret']){
+  fixture.setItems([{...pkg,album:{...album,cover}}]);const next=await fixture.api.getBlindBoxPackage(pkg.id);
+  assert.ok(!next.album);assert.notEqual(next.editorial?.photo,cover);assert.equal(next.id,pkg.id);
+ }
+});
 test('public catalogue uses the app-bound GET and displays only published amounts and model groups',async()=>{
   const f=apiFixture([pkg]);
   const {items:[row]}=await f.api.getBlindBoxPackages();
