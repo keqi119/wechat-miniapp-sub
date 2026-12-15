@@ -35,7 +35,7 @@ export class InsuranceController {
   const revision=typeof raw.revision==='string'&&/^\d+$/.test(raw.revision)?Number(raw.revision):raw.revision;
   return insuranceTransaction(this.db,tx=>this.insurance.uploadFile(tx,req.admin,id,{revision,idempotencyKey:raw.idempotencyKey,vehicleIds},file));
  }
- @Get(':id/files/:fileId') async file(@Req() req:InsuranceRequest,@Param('id') id:string,@Param('fileId') fileId:string,@Res() response:Response){return streamFile(await this.db.serial(tx=>this.insurance.readFile(tx,req.admin,id,fileId)),response);}
+ @Get(':id/files/:fileId') async file(@Req() req:InsuranceRequest,@Param('id') id:string,@Param('fileId') fileId:string,@Res() response:Response){return streamFile(await this.db.serial(tx=>this.insurance.readFile(tx,req.admin,id,fileId)),response,{relativeToStorageRoot:true});}
  @Get(':id/files/:fileId/open') async open(@Req() req:InsuranceRequest,@Param('id') id:string,@Param('fileId') fileId:string,@Res() response:Response){return this.file(req,id,fileId,response);}
  private async owned(tx:InsuranceTx,actor:InsuranceActor,id:string,versionId:string){const policy=await this.insurance.detail(tx,actor,id);ensure(policy.versions.some(v=>v.id===versionId),404,'NOT_FOUND','版本不属于该保单');}
 }

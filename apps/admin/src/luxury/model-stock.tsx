@@ -1,5 +1,5 @@
 import {useCallback,useState} from 'react';
-import {api} from '../core';
+import {api,can,money} from '../core';
 import {GuidanceLink,resourceHref} from '../guidance-link';
 import {supplyHref} from '../vehicle-supply-model';
 import {Pager,ReadState,useRead} from './workspace';
@@ -73,6 +73,63 @@ export function ModelStock({priceId,offerVersionId,references=[],refreshVersion}
    </table></div>:<p>没有匹配此定价范围的实车。</p>}
    {data.total>20||page>1?<Pager page={page} total={data.total} locked={false} change={setPage}/>:null}
    <p className="model-stock-note">按所选日期起 30 天核对车况、授权、保险和档期。{automatic?'已关联数按发布清单统计。新增合格实车按车型匹配，确认首车时再锁定。':'关联关系按商品版本显示，核对不锁车。'}{!data.offerVersionId?'请先配置主驾商品的年款和车况范围。':''}</p>
+  </>}
+ </section>;
+}
+
+type SceneItem={modelId:string;label:string|null;registered:number;available:number;dailyRates:number[]};
+type SceneResult={startDate:string;days:number;items:SceneItem[]};
+const count=(n:number)=>Number.isSafeInteger(n)&&n>=0;
+const scenePageSize=10;
+export function SceneStock({modelIds,refreshVersion=0}:{modelIds:string[];refreshVersion?:number}){
+ const user=api.session?.user;
+ const ids=[...new Set(modelIds)];
+ if(!ids.length)return null;
+ if(!['ADMIN','OPERATIONS'].includes(user?.role||'')||!['vehicles','goods','luxury','products'].every(p=>can(user?.permissions||[],p+'.read')))
+  return <p>当前账号无权核对换用库存。</p>;
+ return <SceneWindow ids={ids} refreshVersion={refreshVersion}/>;
+}
+function SceneWindow({ids,refreshVersion}:{ids:string[];refreshVersion:number}){
+ const [date,setDate]=useState(today),[days,setDays]=useState(3),[offset,move]=useState(0);
+ const start=Math.min(offset,Math.floor((ids.length-1)/scenePageSize)*scenePageSize);
+ const keys=ids.slice(start,start+scenePageSize).join(',');
+ const load=useCallback(async(signal?:AbortSignal)=>{
+  if(!date||date<today())throw new Error('请选择今天或之后的换用日期。');
+  const params=new URLSearchParams({modelIds:keys,startDate:date,days:String(days)});
+  const data=await api.request<SceneResult>('/admin/luxury/scene-stock?'+params,{permission:'luxury.read',signal});
+  const requested=keys.split(',');
+  if(data?.startDate!==date||data.days!==days||!Array.isArray(data.items)||data.items.length!==requested.length||
+   data.items.some((item,i)=>item?.modelId!==requested[i]||item.label!==null&&typeof item.label!=='string'||
+    !count(item.registered)||!count(item.available)||item.available>item.registered||!Array.isArray(item.dailyRates)||
+    item.dailyRates.some(n=>!Number.isSafeInteger(n)||n<=0)))
+   throw new Error('核对结果与所选换用车型或日期不一致，请重新核对。');
+  return data;
+ },[date,days,keys,refreshVersion]);
+ const read=useRead(load);
+ return <section className="model-stock scene-stock" aria-label="换用车型档期">
+  <div className="model-stock-tools">
+   <label>换用开始日期 <input type="date" min={today()} max="9998-12-31" value={date} onChange={e=>setDate(e.target.value)}/></label>
+   <label>连续天数 <select value={days} onChange={e=>setDays(Number(e.target.value))}>
+    {Array.from({length:12},(_,i)=><option key={i} value={i+3}>{i+3} 天</option>)}
+   </select></label>
+   <button type="button" className="button" onClick={read.retry} disabled={!date||!read.value&&!read.error}>刷新档期</button>
+  </div>
+  {!read.value?<ReadState {...read}/>:<>
+   <div className="model-stock-table"><table>
+    <thead><tr><th>车型 / 年款</th><th>场景日价试算</th><th>登记实车</th><th>连续 {days} 天可用</th></tr></thead>
+    <tbody>{read.value.items.map(item=><tr key={item.modelId}>
+     <td>{item.label?<GuidanceLink href={'#luxury-inventory?modelId='+encodeURIComponent(item.modelId)}>{item.label}</GuidanceLink>:'车型档案待核对'}</td>
+     <td>{item.dailyRates.length?item.dailyRates.map(n=>money(n)+' / 天').join('、'):'日价待核定'}</td>
+     <td>已登记 {item.registered} 台</td>
+     <td className={item.available?'model-stock-ok':undefined}>{item.available} 台可用</td>
+    </tr>)}</tbody>
+   </table></div>
+   {ids.length>scenePageSize&&<div className="luxury-admin-page">
+    <button type="button" className="button" disabled={!start} onClick={()=>move(start-scenePageSize)}>上一页</button>
+    <span>第 {start+1}–{start+read.value.items.length} 项，共 {ids.length} 项</span>
+    <button type="button" className="button" disabled={start+scenePageSize>=ids.length} onClick={()=>move(start+scenePageSize)}>下一页</button>
+   </div>}
+   <p className="model-stock-note">按上海时间零点起计算，仅统计全程可用的车辆。日价按月费 × 1.5 ÷ 30 向上取整到百元，未扣主驾日租。补差以签约规则为准。暂无档期不影响换用权益。</p>
   </>}
  </section>;
 }

@@ -10,6 +10,15 @@
 .lc-desk,.lc-editor{min-width:0;--lc-border:#dce4ee;--lc-ink:#182f4b;--lc-secondary:#546b86;font-variant-numeric:tabular-nums}
 .lc-desk [hidden],.lc-editor [hidden]{display:none!important}
 .lc-desk>header{position:sticky;top:0;background:#f7f9fc;z-index:4;border-bottom:1px solid var(--lc-border)}
+/* The desktop content scroller has a 24px inset. Mask the strip above the
+   pinned heading and below the actions so rows do not leak through. */
+@media(min-width:851px){
+ .inherited-admin-content .lc-desk>header{top:-12px}
+ .inherited-admin-content .lc-desk>header::before,.inherited-admin-content .lc-desk>.lc-bar::after{content:"";position:absolute;left:0;right:0;height:14px;pointer-events:none}
+ .inherited-admin-content .lc-desk>header::before{bottom:100%;background:#f7f9fc}
+ .inherited-admin-content .lc-desk>.lc-bar{bottom:-12px}
+ .inherited-admin-content .lc-desk>.lc-bar::after{top:100%;background:#f7f9fc}
+}
 .lc-desk .lt-tabs.pa-tabs,.lc-editor .lt-tabs.pa-tabs{margin:0;gap:0 25px;display:flex;flex-wrap:wrap}
 .lc-grid{min-width:0;overflow-x:auto;border:1px solid var(--lc-border);border-radius:6px}
 .lc-grid table{border-collapse:collapse;min-width:620px;width:100%;font-size:13px;color:var(--lc-ink);background:white}

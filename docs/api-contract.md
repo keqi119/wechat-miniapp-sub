@@ -1416,6 +1416,8 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 定价、客户商品和履约车辆分别按版本、商品和实车标识核对。新增或发布定价时保留各历史定价版本的启停状态。仅运营人员依权限明确办理停用或恢复。新申请通过当前展示商品引用的定价核验。停售、暂停定价或档期不足不会自动选择更早的定价。已签订阅按冻结来源履行。
 
 - `GET /admin/luxury/maincar-releases/:productVersionId` 核对草稿和车源，支持可选 `stockMode=SELECTED|MODEL`。缺省沿用原配置，未指定的老商品保留原关联清单。`POST` 同一路径提交 `revision`、`idempotencyKey`、`planHash` 和核对时的车源模式。服务端重新核对并在同一事务内发布定价、履约引用和商品。需豪车、产品、商品三项对应权限，按车型匹配还需车辆读取权限。不会打开已关闭的展示、共享或交易开关。
+- `GET /admin/luxury/scene-stock` 按 `modelIds`（逗号分隔的 1 至 10 个不重复车型档案标识）、`startDate=YYYY-MM-DD`、`days=3..14` 核对换用档期。限有豪车、产品、商品和车辆读取权限的管理员及运营。返回 `startDate`、`days` 和按请求顺序排列的 `items`，每项给出 `modelId`、`label`、`registered`、`available` 和 `dailyRates`。登记实车数不含验收资产。可用数按上海零点起、同一实车能连续覆盖全程去重。日价为该车型当前场景商品的标准单日租金试算（整数分、去重升序，未核定为空数组），实际补差按签约规则核算。无车不缩减已签范围。查询不锁车、不生成履约关联，也不代表客户已满足预约提前量。
+- 对选择 `stockMode=MODEL` 的换用商品，动态车型匹配覆盖场景查询、预约、报价和年度档期。校验商品引用的原定价启用状态和快照，沿用实车停供和人工排除，按授权、保单及可披露材料的实际交集核定可用时间。报价仍在锁车事务内复核，其他商品继续按原方式核验。
 - `GET /admin/luxury/maincar-stock/:productVersionId` 必填 `startDate=YYYY-MM-DD`，可选 `offerVersionId`、`page`、`pageSize`（最大 20）。按上海时区起始日核对首个 30 天窗口，返回车辆、关联情况、缺项及原因。读取时不创建方案、不锁车。
 - `GET /admin/vehicles/:id/schedule?year=YYYY` 返回单车年度档期、车辆修订号、当前占用和按权限可见的业务归属。`membership.main` 指发布时显式关联，`membership.mainPlan` 指车辆已有已发布的主驾履约方案，`membership.modelScope` 指位于按车型匹配的主驾商品范围内。即使处于人工排除、锁车或占用状态，也应保留范围信息。可供车数量须按业务与档期另查。无权读取归属时 `membership` 与 `shared` 均为 `null`。年度库存入口保留 `GET /admin/luxury/inventory`。
 - `GET /admin/luxury/inventory/vehicles/:id/supply` 读取豪车供车排除状态。`POST` 同一路径提交 `revision`、`vehicleRevision`、`excluded`、`reason` 和 `idempotencyKey`。排除及恢复仅影响新的豪车履约资格。恢复时仍须核对车辆状态、共享授权、产品范围和档期。

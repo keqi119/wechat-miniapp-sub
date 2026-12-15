@@ -7,7 +7,7 @@ import {build} from 'vite';
 import {chromium,expect,type Browser} from '@playwright/test';
 let browser:Browser,server:Server,origin:string;
 before(async()=>{
- const entry=`import React from 'react';import{createRoot}from'react-dom/client';import{ProductStockStep}from'/src/luxury/product-stock-step';import{api}from'/src/core';import'/src/style.css';api.setSession({user:{id:'operator',username:'local',role:'OPERATIONS',permissions:location.search==='?no'?['goods.read']:['*']},csrfToken:'demo'});createRoot(document.getElementById('root')).render(React.createElement(ProductStockStep,{source:{id:'price',businessKind:'LUXURY_MAINCAR',status:location.search==='?draft'?'DRAFT':'PUBLISHED',configurationVersion:3,vehicleIds:[],modelDefinitionIds:['model']},offerVersionId:'off',refreshVersion:1}));`;
+ const entry=`import React from 'react';import{createRoot}from'react-dom/client';import{ProductStockStep}from'/src/luxury/product-stock-step';import * as stock from'/src/luxury/model-stock';import{api}from'/src/core';import'/src/style.css';api.setSession({user:{id:'operator',username:'local',role:'OPERATIONS',permissions:location.search.includes('no')?['goods.read']:['*']},csrfToken:'demo'});createRoot(document.getElementById('root')).render(location.search.startsWith('?scene')?React.createElement(stock.SceneStock,{modelIds:['a','b','a']}):React.createElement(ProductStockStep,{source:{id:'price',businessKind:'LUXURY_MAINCAR',status:location.search==='?draft'?'DRAFT':'PUBLISHED',configurationVersion:3,vehicleIds:[],modelDefinitionIds:['model']},offerVersionId:'off',refreshVersion:1}));`;
  const built=await build({configFile:false,root:fileURLToPath(new URL('..',import.meta.url)),logLevel:'silent',define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api')},plugins:[{name:'catalog-workspace',resolveId:id=>id==='virtual:catalog-workspace'?id:undefined,load:id=>id==='virtual:catalog-workspace'?entry:undefined}],build:{write:false,minify:false,rolldownOptions:{input:'virtual:catalog-workspace'}}});
  const out=(Array.isArray(built)?built[0]:built) as {output:{type:string;fileName:string;code?:string;source?:string|Uint8Array}[]},assets=new Map(out.output.map(v=>['/'+v.fileName,v])),html=`<html><head>${out.output.filter(v=>v.fileName.endsWith('.css')).map(v=>`<link rel="stylesheet" href="/${v.fileName}">`).join('')}</head><body style="margin:0"><div id="root"></div><script type="module" src="/${out.output.find(v=>v.type==='chunk')!.fileName}"></script></body></html>`;
  server=createServer((req,res)=>{const a=assets.get(req.url!);res.setHeader('Content-Type',a?a.fileName.endsWith('.css')?'text/css':'text/javascript':'text/html');res.end(a?a.code||a.source:html);});await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));origin=`http://127.0.0.1:${(server.address() as {port:number}).port}`;try{browser=await chromium.launch({headless:true});}catch(e){if(!(e instanceof Error)||!e.message.includes("Executable doesn't exist"))throw e;browser=await chromium.launch({channel:'chrome',headless:true});}
@@ -51,6 +51,46 @@ test('model scope separates date checks, missing links, explicit exclusions and 
    assert.equal(await table.evaluate(el=>el.scrollWidth>el.clientWidth+1),false);
    assert.deepEqual(writes,[]);
    assert.deepEqual(errors,[]);
+  }finally{await page.close();}
+ }
+});
+
+test('换用权益与连续档期分开显示，切换日期重查，拒绝错配结果和低权限请求',async()=>{
+ for(const args of ['?scene','?scene&no']){
+  const page=await browser.newPage({viewport:{width:1140,height:760}});
+  try{
+   const requests:string[]=[];
+   await page.route('**/api/**',route=>{
+    const q=route.request(),url=new URL(q.url()),params=url.searchParams;
+    requests.push(q.method()+' '+url.pathname);
+    assert.equal(params.get('modelIds'),'a,b');
+    const days=Number(params.get('days')),startDate=params.get('startDate');
+    return route.fulfill({json:{days,startDate:days===14?'2001-01-01':startDate,items:[
+     {modelId:'a',label:'海岸 GT 2024 款',registered:5,available:startDate==='2090-01-01'?0:days===3?4:1,dailyRates:[180000]},
+     {modelId:'b',label:'山林 2022 款',registered:0,available:0,dailyRates:[]},
+    ]}});
+   });
+   await page.goto(origin+'/'+args);
+   if(args.includes('no')){
+    await expect(page.getByText('当前账号无权核对换用库存。')).toBeVisible();
+    assert.deepEqual(requests,[]);continue;
+   }
+   const scene=page.getByRole('region',{name:'换用车型档期'});
+   await expect(scene.getByText('4 台可用')).toBeVisible();
+   await expect(scene.getByText('已登记 5 台')).toBeVisible();
+   await expect(scene.getByText(/1,800/)).toBeVisible();
+   await expect(scene.getByText('日价待核定')).toBeVisible();
+   await expect(scene.getByText(/海岸 GT/)).toHaveAttribute('href','#luxury-inventory?modelId=a');
+   await scene.getByLabel('连续天数').selectOption('7');
+   await expect(scene.getByText('1 台可用')).toBeVisible();
+   await scene.getByLabel('换用开始日期').fill('2090-01-01');
+   await expect(scene.getByText('0 台可用')).toHaveCount(2);
+   await page.setViewportSize({width:390,height:844});
+   assert.equal(await scene.evaluate(el=>el.scrollWidth>el.clientWidth+1),false);
+   await scene.getByLabel('连续天数').selectOption('14');
+   await expect(scene.getByText(/核对结果与所选换用车型或日期不一致/)).toBeVisible();
+   await expect(scene.getByText(/海岸 GT/)).toHaveCount(0);
+   assert.ok(requests.length>=4&&requests.every(r=>r==='GET /api/admin/luxury/scene-stock'));
   }finally{await page.close();}
  }
 });

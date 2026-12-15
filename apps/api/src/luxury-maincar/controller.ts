@@ -6,6 +6,7 @@ import {registerApplicationNotices} from './application-notices';
 import {registerMainCarR4Drafts} from './r4-registration';
 import {readLuxuryPlatformReadiness} from './platform-readiness';
 import {readRequestStock} from './matched-allocation';
+import {reviewSceneStock} from '../luxury-scenarios/stock-review';
 import {reviewModelStock} from './model-supply';
 import {previewMainCarRelease,releaseMainCar} from './release';
 import {readCatalogSettings,saveCatalogSetting,mainCarCatalogState} from './catalog-settings';
@@ -85,6 +86,10 @@ export class MainCarController{
  }
  @Get('admin/luxury/maincar-readiness')
  platformReadiness(@Req() req:any){return this.db.serial(async tx=>{await staffActor(tx,req,false);return readLuxuryPlatformReadiness(tx);});}
+ @Get('admin/luxury/scene-stock')
+ sceneStock(@Req() req:unknown,@Query() query:unknown){
+  return this.db.serial(async tx=>reviewSceneStock(tx,await staffActor(tx,req,false),query));
+ }
  @Get('admin/luxury/maincar-stock/:id')
  stockReview(@Param('id') id:string,@Req() req:unknown,@Query() query:unknown){
   return this.db.serial(async tx=>reviewModelStock(tx,await staffActor(tx,req,false),id,query));
