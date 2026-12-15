@@ -39,7 +39,7 @@ export async function requestDto(tx:any,row:any,staff=false){
  const view=source?applicationView(source,staff):null;
  const application=view?{id:view.id,status:view.status,revision:view.revision,statusText:view.statusText,vehicle:view.vehicle,order:view.order,finalPlan:view.finalPlan}:null;
  return {id:row.id,status:row.status,revision:row.revision,requestedStartDate:row.requestedStartDate,...(isSegmentedMainCar(snapshot)?{requestedMonths:row.requestedMonths}:{}),offerSnapshot:customerOfferSnapshot(snapshot),applicationId:row.applicationId,
-  canCancel:activeRequestStates.includes(row.status)&&!row.applicationId,application,createdAt:row.createdAt,orderReadiness,...(staff?{customerId:row.customerId,note:row.note,assignedAt:row.assignedAt,assignedBy:row.assignedBy}: {})};
+  canCancel:activeRequestStates.includes(row.status)&&!row.applicationId,application,createdAt:row.createdAt,orderReadiness,...(staff?{...(snapshot.stockMode?{stockMode:snapshot.stockMode}:{}),customerId:row.customerId,note:row.note,assignedAt:row.assignedAt,assignedBy:row.assignedBy}: {})};
 }
 export type MainCarOfferDto=ReturnType<typeof offerDto>;
 export type MainCarRequestDto=Awaited<ReturnType<typeof requestDto>>;

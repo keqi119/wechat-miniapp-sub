@@ -43,7 +43,7 @@ export async function requireMainCarStockAgreement(tx:any,vehicleId:string,start
 
 export async function eligibleMainCarStock(tx:any,snapshot:MainCarSnapshot,vehicleId:string,startDay:string,selection?:{vehicleRevision:number;subscriptionPlanId:string},requestedMonths?:number){
  const vehicle=await readMainCarStockVehicle(tx,vehicleId);
- assertMainCarVehicle(snapshot,vehicle);
+ assertMainCarVehicle(snapshot,vehicle,snapshot.stockMode!=='MODEL');
  ensure(!vehicle.luxurySupply?.excluded,409,'LUXURY_SUPPLY_EXCLUDED','该车已暂停参与新的豪车履约，请更换车源');
  if(selection)ensure(vehicle.revision===selection.vehicleRevision,409,'REVISION_CONFLICT','车辆版本已变化');
  ensure(vehicle.status==='PUBLISHED'&&vehicle.catalogPublished&&!vehicle.holdId&&!vehicle.reservedOrderId,409,'VEHICLE_UNAVAILABLE','首车当前不可预留');

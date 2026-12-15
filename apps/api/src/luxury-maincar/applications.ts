@@ -14,6 +14,7 @@ import {submitInput,confirmInput,cancelInput,reviewInput,requestQuery} from './t
 import {freezeMonthlyApplication,assertMainCarSnapshot,isSegmentedMainCar} from './policy';
 import {visibleMainCarVersions} from './catalog-settings';
 import {offerAvailable,checkOfferSources} from './offers';
+import {bindMatchedPlan} from './matched-allocation';
 import {claimMainCarHold,eligibleMainCarStock} from './holds';
 import {requestDto,MainCarRequestDto,activeRequestStates} from './views';
 
@@ -90,7 +91,10 @@ export async function confirmMainCarVehicle(tx:any,actor:StaffActor,id:string,ra
   await noActiveApplication(tx,row.customerId);
   await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id=${input.vehicleId} FOR UPDATE`;
   ensure(row.requestedStartDate>=shanghaiDay(new Date()),409,'INVALID_START_DATE','申请起租日已过，请重新核对起租安排');
-  const {plan,vehicle,sourceHash}=await eligibleMainCarStock(tx,snapshot,input.vehicleId,row.requestedStartDate,input,snapshot.billingPolicy?1:row.requestedMonths??undefined);
+  ensure((snapshot.stockMode==='MODEL')===('stockHash' in input),409,'MAINCAR_SELECTION_REQUIRED','请按签约商品的车源范围重新选择');
+  if('stockHash' in input)await bindMatchedPlan(tx,actor,row,snapshot,input);
+  const chosen='subscriptionPlanId' in input?input:undefined;
+  const {plan,vehicle,sourceHash}=await eligibleMainCarStock(tx,snapshot,input.vehicleId,row.requestedStartDate,chosen,snapshot.billingPolicy?1:row.requestedMonths??undefined);
   await requireRequestConsents(tx,row.customerId,row.consents);
   const profile=applicationProfile(await captureCustomerProfileSnapshot(tx,row.customerId,'APPLICATION_SUBMISSION'),null);
   const application=await tx.application.create({data:{businessKind:'LUXURY_MAINCAR',originAppId:row.originAppId,customerId:row.customerId,vehicleId:vehicle.id,subscriptionPlanId:plan.id,profile,consents:row.consents,status:'IN_REVIEW',mainCarSnapshot:snapshot,...(isSegmentedMainCar(snapshot)?{mainCarRequestedMonths:row.requestedMonths}:{}),idempotencyKey:'maincar:'+id,requestHash:hash({requestId:id,snapshotHash:snapshot.snapshotHash,vehicleId:vehicle.id,sourceHash,...(isSegmentedMainCar(snapshot)?{requestedMonths:row.requestedMonths}:{})})}});

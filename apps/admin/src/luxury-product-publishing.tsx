@@ -52,7 +52,7 @@ const tabs:[ProductTab,string][]=[['pricing','定价与保证金'],['supply','�
 export function availability(product:ProductProgress){
  if(product.mainCar==='UNKNOWN')return '待读取';
  if(!product.published.length)return '未上架';
- const bound=new Set(product.published.flatMap(v=>v.vehicleIds)).size;
+ const bound=new Set(product.published.flatMap(v=>v.policyDraft?.stockMode==='MODEL'?[...v.vehicleIds,...(v.availableVehicleIds??[])]:v.vehicleIds)).size;
  if(product.published.some(v=>!Array.isArray(v.availableVehicleIds)))return bound+' 台已关联';
  const ready=new Set(product.published.flatMap(v=>v.availableVehicleIds!)).size;
  return ready+' / '+bound+' 台';
