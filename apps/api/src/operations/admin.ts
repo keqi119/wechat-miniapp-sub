@@ -153,7 +153,7 @@ export class AdminController {
   }
   @Get('vehicles/:id/publish-readiness')publishReadiness(@Param('id')id:string,@Req()request:any){return this.db.serial(tx=>readVehiclePublicationReadiness(tx,request.admin,id));}
   @Get('vehicles/:id/activation-readiness')activationReadiness(@Param('id')id:string,@Req()request:any){return this.db.serial(tx=>readVehicleActivationReadiness(tx,request.admin,id));}
-  @Get('vehicles/:id/catalog/readiness')catalogReadiness(@Param('id')id:string,@Req()request:any){return this.db.serial(tx=>readVehicleCatalogReadiness(tx,request.admin,id));}
+  @Get('vehicles/:id/catalog/readiness')catalogReadiness(@Param('id')id:string,@Req()request:any,@Query('modelSupply')modelSupply?:string){return this.db.serial(tx=>readVehicleCatalogReadiness(tx,request.admin,id,modelSupply));}
   @Post('vehicles/:id/catalog/publish')publishVehicleCatalog(@Param('id')id:string,@Req()request:any,@Body()body:unknown){return this.db.serial(tx=>setVehicleCatalogPublished(tx,request.admin,id,true,body));}
   @Post('vehicles/:id/catalog/withdraw')withdrawVehicleCatalog(@Param('id')id:string,@Req()request:any,@Body()body:unknown){return this.db.serial(tx=>setVehicleCatalogPublished(tx,request.admin,id,false,body));}
   @Post('vehicles/:id/publish') publishVehicle(@Param('id') id:string,@Req()request:any,@Body()body:any={}){return this.vehicleStatus(id,true,request,body);}

@@ -84,6 +84,11 @@ test('blind box versions enforce preflight, optimistic revisions, immutable publ
   assert.equal(secondDraft.configuration.kilometersPerMonth,1800);
   const newLive=await harness.post(versionsPath+'/'+secondDraft.id+'/publish',command(secondDraft.revision));
   assert.equal(newLive.status,'PUBLISHED');
+  const {readSharedModels}=await import('../src/vehicles/model-supply-review');
+  const year=blindBoxLaunchPackage('BUSINESS').models[0].year;
+  const sources=(modelYear:number)=>harness.db.serial(tx=>readSharedModels(tx,{id:'demo',modelDefinitionId:poolMappings[0].modelId,year:modelYear}));
+  assert.equal((await sources(year)).some(v=>v.line==='DRAW'&&v.version===newLive.version),true);
+  assert.equal((await sources(year+1)).length,0);
   const historical=(await harness.get(packagePath+'?versionId='+live.id)).selectedVersion;
   assert.equal(historical.status,'RETIRED');
   assert.deepEqual(historical.snapshot,live.snapshot);
@@ -100,6 +105,7 @@ test('blind box versions enforce preflight, optimistic revisions, immutable publ
   assert.equal(Object.hasOwn(disclosed,'snapshotHash'),false);
   await harness.db.legalDocument.update({where:{id:documents.subscription},data:{status:'RETIRED'}});
   await assert.rejects(harness.db.serial(tx=>readPublishedBlindBoxPackage(tx,newLive.id)),unavailable);
+  assert.deepEqual(await sources(year),[]);
   assert.ok(!(await harness.get(catalogue,publicViewer)).items.some((item:{id:string})=>item.id===newLive.id));
   assert.equal(harness.payment.providerCalls+harness.esignCalls+harness.externalCalls,0);
  }finally{

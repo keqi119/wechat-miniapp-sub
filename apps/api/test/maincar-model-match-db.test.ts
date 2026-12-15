@@ -112,6 +112,42 @@ test('自动匹配只绑定已授权合格实车，首次联合发布按确认�
   const publicOffer=()=>h.get(publicPath+result.id,customer);
   assert.equal((await publicOffer()).canApply,false);
   const later=await add();
+  // Shared supply for a matching car is an explicit staff decision, never
+  // the side effect of a vehicle edit or an inventory read.
+  const pending=await h.db.vehicle.update({where:{id:later},data:{catalogPublished:false}});
+  const shared='/admin/vehicles/'+later+'/catalog';
+  const reviewSharing=()=>h.get(shared+'/readiness?modelSupply=1');
+  const standardReview=await h.get(shared+'/readiness');
+  assert.equal(standardReview.ready,false);
+  assert.equal(standardReview.modelSupply,undefined);
+  assert.equal((await h.raw(shared+'/readiness?modelSupply=1',undefined,h.finance)).status,403);
+  assert.equal((await publicOffer()).canApply,false);
+  await h.reject(shared+'/publish',command(pending.revision),h.maker,'CATALOG_PLAN_REQUIRED');
+  const sharedReview=await reviewSharing();
+  assert.equal(sharedReview.publishedPlanCount,0);
+  assert.equal(sharedReview.ready,false);
+  assert.equal(sharedReview.modelSupply.allowed,true,JSON.stringify(sharedReview.modelSupply.blockers));
+  assert.equal(sharedReview.modelSupply.sources.some((s:any)=>s.line==='MAINCAR'&&s.version===next.version),true);
+  assert.match(sharedReview.modelSupply.hash,/^[0-9a-f]{64}$/);
+  assert.equal((await h.db.vehicle.findUniqueOrThrow({where:{id:later}})).catalogPublished,false);
+  const enable={...command(pending.revision),modelSupplyHash:sharedReview.modelSupply.hash,reason:'合成供车核对'};
+  await h.reject(shared+'/publish',{...enable,modelSupplyHash:'f'.repeat(64)},h.maker,'REVISION_CONFLICT');
+  const manual='/admin/luxury/inventory/vehicles/'+later+'/supply';
+  const omit=await h.post(manual,{...command((await h.get(manual)).revision),vehicleRevision:pending.revision,excluded:true,reason:'暂停新增履约'});
+  assert.equal((await reviewSharing()).modelSupply.allowed,false);
+  await h.reject(shared+'/publish',enable,h.maker,'REVISION_CONFLICT');
+  await h.post(manual,{...command(omit.revision),vehicleRevision:pending.revision,excluded:false,reason:'恢复资格'});
+  const freshApproval=(await reviewSharing()).modelSupply;
+  assert.equal(freshApproval.allowed,true);assert.notEqual(freshApproval.hash,enable.modelSupplyHash);
+  await h.reject(shared+'/publish',enable,h.maker,'REVISION_CONFLICT');
+  const allow={...enable,...command(pending.revision),modelSupplyHash:freshApproval.hash};
+  const activated=await h.post(shared+'/publish',allow);
+  assert.equal(activated.catalogPublished,true);
+  assert.deepEqual(await h.post(shared+'/publish',allow),activated);
+  assert.equal(await h.db.vehicleListing.count({where:{vehicleId:later}}),0);
+  assert.equal((await reviewSharing()).modelSupply,undefined);
+  assert.deepEqual(await h.db.mainCarOfferVersion.findUniqueOrThrow({where:{id:result.id}}),row);
+
   const schedule=()=>h.get('/admin/vehicles/'+later+'/schedule?year='+new Date(Date.now()+8*3600000).getUTCFullYear());
   const joined=await schedule();
   assert.equal(joined.membership.main,false);
