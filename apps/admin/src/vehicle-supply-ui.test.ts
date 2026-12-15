@@ -107,3 +107,52 @@ test('supply routes fail closed for non-EV, malformed origin or lost vehicle per
   finally{await page.close();}
  }
 });
+
+test('授权合格的按车型供车可以单独启用共享，重试保留原核验摘要，不顺带发布商品',async()=>{
+ const {page,writes,errors}=await setup('#luxury-inventory?record=car&view=supply','FUEL');
+ try{
+  const hash='a'.repeat(64),posted:any[]=[];
+  let shared=false;
+  const base='/admin/vehicles/car';
+  const vehicle={id:'car',title:'合成车',revision:4,status:'PUBLISHED',catalogPublished:false,plateNumber:'演示牌照',powertrainType:'FUEL'};
+  await page.route('**/api/admin/vehicles/car**',route=>{
+   const req=route.request(),url=new URL(req.url()),path=url.pathname.slice(4);
+   if(path===base&&req.method()==='GET')return route.fulfill({json:{...vehicle,revision:shared?5:4,catalogPublished:shared}});
+   if(path===base+'/publish-readiness'&&req.method()==='GET'){
+    const data=publicationReadyFixture('car',shared?5:4);
+    return route.fulfill({json:{...data,ready:false,powertrainType:'FUEL',checks:data.checks.map(c=>c.key==='PRODUCT'?{...c,passed:false,messages:['须先建卡槽']}:c)}});
+   }
+   if(path===base+'/catalog/readiness'&&req.method()==='GET'){
+    const data=publicationReadyFixture('car',shared?5:4);
+    return route.fulfill({json:{...data,ready:false,checks:data.checks.map(c=>c.key==='PRODUCT'?{...c,passed:false,messages:['缺少单车方案']}:c),
+     catalogPublished:shared,vehicleActivated:true,publishedPlanCount:0,blockers:[{code:'CATALOG_PLAN_REQUIRED',message:'须先上架单车方案'}],
+     ...(!shared&&url.searchParams.get('modelSupply')==='1'?{modelSupply:{allowed:true,hash,blockers:[],sources:[{line:'MAINCAR',label:'合成跑车 2025 款',version:2}]}}:{})}});
+   }
+   if(path===base+'/catalog/publish'&&req.method()==='POST'){
+    posted.push(req.postDataJSON());
+    if(posted.length===1)return route.fulfill({status:503,json:{error:{message:'处理中'}}});
+    shared=true;
+    return route.fulfill({json:{id:'car',vehicleId:'car',status:'PUBLISHED',revision:5,catalogPublished:true}});
+   }
+   return route.fallback();
+  });
+  await page.route('**/api/admin/goods?*',route=>route.fulfill({json:{items:[],total:0,page:1,pageSize:20}}));
+  await page.reload();
+  const section=page.getByRole('region',{name:'共享车源启用控制'});
+  await expect(section).toContainText('合成跑车 2025 款');
+  await expect(section).not.toContainText('须先上架单车方案');
+  await expect(section).toContainText('无需单车方案');
+  await expect(page.locator('[data-publish-check="PRODUCT"]')).toContainText('按车型供车无需单车方案');
+  await expect(page.locator('.vehicle-listing-conditions')).not.toContainText('须先建卡槽');
+  await section.getByRole('button',{name:'启用共享车源',exact:true}).click();
+  assert.equal(posted.length,0);
+  await expect(section).toContainText('不会创建单车方案');
+  await section.getByRole('button',{name:'确认启用共享车源',exact:true}).click();
+  await section.getByRole('button',{name:'重试原车源请求'}).click();
+  await expect(section).toContainText('共享车源已启用');
+  assert.equal(posted.length,2);assert.deepEqual(posted[1],posted[0]);
+  assert.equal(posted[0].modelSupplyHash,hash);
+  assert.equal(posted[0].revision,4);
+  assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
+ }finally{await page.close();}
+});

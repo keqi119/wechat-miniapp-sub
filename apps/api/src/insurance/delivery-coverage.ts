@@ -45,8 +45,12 @@ export function singleVehicleDisclosureFiles(files:{fileId:string;vehicleIds:str
 }
 
 export async function customerInsuredWindow(tx:InsuranceTx,vehicleId:string,startsAt:Date,endsAt:Date){
+ return !!await customerInsuredVersions(tx,vehicleId,startsAt,endsAt);
+}
+
+export async function customerInsuredVersions(tx:InsuranceTx,vehicleId:string,startsAt:Date,endsAt:Date){
  const ids=await insuredWindowVersions(tx,vehicleId,startsAt,endsAt);
- return !!ids&&disclosableCoverage(tx,vehicleId,ids);
+ return ids&&await disclosableCoverage(tx,vehicleId,ids)?ids:null;
 }
 
 async function disclosableCoverage(tx:InsuranceTx,vehicleId:string,ids:string[]){

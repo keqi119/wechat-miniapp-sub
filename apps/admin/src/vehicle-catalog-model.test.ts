@@ -27,3 +27,16 @@ test('a version conflict does not retain or silently rebase the rejected parent 
 test('disposed session intent cannot repeat a pending catalog mutation',async()=>{
  const command=new VehicleCatalogCommand();let writes=0;const request=async()=>{writes++;throw new ApiError('unknown',503);};await assert.rejects(command.execute('car','publish',4,'',request,async()=>receipt(),()=>{}));command.dispose();await assert.rejects(command.execute('car','publish',4,'',request,async()=>receipt(),()=>{}),/登录/);assert.equal(writes,1);
 });
+
+test('共享车源仅接受与核验结果一致的车型授权，原按车商品条件保留',()=>{
+ const base={vehicleId:'car',vehicleRevision:4,ready:false,catalogPublished:false,vehicleActivated:true,publishedPlanCount:0,
+  checks:['VEHICLE_INFO','PARTNER_INFO','PRODUCT','PHOTOS','BAAS','CONDITION'].map(key=>({key,passed:key!=='PRODUCT',required:true})),blockers:[{code:'CATALOG_PLAN_REQUIRED',message:'待配置'}]};
+ const modelSupply={sources:[{line:'MAINCAR',label:'测试',version:1}],allowed:true,hash:'b'.repeat(64),blockers:[]};
+ assert.equal(checkedCatalogReadiness({...base,modelSupply},'car').modelSupply?.allowed,true);
+ for(const bad of [{hash:''},{hash:'invalid'},{sources:[]},{blockers:['暂停供车']},{allowed:false},{sources:[{line:'EV',label:'测试',version:2}]}]){
+  assert.throws(()=>checkedCatalogReadiness({...base,modelSupply:{...modelSupply,...bad}},'car'));
+ }
+ for(const changed of [{vehicleActivated:false},{catalogPublished:true},{publishedPlanCount:1},{checks:Array(6).fill(base.checks[2])}]){
+  assert.throws(()=>checkedCatalogReadiness({...base,...changed,modelSupply},'car'));
+ }
+});

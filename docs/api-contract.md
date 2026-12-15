@@ -1060,8 +1060,10 @@ usage-account增加availablePackBalanceKm，只汇总canUseNow=true的真实余�
 
 - `Vehicle.status=PUBLISHED` 表示车辆已激活，独立布尔 `catalogPublished` 表示整体车辆商品上架；普通车辆新增/修改、车辆激活和单个方案发布均不能写入该布尔。第76迁移仅新增此列，并按既有已激活车辆和正式公开有效方案的精确集合初始化；原字段、订单和已发布产品条款保持。
 - `GET /api/admin/vehicles/:id/activation-readiness` 返回 `{vehicleId,vehicleRevision,ready,checks:[VEHICLE_INFO]}`。原 `POST /admin/vehicles/:id/publish` 仅检查车辆基础资料、状态、占用、当前权限及版本，不要求合作商、保单、照片或产品方案，不改变商品展示或冻结车况。停用已整体上架车辆返回409 `CATALOG_WITHDRAW_REQUIRED`，须先商品下架。
-- `GET /api/admin/vehicles/:id/catalog/readiness` 返回原七项就绪检查，以及 `catalogPublished/vehicleActivated/publishedPlanCount/blockers`；检查合作商、有效方案、当日双险、照片、适用时BaaS登记、三项基本车况和车辆基础信息。另需车辆已激活、未被订单预留或占用，以及至少一个已正式发布、可见、active且来源有效的方案。
-- 唯一整体入口 `POST /api/admin/vehicles/:id/catalog/publish|withdraw` 接受严格 `{revision,idempotencyKey,reason?}`，返回 `{id,vehicleId,revision,status,catalogPublished}`。当前车辆和商品双权限、Vehicle→Listing锁、CAS、审计和同内容幂等回放均保留。整体上架冻结当前三项基本车况到公开方案并增加各方案revision；下架仅关闭父开关，保留方案、产品版本及旧订单。
+- `GET /api/admin/vehicles/:id/catalog/readiness` 返回六项资料检查及 `catalogPublished/vehicleActivated/publishedPlanCount/blockers`。常规按车发布要求车辆已激活、未被预留或占用、实车资料齐全，并有已发布、可见、有效的单车方案。
+- 豪车运营按车型核对时可附加 `?modelSupply=1`。仅管理员或运营人员持车辆、商品、豪车和产品读取权限可用。未开启共享且可用单车方案为零时，附加 `modelSupply={allowed,hash,blockers,sources:[{line,label,version}]}`，原 `ready` 与六项检查保持原义。按实车型号档案、年款、主驾有效定价或已发布且文书有效的抽卡范围匹配。核验当前占用、限制、人工排除、车况、照片、合作授权及保险材料。返回的来源仅用于核对供车条件，实际预约仍须复核所选产品与完整档期。
+- 按车型供车时，仅限 `publish` 可额外携带 `modelSupplyHash`，值为上述核验返回的 64 位十六进制摘要。增加豪车写权限、产品读取权限和岗位校验。锁定车辆及方案后重验，摘要变动拒绝并返回 `REVISION_CONFLICT`。通过后仅启用实车共享，记录核验及车况快照。不会新建单车方案、发布商品、取消排除或调整定价版本。电车对客展示继续核对单车方案。
+- 唯一整体入口 `POST /api/admin/vehicles/:id/catalog/publish|withdraw` 常规请求接受严格 `{revision,idempotencyKey,reason?}`，返回 `{id,vehicleId,revision,status,catalogPublished}`。当前车辆和商品双权限、Vehicle→Listing锁、CAS、审计和同内容幂等回放均保留。整体上架冻结当前三项基本车况到公开方案并增加各方案revision；下架仅关闭父开关，保留方案、产品版本及旧订单。
 - 父商品下架时，或方案仍隐藏时，单方案发布只要求正式产品版本、范围、绑定及来源摘要有效，并保留原状态、占用、权限、CAS；不启用父商品、不冻结车况。父商品已上架时，新增可见方案发布或将已发布隐藏方案改为可见会重新检查七项并冻结当前车况；草稿的可见设置仍为草稿资料。
 - 公开车辆列表、首页推荐、详情及admin的App展示状态使用同源正向资格：车辆已激活、`catalogPublished===true`、方案正式PUBLISHED且visible、plan active、产品版本PUBLISHED、绑定/范围/摘要有效。下架、待确认、来源未核实、草稿和未知状态均不进入；先筛全量有效车辆，再计算total/品牌和分页/推荐。有效商品因占用等原因不可申请时仍可浏览；零有效方案详情404。后台原因码新增 `CATALOG_NOT_PUBLISHED`。
 - 新客户申请在当前归属验证后、Vehicle锁内再次检查父商品开关，防止旧页面在下架后提交。已成功同键同内容申请仍回放原结果；已提交申请后续报价、旧订单、续期和历史读取不增加父商品门槛。
