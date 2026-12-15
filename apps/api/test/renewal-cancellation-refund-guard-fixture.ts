@@ -28,6 +28,8 @@ export async function cancellationRefundGuardFixture(){
  for(const r of f.refunds)r.method='WECHAT_ORIGINAL';
  const calls:any[]=[],recorded:any[]=[];let queryResult:any=null;
  const gateway:any={refund:async(input:any)=>{calls.push(input);return{status:'PROCESSING',providerRefundId:'synthetic-only-refund'};},queryRefund:async()=>{if(queryResult)return queryResult;return fail(404,'REFUND_NOT_FOUND','合成渠道查询无此单');}};
+ // Channel query resolves the original payment outside the write transaction.
+ Object.assign(f.db,{refund:{...f.db.refund,findUniqueOrThrow:tx.refund.findUniqueOrThrow}});
  const billing=new BillingService(f.db as any,gateway,()=>renewalNow);
  billing.settleRefund=async(id:string,event:any)=>{recorded.push({id,...event});return{id,...event};};
  const controller=new BillingController(f.db as any,billing,gateway,()=>renewalNow);

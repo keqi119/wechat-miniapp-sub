@@ -22,16 +22,20 @@ export async function lockRefund(tx:any,id:string){
  return tx.refund.findUniqueOrThrow({where:{id},include:{payment:{include:{bill:true}}}});
 }
 export async function refundObligationGuard(tx:any,payment:any,amount:number,obligationId?:string,excludeId?:string,execution?:{method:string;accountHash?:string;collectAccountOnly?:boolean}){
- const bill=await tx.bill.findUniqueOrThrow({where:{id:payment.billId}});
+ const bill=await tx.bill.findUniqueOrThrow({where:{id:payment.billId},include:{order:{select:{businessKind:true}}}});
  ensure(bill.type!==designationBillType||obligationId,409,'BLIND_BOX_DESIGNATION_REFUND_REQUIRED','请先核对指定换车预约及对应的应退明细，再按原支付记录办理退款');
  const depositApplied=await readPaymentDepositApplied(tx,payment.id);
  if(depositApplied){const refunds=await tx.refund.findMany({where:{paymentId:payment.id,id:{not:excludeId??''}}});ensure(amount<=payment.amount-refundCashState(refunds).reserved-depositApplied,409,'REFUND_DEPOSIT_APPLIED','保证金已用于本单债务，不可重复退还');}
  if(!obligationId){
+  if(bill.type==='DEPOSIT'&&bill.order?.businessKind==='LUXURY_BLIND_BOX'){
+   const posted=await tx.luxurySubscriptionSettlement.findFirst({where:{orderId:bill.orderId,kind:'DRAW_MATURITY'},select:{id:true}});
+   ensure(!posted,409,'REFUND_OBLIGATION_REQUIRED','请从本单已核对的抽卡保证金待退记录发起退款');
+  }
   const reserved=await tx.refundObligation.findMany({where:{paymentId:payment.id,sourceKind:{in:['LUXURY_REDUCTION','SEGMENT_REDUCTION','SUBSCRIPTION_DEPOSIT','SCENE_EARLY_RETURN']}}});
   if(reserved.length){
    const refunds=await tx.refund.findMany({where:{paymentId:payment.id,id:{not:excludeId??''}}});
    const unused=reserved.reduce((n:number,o:any)=>n+Math.max(0,o.amount-refundCashState(refunds.filter((r:any)=>r.obligationId===o.id)).reserved),0);
-   ensure(amount<=payment.amount-refundCashState(refunds).reserved-unused,409,'REFUND_OBLIGATION_REQUIRED');
+   ensure(amount<=payment.amount-refundCashState(refunds).reserved-unused-depositApplied,409,'REFUND_OBLIGATION_REQUIRED');
   }
   ensure(!payment.reconciliationRequired,409,'PAYMENT_RECONCILIATION_REQUIRED');return null;}
  const o=await tx.refundObligation.findUnique({where:{id:obligationId}});
@@ -54,6 +58,12 @@ export async function refundObligationGuard(tx:any,payment:any,amount:number,obl
  if(o.sourceKind==='SUBSCRIPTION_DEPOSIT'){
   const settlement=await tx.luxurySubscriptionSettlement.findUnique({where:{id:o.sourceId}});
   ensure(settlement?.status==='EXECUTED'&&settlement.orderId===bill.orderId&&settlement.customerId===o.customerId&&settlement.sourceHash===o.source.settlementHash&&settlement.sourceHash===canonicalHash(settlement.source)&&['DEPOSIT','DEPOSIT_ADJUSTMENT'].includes(bill.type)&&o.source.paymentId===payment.id,409,'REFUND_OBLIGATION_SOURCE');
+  if(settlement.kind==='DRAW_MATURITY'){
+   const {drawPosting,checkDrawRefund}=await import('../luxury-blindbox/maturity-receipt');
+   const post=await drawPosting(tx,bill.orderId);
+   ensure(post&&post.row.id===o.sourceId&&bill.type==='DEPOSIT'&&o.source.billId===bill.id,409,'REFUND_OBLIGATION_SOURCE');
+   checkDrawRefund(post,o);
+  }
   const acceptedAt=await requireSettlementAcceptance(tx,settlement);
   ensure(acceptedAt&&o.amountConfirmedAt?.getTime()===acceptedAt.getTime()&&o.triggerAt?.getTime()===acceptedAt.getTime(),409,'REFUND_OBLIGATION_SOURCE');
  }

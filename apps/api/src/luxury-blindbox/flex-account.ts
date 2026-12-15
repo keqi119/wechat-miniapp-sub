@@ -6,6 +6,7 @@ import {flexBalance,flexRule,type FlexEvent} from './flex-policy';
 import {parseBlindBoxPackageSnapshot} from './package-policy';
 import {blindBoxFundingInclude,readBlindBoxInitialFunds} from './reservations-funding';
 import {flexMonthViews} from './flex-month-views';
+import {drawPosting,drawPostingBalances} from './maturity-receipt';
 import {paidAdvances} from './flex-advance-funding';
 import {orderFlexEvents} from './flex-advance-policy';
 import type {DrawUse} from './segment-source';
@@ -31,6 +32,18 @@ async function designatedDeadline(tx:Tx,p:DrawUse){
  return +d.endsAt;
 }
 
+async function reviewedRefunds(tx:Tx,proof:DrawUse):Promise<Map<string,string>>{
+ const {signed,r}=proof;
+ const post=await drawPosting(tx,signed.orderId);
+ if(!post)return new Map();
+ ensure(post.source.contractId===signed.contractId&&post.source.reservationId===r.id&&post.source.packageHash===signed.packageHash,
+  409,'DRAW_MATURITY_RECEIPT');
+ await drawPostingBalances(tx,post);
+ const due=await tx.refundObligation.findMany({where:{sourceKind:'SUBSCRIPTION_DEPOSIT',sourceId:post.row.id,
+  orderId:signed.orderId,customerId:signed.customerId},select:{id:true,paymentId:true}});
+ return new Map(due.map(o=>[o.id,o.paymentId]));
+}
+
 export async function flexAccount(tx:Tx,proof:DrawUse,at:Date,customer:boolean,verified?:Awaited<ReturnType<typeof pauseLog>>){
  const {signed,r,order,facts,assignments,drivers}=proof;
  const pkg=parseBlindBoxPackageSnapshot(r.packageSnapshot);
@@ -43,7 +56,17 @@ export async function flexAccount(tx:Tx,proof:DrawUse,at:Date,customer:boolean,v
    tx.wechatIdentity.findUnique({where:{customerId_appId:{customerId,appId}}}),
    tx.bill.findMany({where:{orderId,customerId,OR:[{type:'DEPOSIT',sequence:0},{type:'SUBSCRIPTION',sequence:1}]},include:blindBoxFundingInclude})
   ]);
-  const funds=identity&&readBlindBoxInitialFunds({...r,packageSnapshot:pkg},bills,identity.openId,signed.effectiveAt);
+  let fundingBills=bills;
+  // A verified terminal refund changes the return balance, not the original
+  // first-month funding date. Never reuse this path to admit a new handover.
+  if(['SETTLING','COMPLETED'].includes(order.status)&&!order.currentAssignmentId&&assignments.length&&
+   assignments.every(a=>a.endAt&&a.returnHandoverId)&&bills.some(b=>b.type==='DEPOSIT'&&b.payments.some(p=>p.refunds.length))){
+   const due=await reviewedRefunds(tx,proof);
+   fundingBills=bills.map(b=>b.type!=='DEPOSIT'?b:{...b,payments:b.payments.map(p=>({...p,
+    refunds:p.refunds.filter(f=>!f.obligationId||due.get(f.obligationId)!==p.id||f.customerId!==customerId)
+   }))});
+  }
+  const funds=identity&&readBlindBoxInitialFunds({...r,packageSnapshot:pkg},fundingBills,identity.openId,signed.effectiveAt);
   ensure(funds,409,'DRAW_FLEX_SOURCE','请核对首月订阅费、保证金和实际收款记录');
   const paidAt=Math.max(...bills.flatMap(b=>b.payments.filter(p=>funds.paymentIds.includes(p.id)).map(p=>+p.succeededAt!)));
   receipts.push(...await paidAdvances(tx,proof,identity!.openId));

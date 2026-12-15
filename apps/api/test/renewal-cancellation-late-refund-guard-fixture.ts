@@ -19,6 +19,8 @@ export async function lateRefundGuardFixture(){
  tx.payment.findUniqueOrThrow=tx.payment.findUnique;tx.adminUser.findUniqueOrThrow=tx.adminUser.findUnique;tx.refund.findUniqueOrThrow=tx.refund.findUnique;
  for(const r of f.refunds)r.method='WECHAT_ORIGINAL';
  const calls:any[]=[],recorded:any[]=[],gateway:any={refund:async(input:any)=>{calls.push(input);return{status:'PROCESSING',providerRefundId:'synthetic-late-refund'};},queryRefund:async()=>fail(404,'REFUND_NOT_FOUND','合成渠道查无此单')};
+ // Channel query resolves the original payment outside the write transaction.
+ Object.assign(f.db,{refund:{...f.db.refund,findUniqueOrThrow:tx.refund.findUniqueOrThrow}});
  const billing=new BillingService(f.db as any,gateway,()=>lateNow);billing.settleRefund=async(id:string,event:any)=>{recorded.push({id,...event});return{id,...event};};
  const controller=new BillingController(f.db as any,billing,gateway,()=>lateNow);
  return{...f,tx,request,reviewer,billing,controller,calls,recorded};

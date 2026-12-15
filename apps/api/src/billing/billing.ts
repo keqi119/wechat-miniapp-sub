@@ -8,7 +8,9 @@ import {guardDesignationLateBill} from '../luxury-blindbox/designation-late';
 import {rotationOverdueType} from '../luxury-blindbox/rotation-assessment';
 import {guardRotationOverdueBill,isManualRotationFee} from '../luxury-blindbox/rotation-settlement';
 import {hasR4CustodyTerms} from '../luxury-blindbox/custody-service';
-function useSettlement(type:string){return type===retentionBillType||type===rotationOverdueType||type===lateBillType;}
+import {drawMinimumBill} from '../luxury-blindbox/maturity-posting';
+import {guardDrawMinimum} from '../luxury-blindbox/maturity-payment';
+function useSettlement(type:string){return type===drawMinimumBill||type===retentionBillType||type===rotationOverdueType||type===lateBillType;}
 import {guardScenarioCharge} from '../luxury-scenarios/finance';
 import {guardCustomerChargeBill} from '../luxury-subscription/customer-claims';
 import {guardSegmentedBill} from './segmented-payments';
@@ -65,6 +67,10 @@ export class BillingService {
       else if(bill.type===lateBillType)await guardDesignationLateBill(tx,bill,order,this.clock());
       else if(bill.type===rotationOverdueType)await guardRotationOverdueBill(tx,bill,order,this.clock());
       else if(bill.type===retentionBillType)await guardRetentionBill(tx,bill,order,this.clock());
+      else if(bill.type===drawMinimumBill){
+        ensure(process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED==='true',409,'DRAW_MATURITY_DISABLED');
+        await guardDrawMinimum(tx,bill,order,this.clock());
+      }
       else if(advanceBill(bill,order))await guardAdvance(tx,bill,order,this.clock());
       else await guardInitialBlindBoxPayment(tx,bill,order,this.clock());
       return;
@@ -200,10 +206,11 @@ export class BillingService {
            else if(payment.bill.type===lateBillType)await guardDesignationLateBill(tx,payment.bill,order,channelSuccessAt??confirmedAt);
            else if(payment.bill.type===rotationOverdueType)await guardRotationOverdueBill(tx,payment.bill,order,channelSuccessAt??confirmedAt);
            else if(payment.bill.type===retentionBillType)await guardRetentionBill(tx,payment.bill,order,channelSuccessAt??confirmedAt);
-           else if(advanceBill(payment.bill,order)){
+           else if(payment.bill.type===drawMinimumBill||advanceBill(payment.bill,order)){
             ensure(payment.appId===order.originAppId&&payment.merchantId?.trim()&&payment.payerOpenId&&await tx.wechatIdentity.count({
              where:{customerId:order.customerId,appId:payment.appId!,openId:payment.payerOpenId}}),409,'PAYMENT_APP_MISMATCH','请核对原订单付款身份');
-            await guardAdvance(tx,payment.bill,order,confirmedAt,{at:channelSuccessAt});
+            if(payment.bill.type===drawMinimumBill)await guardDrawMinimum(tx,payment.bill,order,channelSuccessAt??confirmedAt);
+            else await guardAdvance(tx,payment.bill,order,confirmedAt,{at:channelSuccessAt});
            }else await guardInitialBlindBoxPayment(tx,payment.bill,order,confirmedAt,{at:channelSuccessAt});}
           catch(error){if(!(error instanceof HttpException))throw error;reconciliationReason=this.code(error)||'BLIND_BOX_PAYMENT_REVIEW';}
         }
@@ -258,7 +265,7 @@ export class BillingService {
     const claim = await this.db.serial(async tx => {
       const reference=await tx.bill.findFirst({where:{id:billId,customerId:customer.id}});ensure(reference,404,'NOT_FOUND','账单不存在');await lockOrder(tx,reference.orderId);
       const bill=await tx.bill.findUniqueOrThrow({where:{id:billId}}),order=await tx.order.findUniqueOrThrow({where:{id:bill.orderId}});
-      if(bill.type===designationBillType||advanceBill(bill,order))ensure(selected&&selected.appId===customer.appId&&order.originAppId===customer.appId&&selected.merchantId,
+      if(bill.type===designationBillType||bill.type===drawMinimumBill||advanceBill(bill,order))ensure(selected&&selected.appId===customer.appId&&order.originAppId===customer.appId&&selected.merchantId,
         409,'PAYMENT_APP_MISMATCH','请从本单原小程序支付并核对收款商户');
       await this.paymentGuards(tx,bill,order);
       const existing = await tx.payment.findUnique({ where: { customerId_idempotencyKey: { customerId: customer.id, idempotencyKey } } });

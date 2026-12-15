@@ -43,7 +43,7 @@ export class LuxurySubscriptionFinanceController{
  }
  @Get('customer/luxury/blind-box/orders/:orderId/maturity')
  customerMaturity(@Param('orderId')id:string,@Req()req:any){
-  return this.db.serial(async tx=>readMaturity(tx,id,{customer:await customerScope(tx,req)}));
+  return this.db.serial(async tx=>readMaturity(tx,id,{customer:await customerScope(tx,req)},req.query?.posting==='1'));
  }
  @Post('customer/luxury/blind-box/orders/:orderId/maturity')
  respondMaturity(@Param('orderId')id:string,@Req()req:any,@Body()body:unknown){

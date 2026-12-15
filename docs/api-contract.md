@@ -1,5 +1,12 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 新版抽卡到期入账 1.4.57
+
+- 已复核且客户确认、来源未变化时，具有结算写权限的财务或管理员可在 `POST /admin/luxury/blind-box/orders/:orderId/maturity` 执行 `EXECUTE`。仅收 `action`、`confirmed: true`、`revision`、`sourceHash`、`idempotencyKey`。校验交易开关、版本、原订单、角色、复核人员、原始凭据和已确认的收车、账务数据。禁止客户端指定金额、扣款或退款来源。
+- 同一事务写入不可改写的 `DRAW_MATURITY` 结算及事件、有差额才生成的 `BLIND_BOX_MINIMUM` 账单、按原支付分拆的保证金冲抵和待退义务。保证金冲抵不写现金收款。不同支付、过往冲抵、已退金额和预留余额分别核对。补差不计积分。订单进入结算中，实际支付、原路退款及其核验仍走原有独立流程。
+- 后台 `GET` 同一路径或客户本人从原小程序 `GET /customer/luxury/blind-box/orders/:orderId/maturity?posting=1` 查询。状态为 `EXECUTED` 时保留原确认的 `amounts`，另提供 `posting`。确认及入账时刻 `confirmedAt`、`postedAt`，退款截止 `refundDueAt` 均为毫秒时间戳。无应退款或工作日日历不全时截止时间为空。金额 `appliedFen`、`unpaidFen`、`returnedFen`、`refundPendingFen` 均为整数分。尚需支付时才提供本单 `chargeBillId`，付款请求及回执均复核保证金冲抵后的差额。客户不带 `posting=1` 时保持原字段集合。
+- 待退义务从实际还车后客户确认时起算 7 个工作日。退款须凭原支付和退款义务核验，实际到账以核验后的回执为准。入账后本单已核实的保证金退款不改变历史用车日历，也不恢复交付资格。
+
 ## 新版抽卡最低付费与保证金核对 1.4.38
 
 - `GET /admin/luxury/blind-box/orders/:id/maturity` 需要豪车结算读权限。仅适用 `BLIND_BOX_FLEX_30D_V1`。实际交车、实际收车、暂停履行、已付月份或保证金凭据不能对应时，返回待核对项目或拒绝报价。履行中、未实际收回、续费未结或其他账务未清时不得据此提交。
