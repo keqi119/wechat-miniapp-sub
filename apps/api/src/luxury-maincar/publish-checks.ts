@@ -4,6 +4,7 @@ import type {StaffActor} from '../auth/staff.types';
 import {allowed} from '../auth/role-policy';
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
+import {validatePublishedVersion,versionSnapshot} from '../products/snapshot';
 import type {ProductSnapshot} from '../products/types';
 import {requireCurrentLuxuryPricingVersion} from '../products/model-pricing';
 import {shanghaiDay} from '../usage/rules';
@@ -39,7 +40,7 @@ async function check<T>(blockers:Blocker[],run:()=>T|Promise<T>,fallback?:Blocke
  }
 }
 
-async function inspectVehicle(tx:any,id:string,criteria:MainCarVehicleCriteria,productVersionId:string,product:ProductSnapshot|undefined,now:Date){
+async function inspectVehicle(tx:any,id:string,criteria:MainCarVehicleCriteria,productVersionId:string,product:ProductSnapshot|undefined,now:Date,planPending=false){
  const blockers:Blocker[]=[],vehicle=await readMainCarStockVehicle(tx,id);
  if(!vehicle)return {id,blockers:[{code:'MAINCAR_VEHICLE_MISMATCH',message:'车辆档案已不存在'}]};
  const {identity,assessed,withinLimits}=mainCarVehicleFacts(criteria,vehicle);
@@ -54,7 +55,7 @@ async function inspectVehicle(tx:any,id:string,criteria:MainCarVehicleCriteria,p
  for(const detail of assets.checks){
   if(detail.required&&!detail.passed&&detail.key!=='PRODUCT')blockers.push({code:detail.key,message:detail.messages.join('、')});
  }
- const plan=await check(blockers,()=>requireMainCarStockPlan(tx,id,productVersionId),{code:'PLAN_UNAVAILABLE',message:'请上架本车对应定价版本的履约方案，并设为可见'});
+ const plan=planPending?undefined:await check(blockers,()=>requireMainCarStockPlan(tx,id,productVersionId),{code:'PLAN_UNAVAILABLE',message:'请上架本车对应定价版本的履约方案，并设为可见'});
  if(product){
   if(plan)await check(blockers,()=>checkMainCarStockPlan(tx,plan.id,canonicalHash(product)));
   const segmented=product.configurationVersion===3;
@@ -69,15 +70,26 @@ async function inspectVehicle(tx:any,id:string,criteria:MainCarVehicleCriteria,p
 export async function readMainCarPublishChecks(tx:any,actor:StaffActor,offerVersionId:string,now=new Date()){
  const row=await tx.mainCarOfferVersion.findUnique({where:{id:offerVersionId}});
  ensure(row,404,'NOT_FOUND','主驾商品不存在');
+ return checkMainCarPublication(tx,actor,row,now);
+}
+
+// Only the combined release preview can plan an unpublished price or a pending stock link.
+// The final offer command always revalidates the actual published records in the transaction.
+export async function checkMainCarPublication(tx:any,actor:StaffActor,row:any,now:Date,planned?:{price:any;pending:ReadonlySet<string>}){
  const [newer,productRow,docs,models]=await Promise.all([
   tx.mainCarOfferVersion.count({where:{offerId:row.offerId,version:{gt:row.version},status:{not:'VOIDED'}}}),
-  readMainCarSourceProduct(tx,row.productVersionId),
+  planned?.price??readMainCarSourceProduct(tx,row.productVersionId),
   readMainCarOfferDocuments(tx,row),
   readMainCarOfferModels(tx,row.status==='DRAFT'?[...new Set<string>([...row.modelDefinitionIds,...(row.policyDraft?.sceneModelDefinitionIds??[])])]:row.modelDefinitionIds),
  ]);
  const sourceBlockers:Blocker[]=[];
- const product=await check(sourceBlockers,()=>requireMainCarProductSnapshot(productRow));
- if(product&&row.status==='DRAFT')await check(sourceBlockers,()=>requireCurrentLuxuryPricingVersion(tx,productRow));
+ const draftPrice=planned&&productRow.status==='DRAFT';
+ const product=await check(sourceBlockers,()=>{
+  if(!draftPrice)return requireMainCarProductSnapshot(productRow);
+  validatePublishedVersion(productRow,true);
+  return versionSnapshot(productRow);
+ });
+ if(product&&!draftPrice&&row.status==='DRAFT')await check(sourceBlockers,()=>requireCurrentLuxuryPricingVersion(tx,productRow));
  const draft=await check(sourceBlockers,()=>policyDraft.parse(row.policyDraft));
  const latest=row.status!=='VOIDED'&&newer===0;
 
@@ -119,7 +131,7 @@ export async function readMainCarPublishChecks(tx:any,actor:StaffActor,offerVers
  const represented=new Set<string>();
  // Sequential reads keep the preflight bounded for transactions with many vehicles.
  for(const id of row.vehicleIds as string[]){
-  const {modelId,...result}=await inspectVehicle(tx,id,criteria,row.productVersionId,product,now);
+  const {modelId,...result}=await inspectVehicle(tx,id,criteria,row.productVersionId,product,now,planned?.pending.has(id));
   if(modelId)represented.add(modelId);
   vehicles.push(result);
  }

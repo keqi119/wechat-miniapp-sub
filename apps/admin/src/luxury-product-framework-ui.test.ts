@@ -14,7 +14,7 @@ before(async()=>{
  browser=await chromium.launch({headless:true}).catch((error:Error)=>{if(!error.message.includes("Executable doesn't exist"))throw error;return chromium.launch({channel:'chrome',headless:true});});
 });
 after(async()=>{await browser?.close();});
-async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record<string,unknown>[];published?:boolean;failAfterPost?:boolean},options:{catalogState?:any;catalogCalls?:any[];versionChanges?:any[];wrongPricingRead?:boolean;pool?:any;album?:any;documents?:any[];failOnce?:string;offers?:typeof offer[];failDocuments?:boolean;failOffers?:boolean;versions?:typeof version[];pricingProducts?:{id:string;versions:typeof version[]}[];pricePosts?:unknown[];pricingDraftPosts?:Record<string,unknown>[];failPriceReadback?:boolean;offerPosts?:unknown[];scenes?:unknown[];packageWrites?:any[];packageHistory?:any[];r4Writes?:unknown[];readiness?:unknown}={}){
+async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record<string,unknown>[];published?:boolean;failAfterPost?:boolean},options:{release?:{calls:any[];reads:number;mode:string};catalogState?:any;catalogCalls?:any[];versionChanges?:any[];wrongPricingRead?:boolean;pool?:any;album?:any;documents?:any[];failOnce?:string;offers?:typeof offer[];failDocuments?:boolean;failOffers?:boolean;versions?:typeof version[];pricingProducts?:{id:string;versions:typeof version[]}[];pricePosts?:unknown[];pricingDraftPosts?:Record<string,unknown>[];failPriceReadback?:boolean;offerPosts?:unknown[];scenes?:unknown[];packageWrites?:any[];packageHistory?:any[];r4Writes?:unknown[];readiness?:unknown}={}){
  const page=await browser.newPage();page.setDefaultTimeout(5000);
  const saved:unknown[]=[],failures=new Set(options.failOnce?[options.failOnce]:[]);
  const packageBase='/api/admin/luxury/blind-box/packages';
@@ -77,6 +77,24 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
     const body=req.postDataJSON();options.catalogCalls!.push(body);
     const {idempotencyKey,...data}=body;
     options.catalogState={...data,revision:body.revision+1};return route.fulfill({json:options.catalogState});
+  }
+  if(options.release&&url.pathname==='/api/admin/luxury/maincar-releases/draft-gt'){
+   const data=options.release,draft=options.versions![0] as any;
+   if(req.method()==='POST'){
+    data.calls.push(req.postDataJSON());draft.status='PUBLISHED';draft.revision=7;draft.publishedBy='maker';draft.publishedAt='2026-12-16';
+    return route.fulfill({json:{id:'o3',productId:'p1',productVersionId:'draft-gt',stockCount:1,visible:false,planHash:'a'.repeat(64)}});
+   }
+   const blocked=data.mode==='blocked';
+   return route.fulfill({json:{
+    productId:'p1',productVersionId:'draft-gt',revision:6,title:'合成主驾商品',priceVersion:2,priceStatus:'DRAFT',baseId:'o2',currentId:'o2',baseVersion:2,baseStatus:'PUBLISHED',visible:false,
+    append:true,vehicles:[{id:'c1',title:'合成实车',action:blocked?'BLOCKED':'CREATE',blockers:blocked?[{code:'MAINCAR_STOCK_DISABLED',message:'未启用共享车源'}]:[]}],
+    allowedModels:2,sceneModels:['测试车型 2026 款','测试车型 2025 款'],documents:['里程政策 · 第 1 版','场景政策 · 第 2 版'],conditionStandard:'合成车况',specialRestrictions:'以核定要求为准',
+    termMonthlyFees:draft.termMonthlyFees,termDepositAmounts:draft.termDepositAmounts,planHash:'a'.repeat(64),canPublish:!blocked,blockers:[],
+   }});
+  }
+  if(options.release&&url.pathname==='/api/admin/luxury/maincar-offers/o3'){
+   const first=options.release.reads++===0;
+   return route.fulfill({json:{...offer,id:'o3',status:'PUBLISHED',catalogState:'HIDDEN',productVersionId:first?'wrong':'draft-gt'}});
   }
   assert.equal(req.method(),'GET');
   if(failures.delete(url.pathname))return route.fulfill({status:503,json:{error:{message:'合成配置读取失败，请重试'}}});
@@ -226,6 +244,52 @@ test('center version controls are explicit, retain earlier tiers and verify the 
   assert.equal(changes.length,2);assert.match(page.url(),/#luxury-product-workbench/);
  }finally{await page.close();}
 });
+test('center combined release previews side effects, blocks excluded VINs and verifies the actual published record',async()=>{
+ const live={...version,configurationVersion:3,months:3,mileagePerMonthKm:1800,scarceVehicle:false,termMonthlyFees:{3:310003,6:270002,12:230001},termDepositAmounts:{3:199900,6:188800,12:177700}};
+ const draft={...live,id:'draft-gt',version:2,revision:6,status:'DRAFT',publishedBy:undefined,publishedAt:undefined,termMonthlyFees:{3:300003,6:260002,12:220001}};
+ const active={...offer,id:'o2',version:2,status:'PUBLISHED',canApply:true,models:[{brand:'合成',name:'试验车型',modelYear:2026}],
+  termMonthlyFees:live.termMonthlyFees,termDepositAmounts:live.termDepositAmounts,mileagePolicy:{monthlyAllowanceKm:1800},
+  availableVehicleIds:['c1'],policyDraft:{...offer.policyDraft,monthlyPolicyDocumentId:'expired',sceneModelDefinitionIds:['m1']}};
+ const release={calls:[] as any[],reads:0,mode:'blocked'};
+ const page=await fixture('#luxury-product-workbench?center=1&record=p1&view=details',undefined,{versions:[draft,live] as any,offers:[active],release});
+ const dialog=page.getByRole('dialog',{name:'确认发布新版'});
+ const open=page.getByRole('button',{name:'发布新版',exact:true});
+ const submit=dialog.getByRole('button',{name:'确认发布新版'});
+ try{
+  await page.getByRole('button',{name:'客户端预览',exact:true}).click();
+  await expect(open).toBeEnabled();
+  await open.click();
+  await expect(dialog).toContainText('未启用共享车源');
+  await expect(submit).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  release.mode='ready';
+  await open.click();
+  await expect(submit).toBeEnabled();
+  await expect(dialog).toContainText('合成实车');
+  await expect(dialog).toContainText('保留下架');
+  await expect(dialog).toContainText('2,600.02');
+  for(const width of [1440,1100,768,390]){
+   await page.setViewportSize({width,height:840});
+   assert.equal(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth&&el.getBoundingClientRect().width<=innerWidth),true);
+   await page.screenshot({path:'.artifacts/center/combined-release-'+width+'.png'});
+  }
+  await dialog.getByRole('button',{name:'取消'}).click();
+  assert.equal(release.calls.length,0);
+  await open.click();
+  await submit.click();
+  await expect(page.getByRole('button',{name:'重新读取结果'})).toBeVisible();
+  assert.equal(release.calls.length,1);
+  assert.equal(release.calls[0].revision,6);assert.equal(release.calls[0].planHash,'a'.repeat(64));
+  assert.ok(release.calls[0].idempotencyKey);
+  assert.deepEqual(Object.keys(release.calls[0]).sort(),['idempotencyKey','planHash','revision']);
+  await page.getByRole('button',{name:'重新读取结果'}).click();
+  await expect(page.getByText('定价、履约车辆和主驾商品已发布并核对。',{exact:true})).toBeVisible();
+  assert.equal(release.calls.length,1);
+  assert.equal(release.reads,2);
+ }finally{await page.close();}
+});
+
 test('center detail keeps inline changes through five tabs, compares with live and saves one version without publishing',async()=>{
  const pricingDraftPosts:any[]=[];
  const live={...version,configurationVersion:3,months:3,mileagePerMonthKm:1800,scarceVehicle:false,termMonthlyFees:{3:310003,6:270002,12:230001},termDepositAmounts:{3:199900,6:188800,12:177700}};
