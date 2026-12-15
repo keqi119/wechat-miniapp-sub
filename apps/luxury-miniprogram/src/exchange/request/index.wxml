@@ -5,14 +5,20 @@
     <view class="road-scrim"></view>
     <text wx:if="{{pending.image || chosen.image}}" class="art-label">AI 场景示意</text>
     <view class="road-caption">
-      <text class="luxury-tag">随机抽卡订阅  /  {{pending ? pending.statusText : '主动指定'}}</text>
-      <view class="luxury-title">{{pending ? pending.label : chosen ? chosen.label : '下一程，换台车'}}</view>
+      <text class="luxury-tag">随机抽卡订阅  /  {{pending ? pending.statusText : recentPause ? '换车记录' : '主动指定'}}</text>
+      <view class="luxury-title">{{pending ? pending.label : chosen ? chosen.label : recentPause ? recentPause.label : '下一程，换台车'}}</view>
     </view>
   </view>
   <view class="request-body">
   <view wx:if="{{loading}}" class="luxury-empty">正在读取本单换车安排…</view>
   <block wx:else>
     <view wx:if="{{paymentReview}}" class="feedback" role="alert">有一笔换车款正在核对，请勿重复支付。已确认的预约不受影响。</view>
+    <view wx:if="{{recentPause}}" class="handover-log">
+      <view class="section"><text>指定车已交还</text><text>本次已办理暂停</text></view>
+      <button class="log-link" bindtap="months" data-request="{{recentPause.id}}" disabled="{{busy}}">
+        <text>查看余额与恢复安排</text><text>查看　↗</text>
+      </button>
+    </view>
     <view wx:if="{{followup}}" class="past">
       <view class="detail"><text>{{followup.label}}</text><button class="quiet" disabled="{{busy}}" data-id="{{followup.id}}" bindtap="settlement">结算与退款 ↗</button></view>
       <view wx:if="{{followup.more}}" class="luxury-note">另有 {{followup.more}} 次换车结算，可在下方历史申请中查看。</view>
@@ -123,6 +129,9 @@
           <text>{{step.label}}</text><text>{{step.date}}　↗</text>
         </button>
         <button wx:if="{{item.progress.returnId}}" class="log-link" data-id="{{item.progress.returnId}}" data-request="{{item.id}}" bindtap="recovery">{{item.progress.returnAction}} ↗</button>
+        <button wx:if="{{flex && item.progress.paused && item.id !== recentPause.id}}" class="log-link" bindtap="months" data-request="{{item.id}}" disabled="{{busy}}">
+          <text>查看余额与恢复安排</text><text>查看　↗</text>
+        </button>
         <button wx:if="{{item.settlement}}" class="quiet" data-id="{{item.id}}" bindtap="settlement">查看结算与退款进度 ↗</button>
       </view>
     </block>

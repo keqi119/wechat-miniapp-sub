@@ -84,7 +84,7 @@ export function RotationSettlement({row,path,write,close}:{row:Custody;path:stri
    <small>无须核算。实际归还未超过适用的轮换或留用期限。</small>:<>
    <div className="b08-schedule">
     {sheet.notices.map((n,i)=><div key={i}>
-     <span>{n.timely?'已提前 72 小时通知':'未满足通知或交接要求'}</span>
+     <span>{n.timely?'通知已提前送达（至少 72 小时）':'未满足通知或交接要求'}</span>
      <span>送达 {when(n.receivedAt)}</span><span>约定交接 {when(n.exchangeAt)}</span>
     </div>)}
     <div><span>实际收车</span><span>{when(sheet.returnedAt)}</span></div>

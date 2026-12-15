@@ -31,7 +31,7 @@ export async function prepareRotationCars(h:JourneyHarness,first:Vehicle,deferAg
 }
 
 import {flexRule,flexMillis} from '../src/luxury-blindbox/flex-policy';
-export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|'RETAIN'|'PAUSE'|'FINAL'|'OVERDUE'|null=null,adjustRent=false,renewalFleet:readonly string[]=[],boundary?:'IN_USE'|'BACK'|'OUT'){
+export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|'RETAIN'|'PAUSE'|'FINAL'|'OVERDUE'|null=null,adjustRent=false,renewalFleet:readonly string[]=[],boundary?:'IN_USE'|'BACK'|'OUT'|'STOP'|'STOP_READY'|'EXCUSE'){
  ctx.mock.timers.enable({apis:['Date'],now:Date.now()});
  const writer=new ContractPdfArtifactWriterService(h.db);
  // The 90 days of use plus a 15-day pause outlast the original 90-day fixture session.
@@ -415,11 +415,58 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    await service.settle(payment.id,paid);
    assert.equal((await readAdvance()).state,'PREPAID');
   }
+  const customerPause='/customer/luxury/blind-box/orders/'+order.id+'/flex-pause';
+  const staffPause='/admin/luxury/blind-box/orders/'+order.id+'/flex-pause';
+  if(boundary==='EXCUSE'){
+   await designationJourney(h,used,customer,other,archive,'DELIVER',ctx,{sign:drawAndSign,deliver,excuse:true});
+   const end=+used.deliveredAt+4*flexMillis.day;
+   const receipt=await h.get(customerPause,customer);
+   assert.equal(receipt.state,'PAUSED');
+   assert.equal(receipt.effectiveAt,end);
+   assert.equal(receipt.earliestResumeAt,end);
+   const b=(await userCalendar()).balance;
+   assert.equal(b.state,'PAUSED');
+   assert.equal(b.usedMs,4*flexMillis.day);
+   assert.equal(b.paidLeftMs,26*flexMillis.day);
+   assert.equal(b.totalLeftMs,86*flexMillis.day);
+   assert.equal(b.paidMonths,1);
+   assert.equal(h.esignCalls+h.externalCalls,0);
+   return;
+  }
+  if(exchange==='DELIVER'&&(boundary==='STOP'||boundary==='STOP_READY')){
+   const end=+used.deliveredAt+flexMillis.period;
+   await designationJourney(h,used,customer,other,archive,exchange,ctx,{sign:drawAndSign,deliver,
+    pause:{prebook,prepared:boundary==='STOP_READY'}});
+   const receipt=await h.get(customerPause,customer);
+   assert.equal(receipt.state,'PAUSED');
+   assert.equal(receipt.effectiveAt,end);
+   assert.equal(receipt.earliestResumeAt,end+7*flexMillis.day);
+   const b=(await userCalendar()).balance;
+   assert.equal(b.continuousMs,flexMillis.period);
+   assert.equal(b.totalLeftMs,2*flexMillis.period);
+   assert.equal(b.paidLeftMs,0);
+   assert.equal(b.paidMonths,1);
+   const back=await bookResume(end,0);
+   const next=await readAdvance();
+   assert.equal(next.kind,'RESUME');
+   assert.equal(next.sequence,2);
+   await payMonth(next);
+   const resumed=await deliver(back.id,900);
+   assert.equal(+resumed.rotationDueAt,+resumed.deliveredAt+flexMillis.period);
+   const live=(await userCalendar()).balance;
+   assert.equal(live.state,'ACTIVE');
+   assert.equal(live.continuousMs,0);
+   assert.equal(live.paidLeftMs,flexMillis.period);
+   assert.equal(live.totalLeftMs,2*flexMillis.period);
+   assert.equal(live.expiresAt,b.expiresAt);
+   assert.equal(h.esignCalls+h.externalCalls,0);
+   return;
+  }
   if(exchange==='LATE'||exchange==='DELIVER'){
    const options=await h.get('/customer/luxury/blind-box/orders/'+order.id+'/designations',customer);
    assert.equal(Date.parse(options.current.paidUntil),+used.deliveredAt+flexMillis.period);
    await designationJourney(h,used,customer,other,archive,exchange,ctx,{sign:drawAndSign,deliver,adjustRent,
-    crossing:boundary?{boundary,pay:async()=>{
+    crossing:boundary&&boundary!=='STOP'&&boundary!=='STOP_READY'?{boundary,pay:async()=>{
      const due=await readAdvance();
      assert.equal(due.state,'DUE','足额用完首月且有合格车辆才能启用次月');
      assert.equal(due.kind,boundary==='OUT'?'OUTBOUND':boundary==='BACK'?'RECOVERY':'DESIGNATED');
@@ -453,8 +500,6 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
   assert.equal(await h.db.bill.count({where:{orderId:order.id}}),2);
   await h.reject(renewal,undefined,other,'NOT_FOUND');
   assert.equal((await readAdvance()).state,'PREPAID');
-  const customerPause='/customer/luxury/blind-box/orders/'+order.id+'/flex-pause';
-  const staffPause='/admin/luxury/blind-box/orders/'+order.id+'/flex-pause';
   async function prebook(plannedAt:number){
    ctx.mock.timers.setTime(plannedAt-72*flexMillis.hour);
    const fresh=await h.get(customerPause,customer);

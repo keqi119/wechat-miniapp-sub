@@ -25,7 +25,7 @@ before(async()=>{
 });
 after(async()=>{await browser?.close();});
 const disclosure={insuranceDetails:'保险详情',insuranceReference:'披露编号',explanationReference:'接收编号'};
-async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid'|'rotation'|'designation'|'viewDesignation'|'transfer'|'recovery'|'retention'|'missingOwner'){
+async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid'|'rotation'|'designation'|'viewDesignation'|'transfer'|'recovery'|'pausedReturn'|'retention'|'missingOwner'){
  const page=await browser.newPage(),writes:any[]=[],errors:string[]=[];
  page.setDefaultTimeout(6000);page.on('pageerror',e=>errors.push(e.message));
  const origin='https://disclosure.test',hash='a'.repeat(64);
@@ -59,9 +59,10 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
    writes.push(request.postDataJSON());
    return route.fulfill({json:{id:'return-one',status:'READY',revision:0}});
   }
-  if(prepaid==='recovery'&&path.endsWith('/d1/transfers')){
+  if((prepaid==='recovery'||prepaid==='pausedReturn')&&path.endsWith('/d1/transfers')){
    return route.fulfill({json:{...scope,designationId:'d1',version:'e'.repeat(64),nextLeg:null,nextVehicle:null,returnKind:'ORIGINAL_MODEL',
-    canPrepareReturn:!writes.length,recovery:writes.length?{id:'return-one',status:'READY',startsAt:scope.endsAt,endsAt:back.endsAt}:undefined,
+    pausedAt:prepaid==='pausedReturn'?Date.parse(scope.endsAt):undefined,
+    canPrepareReturn:prepaid==='recovery'&&!writes.length,recovery:writes.length?{id:'return-one',status:'READY',startsAt:scope.endsAt,endsAt:back.endsAt}:undefined,
     steps:['ORIGINAL_RETURN','DESIGNATED_DELIVERY','DESIGNATED_RETURN'].map((leg,i)=>({leg,revision:1,plate:'沪测试'+i,
      status:'COMPLETED',handoverId:'record-'+i,actualAt:i===2?scope.endsAt:scope.startsAt}))}});
   }
@@ -105,9 +106,9 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
     createdAt:'2031-01-29T12:00:00Z',outboundLocation:'合成换出点',returnLocation:'合成返程点',
     fromOriginalPool:false,returnKind:returning?'PACKAGE_REDRAW':'END_SEGMENT',serviceFeeFen:80000,dailyFen:99900,designatedFeeFen:299700,subtotalFen:379700,
     reason:writes.at(-1)?.reason};
-   if(prepaid==='transfer'||prepaid==='recovery')return route.fulfill({json:{orderId:'box',items:[{...row,locked:true,status:'CONFIRMED',revision:1,
+   if(prepaid==='transfer'||prepaid==='recovery'||prepaid==='pausedReturn')return route.fulfill({json:{orderId:'box',items:[{...row,locked:true,status:'CONFIRMED',revision:1,
     offer:{id:'o1',sourceHash:'c'.repeat(64),revision:1,status:'CONFIRMED',createdAt:scope.checkedAt,expiresAt:'2031-01-31T04:00:00Z',
-     returnKind:prepaid==='recovery'?'ORIGINAL_MODEL':'END_SEGMENT',lessorName:'另一出租方',requiresB03:true,region:'INSIDE_OUTER_RING',distanceMeters:0,
+     returnKind:prepaid!=='transfer'?'ORIGINAL_MODEL':'END_SEGMENT',lessorName:'另一出租方',requiresB03:true,region:'INSIDE_OUTER_RING',distanceMeters:0,
      transportFen:0,totalFen:379700,canPay:false}}]}});
    return route.fulfill({json:request.method()==='POST'?row:{orderId:'box',items:listed?[row]:[]}});
   }
@@ -158,7 +159,7 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
   return route.fulfill({json:{items:[],total:0}});
  });
  if(box)await page.clock.setFixedTime(new Date('2031-01-30T00:00:00Z'));
- await page.goto(origin+'/'+(prepaid==='requests'?'?requests#luxury-maincar-requests':(prepaid==='rotation'||prepaid==='retention'||prepaid==='missingOwner')?'?rotation':prepaid==='designation'||prepaid==='transfer'||prepaid==='recovery'?'?designation':box?'?box':plan?'?plan':''));
+ await page.goto(origin+'/'+(prepaid==='requests'?'?requests#luxury-maincar-requests':(prepaid==='rotation'||prepaid==='retention'||prepaid==='missingOwner')?'?rotation':prepaid==='designation'||prepaid==='transfer'||prepaid==='recovery'||prepaid==='pausedReturn'?'?designation':box?'?box':plan?'?plan':''));
  return {page,writes,errors};
 }
 test('main-car prepayment separates selected time, first rent, pause and minimum on request details',async()=>{
@@ -222,7 +223,7 @@ test('B08 shows on returned VINs and only submits the current reviewed evidence 
   await page.getByRole('button',{name:'核算轮换超期'}).click();
   const panel=page.getByRole('region',{name:'轮换超期核算'});
   await expect(panel).toContainText('SYNTHETIC-A');
-  await expect(panel).toContainText('已提前送达');
+  await expect(panel).toContainText('通知已提前送达（至少 72 小时）');
   await expect(panel.getByRole('button',{name:'确认出账'})).toHaveCount(0);
   await panel.getByRole('button',{name:'添加时段'}).click();
   await panel.getByLabel('时段性质').selectOption('CUSTOMER');
@@ -362,6 +363,16 @@ test('a reviewed request holds only after explicit staff action and can be relea
   await expect(panel).toContainText('预留已释放');await expect(panel.getByRole('button',{name:'办理申请'})).toBeVisible();
   assert.deepEqual(writes[2],{revision:0,sourceHash:'c'.repeat(64),reason:'车辆整备，稍后重新核对'});
   assert.deepEqual(errors,[]);
+ }finally{await page.close();}
+});
+test('a confirmed direct pause shows the receipt, never prompts staff to arrange another car',async()=>{
+ const {page,writes,errors}=await fixture(false,true,'pausedReturn');
+ try{
+  const panel=page.getByRole('region',{name:'客户指定换车申请'});
+  await expect(panel).toContainText('指定车已收回 · 暂停已生效');
+  await expect(panel).not.toContainText('待办理返程');
+  await expect(panel.getByRole('button',{name:'安排返程配车'})).toHaveCount(0);
+  assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
  }finally{await page.close();}
 });
 test('return allocation uses the live exchange version and disappears on a successful refresh',async()=>{

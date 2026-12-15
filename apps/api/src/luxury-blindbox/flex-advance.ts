@@ -32,7 +32,7 @@ async function continuedUse(tx:Tx,p:DrawUse,s:FlexBalance):Promise<NextUse|null>
  const last=p.assignments.at(-1);
  const exchange=c.returnKind==='EXCHANGE_RETURN';
  const recovery=exchange&&s.state==='RETURNED'&&last?.endAt&&p.drivers.get(last.id)?.source==='DESIGNATED';
- if(exchange&&!recovery)return (await import('./flex-exchange-advance')).exchangeContinuation(tx,p,s);
+ if(exchange&&!recovery&&s.state!=='PAUSED')return (await import('./flex-exchange-advance')).exchangeContinuation(tx,p,s);
  if(s.state==='ACTIVE'&&order.currentAssignmentId===c.assignmentId&&!c.returnedAt){
   // Time still available on the present VIN (e.g. a resumed part-used month).
   // An unsigned stay after its deadline must never be converted into a renewal.
@@ -44,7 +44,7 @@ async function continuedUse(tx:Tx,p:DrawUse,s:FlexBalance):Promise<NextUse|null>
   return {kind:'ACTIVE',proof:c.deliveryHandoverId,allocationId:c.allocationId,
    from,until:Math.min(+c.rotationDueAt,+c.segmentEndAt,from+flexMillis.period)};
  }
- const resume=s.state==='PAUSED'&&c.returnKind==='SEGMENT_RETURN';
+ const resume=s.state==='PAUSED'&&(c.returnKind==='SEGMENT_RETURN'||exchange);
  if((!resume&&!recovery&&(s.state!=='RETURNED'||c.returnKind!=='ROTATION'))||order.currentAssignmentId||!c.receiptEventId||!c.returnedAt)return null;
  const row=await tx.luxuryBlindBoxAllocation.findFirst({where:{
   sourceKey:resume?{startsWith:'resume:'}:(recovery?'recovery:':'rotation:')+c.id,...(resume?{custodies:{none:{}},startsAt:{gte:c.returnedAt}}:{}),
@@ -54,7 +54,8 @@ async function continuedUse(tx:Tx,p:DrawUse,s:FlexBalance):Promise<NextUse|null>
  if(!row?.currentVehicleId||!row.currentHoldId||(!resume&&!recovery&&row.currentVehicleId===c.vehicleId)||row.updatedAt>at||
   row.startsAt>at||row.endsAt<=at||!await tx.vehicleHold.count({where:{id:row.currentHoldId,orderId:order.id,
    vehicleId:row.currentVehicleId,blindBoxAllocationId:row.id,status:'HELD',kind:blindBoxKind}}))return null;
- if(resume)await (await import('./flex-resume-events')).resumeEvidence(tx,row,c);
+ const restart=resume?await (await import('./flex-resume-events')).resumeEvidence(tx,row,c):null;
+ const receipt=restart?.receipt??{id:c.receiptEventId,receivedAt:+c.returnedAt};
  let bridge:string|undefined;
  if(recovery){
   const {verifyRecoveryDelivery,requireLiveRecovery}=await import('./designation-recovery');
@@ -70,9 +71,9 @@ async function continuedUse(tx:Tx,p:DrawUse,s:FlexBalance):Promise<NextUse|null>
   {vehicleId:row.currentVehicleId,ownHold:{id:row.currentHoldId,vehicleId:row.currentVehicleId},requireInsurance:true});
  if(!stock.some(car=>car.id===row.currentVehicleId))return null;
  const docs=await requireBlindBoxDeliveryDocuments(tx,row.id,order.id,row.currentVehicleId,at);
- return {kind:resume?'RESUME':recovery?'RECOVERY':'ROTATION',proof:canonicalHash({...(bridge?{bridge}:{}),receipt:c.receiptEventId,returnedAt:+c.returnedAt,
+ return {kind:resume?'RESUME':recovery?'RECOVERY':'ROTATION',proof:canonicalHash({...(bridge?{bridge}:{}),receipt:receipt.id,returnedAt:receipt.receivedAt,
   hold:row.currentHoldId,vehicle:row.currentVehicleId,revision:row.revision,docs}),
-  allocationId:row.id,from:Math.max(recovery?+last.endAt!:+c.returnedAt,+row.startsAt,+row.updatedAt),until:+row.endsAt};
+  allocationId:row.id,from:Math.max(recovery?+last.endAt!:receipt.receivedAt,+row.startsAt,+row.updatedAt),until:+row.endsAt};
 }
 
 async function current(tx:Tx,orderId:string,at:Date,customer?:Customer){

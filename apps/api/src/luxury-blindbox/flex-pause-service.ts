@@ -24,10 +24,12 @@ async function view(tx:Tx,orderId:string,customer?:Scope){
  const {head,last,request,plan}=log;
  const active=b.state==='ACTIVE'&&order.status==='ACTIVE'&&!!order.currentAssignmentId;
  const held=b.state==='PAUSED';
- const returned=b.state==='RETURNED'&&latest?.returnKind==='SEGMENT_RETURN';
- const current=active&&!!latest&&!latest.returnedAt&&latest.assignmentId===order.currentAssignmentId;
+ const exchangeReturn=b.state==='RETURNED'&&latest?.returnKind==='EXCHANGE_RETURN'&&!order.currentAssignmentId&&
+  proof.drives.at(-1)?.kind==='DESIGNATED_RETURN'?proof.assignments.at(-1)?.returnHandoverId:null;
+ const returned=b.state==='RETURNED'&&(latest?.returnKind==='SEGMENT_RETURN'||!!exchangeReturn&&!customer);
+ const current=active&&!!latest&&(b.designatedDueAt!==null||!latest.returnedAt&&latest.assignmentId===order.currentAssignmentId);
  const window=active?pauseWindow(b):null;
- const due=b.retainedUntil??b.rotationAt;
+ const due=b.designatedDueAt??b.retainedUntil??b.rotationAt;
  const state=held?'PAUSED':returned?'REVIEW':!active?'UNAVAILABLE':plan?'APPROVED':request?'REQUESTED':
   last?.action==='DECLINE'?'DECLINED':last?.action==='WITHDRAW'?'WITHDRAWN':'NONE';
  const actions:string[]=[];
@@ -43,15 +45,17 @@ async function view(tx:Tx,orderId:string,customer?:Scope){
  }
  const sourceHash=canonicalHash({head,first:b.firstAt,valid:b.expiresAt,paid:b.paidMonths,state,
   current:order.currentAssignmentId,revision:order.revision,approval:last?.eventHash??null,
-  returned:latest?.receiptEventId??null,rotation:current?due:null});
+  returned:exchangeReturn??latest?.receiptEventId??null,rotation:current?due:null});
  const arranged=held?log.arranged:plan;
  const data={...(customer?{}:{orderId}),state,revision:last?.revision??0,sourceHash,actions,enabled:gate(),asOf:+at,
   window:request?null:window,requestedAt:(arranged??request)?.requestedAt??null,plannedAt:(arranged??request)?.plannedAt??null,
   location:arranged?.location??'',receiver:arranged?.receiver??'',approvedAt:arranged?.approvedAt??null,
   effectiveAt:held?log.events.at(-1)!.at:null,earliestResumeAt:b.earliestResumeAt,
+  ...(!customer&&exchangeReturn?{exchangeReturnedAt:proof.drives.at(-1)!.end!}:{}),
+  ...(active&&b.designatedDueAt!==null?{designatedDueAt:b.designatedDueAt}:{}),
   directAt:current&&window&&due&&due>=window.from&&due<=window.through?due:null,
   reason:lastReason(last)};
- return {proof,log,latest,data,b};
+ return {proof,log,latest,data,b,exchangeReturn};
 }
 
 export async function readFlexPause(tx:Tx,orderId:string,customer?:Scope){
@@ -70,7 +74,7 @@ export async function changeFlexPause(tx:Tx,orderId:string,actor:Actor,raw:unkno
  ensure(order&&(!customer||customer.appId===luxuryAppId),404,'NOT_FOUND','未找到本订单');
  await lockOrder(tx,orderId);
  return archiveCommand(tx,{id:actorId,role:actorType},'flex-pause:'+orderId,'B08_'+input.action,input,async()=>{
-  const {log,latest,data,b}=await view(tx,orderId,customer);
+  const {log,latest,data,b,exchangeReturn}=await view(tx,orderId,customer);
   ensure(data.revision===input.revision,409,'REVISION_CONFLICT','暂停记录已更新，请重新读取');
   ensure(data.sourceHash===input.sourceHash,409,'DRAW_PAUSE_CHANGED','暂停申请或交还依据已更新，请重新核对');
   ensure(data.actions.includes(input.action),409,'DRAW_PAUSE_STATE','请核对申请、交还及剩余订阅时长');
@@ -85,7 +89,10 @@ export async function changeFlexPause(tx:Tx,orderId:string,actor:Actor,raw:unkno
    case 'EXCUSE':{
     const {originalFiles}=await import('./physical-handover');
     const evidence=await originalFiles(tx,actorId,orderId,input.fileIds);
-    await record({cause:input.cause,reason:input.reason,evidence,receipt:receiptOf(latest!),custodyId:latest!.id});break;
+    const receipt=exchangeReturn?
+     await (await import('./designation-pause')).excuseDesignatedReturn(tx,latest!,exchangeReturn,actorId,now):
+     receiptOf(latest!);
+    await record({cause:input.cause,reason:input.reason,evidence,receipt,custodyId:latest!.id});break;
    }
   }
   return readFlexPause(tx,orderId,customer);

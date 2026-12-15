@@ -9,7 +9,7 @@ import {verifiedDrawUse} from './segment-source';
 import {flexAccount} from './flex-account';
 import {randomUUID} from 'node:crypto';
 import {schedulingType} from '../luxury-scenarios/scheduling-policy';
-import {pauseLog,receiptOf} from './flex-pause-events';
+import {pauseLog} from './flex-pause-events';
 import {parseBlindBoxPackageSnapshot} from './package-policy';
 import {resumeInput,resumeLead,resumeWindow,requireResumeTime} from './flex-resume-policy';
 import {appendResume,resumeLog,type Info} from './flex-resume-events';
@@ -28,7 +28,7 @@ async function view(tx:Tx,orderId:string,customer?:Scope){
  const log=await resumeLog(tx,pause.head);
  const pkg=parseBlindBoxPackageSnapshot(proof.r.packageSnapshot);
  const c=proof.custodies.at(-1);
- const received=!!c&&c.returnKind==='SEGMENT_RETURN'&&c.returnedAt&&pause.last&&
+ const received=!!c&&['SEGMENT_RETURN','EXCHANGE_RETURN'].includes(c.returnKind??'')&&c.returnedAt&&pause.last&&
   ['RECEIVE','EXCUSE'].includes(pause.last.action)&&(pause.last.source as {custodyId?:string}).custodyId===c.id;
  const available=!!received&&b.state==='PAUSED'&&!proof.order.currentAssignmentId&&proof.order.status==='ACTIVE';
  const last=received?log.byPause.get(pause.last!.eventHash):null;
@@ -99,7 +99,7 @@ export async function changeResume(tx:Tx,orderId:string,actor:Actor,raw:unknown)
    const lead=input.scarce?rare:normal;
    ensure(available&&lead&&b.expiresAt,409,'DRAW_RESUME_CALENDAR','请核对预约类型及可用工作日历');
    requireResumeTime(lead,input.plannedAt);
-   await append({receiptId:receiptOf(c).id,custodyId:c.id,pauseHash:pause.last.eventHash,location:input.location,plannedAt:input.plannedAt,
+   await append({receiptId:(pause.last.source as {receipt:{id:string}}).receipt.id,custodyId:c.id,pauseHash:pause.last.eventHash,location:input.location,plannedAt:input.plannedAt,
     requestedAt:+at,lead,totalLeftMs:b.totalLeftMs,expiresAt:b.expiresAt});
   }else{
    ensure(x,409,'DRAW_RESUME_STATE','请重新读取恢复预约');

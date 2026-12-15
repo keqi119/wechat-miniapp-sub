@@ -111,11 +111,33 @@ export async function listDesignations(tx:Tx,orderId:string,now:Date){
   .filter(r=>transfers.has(r.id)).map(r=>'recovery:'+r.custodyId)},status:{in:['READY','DRAWN','CONFIRMED']}},
   select:{id:true,sourceKey:true,status:true}}):[];
  const recoveries=new Map(recovered.map(r=>[r.sourceKey,{id:r.id,status:r.status}]));
- const items=rows.map(r=>({...requestView(r,now),...(flagged.has(r.id)?{paymentReview:true}:{}),
+ const paused=new Set<string>();
+ if(signed.ruleVersionId===flexRule&&rows.some(r=>r.status==='CLOSED'&&transfers.has(r.id))){
+  const events=await tx.luxuryDrawPause.findMany({where:{orderId,customerId:signed.customerId,appId:signed.appId,
+   action:{in:['RECEIVE','EXCUSE']}},select:{source:true}});
+  for(const row of events){
+   const fact=row.source as {custodyId?:string;contractId?:string;receipt?:{proof?:string}};
+   if(fact.contractId===signed.contractId&&fact.custodyId&&fact.receipt?.proof)paused.add(fact.custodyId+':'+fact.receipt.proof);
+  }
+ }
+ const scheduled=new Map<string,number>();
+ const lastPause=signed.ruleVersionId===flexRule&&transfers.size?await tx.luxuryDrawPause.findFirst({
+  where:{orderId,customerId:signed.customerId,appId:signed.appId},orderBy:{revision:'desc'},select:{action:true,source:true}}):null;
+ if(lastPause?.action==='APPROVE'){
+  const plan=lastPause.source as {contractId:string;plannedAt:number};
+  for(const r of rows){
+   const transfer=transfers.get(r.id);
+   if(r.status==='CONFIRMED'&&transfer?.transferStage==='IN_USE'&&plan.contractId===r.contractId&&plan.plannedAt<=+r.endsAt){
+    recoveries.delete('recovery:'+r.custodyId);
+    scheduled.set(r.id,plan.plannedAt);
+   }
+  }
+ }
+ const items=rows.map(r=>({...requestView(r,now),...(scheduled.has(r.id)?{pauseAt:scheduled.get(r.id)}:{}),...(flagged.has(r.id)?{paymentReview:true}:{}),
   ...(paid.has(r.id)?{settlement:paid.get(r.id)}:{}),...transfers.get(r.id),
   ...(transfers.has(r.id)&&recoveries.has('recovery:'+r.custodyId)?{
    recovery:recoveries.get('recovery:'+r.custodyId),...(r.status==='CLOSED'?{transferStage:'RESTORED'}:{})}:
-   r.status==='CLOSED'&&transfers.has(r.id)?{transferStage:'RETURNED'}:{})}));
+   r.status==='CLOSED'&&transfers.has(r.id)?{transferStage:paused.has(r.custodyId+':'+transfers.get(r.id)!.handovers.find(h=>h.leg==='DESIGNATED_RETURN')?.id)?'PAUSED':'RETURNED'}:{})}));
  const custody=await tx.luxuryBlindBoxCustody.findFirst({where:{orderId,customerId:signed.customerId,contractId:signed.contractId,
   returnedAt:null,assignment:{status:'ACTIVE',endAt:null},allocation:{status:'CONFIRMED',appId:signed.appId}},
   select:{id:true,segmentEndAt:true,rotationDueAt:true,reservation:{select:{packageSnapshot:true}},
@@ -126,11 +148,14 @@ export async function listDesignations(tx:Tx,orderId:string,now:Date){
  if(currentExchange){
   const stage=currentExchange.transferStage;
   if('recovery' in currentExchange&&currentExchange.recovery)return blocked(stage==='RETURN_DUE'?'指定车已收回，请查看返程安排。':'返程配车单已备好，请按约定归还指定车。');
+  if(scheduled.has(currentExchange.id))return blocked('已安排直接交还指定车。实际收车后暂停计时，无需另接返程车。');
   return blocked(stage==='RETURN_DUE'?'指定车已收回，请按约定办理返程。':
    stage==='IN_USE'?'指定车使用中，请按约定时间和地点归还。':
    stage==='PUBLISHED'?'请核对指定车的交付凭据。':stage?'本次换车正在交接，请查看交接记录。':'已预付指定换车，请按约定时间和地点交接。');
  }
  if(items.some(r=>r.status==='REQUESTED'))return blocked(items.some(i=>i.locked)?'两程安排及费用已更新，预留期间可免费撤回。':'已有申请待处理，撤回后可重新选择。');
+ if(!custody&&items[0]?.transferStage==='PAUSED')
+  return blocked('上次交还指定车后已办理暂停。恢复用车后可以再次申请指定换车。');
  if(!custody||custody.assignment.order.status!=='ACTIVE'||custody.assignment.order.currentAssignmentId!==custody.assignment.id)
   return blocked('实际交付并开始用车后可申请指定换车。');
  const snapshot=custody.reservation.packageSnapshot as {designatedScope?:unknown[]};

@@ -14,6 +14,7 @@ const actions={ORIGINAL_RETURN:'登记原车收回',DESIGNATED_DELIVERY:'登记�
 const labels={COMPLETED:'已完成',PUBLISHED:'待客户核对',CUSTOMER_CONFIRMED:'客户已确认',OBJECTION_SUBMITTED:'客户提出异议'};
 const recoveryLabels={READY:'返程待客户办理',DRAWN:'待客户确认返程车',CONFIRMED:'返程车已确认'};
 interface Data{
+ pauseAt?:number;pausedAt?:number;
  canPrepareReturn?:boolean;recovery?:{id:string;status:keyof typeof recoveryLabels;startsAt:string;endsAt:string};
  orderId:string;designationId:string;version:string;nextLeg:Leg|null;pendingCancellation:boolean;returnKind:string;
  nextVehicle:{plate:string;vin:string;model:string;year:number;lessorName:string}|null;location:string;
@@ -56,6 +57,10 @@ function Records({path,id,orderId,write,refresh,revision,history}:Props){
    !Object.hasOwn(recoveryLabels,r.recovery.status)||!(Date.parse(r.recovery.startsAt)<Date.parse(r.recovery.endsAt))))
    throw Error('返程配车进度已变化，请刷新核对指定车交付及约定返程。');
   const last=r.steps.at(-1);
+  if(r.pausedAt!==undefined&&(!Number.isSafeInteger(r.pausedAt)||last?.leg!=='DESIGNATED_RETURN'||
+   r.pausedAt!==Date.parse(last.actualAt)||r.canPrepareReturn||r.recovery||r.pauseAt!==undefined)||
+   r.pauseAt!==undefined&&(!Number.isSafeInteger(r.pauseAt)||r.canPrepareReturn||last?.leg!=='DESIGNATED_DELIVERY'||last.status!=='COMPLETED'))
+   throw Error('暂停时间与交接记录不一致，请刷新核对。');
   const expected=r.pendingCancellation?null:last?.status==='OBJECTION_SUBMITTED'?'DESIGNATED_DELIVERY':
    !last||last.status==='COMPLETED'?order[r.steps.length]??null:null;
   if(expected!==r.nextLeg||!!r.nextLeg!==!!r.nextVehicle)throw Error('待办已变化，请重新读取交接记录。');
@@ -64,10 +69,10 @@ function Records({path,id,orderId,write,refresh,revision,history}:Props){
  const read=useRead(load);
  if(read.error)return <ErrorNotice error={read.error} retry={read.retry}/>;
  if(!read.value)return <span>正在读取交接凭据…</span>;
- const {steps,nextLeg:leg,nextVehicle:car,version,location,pendingCancellation,returnKind,recovery,canPrepareReturn}=read.value;
+ const {steps,nextLeg:leg,nextVehicle:car,version,location,pendingCancellation,returnKind,recovery,canPrepareReturn,pauseAt,pausedAt}=read.value;
  const last=steps.at(-1),correction=last?.status==='OBJECTION_SUBMITTED',outbound=leg==='DESIGNATED_DELIVERY';
  const allowed=write&&!history&&can(api.session?.user.permissions??[],'handovers.write');
- const state=pendingCancellation?'请先核对取消申请':!last?'待收回原车':last.status!=='COMPLETED'?labels[last.status]:
+ const state=pausedAt?'指定车已收回 · 暂停已生效':pendingCancellation?'请先核对取消申请':!last?'待收回原车':last.status!=='COMPLETED'?labels[last.status]:
   last.leg==='ORIGINAL_RETURN'?'待交付指定车':last.leg==='DESIGNATED_DELIVERY'?'指定车使用中':
   returnKind==='END_SEGMENT'||history?'交接已完成':'指定车已收回 · 待办理返程';
  return <div className="blind-application-line" aria-label="实车交接">
@@ -75,11 +80,13 @@ function Records({path,id,orderId,write,refresh,revision,history}:Props){
   {steps.map(step=><a key={step.leg} href={'#handovers?record='+encodeURIComponent(step.handoverId)}>
    {titles[step.leg]} · {step.plate} · {beijingField(step.actualAt).slice(5,16).replace('T',' ')}
   </a>)}
+  {pauseAt&&<span>已安排 {beijingField(new Date(pauseAt).toISOString()).slice(0,16).replace('T',' ')} 交还暂停。请核对实车收回时间，届时无需交付返程车。</span>}
+  {pausedAt&&<span>无需另配返程车辆。已发生的换车费用按实际履约结算。</span>}
   {allowed&&canPrepareReturn&&<Command key={'return-'+version} label="安排返程配车" submitLabel="确认安排返程" presentation="drawer"
    path={path+'/designations/'+encodeURIComponent(id)+'/return-allocation'} permission="luxury.write" after={refresh}
    note="原套餐内优先安排原车型，无车时提供免费抽取。客户从本次换车查看配车单。交付返程车前请收回指定车并核对签署归档。"
    build={()=>({version})}/>}
-  {recovery&&<span>{history?'返程交付已完成':recoveryLabels[recovery.status]} · {beijingField(recovery.startsAt).slice(5,16).replace('T',' ')}</span>}
+  {recovery&&!pauseAt&&<span>{history?'返程交付已完成':recoveryLabels[recovery.status]} · {beijingField(recovery.startsAt).slice(5,16).replace('T',' ')}</span>}
   {correction&&<span role="alert">{last.objection}</span>}
   {car&&<span>{car.plate} · {car.model} {car.year} 款 · {car.vin} · {car.lessorName}</span>}
   {allowed&&leg&&car&&<Command label={correction?'更正指定车交付':actions[leg]} key={version}

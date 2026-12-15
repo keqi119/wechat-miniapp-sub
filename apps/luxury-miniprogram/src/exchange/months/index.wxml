@@ -52,8 +52,8 @@
               <view class="date-cell"><text>北京时间</text><view>{{pause.time}}</view></view>
             </picker>
           </view>
-          <button wx:if="{{pause.directAt}}" class="at-rotation" bindtap="pickPause" data-field="rotation" disabled="{{busy}}">{{pause.direct ? '已选本车轮换时间' : '选本车轮换时间'}} · {{pause.rotationLabel}}</button>
-          <view class="luxury-note" wx:if="{{pause.direct}}">可在轮换时直接交还，无需先抽车或预付下一月。</view>
+          <button wx:if="{{pause.directAt}}" class="at-rotation" bindtap="pickPause" data-field="rotation" disabled="{{busy}}">{{pause.designated ? (pause.direct ? '已选指定车归还时间' : '选指定车归还时间') : (pause.direct ? '已选本车轮换时间' : '选本车轮换时间')}} · {{pause.rotationLabel}}</button>
+          <view class="luxury-note" wx:if="{{pause.direct}}">{{pause.designated ? '平台确认后，归还指定车即可暂停，无需再接返程车。已发生的换车费用另行结算。' : '可在轮换时直接交还，无需先抽车或预付下一月。'}}</view>
           <view class="clock-note" wx:else>最早可约 {{pause.earliest}}。以平台同意并实际收车的时间为准。</view>
           <view class="clock-note" wx:if="{{pause.reason}}">{{pause.reason}}</view>
         </block>
