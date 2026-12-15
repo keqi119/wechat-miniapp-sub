@@ -39,7 +39,7 @@ export async function claimResume(tx:Tx,p:DrawUse,row:LuxuryDrawResume,window:Re
   status:'READY',currentVehicleId:fallback.id,currentHoldId:holdId,
  }});
  await tx.vehicleHold.create({data:{id:holdId,vehicleId:fallback.id,kind:blindBoxKind,orderId,blindBoxAllocationId:a.id}});
- const claimed=await tx.vehicle.updateMany({where:{id:fallback.id,status:'PUBLISHED',catalogPublished:true,holdId:null,reservedOrderId:null},
+ const claimed=await tx.vehicle.updateMany({where:{id:fallback.id,status:'PUBLISHED',catalogPublished:true,luxurySupply:{isNot:{excluded:true}},holdId:null,reservedOrderId:null},
   data:{holdId,revision:{increment:1}}});
  ensure(claimed.count===1,409,'DRAW_RESUME_NO_STOCK','恢复用车库存发生变化，请重新核对');
 }

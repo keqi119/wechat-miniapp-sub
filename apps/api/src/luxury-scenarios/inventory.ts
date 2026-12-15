@@ -83,7 +83,7 @@ export async function readAnnualCandidates(tx:Prisma.TransactionClient,snapshots
  const listed={productVersionId:{in:[...grouped.keys()]},active:true,listing:{status:'PUBLISHED',visible:true}} satisfies Prisma.SubscriptionPlanWhereInput;
  const rows=await tx.vehicle.findMany({
   where:{modelDefinitionId:{in:[...new Set(snapshots.flatMap(s=>s.modelDefinitionIds))]},virtualAcceptanceScopeId:null,
-   catalogPublished:true,status:{in:['PUBLISHED','RESERVED','IN_USE']},operationalRestrictions:{none:{status:'ACTIVE',scopes:{has:'ALLOCATION'}}},
+   luxurySupply:{isNot:{excluded:true}},catalogPublished:true,status:{in:['PUBLISHED','RESERVED','IN_USE']},operationalRestrictions:{none:{status:'ACTIVE',scopes:{has:'ALLOCATION'}}},
    plans:{some:listed}},
   include:{modelDefinition:true,conditionAssessment:true,assignments:{where:{status:'ACTIVE'},select:{orderId:true,changeId:true},take:2},
    plans:{where:listed,include:{listing:true,productVersion:{include:productVersionInclude}}}},
@@ -122,7 +122,7 @@ export async function readAnnualCandidates(tx:Prisma.TransactionClient,snapshots
 
 export async function readCandidates(tx:Prisma.TransactionClient,snapshot:MainCarSnapshot,range:{fromDate:string;throughDate:string},forecast=false):Promise<CarAvailability[]>{
  const vehicles=await tx.vehicle.findMany({
-  where:{modelDefinitionId:{in:snapshot.modelDefinitionIds},virtualAcceptanceScopeId:null,catalogPublished:true,
+  where:{modelDefinitionId:{in:snapshot.modelDefinitionIds},virtualAcceptanceScopeId:null,luxurySupply:{isNot:{excluded:true}},catalogPublished:true,
    ...(forecast?{status:{in:['PUBLISHED','RESERVED','IN_USE']}}:{status:'PUBLISHED',holdId:null,reservedOrderId:null,assignments:{none:{status:'ACTIVE'}}}),
    operationalRestrictions:{none:{status:'ACTIVE',scopes:{has:'ALLOCATION'}}},
    plans:{some:{productVersionId:snapshot.productVersionId,active:true,listing:{status:'PUBLISHED',visible:true}}}},

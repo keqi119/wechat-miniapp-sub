@@ -9,10 +9,10 @@ import {parseBlindBoxPackageSnapshot} from '../luxury-blindbox/package-policy';
 import {catalogSnapshot} from '../luxury-maincar/views';
 import {shanghaiDay} from '../usage/rules';
 
-type Kind='MAINCAR'|'DRAW'|'SCENE'|'ELECTRIC'|'OCCUPIED'|'BOOKED'|'HELD'|'MAINTENANCE'|'RESTRICTED'|'DISABLED'|'PROJECTED'|'UNKNOWN';
+type Kind='MAINCAR'|'DRAW'|'SCENE'|'ELECTRIC'|'OCCUPIED'|'BOOKED'|'HELD'|'MAINTENANCE'|'RESTRICTED'|'DISABLED'|'EXCLUDED'|'PROJECTED'|'UNKNOWN';
 type Interval={kind:Kind;startAt:string;endAt:string};
 const selectCar={
- id:true,revision:true,createdAt:true,status:true,catalogPublished:true,virtualAcceptanceScopeId:true,
+ id:true,revision:true,createdAt:true,status:true,catalogPublished:true,virtualAcceptanceScopeId:true,luxurySupply:{select:{excluded:true}},
  year:true,modelDefinitionId:true,modelDefinition:{select:{modelYear:true,powertrainType:true}},powertrainType:true,
  holdId:true,reservedOrderId:true,
  listings:{where:{status:'PUBLISHED'},select:{productVersion:{select:{businessKind:true,status:true}}}},
@@ -73,6 +73,7 @@ export async function readVehicleSchedule(tx:Prisma.TransactionClient,actor:Staf
  };
  // Current on-sale state cannot establish that a historical gap was free.
  add('UNKNOWN',range.start,new Date(Math.max(+car.createdAt,+businessMidnight(shanghaiDay(now)))));
+ if(membership&&car.luxurySupply?.excluded)add('EXCLUDED',now,range.end);
  if(!car.catalogPublished||car.status==='DRAFT'||car.status==='UNPUBLISHED')add('DISABLED',now,range.end);
  for(const row of activity.facts.get(id)??[]){
   const kind=row.kind??(row.status==='BOOKED'?'BOOKED':row.status==='HELD'?'HELD':'OCCUPIED');

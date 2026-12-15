@@ -25,6 +25,7 @@ async function setup(hash:string,power='PURE_ELECTRIC'){
   const req=route.request(),url=new URL(req.url()),path=url.pathname.slice(4);
   if(req.method()!=='GET'){writes.push(path);return route.abort();}
   reads.push(path);
+  if(path==='/admin/luxury/inventory/vehicles/car/supply')return route.fulfill({json:{vehicleId:'car',vehicleRevision:4,excluded:false,revision:0,reason:null,changedAt:null}});
   if(path==='/admin/vehicles/car')return route.fulfill({json:vehicle});
   if(path==='/admin/goods'&&url.searchParams.get('vehicleId')==='car')return route.fulfill({json:{items:plans,total:plans.length,page:1,pageSize:20}});
   if(path.endsWith('/catalog/readiness'))return route.fulfill({json:{...publicationReadyFixture('car',4),ready:true,catalogPublished:false,vehicleActivated:true,publishedPlanCount:2,blockers:[]}});
@@ -40,6 +41,7 @@ test('per-car electric shelf and inventory each expose their own control and kee
   try{
    await expect(page.getByRole('heading',{name:luxury?'共享车源管理':'按车管理'})).toBeVisible();
    await expect(page.locator('.vehicle-catalog-control')).toHaveAttribute('aria-label',luxury?'共享车源启用控制':'商品上架控制');
+   await expect(page.getByRole('region',{name:'豪车履约范围'})).toHaveCount(luxury?1:0);
    await expect(page.locator('.vehicle-product-slot')).toHaveCount(2);
    await expect(page.locator('.vehicle-product-slot.is-selected')).toContainText(luxury?'车型第二版':'电车短租');
    await expect(page.locator('.vehicle-product-line-tabs')).toHaveCount(0);
@@ -47,6 +49,41 @@ test('per-car electric shelf and inventory each expose their own control and kee
    assert.deepEqual(errors,[]);assert.deepEqual(writes,[]);
   }finally{await page.close();}
  }
+});
+test('luxury exclusion confirms a reason, survives an ambiguous write and never calls the shared switch',async()=>{
+ const {page,errors,writes}=await setup('#luxury-inventory?record=car&view=supply','FUEL');
+ try{
+  const path='/admin/luxury/inventory/vehicles/car/supply';
+  let current:any={vehicleId:'car',vehicleRevision:4,excluded:false,revision:0,reason:null,changedAt:null};
+  const updates:any[]=[];
+  await page.route('**/api'+path,route=>{
+   const req=route.request();
+   if(req.method()==='GET')return route.fulfill({json:current});
+   const body=req.postDataJSON();
+   updates.push(body);
+   if(updates.length===1)return route.fulfill({status:503,json:{error:{code:'RETRY',message:'未确认'}}});
+   current={...current,excluded:body.excluded,revision:body.revision+1,reason:body.reason,changedAt:'2026-12-16T03:00:00.000Z'};
+   return route.fulfill({json:current});
+  });
+  await page.reload();
+  const control=page.getByRole('region',{name:'豪车履约范围'});
+  await control.getByRole('button',{name:'排除本车'}).click();
+  await expect(control.getByText('确认排除',{exact:true})).toBeDisabled();
+  await control.getByLabel('调整原因').fill('临时保留给其他业务');
+  await control.getByText('确认排除',{exact:true}).click();
+  await control.getByRole('button',{name:'重试原操作'}).click();
+  await expect(control).toContainText('已人工排除');
+  await expect(control).toContainText('临时保留给其他业务');
+  assert.equal(updates.length,2);
+  assert.deepEqual(updates[1],updates[0]);
+  assert.equal(updates[0].vehicleRevision,4);assert.equal(updates[0].excluded,true);assert.ok(updates[0].idempotencyKey);
+  await control.getByRole('button',{name:'解除排除'}).click();
+  await control.getByLabel('调整原因').fill('核实可参与履约');
+  await control.getByRole('button',{name:'确认解除'}).click();
+  await expect(control).toContainText('未人工排除');
+  assert.equal(updates[2].excluded,false);assert.equal(updates[2].revision,1);
+  assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
+ }finally{await page.close();}
 });
 test('supply routes fail closed for non-EV, malformed origin or lost vehicle permission',async()=>{
  for(const [hash,msg] of [['#goods?record=car&view=vehicle',/不属于电车/],['#goods?record=car&record=other&view=vehicle',/入口无效/],['?no#luxury-inventory?record=car&view=supply',/无权/]] as const){

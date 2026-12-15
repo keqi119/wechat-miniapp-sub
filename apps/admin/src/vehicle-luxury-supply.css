@@ -1,0 +1,12 @@
+.veh-lux-supply{background:white;border:1px solid #dce4ed;border-radius:7px;margin:0 0 8px;padding:10px 14px;color:#556880;font-size:12px}
+.veh-lux-supply>div{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.veh-lux-supply>div+div{margin-top:10px}
+.veh-lux-supply strong{font-size:13px;color:#172a44}
+.veh-lux-supply strong+span{color:#246041}
+.veh-lux-supply strong+span.is-off{color:#984211}
+.veh-lux-supply p{margin:6px 0 0;overflow-wrap:anywhere}
+.veh-lux-supply input{border:1px solid #cfdbea;padding:5px 9px;border-radius:5px;flex:1 1 205px;min-width:0;font-size:13px}
+.veh-lux-supply button{border:1px solid #d0dae6;border-radius:5px;min-height:28px;font:inherit;color:#1757a6;background:white;padding:3px 10px;cursor:pointer}
+.veh-lux-supply button:first-of-type{margin-left:auto}
+.veh-lux-supply button+button{background:#1568db;color:white;border-color:#1568db}
+.veh-lux-supply button:disabled{opacity:.55;cursor:default}

@@ -2,7 +2,7 @@ import {ensure} from '../common/errors';
 /** Shares the existing physical Vehicle.holdId gate with ordinary applications and changes. */
 export async function holdLuxuryFirstVehicle(tx:any,application:any){
  const hold=await tx.vehicleHold.create({data:{kind:'LUXURY_FIRST_VEHICLE',applicationId:application.id,vehicleId:application.vehicleId}});
- const claim=await tx.vehicle.updateMany({where:{id:application.vehicleId,status:'PUBLISHED',reservedOrderId:null,holdId:null},data:{holdId:hold.id,revision:{increment:1}}});
+ const claim=await tx.vehicle.updateMany({where:{id:application.vehicleId,status:'PUBLISHED',luxurySupply:{isNot:{excluded:true}},reservedOrderId:null,holdId:null},data:{holdId:hold.id,revision:{increment:1}}});
  ensure(claim.count===1,409,'VEHICLE_UNAVAILABLE','车辆已由其他申请或订单占用');return hold;
 }
 /** Caller holds Application row; lock the real vehicle before releasing its exact owned hold. */

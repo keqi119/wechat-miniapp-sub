@@ -27,7 +27,7 @@ export async function lockedCapacity(tx:any,booking:any,change:any,input:Capacit
  for(const id of ids)await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id=${id} FOR UPDATE`;
  const candidates=[];
  for(const {role,vehicleId} of roles){
-  const vehicle=await tx.vehicle.findUnique({where:{id:vehicleId},include:{modelDefinition:true,conditionAssessment:true}});
+  const vehicle=await tx.vehicle.findUnique({where:{id:vehicleId},include:{modelDefinition:true,conditionAssessment:true,luxurySupply:{select:{excluded:true}}}});
   const offered=role==='OUTBOUND'?input.scene:input.main;
   // The promised return standard is a model/year/condition, not a particular VIN.
   assertMainCarVehicle(offered,vehicle,role==='OUTBOUND'&&!input.allowModelStock);
@@ -35,6 +35,7 @@ export async function lockedCapacity(tx:any,booking:any,change:any,input:Capacit
   ensure((vehicle.holdId??null)===(hold?.id??null),409,'SCENE_VEHICLE_UNAVAILABLE','候选车已有其他预留');
   const own=role==='RETURN'&&vehicle.id===input.assignment.vehicleId&&vehicle.status==='IN_USE'&&vehicle.reservedOrderId===booking.orderId;
   if(!own){
+   ensure(hold||!vehicle.luxurySupply?.excluded,409,'LUXURY_SUPPLY_EXCLUDED','该车已暂停参与新的豪车履约');
    ensure(vehicle.status==='PUBLISHED'&&vehicle.catalogPublished&&!vehicle.reservedOrderId&&!await tx.vehicleAssignment.count({where:{vehicleId,status:'ACTIVE'}}),409,'SCENE_VEHICLE_UNAVAILABLE','候选车须当前可分配');
    if(role==='OUTBOUND'){
     const plan=await tx.subscriptionPlan.findFirst({where:{vehicleId,productVersionId:offered.productVersionId,active:true,listing:{visible:true,status:'PUBLISHED'}}});

@@ -107,7 +107,7 @@ export function blindBoxReservationStore(tx:Tx):BlindBoxReservationStore{
     id:created.holdId,vehicleId:created.vehicleId,kind:reservationHoldKind,blindBoxReservationId:created.id,expiresAt:created.expiresAt,
    }});
    const claimed=await tx.vehicle.updateMany({
-    where:{id:created.vehicleId,status:'PUBLISHED',catalogPublished:true,reservedOrderId:null,holdId:null},
+    where:{id:created.vehicleId,status:'PUBLISHED',catalogPublished:true,luxurySupply:{isNot:{excluded:true}},reservedOrderId:null,holdId:null},
     data:{holdId:created.holdId,revision:{increment:1}},
    });
    ensure(claimed.count===1,409,'BLIND_BOX_NO_STOCK','该实车无法履行本次完整档期，请重核车源');

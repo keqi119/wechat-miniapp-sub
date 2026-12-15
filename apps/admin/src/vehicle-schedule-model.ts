@@ -2,7 +2,7 @@ import {inventoryDayOverlaps} from './luxury/inventory-model.ts';
 
 export const labels={
  MAINCAR:'主驾用车',ELECTRIC:'电车用车',SCENE:'场景用车',DRAW:'抽卡用车',OCCUPIED:'用车中',
- MAINTENANCE:'维修保养',RESTRICTED:'限制调配',BOOKED:'已预约',HELD:'已锁定',DISABLED:'停供',
+ MAINTENANCE:'维修保养',RESTRICTED:'限制调配',BOOKED:'已预约',HELD:'已锁定',DISABLED:'停供',EXCLUDED:'豪车排除',
  PROJECTED:'预计归还后',UNKNOWN:'历史未核实',FREE:'空闲',
 } as const;
 type EventKind=Exclude<keyof typeof labels,'FREE'>;
@@ -13,7 +13,7 @@ export type Schedule={
  shared:boolean|null;intervals:Period[];
  membership:{electric:boolean;mainPlan:boolean;main:boolean;scene:boolean;pools:Group[];unverified:boolean}|null;
 };
-const priority:EventKind[]=['SCENE','DRAW','MAINCAR','ELECTRIC','OCCUPIED','MAINTENANCE','RESTRICTED','BOOKED','HELD','DISABLED','PROJECTED','UNKNOWN'];
+const priority:EventKind[]=['SCENE','DRAW','MAINCAR','ELECTRIC','OCCUPIED','MAINTENANCE','RESTRICTED','BOOKED','HELD','DISABLED','EXCLUDED','PROJECTED','UNKNOWN'];
 function timestamp(value:unknown):value is string{
  return typeof value==='string'&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
 }

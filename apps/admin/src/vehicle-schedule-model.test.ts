@@ -7,6 +7,13 @@ const sample={vehicleId:'car',revision:3,year:2026,asOf:'2026-12-15T01:00:00.000
  intervals:[{startAt:'2026-12-14T16:00:00.000Z',endAt:'2026-12-15T16:00:00.000Z',kind:'SCENE'},
  {startAt:'2026-12-15T02:00:00.000Z',endAt:'2026-12-15T03:00:00.000Z',kind:'MAINTENANCE'}]};
 const read=(value:unknown)=>parseSchedule(value,'car',3,2026);
+test('a luxury exclusion leaves existing uses visible and is not an electric stop',()=>{
+ const exclusion={startAt:sample.asOf,endAt:'2026-12-31T16:00:00.000Z',kind:'EXCLUDED'};
+ const row=read({...sample,current:['SCENE','EXCLUDED'],intervals:[...sample.intervals,exclusion]});
+ assert.equal(row.shared,true);
+ assert.equal(scheduleDay(row,'2026-12-15').kind,'SCENE');
+ assert.equal(scheduleDay(row,'2026-12-16').kind,'EXCLUDED');
+});
 test('Shanghai calendar shows all overlaps and releases the next day exactly at midnight',()=>{
  const view=read(sample);
  const day=scheduleDay(view,'2026-12-15');

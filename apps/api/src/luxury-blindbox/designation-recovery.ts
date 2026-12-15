@@ -125,7 +125,7 @@ export async function prepareRecovery(tx:Tx,orderId:string,designationId:string,
   currentVehicleId:fallback.id,currentHoldId:holdId,
  }});
  await tx.vehicleHold.create({data:{id:holdId,vehicleId:fallback.id,kind:blindBoxKind,orderId,blindBoxAllocationId:row.id}});
- const claimed=await tx.vehicle.updateMany({where:{id:fallback.id,status:'PUBLISHED',catalogPublished:true,holdId:null,reservedOrderId:null},
+ const claimed=await tx.vehicle.updateMany({where:{id:fallback.id,status:'PUBLISHED',catalogPublished:true,luxurySupply:{isNot:{excluded:true}},holdId:null,reservedOrderId:null},
   data:{holdId,revision:{increment:1}}});
  ensure(claimed.count===1,409,'BLIND_BOX_STOCK_CHANGED','返程车源已变化，请重新核对');
  await audit(tx,actor,action,resourceType,row.id,{orderId,designationId,commandHash,fingerprint:freeze(row),mechanism:inventory.kind,
