@@ -4,7 +4,9 @@
 .draw-maturity h4,.draw-maturity h5{margin:0;font-size:16px;line-height:1.5}
 .draw-maturity .dm-facts{padding:10px 14px;border-block:1px solid #dde7f1;background:#f6f9fc;color:#576c82;margin:12px 0 6px}
 .dm-facts b{margin-left:10px;color:#142f50}
-.draw-maturity .dm-meta{font-size:13px;color:#536982;margin:6px 0 12px}
+.draw-maturity .dm-meta{display:flex;flex-wrap:wrap;gap:4px 24px;font-size:13px;color:#536982;margin:8px 0 14px;font-variant-numeric:tabular-nums}
+.draw-maturity .dm-meta>span{display:flex;flex-wrap:wrap;gap:0 8px;justify-content:space-between}
+.draw-maturity time{display:inline-block}
 .draw-maturity .dm-alert{padding:9px 14px;color:#814d0d;background:#fff7e6;border-left:3px solid #e3aa59;white-space:pre-wrap}
 .dm-columns{display:grid;grid-template-columns:1fr 1fr minmax(170px,.82fr);gap:20px 30px;align-items:stretch;margin-top:14px;font-variant-numeric:tabular-nums}
 .dm-columns section,.dm-columns aside{min-width:0}
@@ -30,4 +32,4 @@
 .draw-maturity .button{width:max-content;max-width:100%;white-space:normal}
 .draw-maturity .dm-command input{vertical-align:middle;accent-color:#1668a8}
 @media(max-width:1000px){.dm-columns{grid-template-columns:1fr 1fr}.dm-columns aside{grid-column:1/-1;padding:14px 16px}}
-@media(max-width:620px){.dm-columns{grid-template-columns:1fr}.dm-facts{display:grid;gap:5px}.dm-facts b{float:right}.dm-review a{margin-left:0}}
+@media(max-width:620px){.draw-maturity .dm-meta{display:grid}.dm-columns{grid-template-columns:1fr}.dm-facts{display:grid;gap:5px}.dm-facts b{float:right}.dm-review a{margin-left:0}}

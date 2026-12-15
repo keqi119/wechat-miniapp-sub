@@ -47,6 +47,12 @@ Page({
    if(active())this.setData({sheetError:'结算依据暂时无法核对，请重新读取。'});
   }
  },
+ showMaturityBill(){
+  if(!this.visible||this.data.busy||!this.current())return;
+  const s=this.data.sheet;
+  if(!s?.posted||!s.hasDue||!s.billId)return;
+  go('/pages/record/index?type=bills&id='+encodeURIComponent(s.billId));
+ },
  toggleSheet(){if(!this.data.busy&&this.current()&&this.data.sheet?.ready)this.setData({sheetExpanded:!this.data.sheetExpanded});},
  toggleObjection(){if(!this.data.busy&&this.current()&&this.data.sheet?.accept)this.setData({asking:!this.data.asking});},
  inputObjection(e){

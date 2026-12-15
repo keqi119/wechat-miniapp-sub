@@ -251,15 +251,32 @@ function resumeView(row,view,scarce=row?.window?.scarce){
 
 // Only the server issues a proposal. Reconcile the displayed figures with the
 // service ledger before offering either customer action.
-const sheetStates={WAITING:'等待核对',PRESENTED:'请核对结算明细',OBJECTED:'异议已提交',ACCEPTED:'你已确认明细',CHANGED:'明细更新中',EXECUTED:'结算已办理'};
-const sheetFields=['state','termState','sourceHash','revision','actions','amounts','note','customerNote','cause','receivedAt','firstAt','expiresAt'];
+const sheetStates={WAITING:'等待核对',PRESENTED:'请核对结算明细',OBJECTED:'异议已提交',ACCEPTED:'你已确认明细',CHANGED:'明细更新中',EXECUTED:'已入账'};
+const sheetFields=['posting','state','termState','sourceHash','revision','actions','amounts','note','customerNote','cause','receivedAt','firstAt','expiresAt'];
 const sheetMoney=['monthlyFen','minimumFen','paidRentFen','outstandingFen','excludedFen','chargeFen','depositFen','depositReceivedFen',
  'priorAppliedFen','priorReturnedFen','priorReservedFen','availableFen','depositUseFen','refundFen','balanceDueFen'];
 function yuan(fen){return '¥'+number(Math.floor(fen/100))+'.'+String(fen%100).padStart(2,'0');}
+const postingKeys=['postedAt','confirmedAt','appliedFen','unpaidFen','chargeBillId','returnedFen','refundPendingFen','refundDueAt'];
+function postedSummary(s,a){
+ const p=s.posting;
+ check(p&&Object.keys(p).every(k=>postingKeys.includes(k))&&
+  instant(p.confirmedAt)&&instant(p.postedAt)&&p.confirmedAt>=s.receivedAt&&p.postedAt>=p.confirmedAt&&
+  (s.termState!=='EXPIRED'||p.confirmedAt>=s.expiresAt)&&
+  p.appliedFen===a.depositUseFen&&integer(p.unpaidFen,0,a.balanceDueFen)&&
+  integer(p.returnedFen,0,a.refundFen)&&integer(p.refundPendingFen,0,a.refundFen)&&p.returnedFen+p.refundPendingFen===a.refundFen&&
+  (p.refundDueAt===null||a.refundFen>0&&instant(p.refundDueAt)&&p.refundDueAt>p.confirmedAt)&&
+  (p.unpaidFen?typeof p.chargeBillId==='string'&&/^[\w-]{1,128}$/.test(p.chargeBillId):p.chargeBillId===null));
+ const [label,amount]=p.unpaidFen?['待补订阅费',p.unpaidFen]:a.balanceDueFen?['补差已结清',a.balanceDueFen]:
+  p.refundPendingFen?['待退保证金',p.refundPendingFen]:a.refundFen?['保证金已退回',p.returnedFen]:['本次应付余额',0];
+ return {label,value:yuan(amount),posted:true,billId:p.chargeBillId,postedAt:clock(p.postedAt),confirmedAt:clock(p.confirmedAt),
+  hasDue:p.unpaidFen>0,hasRefund:a.refundFen>0,returned:yuan(p.returnedFen),pending:p.refundPendingFen>0,hasDeadline:p.refundDueAt!==null,partReturned:p.returnedFen>0,paidPart:a.balanceDueFen>p.unpaidFen,
+  deadline:p.refundPendingFen?(p.refundDueAt?clock(p.refundDueAt):'工作日历待核对'):'',
+  settled:yuan(a.balanceDueFen-p.unpaidFen)};
+}
 function maturityView(row,s){
  const b=row.balance;
  check(row.ruleVersionId==='BLIND_BOX_FLEX_30D_V1'&&b&&['USED','EXPIRED'].includes(b.state)&&s&&
-  Object.hasOwn(sheetStates,s.state)&&Object.keys(s).every(k=>sheetFields.includes(k))&&
+  (s.state==='EXECUTED')===Object.hasOwn(s,'posting')&&Object.hasOwn(sheetStates,s.state)&&Object.keys(s).every(k=>sheetFields.includes(k))&&
   s.termState===b.state&&s.firstAt===b.firstAt&&s.expiresAt===b.expiresAt&&
   /^[a-f0-9]{64}$/.test(s.sourceHash)&&integer(s.revision,0,2147483647)&&
   Array.isArray(s.actions)&&(s.actions.length===0||s.state==='PRESENTED'&&s.actions.length===2&&
@@ -293,6 +310,8 @@ function maturityView(row,s){
  return {state,heading,detail,accept:s.actions.includes('ACCEPT'),ready:true,
   expired:span(a.expiredMs),paidTime:span(a.paidExpiredMs),received:clock(s.receivedAt),
   note:s.note,customerNote:s.customerNote,refund:yuan(a.refundFen),charge:yuan(a.chargeFen),use:yuan(a.depositUseFen),
-  due:yuan(a.balanceDueFen),hasDue:a.balanceDueFen>0};
+  due:yuan(a.balanceDueFen),
+  ...(state==='EXECUTED'?postedSummary(s,a):{posted:false,billId:null,hasDue:a.balanceDueFen>0,
+   label:a.balanceDueFen?'冲抵后还需补交':'拟退保证金',value:yuan(a.balanceDueFen||a.refundFen)})};
 }
 module.exports={maturityView,clock,markRead,calendar,resumeView,nextMonth,checkedBill,pauseView,selectPause};

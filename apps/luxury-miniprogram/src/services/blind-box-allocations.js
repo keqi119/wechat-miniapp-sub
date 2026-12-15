@@ -167,7 +167,7 @@ function createBlindBoxAllocationApi(config, request, platform) {
   async function drawMaturity(id,input){
     check(typeof id==='string'&&/^[\w-]{1,128}$/.test(id));
     const path=base+'orders/'+pathId(id)+'/maturity';
-    if(input===undefined)return call('GET',path);
+    if(input===undefined)return call('GET',path+'?posting=1');
     const {action,revision:r,sourceHash,idempotencyKey,note,confirmed}=input;
     const accept=action==='ACCEPT';
     check(revision(r)&&r>=2&&sha256(sourceHash)&&text(idempotencyKey)&&idempotencyKey.length>=8&&idempotencyKey.length<=128&&

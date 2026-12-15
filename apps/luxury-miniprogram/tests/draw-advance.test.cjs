@@ -143,6 +143,45 @@ function sampleMaturity(){
   cause:'SUPPLIER',firstAt,expiresAt,receivedAt:firstAt+40*day,amounts,
   note:'已核实供车中断，按确认记录免计部分费用。',customerNote:''};
 }
+function postedMaturity(){
+ const v=sampleMaturity(),confirmedAt=v.expiresAt;
+ return {...v,state:'EXECUTED',revision:4,actions:[],posting:{confirmedAt,postedAt:confirmedAt,
+  returnedFen:20000,refundPendingFen:104998,refundDueAt:confirmedAt+10*86400000,
+  unpaidFen:0,chargeBillId:null,appliedFen:v.amounts.depositUseFen}};
+}
+test('posted draw statement separates expected, refunded and pending funds, and checks receipt scope',()=>{
+ const raw=postedMaturity(),row=closedLedger();
+ const s=model.maturityView(row,raw);
+ assert.equal(s.posted,true);assert.equal(s.label,'待退保证金');assert.equal(s.value,'¥1,049.98');
+ assert.equal(s.returned,'¥200.00');assert.match(s.deadline,/2028/);assert.equal(s.billId,null);
+ const done=model.maturityView(row,{...raw,posting:{...raw.posting,returnedFen:124998,refundPendingFen:0}});
+ assert.equal(done.label,'保证金已退回');assert.equal(done.value,'¥1,249.98');
+ const missing=model.maturityView(row,{...raw,posting:{...raw.posting,refundDueAt:null}});
+ assert.match(missing.deadline,/工作日/);
+ for(const p of [{unpaidFen:1},{chargeBillId:'wrong'},{confirmedAt:raw.firstAt},{postedAt:0},
+  {refundPendingFen:104997},{returnedFen:-1},{appliedFen:1},{ownerId:'private'},{refundDueAt:raw.firstAt}]){
+  assert.throws(()=>model.maturityView(row,{...raw,posting:{...raw.posting,...p}}));
+ }
+ assert.throws(()=>model.maturityView(row,{...sampleMaturity(),posting:raw.posting}));
+ assert.throws(()=>model.maturityView(row,{...raw,posting:null}));
+});
+test('only the net unpaid draw shortfall links to its own bill, without initiating payment',async()=>{
+ const v=postedMaturity();
+ Object.assign(v.amounts,{priorReservedFen:134999,availableFen:60001,depositUseFen:60001,refundFen:0,balanceDueFen:1});
+ Object.assign(v.posting,{returnedFen:0,refundPendingFen:0,refundDueAt:null,appliedFen:60001,unpaidFen:1,chargeBillId:'bill_1'});
+ const {page,nav,service,change}=instance();
+ service.getDrawServiceMonths=async()=>closedLedger();
+ service.drawMaturity=async(_id,cmd)=>{assert.equal(cmd,undefined);return v;};
+ await page.onShow();
+ assert.equal(page.data.sheet.label,'待补订阅费');assert.equal(page.data.sheet.value,'¥0.01');
+ assert.equal(page.data.sheet.accept,false);
+ page.showMaturityBill();assert.deepEqual(nav,['/pages/record/index?type=bills&id=bill_1']);
+ await page.onShow();change();page.showMaturityBill();assert.equal(nav.length,1);assert.equal(page.data.sheet,null);
+ const paid=model.maturityView(closedLedger(),{...v,posting:{...v.posting,unpaidFen:0,chargeBillId:null}});
+ assert.equal(paid.label,'补差已结清');assert.equal(paid.value,'¥0.01');
+ for(const bad of [null,'../bill','',1])assert.throws(()=>model.maturityView(closedLedger(),{...v,posting:{...v.posting,chargeBillId:bad}}));
+});
+
 function closedLedger(){
  const row=expiryLedger();
  Object.assign(row.balance,{state:'EXPIRED',asOf:row.expiresAt,earliestResumeAt:null,expiredMs:50*86400000,
@@ -211,7 +250,9 @@ test('maturity command transport rejects authority, amount, missing consent and 
  const cmd={revision:2,sourceHash:'c'.repeat(64),idempotencyKey:'confirm-1',action:'ACCEPT',confirmed:true};
  await api.drawMaturity('sub-01');await api.drawMaturity('sub-01',cmd);
  assert.equal(calls[0].method,'GET');assert.equal(calls[1].method,'POST');
- assert.equal(calls[0].url,'https://test.invalid/api/customer/luxury/blind-box/orders/sub-01/maturity');
+ assert.equal(calls[0].url,'https://test.invalid/api/customer/luxury/blind-box/orders/sub-01/maturity?posting=1');
+ assert.equal(calls[1].url,'https://test.invalid/api/customer/luxury/blind-box/orders/sub-01/maturity');
+ await assert.rejects(api.drawMaturity('sub-01',{...cmd,action:'EXECUTE'}));
  for(const patch of [{action:'PROPOSE'},{confirmed:false},{chargeFen:1},{revision:1.5},{action:'OBJECT',note:' '}]){
   await assert.rejects(api.drawMaturity('sub-01',{...cmd,...patch}));
  }
