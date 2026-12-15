@@ -1,0 +1,22 @@
+.lc-release{box-sizing:border-box;border:1px solid #dce4ef;border-radius:10px;width:min(620px,calc(100vw - 24px));max-width:none;padding:0;overflow:hidden;color:#182639;font-size:13px;line-height:1.6}
+.lc-release[open]{display:flex;flex-direction:column;max-height:88vh}
+.lc-release::backdrop{background:#10223866}
+.lc-release>header,.lc-release>footer,.lc-release-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 14px}
+.lc-release>header,.lc-release>footer{flex-shrink:0;padding:12px 18px;border-block-end:1px solid #e1e8ef}
+.lc-release>footer{justify-content:flex-end;gap:10px;border-top:1px solid #e1e8ef;border-bottom:none}
+.lc-release h2,.lc-release h3{font-size:16px;margin:0}
+.lc-release h3{font-size:14px;margin:12px 0 4px}
+.lc-release p{margin:4px 0;color:#475970}
+.lc-release-main{padding:0 18px 14px;overflow:auto;overflow-wrap:anywhere}
+.lc-release-main table{width:100%;border-collapse:collapse;min-width:0;font-variant-numeric:tabular-nums;margin:10px 0 16px}
+.lc-release table :is(th,td){font-size:13px;padding:6px 7px;text-align:right;border-bottom:1px solid #e6ebf2;white-space:normal}
+.lc-release table :is(th,td):first-child{text-align:left}
+.lc-release table th{background:#f5f8fc}
+.lc-release-row{padding:6px 0;border-bottom:1px solid #e6ebf2}
+.lc-release [role=alert]{color:#aa3c12;width:100%}
+.lc-release-impact{display:flex;gap:5px 12px;flex-wrap:wrap;align-items:center;justify-content:space-between;color:#425570}
+.lc-release-impact strong{font-size:12px;line-height:20px;font-weight:500;padding:0 6px;color:#875612;background:#fff3dc;border-radius:4px}
+.lc-release-impact strong[data-visible=true]{color:#176843;background:#edf8f2}
+.lc-release summary{cursor:pointer;color:#155cc7;padding:10px 0}
+.lc-release .lc-release-note{background:#f5f8fc;padding:8px 10px;border-radius:5px;margin-bottom:0}
+@media(max-width:520px){.lc-release-main{padding-inline:10px}.lc-release table :is(th,td){font-size:11px;padding:6px 2px}.lc-release>header,.lc-release>footer{padding:10px}}

@@ -5,6 +5,7 @@ import {albumScope,readAlbum,changeAlbum,uploadAlbumImage,readAlbumImage,publicA
 import {registerApplicationNotices} from './application-notices';
 import {registerMainCarR4Drafts} from './r4-registration';
 import {readLuxuryPlatformReadiness} from './platform-readiness';
+import {previewMainCarRelease,releaseMainCar} from './release';
 import {readCatalogSettings,saveCatalogSetting,mainCarCatalogState} from './catalog-settings';
 import {Db} from '../common/db';
 import {ensure} from '../common/errors';
@@ -82,6 +83,14 @@ export class MainCarController{
  }
  @Get('admin/luxury/maincar-readiness')
  platformReadiness(@Req() req:any){return this.db.serial(async tx=>{await staffActor(tx,req,false);return readLuxuryPlatformReadiness(tx);});}
+ @Get('admin/luxury/maincar-releases/:id')
+ releasePlan(@Param('id') id:string,@Req() req:any){
+  return this.db.serial(async tx=>previewMainCarRelease(tx,await staffActor(tx,req,false),id));
+ }
+ @Post('admin/luxury/maincar-releases/:id')
+ releaseMain(@Param('id') id:string,@Req() req:any,@Body() body:any){
+  return this.db.serial(async tx=>releaseMainCar(tx,await staffActor(tx,req,true),id,body));
+ }
  @Get('admin/luxury/catalog-settings')
  catalogSettings(@Query() query:any,@Req() req:any){
   return this.db.serial(async tx=>readCatalogSettings(tx,await staffActor(tx,req,false),query));

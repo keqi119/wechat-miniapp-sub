@@ -31,7 +31,7 @@ export function useRead<T>(load:(signal?:AbortSignal)=>Promise<T>){
  useEffect(()=>{const controller=new AbortController();set(undefined);load(controller.signal).then(value=>{if(!controller.signal.aborted)set({load,value});},error=>{if(!controller.signal.aborted)set({load,error});});return()=>controller.abort();},[load,attempt]);
  return {...(state?.load===load?state:{}),retry:()=>retry(n=>n+1)};
 }
-export type Action={path:string;body:Record<string,unknown>;label:string;readPath:string;source?:boolean;updatePricingDraftId?:string;fixedRead?:boolean;relatedReads?:string[];versionChange?:{productId:string;versionId:string;status:'SUSPENDED'|'PUBLISHED'};sourcePublication?:{productId:string;versionId:string};offerVoidId?:string;packageWrite?:PackageWriteReadback};
+export type Action={path:string;body:Record<string,unknown>;label:string;readPath:string;source?:boolean;release?:{productId:string;versionId:string;vehicleIds:string[]};updatePricingDraftId?:string;fixedRead?:boolean;relatedReads?:string[];versionChange?:{productId:string;versionId:string;status:'SUSPENDED'|'PUBLISHED'};sourcePublication?:{productId:string;versionId:string};offerVoidId?:string;packageWrite?:PackageWriteReadback};
 export type Execute=(action:Action)=>Promise<void>;
 // A resource can reject an operation while the authenticated session remains valid.
 class PermissionDenial extends Error {
@@ -77,6 +77,19 @@ export function useQueue<T>(path:string,status:string,page:number,settings?:{fin
   try{
    await Promise.all([target,...action.relatedReads||[]].filter(url=>!orderId||url!==path).map(async url=>{
     const result=await api.request(url,{permission:action.source?'products.read':permission+'.read',signal:controller?.signal});
+    if(action.release){
+     const release=action.release;
+     if(url===target){
+      const offer=result as {id:string;productVersionId:string;status:string;vehicleIds:string[]};
+      if(!intent.resultId||offer.id!==intent.resultId||offer.productVersionId!==release.versionId||offer.status!=='PUBLISHED'||
+       offer.vehicleIds?.length!==release.vehicleIds.length||!release.vehicleIds.every(id=>offer.vehicleIds.includes(id)))
+       throw Error('商品发布结果待核对，请重新读取。');
+     }else{
+      const product=result as {id:string;versions:{id:string;status:string;businessKind:string}[]};
+      if(product.id!==release.productId||!product.versions?.some(row=>row.id===release.versionId&&row.status==='PUBLISHED'&&row.businessKind==='LUXURY_MAINCAR'))
+       throw Error('定价发布结果待核对，请重新读取。');
+     }
+    }
     if(action.packageWrite&&url===target)verifyPackageWrite(result,action.packageWrite);
     if(action.updatePricingDraftId&&url===target){
      const record=result as {id:string;versions:{id:string;revision:number;termMonthlyFees?:Record<string,number>;termDepositAmounts?:Record<string,number>}[]};
@@ -111,6 +124,7 @@ export function useQueue<T>(path:string,status:string,page:number,settings?:{fin
     else if(url.startsWith(scenarios+'/')||url.startsWith(cases+'/'))verifyOrderRecord(result,orderId,decodeURIComponent(id));
    }));
    await read(controller?.signal);
+   if(action.release&&pendingIntentCurrent(intent))intent.resultId=action.release.productId;
    if(action.offerVoidId&&pendingIntentCurrent(intent))intent.resultId=action.offerVoidId;
   }finally{scopedReadback.current=undefined;}
  }
@@ -125,7 +139,7 @@ export function useQueue<T>(path:string,status:string,page:number,settings?:{fin
   const post:Parameters<LuxuryCommand['execute']>[2]=async(url,options)=>{
    try{
     const result=await api.request<{id?:string;productId?:string}>(url,{...options,...(current.source&&current.updatePricingDraftId?{method:'PATCH' as const}:{}),permission:current.source?'products.write':permission+'.write'});
-    if(pendingIntentCurrent(intent))intent.resultId=current.source?result?.productId:result?.id;
+    if(pendingIntentCurrent(intent))intent.resultId=current.source&&!current.release?result?.productId:result?.id;
     return result;
    }catch(error){
     // A denied replay says nothing about whether the earlier timed-out POST committed.
@@ -177,7 +191,7 @@ export function useQueue<T>(path:string,status:string,page:number,settings?:{fin
  const notice=<>{visibleError?<ErrorNotice error={visibleError instanceof PermissionDenial?visibleError.denied:visibleError}/>:null}
  {denied&&<div className="luxury-admin-notice" role="status"><p>{phase==='readback'?'操作已提交，读取结果被拒绝。':phase==='unknown'?'原操作结果未知，重试被拒绝。':'本次写入被拒绝。'}请重新核验当前账号权限。</p><button className="button" disabled={disabled||verifying} onClick={()=>void verifyPermission()}>重新核验权限</button></div>}
  {!denied&&phase!=='idle'&&<div className="luxury-admin-notice" role="status"><p>{intent.snapshot?.label} · {phase==='conflict'?'资料已变化，请重新读取后核对。':phase==='readback'?'操作已提交，等待读回结果。':'请求结果未知，已保留原操作。'}</p><button className="button" disabled={disabled||intent.busy} onClick={()=>phase==='conflict'?void recover():intent.snapshot&&void execute(intent.snapshot)}>{phase==='conflict'?'重新读取并核对':phase==='readback'?'重新读取结果':'按原内容重试'}</button></div>}
- {intent.completed&&<p role="status">{intent.snapshot?.versionChange?intent.snapshot.label+'，状态已核对。':intent.snapshot?.sourcePublication?'定价版本已发布并核对。请继续准备该版本的履约车辆。':intent.snapshot?.source&&settings?.intentScope==='pricing'?'定价草稿已保存。请在所选产品中核对并发布。':'操作已保存并回读。'}</p>}</>;
+ {intent.completed&&<p role="status">{intent.snapshot?.release?'定价、履约车辆和主驾商品已发布并核对。':intent.snapshot?.versionChange?intent.snapshot.label+'，状态已核对。':intent.snapshot?.sourcePublication?'定价版本已发布并核对。请继续准备该版本的履约车辆。':intent.snapshot?.source&&settings?.intentScope==='pricing'?'定价草稿已保存。请在所选产品中核对并发布。':'操作已保存并回读。'}</p>}</>;
  return {list,locked,execute,notice,refreshVersion,completedAction:intent.completed?intent.snapshot:undefined,completedResultId:intent.completed?intent.resultId:undefined,refresh:()=>refresh(n=>n+1)};
 }
 export function ReadState({error,retry}:{error?:unknown;retry:()=>void}){return error?<ErrorNotice error={error} retry={retry}/>:<Loading/>;}
