@@ -8,7 +8,7 @@ export const offerModelIds=z.array(id).max(100).refine(v=>new Set(v).size===v.le
 const revision=z.number().int().nonnegative().max(2147483647);
 export const commandInput=z.object({revision,idempotencyKey:key}).strict();
 export const conditionLimits=z.object({allowFireDamage:z.boolean(),allowFloodDamage:z.boolean(),allowStructuralDamage:z.boolean()}).strict();
-export const policyDraft=z.object({commercialRevision:z.literal(luxuryCommercialRevision).optional(),quarterPolicyDocumentId:id.optional(),monthlyPolicyDocumentId:id.optional(),scenePolicyDocumentId:id.optional(),sceneModelDefinitionIds:offerModelIds.optional(),scarce:z.boolean().optional(),specialRestrictions:text.optional(),conditionLimits:conditionLimits.optional()}).strict();
+export const policyDraft=z.object({stockMode:z.literal('MODEL').optional(),commercialRevision:z.literal(luxuryCommercialRevision).optional(),quarterPolicyDocumentId:id.optional(),monthlyPolicyDocumentId:id.optional(),scenePolicyDocumentId:id.optional(),sceneModelDefinitionIds:offerModelIds.optional(),scarce:z.boolean().optional(),specialRestrictions:text.optional(),conditionLimits:conditionLimits.optional()}).strict();
 export const category=z.enum(['PERFORMANCE','BUSINESS']);
 const year=z.number().int().min(1900).max(2100);
 export const draftInput=commandInput.extend({

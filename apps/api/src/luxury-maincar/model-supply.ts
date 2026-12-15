@@ -74,6 +74,53 @@ export async function inspectModelCar(tx:Tx,car:StockCar,criteria:MainCarVehicle
  return {blockers,ownerName:owner?.name??null};
 }
 
+async function inspectBatch(tx:Tx,cars:StockCar[],criteria:MainCarVehicleCriteria,price:Price,window:Window,now:Date){
+ const ids=cars.map(row=>row.id);
+ const [links,usage]=await Promise.all([
+  tx.vehicleListing.findMany({where:{vehicleId:{in:ids},productVersion:{productId:price.productId}},
+   select:{vehicleId:true,productVersionId:true,visible:true,status:true,
+    subscriptionPlan:{select:{active:true}},productVersion:{select:{version:true,status:true}}}}),
+  ids.length?readSceneOccupancy(tx,ids,window.startsAt,window.endsAt):[],
+ ]);
+ const occupied=new Set(usage.filter(row=>row.start<window.endsAt&&row.end>window.startsAt).map(row=>row.vehicleId));
+ const items=[];
+ for(const car of cars){
+  const result=await inspectModelCar(tx,car,criteria,window,occupied.has(car.id),now);
+  const link=supplyLink(price,links.filter(row=>row.vehicleId===car.id));
+  if(link==='STOPPED')result.blockers.push({code:'PLAN_STOPPED',message:'履约方案已停止或隐藏',target:'supply'});
+  items.push({vehicleId:car.id,title:car.title,plateNumber:car.plateNumber,year:car.modelDefinition?.modelYear??null,
+   vehicleRevision:car.revision,shared:car.catalogPublished,excluded:car.luxurySupply?.excluded??false,
+   associated:criteria.vehicleIds.includes(car.id),link,...result});
+ }
+ return items;
+}
+
+type MatchScope={modelDefinitionIds:string[];yearMin:number;yearMax:number;vehicleIds:string[];conditionLimits?:MainCarVehicleCriteria['conditionLimits']};
+
+// Called inside the release transaction as well as its preview. Only an explicitly
+// authorized model range can expand. Listings on hold or pending manual review
+// must never be silently re-enabled while cloning an offer.
+export async function matchModelStock(tx:Tx,price:Price,scope:MatchScope,now:Date){
+ const ids=scope.modelDefinitionIds.filter(id=>price.modelDefinitionIds.includes(id));
+ const [models,cars]=await Promise.all([
+  tx.modelDefinition.findMany({where:{id:{in:ids}},select:{id:true,brand:true,name:true,modelYear:true}}),
+  tx.vehicle.findMany({where:{virtualAcceptanceScopeId:null,modelDefinitionId:{in:ids}},select:fields,orderBy:{id:'asc'}}),
+ ]);
+ const items=await inspectBatch(tx,cars,{...scope,models},price,supplyWindow(shanghaiDay(now)),now);
+ const skipped=[];
+ const vehicleIds:string[]=[];
+ for(const car of items){
+  if(car.link==='DRAFT'&&!car.associated)
+   car.blockers.push({code:'PENDING_REVIEW',message:'未确认的履约草稿，需人工核对',target:'supply'});
+  if(car.blockers.length){
+   skipped.push({id:car.vehicleId,title:car.title,plateNumber:car.plateNumber,
+    blockers:car.blockers.map(({code,message})=>({code,message}))});
+  }else vehicleIds.push(car.vehicleId);
+ }
+ ensure(vehicleIds.length<=100,409,'MAINCAR_VEHICLE_LIMIT','符合条件的车辆超过本版可登记数量，请核对履约范围');
+ return {vehicleIds,skipped};
+}
+
 // Sharing permission and model membership are independent. A read must never open
 // either the vehicle switch or a customer product or create a per-car plan.
 export async function reviewModelStock(tx:Tx,actor:StaffActor,productVersionId:string,raw:unknown,now=new Date()){
@@ -102,24 +149,8 @@ export async function reviewModelStock(tx:Tx,actor:StaffActor,productVersionId:s
  const scope=offer?policyDraft.safeParse(offer.policyDraft):null;
  const criteria={models,yearMin:offer?.yearMin??1900,yearMax:offer?.yearMax??9999,vehicleIds:offer?.vehicleIds??[],
   conditionLimits:scope?.success?scope.data.conditionLimits:undefined};
- const ids=cars.map(row=>row.id);
  const window=supplyWindow(startDate);
- const [links,usage]=await Promise.all([
-  tx.vehicleListing.findMany({where:{vehicleId:{in:ids},productVersion:{productId:price.productId}},
-   select:{vehicleId:true,productVersionId:true,visible:true,status:true,
-    subscriptionPlan:{select:{active:true}},productVersion:{select:{version:true,status:true}}}}),
-  ids.length?readSceneOccupancy(tx,ids,window.startsAt,window.endsAt):[],
- ]);
- const occupied=new Set(usage.filter(row=>row.start<window.endsAt&&row.end>window.startsAt).map(row=>row.vehicleId));
- const items=[];
- for(const car of cars){
-  const result=await inspectModelCar(tx,car,criteria,window,occupied.has(car.id),now);
-  const link=supplyLink(price,links.filter(row=>row.vehicleId===car.id));
-  if(link==='STOPPED')result.blockers.push({code:'PLAN_STOPPED',message:'履约方案已停止或隐藏',target:'supply'});
-  items.push({vehicleId:car.id,title:car.title,plateNumber:car.plateNumber,year:car.modelDefinition?.modelYear??null,
-   vehicleRevision:car.revision,shared:car.catalogPublished,excluded:car.luxurySupply?.excluded??false,
-   associated:criteria.vehicleIds.includes(car.id),link,...result});
- }
+ const items=await inspectBatch(tx,cars,criteria,price,window,now);
  return {page,pageSize,total,items,productVersionId:price.id,offerVersionId:offer?.id??null,offerStatus:offer?.status??null,
   startDate,throughDate:shanghaiDay(new Date(+window.endsAt-1))};
 }

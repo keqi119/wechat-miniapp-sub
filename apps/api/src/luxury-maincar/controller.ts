@@ -89,8 +89,8 @@ export class MainCarController{
   return this.db.serial(async tx=>reviewModelStock(tx,await staffActor(tx,req,false),id,query));
  }
  @Get('admin/luxury/maincar-releases/:id')
- releasePlan(@Param('id') id:string,@Req() req:any){
-  return this.db.serial(async tx=>previewMainCarRelease(tx,await staffActor(tx,req,false),id));
+ releasePlan(@Param('id') id:string,@Req() req:any,@Query() query:unknown){
+  return this.db.serial(async tx=>previewMainCarRelease(tx,await staffActor(tx,req,false),id,query));
  }
  @Post('admin/luxury/maincar-releases/:id')
  releaseMain(@Param('id') id:string,@Req() req:any,@Body() body:any){
