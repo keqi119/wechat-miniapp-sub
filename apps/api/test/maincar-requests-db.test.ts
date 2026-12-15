@@ -74,8 +74,15 @@ test('真实主驾商品、同键重放、车型约束与并发首车预留',{sk
    scarceVehicle:false,items:[{kind:'BASE_SUBSCRIPTION'}],
   });
   await h.post(pricePath+'/publish',{...command(successor.revision),versionId:successor.id});
-  assert.equal((await h.get('/public/luxury/maincar-offers/'+draft.id,a)).canApply,false);
+  const publicOffer='/public/luxury/maincar-offers/'+draft.id;
+  // 发布下一版价格不自动停用前版。只有人工停用才会限制新申请。
+  assert.equal((await h.get(publicOffer,a)).canApply,true);
+  const controls=pricePath+'/versions/'+price.id;
+  const paused=await h.post(controls+'/suspend',{...command(price.revision),reason:'测试暂停旧价格'});
+  assert.equal((await h.get(publicOffer,a)).canApply,false);
   await h.reject(requests,{...input,...command()},a,'MAINCAR_OFFER_UNAVAILABLE');
+  await h.post(controls+'/resume',{...command(paused.revision),reason:'测试恢复旧价格'});
+  assert.equal((await h.get(publicOffer,a)).canApply,true);
   const ids=[first.id,second.id];
   for(const id of ids)await h.post(ops+'/'+id+'/review',{...command(),decision:'IN_REVIEW',note:'已核验'});
   const assign={...command(1),vehicleId:vehicle.id,vehicleRevision:vehicle.revision,subscriptionPlanId:plan.id};

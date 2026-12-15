@@ -8,6 +8,7 @@ import {offersPath,type Offer} from './models';
 import {mainCarTerms} from './term-pricing';
 import {Gate,ReadState,useRead,directory} from './workspace';
 import {useListField} from './list-location';
+import {DisplaySettings,displayOrder,loadSettings} from './catalog-settings';
 import './term-workbench.css';
 
 type CustomerVersion={id:string;version:number;name:string;monthlyFen:number};
@@ -44,20 +45,25 @@ function useCatalogFilter(){
 function MainCatalog({refresh}:{refresh:number}){
  const filters=useCatalogFilter();
  const data=useRead(useCallback(async(signal?:AbortSignal)=>{
-  const [sources,offers,visible]=await Promise.all([mainCarProductVersions(),directory<Offer>(offersPath,'luxury.read'),liveMain(signal).catch(()=>undefined)]);
+  const [sources,offers,visible,settings]=await Promise.all([mainCarProductVersions(),directory<Offer>(offersPath,'luxury.read'),
+   liveMain(signal).catch(()=>undefined),loadSettings('MAINCAR',signal).catch(()=>undefined)]);
   const products=workbenchProductProgress(sources,offers,undefined);
   // Only the active record of each published family can contribute to saleable stock.
   const items=products.map(product=>{
    const published=product.published.filter(o=>visible?.has(o.id)).map(o=>({...o,canApply:visible!.get(o.id)!.canApply}));
+   const state=settings?.get(product.id);
+   const released=[...product.published,...product.hidden??[]];
+   const setting=state&&released.some(o=>o.id===state.versionId)?state:undefined;
    const show={...product,published};
    const row=listing(show,'catalog');
-   const label=row.offer?.models?.[0];
+   const source=released.find(o=>o.id===setting?.versionId);
+   const label=(row.offer??source)?.models?.[0];
    const title=label?[label.brand,label.name].join(' '):product.latest.name;
    const listed=visible?!!published.length:undefined;
    const ready=published.some(o=>o.canApply&&!!o.termMonthlyFees);
-   return {show,row,title,listed,ready};
-  });
-  return {items,known:!!visible&&items.reduce((n,r)=>n+r.show.published.length,0)===visible.size};
+   return {show,row,title,listed,ready,setting,source};
+  }).sort((a,b)=>displayOrder(a.setting,b.setting));
+  return {items,known:!!settings&&!!visible&&items.reduce((n,r)=>n+r.show.published.length,0)===visible.size};
  },[refresh]));
  if(!data.value)return <ReadState {...data}/>;
  const {items,known}=data.value;
@@ -69,18 +75,20 @@ function MainCatalog({refresh}:{refresh:number}){
    <th>主驾车型</th>{mainCarTerms.map(n=><th key={n}>{n} 个月<small>月费 / 保证金</small></th>)}
    <th>履约车辆<small>可用 / 关联</small></th><th>客户可见性</th><th>操作</th>
   </tr></thead><tbody>
-   {results.map(({show,row,title,listed,ready})=>{
+   {results.map(({show,row,title,listed,ready,setting,source})=>{
     const target='#luxury-product-workbench?'+new URLSearchParams({record:show.id,view:'details'});
-    const offer=row.offer,years=offer&&(offer.yearMin===offer.yearMax?offer.yearMin:offer.yearMin+'–'+offer.yearMax);
+    const offer=row.offer??source,years=offer&&(offer.yearMin===offer.yearMax?offer.yearMin:offer.yearMin+'–'+offer.yearMax);
     return <tr key={show.id}><th scope="row"><a className="lt-title" href={target}>{title}</a>
-     <small>{offer?years+' 款 · '+row.origin:show.drafts.length?'有草稿':'无展示版本'}</small></th>
+     <small>{offer?years+' 款 · '+(listed?row.origin:'商品第 '+offer.version+' 版'):show.drafts.length?'有草稿':'无展示版本'}</small></th>
      {mainCarTerms.map(n=>{const term=listed&&row.terms.find(t=>t.months===n);
       return <td className="lt-figure" key={n}>{term?<><strong>{money(term.monthlyFeeAmount)}</strong><small>{money(term.depositAmount)}</small></>:'—'}</td>;})}
      <td>{offer?<a href={inventoryLink(offer.modelDefinitionIds)}>{availability(show)}</a>:listed===false?'未上架':'待读取'}</td>
-     <td>{listed==null?'待核实':listed?'已上架':'未上架'}
+     <td>{listed==null?'待核实':listed?'已上架':setting?.visible===false?'人工下架':'未上架'}
+      {setting&&<small>{setting.recommended?'推荐 · ':''}排序 {setting.sortOrder}</small>}
       {listed&&<small>{ready?'可申请':row.label==='仅供预览'?'仅供预览 · 需统一定价':'暂不可申请 · 核对履约条件'}</small>}</td>
      <td><div className="lt-shortcuts">
       {offer&&<a href={'#luxury-product-workbench?'+new URLSearchParams({record:show.id,view:'preview',versionId:offer.productVersionId,offerVersionId:offer.id})}>预览</a>}
+      <DisplaySettings setting={setting} title={title} reload={data.retry}/>
       <a href={target}>管理产品</a>
      </div></td></tr>;
    })}
@@ -91,18 +99,20 @@ function MainCatalog({refresh}:{refresh:number}){
 function DrawCatalog({refresh}:{refresh:number}){
  const filters=useCatalogFilter();
  const data=useRead(useCallback(async(signal?:AbortSignal)=>{
-  const [packages,visible]=await Promise.all([
+  const [packages,visible,settings]=await Promise.all([
    api.request<{items:DrawPackage[]}>(blindBoxPackagesPath,{permission:'luxury.read',signal}),
-   api.request<{items:DrawItem[]}>('/public/luxury/blind-box/packages',{headers,signal,cache:'no-store'}).catch(()=>undefined)
+   api.request<{items:DrawItem[]}>('/public/luxury/blind-box/packages',{headers,signal,cache:'no-store'}).catch(()=>undefined),
+   loadSettings('DRAW',signal).catch(()=>undefined)
   ]);
   const keys=new Map(packages.items.map(row=>[row.key,row]));
   const items=[...keys.values()].map(pkg=>{
    const live=visible?.items.find(o=>o.key===pkg.key&&o.id===pkg.published?.id);
    const title=live?.name||pkg.published?.name||pkg.draft?.name||pkg.name||(pkg.key==='BUSINESS'?'顶奢商务':'性能超跑');
    const listed=visible?!!live:undefined;
-   return {pkg,live,title,listed};
-  });
-  return {items,known:!!visible&&items.filter(i=>i.live).length===visible.items.length};
+   const state=settings?.get(pkg.key);
+   return {pkg,live,title,listed,setting:state&&state.versionId===pkg.published?.id?state:undefined};
+  }).sort((a,b)=>displayOrder(a.setting,b.setting));
+  return {items,known:!!settings&&!!visible&&items.filter(i=>i.live).length===visible.items.length};
  },[refresh]));
  if(!data.value)return <ReadState {...data}/>;
  const {items,known}=data.value;
@@ -112,13 +122,18 @@ function DrawCatalog({refresh}:{refresh:number}){
   {!known&&<p className="luxury-workbench-warning">暂时无法核实小程序目录，请刷新。</p>}
   <div className="luxury-publishing-table lt-packages"><table aria-label="抽卡商品列表">
    <thead><tr><th>套餐名称</th><th>线上月费 / 保证金</th><th>随机范围</th><th>客户可见性</th><th>操作</th></tr></thead>
-   <tbody>{results.map(({pkg,live,title,listed})=>{
+   <tbody>{results.map(({pkg,live,title,listed,setting})=>{
     const link='#luxury-draw-workbench?package='+pkg.key;
     return <tr key={pkg.key}><th scope="row">{title}<small>{live?'线上第 '+live.version+' 版':pkg.published?'第 '+pkg.published.version+' 版已发布':pkg.draft?'第 '+pkg.draft.version+' 版草稿':'未配置'}</small></th>
      <td>{live?<><strong>{money(live.monthlyFen)}</strong><small>{money(live.depositFen)}</small></>:'—'}</td>
      <td>{live?live.models.length+' 款 · '+live.randomYearCount+' 条年款':'—'}</td>
-     <td>{listed==null?'待核实':listed?'已上架':'未上架'}<small>{live?live.canApply?'可申请':'申请未开放':pkg.published?'核对展示设置':'暂无发布版本'}</small></td>
-     <td><a href={link}>管理套餐</a></td>
+     <td>{listed==null?'待核实':listed?'已上架':setting?.visible===false?'人工下架':'未上架'}
+      {setting&&<small>{setting.recommended?'推荐 · ':''}排序 {setting.sortOrder}</small>}
+      <small>{live?live.canApply?'可申请':'申请未开放':pkg.published?setting?.visible===false?'可手动上架':'核对展示设置':'暂无发布版本'}</small></td>
+     <td><div className="lt-shortcuts">
+      <DisplaySettings setting={setting} title={title} reload={data.retry}/>
+      <a href={link}>管理套餐</a>
+     </div></td>
     </tr>;})}</tbody>
   </table></div>
   {!results.length&&<p className="luxury-workbench-empty">没有符合条件的抽卡商品。</p>}

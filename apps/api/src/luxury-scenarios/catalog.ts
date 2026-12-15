@@ -82,7 +82,7 @@ export async function listSceneCatalog(tx:any,query:unknown,order?:SceneCatalogu
   const selected=selectSceneOfferModels(allowed,snapshot);
   return !!selected&&(!offerFilters.modelDefinitionId||selected.modelDefinitionIds.includes(offerFilters.modelDefinitionId));
  };
- const {rows,...page}=await listCatalogRows(tx,offerFilters,false,include);
+ const {rows,...page}=await listCatalogRows(tx,offerFilters,false,include,'SCENE');
  const snapshots=rows.map(row=>sceneCatalogSnapshot(row,allowed));
  const [calendar,covers]=await Promise.all([publishedCalendar(tx),readOfferCoverImages(tx,snapshots)]);
  const items=[];

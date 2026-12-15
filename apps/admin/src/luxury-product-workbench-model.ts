@@ -49,7 +49,7 @@ export function workbenchSourceState(versions:Row[]|undefined){
 }
 
 type SourceVersion = {id:string;productId:string;businessKind:string;version:number};
-type OfferVersion = {id:string;offerId?:string;version:number;productVersionId:string;status:string;canApply:boolean};
+type OfferVersion = {catalogState?:'HIDDEN'|'VISIBLE'|'HISTORY';id:string;offerId?:string;version:number;productVersionId:string;status:string;canApply:boolean};
 type Availability = 'UNKNOWN'|'UNPUBLISHED'|'AVAILABLE'|'UNAVAILABLE';
 
 export function workbenchProductProgress<S extends SourceVersion,O extends OfferVersion>(sources:S[],offers:O[]|undefined,scenes:{id:string;availableActions:string[]}[]|undefined){
@@ -70,10 +70,12 @@ export function workbenchProductProgress<S extends SourceVersion,O extends Offer
  return [...groups].map(([id,versions])=>{
   versions.sort((a,b)=>b.version-a.version);
   const sourceIds=new Set(versions.map(source=>source.id));
-  const live=[...published.values()].filter(offer=>sourceIds.has(offer.productVersionId));
+  const released=[...published.values()].filter(offer=>sourceIds.has(offer.productVersionId));
+  const hidden=released.filter(offer=>offer.catalogState==='HIDDEN');
+  const live=released.filter(offer=>!offer.catalogState||offer.catalogState==='VISIBLE');
   const drafts=[...latest.values()].filter(offer=>offer.status==='DRAFT'&&sourceIds.has(offer.productVersionId));
   const mainCar:Availability=!offers?'UNKNOWN':!live.length?'UNPUBLISHED':live.some(offer=>offer.canApply)?'AVAILABLE':'UNAVAILABLE';
-  const scene:Availability=!offers?'UNKNOWN':!live.length?'UNPUBLISHED':!scenes?'UNKNOWN':live.some(offer=>openScenes.has(offer.id))?'AVAILABLE':'UNAVAILABLE';
-  return {id,versions,latest:versions[0],published:live,drafts,mainCar,scene};
+  const scene:Availability=!offers?'UNKNOWN':!released.length?'UNPUBLISHED':!scenes?'UNKNOWN':released.some(offer=>openScenes.has(offer.id))?'AVAILABLE':'UNAVAILABLE';
+  return {id,versions,latest:versions[0],published:live,drafts,mainCar,scene,...(hidden.length?{hidden}:{})};
  });
 }

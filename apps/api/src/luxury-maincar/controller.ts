@@ -5,6 +5,7 @@ import {albumScope,readAlbum,changeAlbum,uploadAlbumImage,readAlbumImage,publicA
 import {registerApplicationNotices} from './application-notices';
 import {registerMainCarR4Drafts} from './r4-registration';
 import {readLuxuryPlatformReadiness} from './platform-readiness';
+import {readCatalogSettings,saveCatalogSetting,mainCarCatalogState} from './catalog-settings';
 import {Db} from '../common/db';
 import {ensure} from '../common/errors';
 import {resolveCustomerBusinessScope,requireBusinessKind,luxuryAppId} from '../business-scope/policy';
@@ -81,6 +82,14 @@ export class MainCarController{
  }
  @Get('admin/luxury/maincar-readiness')
  platformReadiness(@Req() req:any){return this.db.serial(async tx=>{await staffActor(tx,req,false);return readLuxuryPlatformReadiness(tx);});}
+ @Get('admin/luxury/catalog-settings')
+ catalogSettings(@Query() query:any,@Req() req:any){
+  return this.db.serial(async tx=>readCatalogSettings(tx,await staffActor(tx,req,false),query));
+ }
+ @Post('admin/luxury/catalog-settings')
+ saveCatalog(@Body() body:any,@Req() req:any){
+  return this.db.serial(async tx=>saveCatalogSetting(tx,await staffActor(tx,req,true),body));
+ }
  @Get('public/luxury/maincar-offers')
  publicList(@Query() query:any,@Req() req:any){publicScope(req);return this.db.serial(tx=>listMainCarOffers(tx,query,false));}
  @Get('public/luxury/maincar-offers/:id')
@@ -98,9 +107,11 @@ export class MainCarController{
    if(req)await staffActor(tx,req,false);
    const row=await tx.mainCarOfferVersion.findFirst({where:{id,...(req?{}:{status:'PUBLISHED'})}});
    ensure(row,404,'NOT_FOUND','商品不存在');
-   const offer=offerDto(row,await offerAvailable(tx,row),!!req);
+   const catalogState=row.status==='PUBLISHED'?(await mainCarCatalogState(tx))(row.id):undefined;
+   if(!req)ensure(catalogState==='VISIBLE',404,'NOT_FOUND','商品不存在');
+   const offer=offerDto(row,catalogState==='VISIBLE'&&await offerAvailable(tx,row),!!req);
    const publishedTerms=(await publishedTermMap(tx,[row])).get(row.id);
-   if(req)return {...offer,...(publishedTerms?{publishedTerms}:{})};
+   if(req)return {...offer,...(catalogState?{catalogState}:{}),...(publishedTerms?{publishedTerms}:{})};
    const snapshot=catalogSnapshot(row);
    const [covers,sceneModelCoverImages,albums]=await Promise.all([
     readOfferCoverImages(tx,snapshot?[snapshot]:[]),

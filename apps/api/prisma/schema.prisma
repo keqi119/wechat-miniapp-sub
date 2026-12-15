@@ -5116,6 +5116,19 @@ model LuxuryAlbumImage {
  @@unique([scopeKey,sha256])
 }
 
+// Customer-facing controls belong to the product or package, never to a price or VIN.
+model LuxuryCatalogSetting {
+  line        String
+  subjectId   String
+  revision    Int
+  visible     Boolean
+  recommended Boolean
+  sortOrder   Int
+  updatedBy   String
+  updatedAt   DateTime @updatedAt
+  @@id([line,subjectId])
+}
+
 model MainCarOfferVersion {
  scenarioBookings LuxuryScenarioBooking[]
  id String @id @default(cuid())

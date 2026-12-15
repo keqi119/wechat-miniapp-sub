@@ -1,0 +1,21 @@
+.lt-shortcuts .lc-edit{margin:0;padding:0;background:transparent;min-height:0;height:auto;border:none;box-shadow:none;color:#1469cf;line-height:inherit;font:inherit;cursor:pointer}
+.lt-shortcuts .lc-edit:hover{text-decoration:underline}
+dialog.lc-dialog{position:fixed;inset:0;margin:auto;z-index:20;width:min(428px,calc(100vw - 32px));max-height:calc(100dvh - 36px);border:1px solid #d9e2ee;border-radius:10px;padding:0;background:#fff;color:#162c4a;box-shadow:0 14px 60px #00193630;box-sizing:border-box}
+.lc-dialog::backdrop{background:rgba(5,22,43,.32)}
+.lc-dialog form{display:block;margin:0;padding:0}
+.lc-dialog form>header{display:flex;flex-direction:column;align-items:flex-start;gap:4px;border-bottom:1px solid #e3eaf1;padding:18px 22px 15px;text-align:left;white-space:normal}
+.lc-dialog header strong{color:#142943;font-size:17px;font-weight:600}
+.lc-dialog header span{color:#516781;font-size:13px;overflow-wrap:anywhere}
+.lc-dialog fieldset{padding:0;margin:18px 22px 12px;min-width:0;border:none;text-align:left;font-size:14px}
+.lc-dialog fieldset legend{padding:0;margin:0 0 10px;font-weight:600}
+.lc-dialog .lc-choice,.lc-dialog .lc-order{display:flex;flex-wrap:wrap;align-items:center;gap:10px 30px}
+.lc-dialog .lc-order{justify-content:space-between;gap:10px;margin-top:18px}
+.lc-dialog fieldset label{color:#162c4a;font:inherit;display:inline-flex;align-items:center;gap:7px;cursor:pointer;width:auto}
+.lc-dialog fieldset input:is([type=checkbox],[type=radio]){min-width:0;width:15px;height:15px;accent-color:#1469cf;cursor:pointer;margin:0}
+.lc-dialog fieldset input[type=number]{min-width:0;width:96px;border:1px solid #c3d0e0;border-radius:5px;height:32px;padding:3px 8px;color:#17263c}
+.lc-dialog form p{font-size:13px;color:#57708b;max-width:100%;white-space:normal;line-height:1.65;margin:10px 0 0}
+.lc-dialog form [role=alert]{color:#b43220;white-space:normal;margin:10px 22px}
+.lc-dialog form footer{padding:12px 22px 18px;display:flex;justify-content:flex-end;gap:10px}
+.lc-dialog form footer .lc-hide:not(:disabled){background:#b73321;border-color:#b73321;color:#fff}
+.lc-dialog form footer button{min-height:32px}
+.lc-dialog form footer button:disabled{opacity:.54}

@@ -17,6 +17,7 @@ import {requirePublicationReady} from '../vehicles/publish-readiness';
 import {draftInput,publishInput,offerQuery} from './types';
 import {buildMainCarSnapshot,assertMainCarSnapshot,sceneModelsFromIds} from './policy';
 import {eligibleMainCarStock} from './holds';
+import {mainCarCatalogState,visibleMainCarVersions} from './catalog-settings';
 import {publishedTermMap} from './published-terms';
 import {catalogSnapshot,offerDto,MainCarOfferDto} from './views';
 import {readOfferCoverImages} from './cover-image';
@@ -179,13 +180,32 @@ export async function voidMainCarDraft(tx:any,actor:StaffActor,raw:unknown):Prom
   return offerDto(updated,false,true);
  });
 }
-export async function listCatalogRows(tx:any,raw:unknown,staff:boolean,includeSnapshot?:(snapshot:ReturnType<typeof assertMainCarSnapshot>)=>boolean):Promise<{rows:any[];total:number;page:number;pageSize:number}>{
+export async function listCatalogRows(tx:any,raw:unknown,staff:boolean,includeSnapshot?:((snapshot:ReturnType<typeof assertMainCarSnapshot>)=>boolean),surface:'MAINCAR'|'SCENE'='MAINCAR'):Promise<{rows:any[];total:number;page:number;pageSize:number}>{
  const {page,pageSize,status,category,modelDefinitionId}=offerQuery.parse(raw);
  const where={...(category?{category}:{}),...(modelDefinitionId?{modelDefinitionIds:{has:modelDefinitionId}}:{}),status:staff?(status??{in:['DRAFT','PUBLISHED']}):'PUBLISHED'};
  const orderBy=[{createdAt:'desc'},{id:'desc'}],offset=(page-1)*pageSize;
  if(staff){
   const rows=await tx.mainCarOfferVersion.findMany({where,orderBy,skip:offset,take:pageSize});
   return {rows,total:await tx.mainCarOfferVersion.count({where}),page,pageSize};
+ }
+ // A main-car display decision must not remove a scene entitlement. Scene callers
+ // supply their own scope and retain the scene catalogue's existing selection rules.
+ if(surface==='MAINCAR'){
+  const ids=await visibleMainCarVersions(tx);
+  const rows:any[]=[];let total=0;
+  for(let i=0;i<ids.length;i+=100){
+   const pageIds=ids.slice(i,i+100);
+   const batch=await tx.mainCarOfferVersion.findMany({where:{...where,id:{in:pageIds}}});
+   const mapped=new Map<string,any>(batch.map((row:any)=>[row.id,row]));
+   for(const id of pageIds){
+    const row=mapped.get(id);
+    const snapshot=row&&catalogSnapshot(row);
+    if(!snapshot||includeSnapshot&&!includeSnapshot(snapshot))continue;
+    if(total>=offset&&rows.length<pageSize)rows.push(row);
+    total++;
+   }
+  }
+  return {rows,total,page,pageSize};
  }
  // Filter latest versions first, then skip corrupt frozen snapshots before counting or paging.
  const latest=await tx.mainCarOfferVersion.groupBy({by:['offerId'],where:{status:'PUBLISHED'},_max:{version:true}});
@@ -207,9 +227,12 @@ export async function listMainCarOffers(tx:any,raw:unknown,staff:boolean){
  const {rows,...page}=await listCatalogRows(tx,raw,staff);
  const snapshots=staff?[]:rows.map(catalogSnapshot).filter(snapshot=>snapshot!==null);
  const [published,covers,albums]=await Promise.all([publishedTermMap(tx,rows),staff?undefined:readOfferCoverImages(tx,snapshots),publicAlbums(tx,snapshots)]);
+ const state=staff?await mainCarCatalogState(tx):undefined;
  const items=await Promise.all(rows.map(async(row:any)=>{
   const availableVehicleIds=staff&&row.status==='PUBLISHED'?[] as string[]:undefined;
-  const offer={...offerDto(row,await offerAvailable(tx,row,undefined,undefined,false,availableVehicleIds),staff),
+  const catalogState=state&&row.status==='PUBLISHED'?state(row.id):undefined;
+  const available=await offerAvailable(tx,row,undefined,undefined,false,availableVehicleIds);
+  const offer={...offerDto(row,available&&(!staff||catalogState==='VISIBLE'),staff),...(catalogState?{catalogState}:{}),
     ...(availableVehicleIds?{availableVehicleIds}:{})};
   const terms=published.get(row.id);
   return covers?{...offer,...(terms?{publishedTerms:terms}:{}),...(albums.has(row.id)?{album:albums.get(row.id)}:{}),coverImageUrl:covers.get(row.id)??null}:terms?{...offer,publishedTerms:terms}:offer;
