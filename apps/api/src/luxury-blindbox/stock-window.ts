@@ -18,7 +18,7 @@ export async function readBlindBoxWindowStock(
    ...(vehicleId?{id:vehicleId}:{}),modelDefinitionId:{in:stockModelIds(window)},virtualAcceptanceScopeId:null,status:'PUBLISHED',catalogPublished:true,
    reservedOrderId:null,assignments:{none:{status:'ACTIVE'}},
    operationalRestrictions:{none:{status:'ACTIVE',scopes:{has:'ALLOCATION'}}},
-   OR:[{holdId:null},...(ownHold?[{id:ownHold.vehicleId,holdId:ownHold.id}]:[])],
+   OR:[{holdId:null,luxurySupply:{isNot:{excluded:true}}},...(ownHold?[{id:ownHold.vehicleId,holdId:ownHold.id}]:[])],
   },
   select:{id:true,modelDefinitionId:true,modelDefinition:{select:{modelYear:true}}},
   orderBy:{id:'asc'},

@@ -620,6 +620,7 @@ model ModelDefinition {
  vehicles Vehicle[]
 }
 model Vehicle {
+ luxurySupply LuxuryVehicleSupply?
  mainCarRequests MainCarRequest[]
  virtualAcceptanceScopeId String? @unique
  virtualAcceptanceScope VirtualAcceptanceScope? @relation(fields:[virtualAcceptanceScopeId],references:[id],onDelete:Restrict)
@@ -5127,6 +5128,17 @@ model LuxuryCatalogSetting {
   updatedBy   String
   updatedAt   DateTime @updatedAt
   @@id([line,subjectId])
+}
+
+// Manual hold on NEW luxury supply only. No row means the existing eligibility rules apply.
+model LuxuryVehicleSupply {
+ vehicleId  String @id
+ vehicle    Vehicle @relation(fields:[vehicleId],references:[id],onDelete:Restrict)
+ revision   Int
+ excluded   Boolean
+ reason     String
+ updatedBy  String
+ updatedAt  DateTime @updatedAt
 }
 
 model MainCarOfferVersion {

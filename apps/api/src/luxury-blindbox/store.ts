@@ -182,7 +182,7 @@ export function blindBoxDrawStore(tx:Tx,points?:BlindBoxPoints):DrawStore{
    }
    const hold=await tx.vehicleHold.create({data:{kind:blindBoxKind,orderId:allocation.orderId,vehicleId:vehicle.vehicleId,blindBoxAllocationId:allocation.id}});
    const claimed=await tx.vehicle.updateMany({
-    where:{id:vehicle.vehicleId,status:'PUBLISHED',catalogPublished:true,holdId:null,reservedOrderId:null},
+    where:{id:vehicle.vehicleId,status:'PUBLISHED',catalogPublished:true,luxurySupply:{isNot:{excluded:true}},holdId:null,reservedOrderId:null},
     data:{holdId:hold.id,revision:{increment:1}},
    });
    ensure(claimed.count===1,409,'BLIND_BOX_STOCK_CHANGED','实车档期已变化，请重新核对候选');

@@ -48,6 +48,7 @@ async function inspectVehicle(tx:any,id:string,criteria:MainCarVehicleCriteria,p
  if(!assessed)blockers.push({code:'MAINCAR_CONDITION_REQUIRED',message:'请先完成车辆车况核验'});
  if(assessed&&criteria.conditionLimits&&!withinLimits)blockers.push({code:'MAINCAR_VEHICLE_MISMATCH',message:'已核验车况超出该商品的车况限制'});
  if(!['PUBLISHED','RESERVED','IN_USE'].includes(vehicle.status))blockers.push({code:'VEHICLE_NOT_ACTIVATED',message:'车辆尚未激活或当前状态不可履约'});
+ if(vehicle.luxurySupply?.excluded)blockers.push({code:'LUXURY_SUPPLY_EXCLUDED',message:'车辆已人工排除，请核对豪车库存'});
  if(!vehicle.catalogPublished)blockers.push({code:'MAINCAR_STOCK_DISABLED',message:'共享车源尚未启用'});
  if(vehicle.holdId||vehicle.reservedOrderId||['RESERVED','IN_USE'].includes(vehicle.status))blockers.push({code:'VEHICLE_UNAVAILABLE',message:'车辆已被预留或在用，请改选当前可用车源'});
  await check(blockers,()=>requireVehicleUnrestricted(tx,vehicle.id,'ALLOCATION'));

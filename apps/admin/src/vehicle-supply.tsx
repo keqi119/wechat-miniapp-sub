@@ -3,6 +3,7 @@ import {api,ApiError,can} from './core';
 import {CommandBoundary} from './domain-ui';
 import {GuidanceLink,resourceHref} from './guidance-link';
 import {goodsAccess} from './goods-model';
+import {VehicleLuxurySupply} from './vehicle-luxury-supply';
 import {VehicleProductSlots} from './vehicle-product-slots';
 import {checkSupplyVehicle,type supplyTarget} from './vehicle-supply-model';
 import {ErrorNotice,Loading} from './ui';
@@ -19,6 +20,7 @@ export function VehicleSupplyDesk({target}:{target:Destination}){
 function VehicleSupplyBody({target:{vehicleId,line,versionId}}:{target:Exclude<Destination,'invalid'>}){
  const [car,setCar]=useState<ReturnType<typeof checkSupplyVehicle>>(),[error,setError]=useState<unknown>();
  const [tick,setTick]=useState(0),[pending,setPending]=useState(true),[frozen,setFrozen]=useState(false);
+ const [adjusting,setAdjusting]=useState(false);
  const luxury=line==='LUXURY_MAINCAR';
  const refresh=()=>{setPending(true);setTick(n=>n+1);};
  useEffect(()=>{
@@ -38,7 +40,7 @@ function VehicleSupplyBody({target:{vehicleId,line,versionId}}:{target:Exclude<D
  return <section className="vehicle-supply-desk">
   <header><h1>{luxury?'共享车源管理':'按车管理'}</h1>
    {car?<strong>{car.title} · {car.plateNumber||'未登记车牌'}</strong>:null}
-   <div>{frozen?<span role="status">请先核对当前操作结果</span>:<>
+   <div>{frozen||adjusting?<span role="status">请先核对当前操作结果</span>:<>
     <GuidanceLink href={luxury?'#luxury-inventory':'#goods'}>{luxury?'返回豪车库存':'返回商品列表'}</GuidanceLink>
     <GuidanceLink href={resourceHref('vehicles',vehicleId,'overview')}>车辆档案</GuidanceLink>
     <button className="button" onClick={refresh} disabled={pending}>刷新车辆</button>
@@ -46,7 +48,9 @@ function VehicleSupplyBody({target:{vehicleId,line,versionId}}:{target:Exclude<D
   </header>
   {pending&&!car?<Loading label="读取车辆资料"/>:null}
   {error?<ErrorNotice error={error} retry={refresh}/>:null}
-  {car?<CommandBoundary disabled={pending||!!error}>
+  {car&&luxury?<VehicleLuxurySupply vehicleId={vehicleId} vehicleRevision={car.revision} refreshKey={tick}
+   disabled={pending||!!error||frozen} freeze={setAdjusting} reload={refresh}/>:null}
+  {car?<CommandBoundary disabled={pending||!!error||adjusting}>
    <VehicleProductSlots vehicleId={vehicleId} vehicleStatus={car.status} vehicleRevision={car.revision}
     fixedLine={line} targetVersionId={versionId} refreshKey={car.revision} layout="workspace"
     onFrozenChange={setFrozen} onVehicleUpdated={refresh}/>

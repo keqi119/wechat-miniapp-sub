@@ -82,7 +82,7 @@ export async function prepareBlindBoxRotation(tx:Tx,orderId:string,input:Rotatio
  const row=existing?await tx.luxuryBlindBoxAllocation.update({where:{id:existing.id,status:'CANCELLED'},data}):
   await tx.luxuryBlindBoxAllocation.create({data});
  await tx.vehicleHold.create({data:{id:holdId,vehicleId:fallback.id,kind:blindBoxKind,orderId,blindBoxAllocationId:row.id}});
- const claimed=await tx.vehicle.updateMany({where:{id:fallback.id,status:'PUBLISHED',catalogPublished:true,holdId:null,reservedOrderId:null},
+ const claimed=await tx.vehicle.updateMany({where:{id:fallback.id,status:'PUBLISHED',catalogPublished:true,luxurySupply:{isNot:{excluded:true}},holdId:null,reservedOrderId:null},
   data:{holdId,revision:{increment:1}}});
  ensure(claimed.count===1,409,'BLIND_BOX_STOCK_CHANGED','轮换车源档期已变化，请重新核对');
  await audit(tx,actorId,'BLIND_BOX_ROTATION_PREPARED','luxury-blind-box-allocations',row.id,{

@@ -40,7 +40,7 @@ export async function holdDesignation(tx:Tx,orderId:string,id:string,actor:strin
  for(const leg of source.legs){
   const vehicleId=leg.stock.id;
   const change=await tx.vehicle.updateMany({where:{id:vehicleId,modelDefinitionId:leg.stock.modelId,status:'PUBLISHED',
-   catalogPublished:true,virtualAcceptanceScopeId:null,reservedOrderId:null,holdId:null,assignments:{none:{status:'ACTIVE'}}},
+   catalogPublished:true,luxurySupply:{isNot:{excluded:true}},virtualAcceptanceScopeId:null,reservedOrderId:null,holdId:null,assignments:{none:{status:'ACTIVE'}}},
    data:{holdId:leg.holdId,revision:{increment:1}}});
   ensure(change.count===1,409,'BLIND_BOX_DESIGNATED_STOCK_CHANGED','两程车源有变化，请重新核对');
   await tx.vehicleHold.create({data:{id:leg.holdId,kind:designationHoldKind,vehicleId,orderId,designationOfferId:row.id,
