@@ -22,7 +22,7 @@ async function setup(failure:Failure,{readbackFailure=false}={}){
   if(req.method()!=='GET'){
    assert.equal(path,'/admin/goods');const body=req.postDataJSON();writes.push(body);assert.equal(req.headers()['x-csrf-token'],'synthetic');
    if(writes.length===1&&(failure==='409'||failure==='422'))return route.fulfill({status:Number(failure),json:{error:{code:failure==='409'?'REVISION_CONFLICT':'VALIDATION',message:'明确拒绝，合成测试'}}});
-   value={id:'saved',vehicleId:'car',productVersionId:body.productVersionId,subscriptionPlanId:'plan',revision:0,status:'DRAFT',visible:body.visible,recommended:body.recommended,sortOrder:body.sortOrder,vehicle:{id:'car',title:'合成车辆'},productVersion:{id:body.productVersionId,version:1,name:body.productVersionId==='a'?'产品A':'产品B',status:'PUBLISHED'},plan:{id:'plan',name:'合成计划',months:12,monthlyFeeAmount:250000,mileagePerMonthKm:1500,excessMileagePriceAmount:150,energyDescription:'自付',conditions:'合成条件',benefits:[]}};
+   value={id:'saved',vehicleId:'car',productVersionId:body.productVersionId,subscriptionPlanId:'plan',revision:0,status:'DRAFT',visible:body.visible,recommended:body.recommended,sortOrder:body.sortOrder,vehicle:{id:'car',title:'合成车辆'},productVersion:{id:body.productVersionId,version:1,name:body.productVersionId==='a'?'产品A':'产品B',status:'PUBLISHED',businessKind:'STANDARD_SUBSCRIPTION',vehicleIds:['car'],modelDefinitionIds:[]},plan:{id:'plan',name:'合成计划',months:12,monthlyFeeAmount:250000,mileagePerMonthKm:1500,excessMileagePriceAmount:150,energyDescription:'自付',conditions:'合成条件',benefits:[]}};
    if(writes.length===1){if(failure==='network')return route.abort('failed');if(failure==='500')return route.fulfill({status:500,json:{error:{code:'INTERNAL',message:'合成服务异常'}}});if(failure==='invalid')return route.fulfill({json:{}});if(failure==='empty')return route.fulfill({status:204});if(failure==='wrong-source')return route.fulfill({json:{...value,vehicleId:'other',vehicle:{id:'other',title:'错误车辆'}}});}
    return route.fulfill({json:value});
   }
@@ -31,7 +31,7 @@ async function setup(failure:Failure,{readbackFailure=false}={}){
   if(/^\/admin\/vehicles\/[^/]+\/photos$/.test(path))return route.fulfill({json:{vehicleId:path.split('/')[3],vehicleRevision:0,coverFileId:null,mediaFileIds:[],items:[]}});
   if(/^\/admin\/vehicles\/[^/]+\/inspections$/.test(path))return route.fulfill({json:{vehicleId:path.split('/')[3],items:[]}});
   if(path==='/admin/goods/saved')return route.fulfill({json:value});if(path==='/admin/vehicles/car')return route.fulfill({json:{id:'car',title:'合成车辆'}});
-  if(path==='/admin/products')return route.fulfill({json:{items:[{id:'product-a',versions:[{id:'a',version:1,name:'产品A',status:'PUBLISHED'}]},{id:'product-b',versions:[{id:'b',version:1,name:'产品B',status:'PUBLISHED'}]}],total:2,page:1,pageSize:100}});
+  if(path==='/admin/products')return route.fulfill({json:{items:[{id:'product-a',versions:[{id:'a',version:1,name:'产品A',status:'PUBLISHED',businessKind:'STANDARD_SUBSCRIPTION',vehicleIds:['car'],modelDefinitionIds:[]}]},{id:'product-b',versions:[{id:'b',version:1,name:'产品B',status:'PUBLISHED',businessKind:'STANDARD_SUBSCRIPTION',vehicleIds:['car'],modelDefinitionIds:[]}]}],total:2,page:1,pageSize:100}});
   throw Error('Unexpected route '+path);
  });
  await page.goto(origin);await page.getByRole('button',{name:'新增产品卡槽',exact:true}).click();await page.getByLabel('产品版本',{exact:true}).selectOption('a');return{page,writes,reads,errors};

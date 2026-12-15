@@ -12,8 +12,8 @@ import {dailyRentDescription,mainCarR4Documents,workbenchRuleHref} from '../luxu
 import {GuidanceLink} from '../guidance-link';
 import {BlindBoxLaunchReview} from './blind-box-launch';
 
-export function LuxuryProductWorkbench(){return <Gate><SourceWorkbench/></Gate>;}
-function SourceWorkbench(){
+export function LuxuryProductWorkbench({center=false}:{center?:boolean}){return <Gate><SourceWorkbench center={center}/></Gate>;}
+function SourceWorkbench({center}:{center:boolean}){
  const [hash,setHash]=useState(()=>window.location.hash);
  useEffect(()=>{const read=()=>setHash(window.location.hash);window.addEventListener('hashchange',read);window.addEventListener('process-location',read);return()=>{window.removeEventListener('hashchange',read);window.removeEventListener('process-location',read);};},[]);
  const params=new URLSearchParams(hash.split('?')[1]),recordId=params.get('record');
@@ -24,34 +24,44 @@ function SourceWorkbench(){
   params.delete('versionId');
   params.delete('offerVersionId');
   if(id){params.set('record',id);params.set('view','new-version');}
-  else {params.delete('record');params.delete('view');}
+  else {params.delete('record');if(center)params.set('view','create');else params.delete('view');}
   window.location.hash='#luxury-product-workbench?'+params;
  };
  const user=api.session?.user,rights=mainCarRights(user),canReadSources=can(user?.permissions||[],'products.read');
  const canDraft=rights.source&&canReadSources;
+ const blindBox=hash.split('?')[0]==='#luxury-draw-workbench'||params.get('line')==='blind-box';
  const q=useQueue<Offer>(offersPath,'',1,{intentScope:'pricing'});
  const [albumLocked,setAlbumLocked]=useState(false);
  const [offerLocked,setOfferLocked]=useState(false),locked=q.locked||offerLocked||albumLocked;
- const blindBox=params.get('line')==='blind-box';
  const [dirty,markDirty]=useState(false);
- const leaveEditor=()=>!dirty||window.confirm((blindBox?'套餐':'定价')+'有未保存的修改，确认放弃这些修改？');
+ const leaveEditor=()=>{
+  if(!dirty)return true;
+  if(!window.confirm((blindBox?'套餐':'定价')+'有未保存的修改，确认放弃这些修改？'))return false;
+  markDirty(false);return true;
+ };
  useEffect(()=>{
   if(!dirty)return;
   const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue='';};
+  const navigating=(e:MouseEvent)=>{
+   if(!center||e.defaultPrevented||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.button!==0)return;
+   const a=(e.target as Element)?.closest<HTMLAnchorElement>('a[href]');
+   if(a&&a.target!=='_blank'&&a.hash&&a.hash!==window.location.hash&&!leaveEditor()){e.preventDefault();e.stopPropagation();}
+  };
   window.addEventListener('beforeunload',warn);
-  return ()=>window.removeEventListener('beforeunload',warn);
- },[dirty]);
+  document.addEventListener('click',navigating);
+  return ()=>{window.removeEventListener('beforeunload',warn);document.removeEventListener('click',navigating);};
+ },[dirty,center,blindBox]);
  return <section className="luxury-admin luxury-workbench-host">
-  <header><div><h1>豪车产品工作台</h1></div><div className="luxury-admin-actions"><button className="button" disabled={locked} onClick={()=>{if(leaveEditor())q.refresh();}}>刷新工作台</button>
-   {canReadSources&&!blindBox?<a className="button" href={productWarehouseHref('LUXURY',recordId||undefined)} aria-disabled={locked} onClick={event=>{if(locked||!leaveEditor())event.preventDefault();}}>返回豪车产品仓库</a>:null}
+  <header><div><h1>{center?blindBox?'豪车抽卡订阅':'豪车主驾订阅':'豪车产品工作台'}</h1></div><div className="luxury-admin-actions"><button className="button" disabled={locked} onClick={()=>{if(leaveEditor())q.refresh();}}>刷新工作台</button>
+   {canReadSources&&!blindBox?<a className="button" href={productWarehouseHref('LUXURY',recordId||undefined)} aria-disabled={locked} onClick={event=>{if(locked||!center&&!leaveEditor())event.preventDefault();}}>{center?'历史版本':'返回豪车产品仓库'}</a>:null}
 
   </div></header>
   {q.notice}
-  <nav className="luxury-workbench-row-actions" aria-label="豪车产品线">
+  {!center&&<nav className="luxury-workbench-row-actions" aria-label="豪车产品线">
    <a className={'button '+(!blindBox?'primary':'')} href="#luxury-product-workbench" aria-current={!blindBox?'page':undefined} aria-disabled={locked} onClick={event=>{if(locked||!leaveEditor())event.preventDefault();}}>主驾订阅</a>
    <a className={'button '+(blindBox?'primary':'')} href="#luxury-product-workbench?line=blind-box" aria-current={blindBox?'page':undefined} aria-disabled={locked} onClick={event=>{if(locked||!leaveEditor())event.preventDefault();}}>随机抽卡订阅</a>
-  </nav>
-  {blindBox?<BlindBoxLaunchReview onDirty={markDirty} refreshVersion={q.refreshVersion} write={rights.write} locked={locked} onLockedChange={setOfferLocked}/>:<LuxuryWorkbenchOverview leaveEditor={leaveEditor} albumDisabled={q.locked||offerLocked} guardAlbum={setAlbumLocked} section={section} recordId={editRecordId} refreshVersion={q.refreshVersion} locked={locked} canDraft={canDraft} canOffer={rights.write} onPricingRecord={selectSource} executePricing={q.execute}
+  </nav>}
+  {blindBox?<BlindBoxLaunchReview center={center} onDirty={markDirty} refreshVersion={q.refreshVersion} write={rights.write} locked={locked} onLockedChange={setOfferLocked}/>:<LuxuryWorkbenchOverview center={center} leaveEditor={leaveEditor} albumDisabled={q.locked||offerLocked} guardAlbum={setAlbumLocked} section={section} recordId={editRecordId} refreshVersion={q.refreshVersion} locked={locked} canDraft={canDraft} canOffer={rights.write} onPricingRecord={selectSource} executePricing={q.execute}
    savedProductId={q.completedAction?.source&&!q.completedAction.sourcePublication?q.completedResultId:undefined}
    pricing={canDraft?editRecordId?<SourceVersionEditor onDirty={markDirty} key={editRecordId+':'+q.refreshVersion} id={editRecordId} execute={q.execute} locked={locked}/>:<SourceEditor onDirty={markDirty} key={q.refreshVersion} execute={q.execute} locked={locked}/>:<p>当前账号的权限仅支持查阅所授权的豪车产品资料。</p>}
    offers={(selection,opened)=><Products embedded {...selection} onCommitted={id=>{q.refresh();if(id)opened(id);}} onLockedChange={setOfferLocked}/>}/>}

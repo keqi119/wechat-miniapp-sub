@@ -8,7 +8,7 @@ let browser:Browser,output:{fileName:string;code?:string;source?:string;isEntry?
 const version={id:'v1',productId:'p1',version:1,revision:1,name:'合成主驾产品',status:'PUBLISHED',businessKind:'LUXURY_MAINCAR',configurationVersion:1,publishedBy:'reviewer',publishedAt:'2026-11-26',monthlyFeeAmount:2450000,excessMileagePriceAmount:725,energyDescription:'能源费用据实自理',conditions:'合成适用条件',vehicleIds:[],modelDefinitionIds:['m1'],scarceVehicle:undefined as boolean|undefined};
 const offer={id:'o1',offerId:'offer1',version:1,revision:1,title:'合成主驾商品',status:'DRAFT',description:'合成资料',category:'BUSINESS',yearMin:2026,yearMax:2026,conditionStandard:'合成车况',productVersionId:'v1',modelDefinitionIds:['m1'],vehicleIds:['c1'],policyDraft:{conditionLimits:{allowFireDamage:false,allowFloodDamage:false,allowStructuralDamage:false},specialRestrictions:'无',sceneModelDefinitionIds:[] as string[]}};
 before(async()=>{
- const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {api} from '/src/core';import {LuxuryProductWorkbench} from '/src/luxury/products';import '/src/style.css';import '/src/domain-ui.css';import '/src/ninda-brand.css';api.setSession({user:{id:'staff',username:'synthetic',role:'OPERATIONS',permissions:['*']},csrfToken:'synthetic'});createRoot(document.getElementById('root')).render(<main style={{padding:20}}><LuxuryProductWorkbench/></main>);`;
+ const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {api} from '/src/core';import {ProductCatalog} from '/src/luxury/product-catalog';import {LuxuryProductWorkbench} from '/src/luxury/products';import '/src/style.css';import '/src/domain-ui.css';import '/src/ninda-brand.css';api.setSession({user:{id:'staff',username:'synthetic',role:'OPERATIONS',permissions:['*']},csrfToken:'mock'});const key=location.hash.slice(1).split('?')[0];createRoot(document.getElementById('root')).render(<main style={{padding:20}}>{key.endsWith('-catalog')?<ProductCatalog draw={key==='luxury-draw-catalog'}/>:<LuxuryProductWorkbench center={location.hash.includes('center=1')}/>}</main>);`;
  const result=await build({configFile:false,root:fileURLToPath(new URL('..',import.meta.url)),logLevel:'silent',define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api')},plugins:[{name:'luxury-framework-test',resolveId:id=>id==='virtual:framework.tsx'?id:undefined,load:id=>id==='virtual:framework.tsx'?entry:undefined}],build:{write:false,minify:false,rolldownOptions:{input:'virtual:framework.tsx'}}});
  output=((Array.isArray(result)?result[0]:result) as {output:typeof output}).output;
  browser=await chromium.launch({headless:true}).catch((error:Error)=>{if(!error.message.includes("Executable doesn't exist"))throw error;return chromium.launch({channel:'chrome',headless:true});});
@@ -79,6 +79,12 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
    scenarioTransactions:{ready:false,enabled:false,blockers:[{code:'SCENE_TRANSACTIONS_DISABLED',message:'新场景预约尚未开放'}],offers:[]},
   }});
   if(url.pathname==='/api/admin/luxury/blind-box/requests')return list([]);
+  if(url.pathname==='/api/public/luxury/blind-box/packages')return list([]);
+  if(url.pathname==='/api/public/luxury/maincar-offers'){
+   assert.equal(route.request().headers()['x-miniapp-appid'],'wxc7275031f0e23983');
+   const live=(options.offers||[]).filter((v:any)=>v.status==='PUBLISHED');
+   return list(live.filter((item:any)=>!live.some((other:any)=>other.offerId===item.offerId&&other.version>item.version)));
+  }
   if(url.pathname===packageBase)return list([{key:'PERFORMANCE',draft:packageVersion,published:null}]);
   if(url.pathname===packageBase+'/PERFORMANCE')return route.fulfill({json:{
    key:'PERFORMANCE',name:'性能超跑',launch:{models:[packageModel]},selectedVersion:packageVersion,versions:packageVersion?[packageVersion,...(options.packageHistory??[]).filter(item=>item.id!==packageVersion.id)]:[],
@@ -112,6 +118,83 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
  });await page.goto('https://luxury-framework.test/'+hash);return page;
 }
 
+test('center opens the requested draw package and returns without leaving the draw product line',async()=>{
+ const page=await fixture('#luxury-draw-workbench?center=1&package=PERFORMANCE');
+ try{
+  const back=page.getByRole('button',{name:'返回套餐列表'});
+  await expect(back).toBeEnabled();await expect(page.getByRole('table',{name:'首发订阅包'})).not.toBeVisible();
+  await back.click();const list=page.getByRole('table',{name:'首发订阅包'});
+  await expect(list).toBeVisible();await expect(page.getByRole('navigation',{name:'豪车产品线'})).toHaveCount(0);
+  await list.getByRole('button',{name:'管理',exact:true}).click();await expect(back).toBeVisible();
+  await expect(page).toHaveURL(/luxury-draw-workbench.*package=PERFORMANCE/);
+  await page.goBack();await expect(list).toBeVisible();
+  await page.getByRole('button',{name:'全局设置'}).click();
+  await expect(page.getByRole('heading',{name:'套餐规则与文书'})).toBeVisible();
+ }finally{await page.close();}
+});
+test('center can start and abandon an empty product without opening a previous model',async()=>{
+ const page=await fixture('#luxury-product-workbench?center=1');
+ try{
+  await page.getByRole('button',{name:'新建产品'}).click();await expect(page).toHaveURL(/view=create/);
+  await expect(page.getByRole('heading',{name:'主驾定价配置'})).toBeVisible();
+  await expect(page.getByRole('table',{name:'豪车产品发布进度'})).not.toBeVisible();
+  await page.getByRole('button',{name:'返回车型列表'}).click();
+  await expect(page.getByRole('table',{name:'豪车产品发布进度'})).toBeVisible();
+ }finally{await page.close();}
+});
+test('center gathers five fulfilment vehicles under one model, keeps current prices distinct from draft and restores the list',async()=>{
+ const live={...version,configurationVersion:3,months:3,mileagePerMonthKm:1800,scarceVehicle:false,termMonthlyFees:{3:310003,6:270002,12:230001},termDepositAmounts:{3:199900,6:188800,12:177700}};
+ const draft={...live,id:'v2',version:2,status:'DRAFT',termMonthlyFees:{3:300003,6:260002,12:220001}};
+ const active={...offer,...{id:'o2',version:2,status:'PUBLISHED',canApply:true},models:[{brand:'合成',name:'试验车型',modelYear:2026}],
+  termMonthlyFees:live.termMonthlyFees,termDepositAmounts:live.termDepositAmounts,mileagePolicy:{monthlyAllowanceKm:1800},
+  vehicleIds:['c1','c2','c3','c4','c5'],availableVehicleIds:['c1','c2','c3','c4','c5'],policyDraft:{...offer.policyDraft,sceneModelDefinitionIds:['x','y']}};
+ const options={versions:[draft,live],offers:[{...active,id:'o1',version:1,vehicleIds:['retired']},active,{...offer,id:'o3',version:3,productVersionId:'v2'}]};
+ const page=await fixture('#luxury-product-workbench?center=1',undefined,options);
+ const table=page.getByRole('table',{name:'豪车产品发布进度'});
+ try{
+  await expect(table).toBeVisible();await expect(table.locator('tbody tr')).toHaveCount(1);
+  await expect(table).toContainText('3,100.03');await expect(table).toContainText('1,999.00');
+  await expect(table).toContainText('1,800');await expect(table).toContainText('5 / 5');
+  await expect(table).toContainText('2 个车型');await expect(table.getByRole('link',{name:/5 \/ 5/})).toHaveAttribute('href',/#luxury-inventory\?modelId=m1/);
+  const actions=table.locator('td:last-child button');await expect(actions).toHaveCount(1);await expect(actions).toHaveText('管理');
+  await expect(page.getByRole('navigation',{name:'车型详情'})).toHaveCount(0);
+  await expect(page.getByText('规则配置与当前版本')).not.toBeVisible();
+  await page.getByLabel('查找车型产品').fill('试验');await page.getByLabel('筛选商品状态').selectOption('draft');
+  for(const width of [1440,1100,768,390]){
+   await page.setViewportSize({width,height:850});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+   await page.screenshot({path:'.artifacts/center/main-'+width+'.png'});
+  }
+  await page.setViewportSize({width:1440,height:900});
+  await actions.click();await expect(table).not.toBeVisible();
+  const detail=page.getByRole('navigation',{name:'车型详情'});await expect(detail).toBeVisible();
+  await expect(page.getByLabel('定价版本')).toHaveValue('v2');
+  await page.getByRole('button',{name:'返回车型列表'}).click();
+  await expect(page.getByLabel('查找车型产品')).toHaveValue('试验');await expect(page.getByLabel('筛选商品状态')).toHaveValue('draft');
+  await table.getByText('合成 试验车型').click();await expect(table).not.toBeVisible();
+  await page.goBack();await expect(table).toBeVisible();
+  await page.reload();await expect(page.getByLabel('查找车型产品')).toHaveValue('试验');
+  await page.getByRole('button',{name:'最新定价'}).click();await expect(table).toContainText('3,000.03');
+  await expect(table).toContainText('未上架');await expect(table).not.toContainText('原商品仍展示原商品');
+ }finally{await page.close();}
+ const catalog=await fixture('#luxury-maincar-catalog',undefined,options);
+ try{
+  await expect(catalog.getByRole('table',{name:'主驾商品列表'}).locator('tbody tr')).toHaveCount(1);
+  await expect(catalog.getByRole('table')).toContainText('3,100.03');
+  await expect(catalog.getByRole('table')).not.toContainText('3,000.03');
+  await expect(catalog.getByRole('table')).toContainText('5 / 5');
+  await expect(catalog.getByText('上架 1 款',{exact:true})).toBeVisible();
+  await catalog.screenshot({path:'.artifacts/center/main-goods.png'});
+ }finally{await catalog.close();}
+});
+test('center never counts a draft package as a published good and can enter a specific pool',async()=>{
+ const page=await fixture('#luxury-draw-catalog',undefined,{packageHistory:[{id:'box1',packageKey:'PERFORMANCE',version:1,status:'DRAFT',name:'性能超跑',monthlyFen:300000}] as any});
+ try{
+  await expect(page.getByText('上架 0 个套餐',{exact:true})).toBeVisible();
+  await expect(page.getByRole('table')).toContainText('未上架');
+  await expect(page.getByRole('link',{name:'管理套餐'})).toHaveAttribute('href',/#luxury-draw-workbench\?package=PERFORMANCE/);
+  await page.screenshot({path:'.artifacts/center/package-goods.png'});
+ }finally{await page.close();}
+});
 test('商品图册按定价版本读取本地封面、特写和下一站，保存后可预览、发布及撤回',async()=>{
  const ai={fileId:'PRESET',credit:'AI'};
  const preset={sources:{cover:'/assets/drive/portofino.jpg',detail:'/assets/drive/openair.jpg',away:'/assets/drive/loft.jpg'},

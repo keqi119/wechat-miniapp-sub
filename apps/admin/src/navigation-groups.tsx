@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { ModuleView } from './modules/navigation';
 import './navigation-groups.css';
+import {productTabKey} from './product-center-navigation';
 
 export function PageFunctionTabs({ tabs, route, label }: { tabs: ModuleView[]; route: string; label?: string }) {
   const scroller = useRef<HTMLElement>(null);
-  const actualRoute = route.replace(/^#/, '').split('?')[0];
+  const actualRoute = productTabKey(route);
   useLayoutEffect(() => {
     const container = scroller.current;
     const active = container?.querySelector<HTMLElement>('[aria-current="page"]');

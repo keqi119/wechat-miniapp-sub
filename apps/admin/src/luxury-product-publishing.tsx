@@ -3,6 +3,7 @@ import './luxury/product-album.css';
 import {money} from './core';
 import {GuidanceLink} from './guidance-link';
 import {productWarehouseHref} from './product-business';
+import {useListField} from './luxury/list-location';
 import {ProductStockStep} from './luxury/product-stock-step';
 import {currentMainCarPricing,modelSceneDailyRent,type Offer,type Product} from './luxury/models';
 import {startingRate,termPriceText,pricingRows,termsFor,mainCarTerms,type DisplayTerm} from './luxury/term-pricing';
@@ -13,7 +14,7 @@ import {workbenchProductProgress} from './luxury-product-workbench-model';
 const ProductAlbum=lazy(()=>import('./luxury/product-album').then(mod=>({default:mod.ProductAlbum})));
 
 export type PricingVersion=Product&{revision?:number;energyDescription?:string;conditions?:string};
-type ProductProgress=ReturnType<typeof workbenchProductProgress<PricingVersion,Offer>>[number];
+export type ProductProgress=ReturnType<typeof workbenchProductProgress<PricingVersion,Offer>>[number];
 export type WorkbenchSceneOffer={
  id:string;
  availableActions:string[];
@@ -45,7 +46,7 @@ const sceneScopeLabel=(offer:Offer)=>offer.policyDraft.sceneModelDefinitionIds==
 
 export type ProductTab='pricing'|'supply'|'album'|'preview';
 const tabs:[ProductTab,string][]=[['pricing','定价与保证金'],['supply','履约与换用'],['album','商品图册'],['preview','预览与发布']];
-function availability(product:ProductProgress){
+export function availability(product:ProductProgress){
  if(product.mainCar==='UNKNOWN')return '待读取';
  if(!product.published.length)return '未上架';
  const bound=new Set(product.published.flatMap(v=>v.vehicleIds)).size;
@@ -66,7 +67,7 @@ function listingRows(product:ProductProgress){
 }
 type PriceView='catalog'|'latest';
 
-function listing(product:ProductProgress,view:PriceView,picked?:string){
+export function listing(product:ProductProgress,view:PriceView,picked?:string){
  const {latest,published}=product;
  const offer=view==='catalog'?(published.find(v=>v.id===picked)??published[0]):undefined;
  const source=offer?product.versions.find(v=>v.id===offer.productVersionId):latest;
@@ -82,31 +83,52 @@ function listing(product:ProductProgress,view:PriceView,picked?:string){
  return {terms,offer,source,active,ready,label,origin};
 }
 
-export function ProductPublishingList({products,selected,initialOffer,locked,choose,edit}:{
+export function inventoryLink(modelIds?:string[]){
+ const params=new URLSearchParams();
+ for(const id of new Set(modelIds))params.append('modelId',id);
+ return '#luxury-inventory'+(params.size?'?'+params:'');
+}
+export function ProductPublishingList({center=false,products,selected,initialOffer,locked,choose,edit}:{
+ center?:boolean;
  products:ProductProgress[];selected?:string;initialOffer?:string;locked:boolean;
  choose:(id:string,tab:ProductTab,version?:string,offer?:string)=>void;edit?:(id:string)=>void;
 }){
- const [query,setQuery]=useState(''),[filter,setFilter]=useState('all');
- const [view,setView]=useState<PriceView>('catalog');
+ const [query,updateQuery]=useListField<string>('q','',undefined,center);
+ const [filter,updateFilter]=useListField<string>('statusFilter','all',['all','draft','review','live','changed','unlisted'],center);
+ const [view,setView]=useListField<PriceView>('priceView','catalog',['catalog','latest'],center);
+ const [sort,updateSort]=useListField<string>('sort','current',['current','model','price'],center);
+ const [pageIndex,updatePage]=useListField<string>('pageIndex','1',undefined,center);
+ const setFilter=(value:string)=>{updateFilter(value);updatePage('1');};
+ const setQuery=(value:string)=>{updateQuery(value);updatePage('1');};
  const [picked,setPicked]=useState<Record<string,string>>(()=>selected&&initialOffer?{[selected]:initialOffer}:{});
  const keyword=query.trim().toLocaleLowerCase();
  const shown=products.filter(product=>{
   if(filter==='draft'&&product.latest.status!=='DRAFT'&&!product.drafts.length)return false;
   if(filter==='live'&&!product.published.length)return false;
+  if(filter==='unlisted'&&product.mainCar!=='UNPUBLISHED')return false;
   if(filter==='review'&&(!product.published.length||product.mainCar==='AVAILABLE'&&!needsCombinedPrice(product)&&
    product.published.every(row=>row.canApply)))return false;
   if(filter==='changed'&&(product.mainCar==='UNKNOWN'||!product.published.length||product.published.some(v=>v.productVersionId===product.latest.id)))return false;
   return !keyword||[product.latest.name,...[...product.published,...product.drafts].flatMap(offer=>
     [offer.title,...(offer.models??[]).map(m=>[m.brand,m.name,m.modelYear].join(' '))])].some(t=>t.toLocaleLowerCase().includes(keyword));
  });
+ if(sort==='model')shown.sort((a,b)=>a.latest.name.localeCompare(b.latest.name,'zh-CN'));
+ if(sort==='price'){
+  const rate=(product:ProductProgress)=>startingRate(listing(product,view,picked[product.id]).terms)?.monthlyFeeAmount??Infinity;
+  shown.sort((a,b)=>rate(a)-rate(b));
+ }
+ const size=15,pages=Math.max(1,Math.ceil(shown.length/size)),page=Math.min(pages,Math.max(1,Math.trunc(Number(pageIndex))||1));
  const clear=()=>{setQuery('');setFilter('all');};
  return <>
   <div className="lt-filters">
    <label className="luxury-publishing-search"><input type="search" aria-label="查找车型产品" value={query} onChange={e=>setQuery(e.target.value)} placeholder="搜索车型、年款或商品"/></label>
    <select aria-label="筛选商品状态" value={filter} onChange={e=>setFilter(e.target.value)}>
     <option value="all">全部状态</option><option value="live">已发布商品</option><option value="draft">有待办草稿</option>
-    <option value="changed">新版定价未上架</option><option value="review">仅预览或暂不可申请</option>
+    {center&&<option value="unlisted">未上架</option>}<option value="changed">新版定价未上架</option><option value="review">仅预览或暂不可申请</option>
    </select>
+   {center&&<select aria-label="车型排序" value={sort} onChange={e=>{updateSort(e.target.value);updatePage('1');}}>
+    <option value="current">默认排序</option><option value="model">车型名称</option><option value="price">月费从低到高</option>
+   </select>}
    <div className="lt-price-view" role="group" aria-label="表内价格来源">
     <button type="button" aria-pressed={view==='catalog'} onClick={()=>setView('catalog')}>线上价优先</button>
     <button type="button" aria-pressed={view==='latest'} onClick={()=>setView('latest')}>最新定价</button>
@@ -117,17 +139,22 @@ export function ProductPublishingList({products,selected,initialOffer,locked,cho
   <div className="luxury-publishing-table lt-products"><table aria-label="豪车产品发布进度">
    <thead><tr><th scope="col">车型产品<small>{view==='catalog'?'未上架显示最新定价':'含未发布草稿'}</small></th>
     {mainCarTerms.map(n=><th key={n} scope="col">{n} 个月<small>月费 / 保证金</small></th>)}
-    <th scope="col">履约车辆<small>可用 / 关联</small></th><th scope="col">商品状态</th><th scope="col">操作</th>
+    {center&&<th scope="col">月里程<small>公里</small></th>}<th scope="col">履约车辆<small>可用 / 关联</small></th>
+    {center&&<th scope="col">允许换用</th>}<th scope="col">商品状态</th><th scope="col">操作</th>
    </tr></thead>
-   <tbody>{shown.map(product=>{
+   <tbody>{(center?shown.slice((page-1)*size,page*size):shown).map(product=>{
     const {terms,offer,source,active,ready,label,origin}=listing(product,view,picked[product.id]);
     const main=(offer??product.published[0]??product.drafts[0])?.models?.[0];
     const title=main?[main.brand,main.name].join(' '):product.latest.name;
     const latestChanged=product.published.length>0&&!product.published.some(v=>v.productVersionId===product.latest.id);
-    const go=(tab:ProductTab)=>choose(product.id,tab,source?.id,tab==='preview'?offer?.id:undefined);
+    const go=(tab:ProductTab)=>choose(product.id,tab,center?product.latest.id:source?.id,tab==='preview'?offer?.id:undefined);
+    const mileage=offer?.mileagePolicy?.monthlyAllowanceKm??source?.mileagePerMonthKm;
+    const scope=active[0]??product.drafts.find(row=>row.productVersionId===source?.id);
+    const models=scope?.modelDefinitionIds??source?.modelDefinitionIds;
+    const year=scope?.yearMin&&scope.yearMax!==scope.yearMin?scope.yearMin+'–'+scope.yearMax:main?.modelYear??scope?.yearMin;
     return <tr key={product.id} className={selected===product.id?'is-selected':undefined}>
      <th scope="row"><button type="button" className="lt-title" disabled={locked} onClick={()=>go('pricing')}>{title}</button>
-      <small>{main?.modelYear?main.modelYear+' 款 · ':''}{origin}</small>
+      <small>{year?year+' 款 · ':''}{origin}</small>
       {offer&&product.published.length>1?<select className="lt-offer-choice" aria-label={title+'选择展示商品'} value={offer.id} disabled={locked}
        onChange={e=>setPicked({...picked,[product.id]:e.target.value})}>
         {product.published.map(v=><option value={v.id} key={v.id}>{v.title} · 第 {v.version} 版</option>)}
@@ -137,21 +164,25 @@ export function ProductPublishingList({products,selected,initialOffer,locked,cho
       const term=terms.find(v=>v.months===n);
       return <td className="lt-figure" key={n}>{term?<><strong>{money(term.monthlyFeeAmount)}</strong><small>{money(term.depositAmount)}</small></>:<span title="本档暂无可核实的价格">—</span>}</td>;
      })}
-     <td><button className="text-button" disabled={locked} onClick={()=>go('supply')}>{availability({...product,published:active})}</button>
+     {center?<><td className="lt-figure">{mileage==null?'未配置':mileage.toLocaleString('zh-CN')}</td>
+      <td>{models?.length&&active.length?<a href={inventoryLink(models)}>{availability({...product,published:active})}</a>:availability({...product,published:active})}</td>
+      <td>{scope?sceneScopeLabel(scope):product.mainCar==='UNKNOWN'?'待读取':'未配置'}</td>
+     </>:<td><button className="text-button" disabled={locked} onClick={()=>go('supply')}>{availability({...product,published:active})}</button>
       <small>{active.length===1?sceneScopeLabel(active[0]):'履约与换用'}</small>
-     </td>
+     </td>}
      <td><Badge ready={ready}>{label}</Badge>
-      {view==='catalog'&&product.published.length>0?<small>{product.published.length} 个已发布</small>:null}
+      {center&&active.length?<small>{ready?'已上架':label==='仅供预览'?'已上架 · 需统一定价':availability({...product,published:active}).startsWith('0 /')?'已上架 · 暂无可用车':'已上架 · 需核对申请条件'}</small>:!center&&view==='catalog'&&product.published.length>0?<small>{product.published.length} 个已发布</small>:null}
       {latestChanged?<small className="lt-unlisted">{view==='latest'?'原商品仍展示':product.latest.status==='DRAFT'?'另有定价草稿':'新版未上架'}</small>:null}
       {product.drafts.length?<small>{product.drafts.length} 个待办理草稿</small>:null}
      </td>
-     <td><div className="lt-shortcuts">{edit?<button className="text-button" disabled={locked} onClick={()=>edit(product.id)}>定价</button>:null}
+     <td><div className="lt-shortcuts">{center?<button type="button" className="text-button" disabled={locked} onClick={()=>go('pricing')}>管理</button>:<>{edit?<button className="text-button" disabled={locked} onClick={()=>edit(product.id)}>定价</button>:null}
       <button className="text-button" disabled={locked} onClick={()=>go('preview')}>预览</button>
-      <button className="text-button" disabled={locked} onClick={()=>go('supply')}>管理</button>
+      <button className="text-button" disabled={locked} onClick={()=>go('supply')}>管理</button></>}
      </div></td>
     </tr>;
    })}</tbody>
   </table></div>
+  {center&&pages>1&&<div className="lt-global-actions"><button className="button" disabled={page<=1} onClick={()=>updatePage(String(page-1))}>上一页</button><span>{page} / {pages}</span><button className="button" disabled={page>=pages} onClick={()=>updatePage(String(page+1))}>下一页</button></div>}
   {!shown.length?<p className="luxury-workbench-empty">没有符合搜索条件的豪车产品。</p>:null}
  </>;
 }

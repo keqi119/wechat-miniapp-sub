@@ -9,6 +9,7 @@ import './term-preview.css';
 const imported=import.meta.glob<string>('../../../luxury-miniprogram/src/assets/drive/*.jpg',{eager:true,query:'?url',import:'default'});
 const artwork=Object.fromEntries(Object.entries(imported).map(([path,url])=>[path.slice(path.lastIndexOf('/assets/')),url]));
 export function displayOnly(offer:Offer,source?:Product){
+ if(offer.status==='DRAFT'&&offer.productVersionId===source?.id&&termsFor(source).length===3)return false;
  return !offer.termMonthlyFees&&(!!offer.publishedTerms?.length||offer.mileagePolicy?.monthlyAllowanceKm!=null||
   source?.configurationVersion===3);
 }
