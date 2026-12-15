@@ -5,7 +5,7 @@ import {GuidanceLink} from '../guidance-link';
 import {Drawer} from '../ui';
 import {InventoryRotationQueue,useRotationQueue} from './inventory-rotations';
 import {InventoryIntent} from './inventory-intent';
-import {inventoryDay,inventoryDayOverlaps,inventoryMonth,inventoryStatuses,inventoryToday,parseLuxuryInventory,type BlindBoxDayStage,type InventoryStatus,type InventoryVehicle,type PendingInventoryBooking} from './inventory-model';
+import {inventoryDates,inventorySelection,inventoryDay,inventoryDayOverlaps,inventoryMonth,inventoryStatuses,inventoryToday,parseLuxuryInventory,type BlindBoxDayStage,type InventoryStatus,type InventoryVehicle,type PendingInventoryBooking} from './inventory-model';
 import {mainCarRights} from './models';
 import {InventorySceneBooking} from './scene-bookings';
 import {inputDate,nameOf} from './scene-models';
@@ -30,14 +30,28 @@ export function LuxuryInventoryPage(){return <Gate><Inventory/></Gate>;}
 
 function Inventory(){
  const [today]=useState(inventoryToday);
- const [vehicleId,setVehicleId]=useState(()=>new URLSearchParams(window.location.hash.split('?')[1]).get('vehicleId')||'');
- const [search,setSearch]=useState(''),[focusDay,setFocusDay]=useState('');
- const [year,setYear]=useState(today.year),[month,setMonth]=useState(today.month),[model,setModel]=useState(()=>[...new Set(new URLSearchParams(window.location.hash.split('?')[1]).getAll('modelId').filter(Boolean))].join(','));
+ const [params]=useState(()=>new URLSearchParams(window.location.hash.split('?')[1]));
+ const [initial]=useState(()=>inventorySelection(params,today));
+ const [vehicleId,setVehicleId]=useState(()=>params.get('vehicleId')||'');
+ const [search,setSearch]=useState(''),[focusDay,setFocusDay]=useState(initial.startDate);
+ const [dayCount,setDayCount]=useState(initial.days);
+ const [year,setYear]=useState(initial.year),[month,setMonth]=useState(initial.month);
+ const [model,setModel]=useState(()=>[...new Set(params.getAll('modelId').filter(Boolean))].join(','));
+ const days=focusDay?inventoryDates(focusDay,dayCount):inventoryMonth(year,month);
+ const last=days[days.length-1];
+ const throughDate=last>year+'-12-31'?last:undefined;
+ const caption=!focusDay?month+' 月':dayCount===1?focusDay:focusDay+' 至 '+last;
+ const clearDates=()=>{setFocusDay('');setDayCount(1);setDrawer(undefined);};
  const [drawer,setDrawer]=useState<DrawerContent>();
  const [refreshVersion,refresh]=useState(0);
  const refreshInventory=useCallback(()=>refresh(value=>value+1),[]);
  const close=useCallback(()=>setDrawer(undefined),[]);
- const load=useCallback(async(signal?:AbortSignal)=>parseLuxuryInventory(await api.request<unknown>('/admin/luxury/inventory?'+new URLSearchParams({year:String(year)}),{permission:'luxury.read',signal}),year),[year,refreshVersion]);
+ const load=useCallback(async(signal?:AbortSignal)=>{
+  const query=new URLSearchParams({year:String(year)});
+  if(throughDate)query.set('throughDate',throughDate);
+  const response=await api.request<unknown>('/admin/luxury/inventory?'+query,{permission:'luxury.read',signal});
+  return parseLuxuryInventory(response,year,throughDate);
+ },[year,throughDate,refreshVersion]);
  const read=useRead(load);
  const rotations=useRotationQueue(refreshVersion);
  const write=mainCarRights(api.session?.user).write;
@@ -67,10 +81,10 @@ function Inventory(){
   }
   return result;
  }),[year,fleet]);
- const days=focusDay?[focusDay]:inventoryMonth(year,month);
+ const annualCount=throughDate?pending.filter(row=>Date.parse(row.startAt)<Date.parse((year+1)+'-01-01T00:00:00+08:00')).length:pending.length;
  const activeBookings=pending.filter(row=>days.some(day=>inventoryDayOverlaps(row,day)));
  const openBooking=(scenarioId:string,vehicleId?:string)=>setDrawer({kind:'booking',scenarioId,vehicleId});
- const chooseYear=(value:number)=>{setFocusDay('');setYear(value);setMonth(value===today.year?today.month:1);setDrawer(undefined);};
+ const chooseYear=(value:number)=>{clearDates();setYear(value);setMonth(value===today.year?today.month:1);};
 
  return <section className="luxury-inventory" aria-label="豪车库存">
   <header className="luxury-inventory-toolbar">
@@ -85,9 +99,15 @@ function Inventory(){
     <label>查看日期<input type="date" min="2000-01-01" max="9998-12-31" value={focusDay} onChange={e=>{
      if(!e.target.validity.valid)return;
      const day=e.target.value;
-     setFocusDay(day);if(day){setYear(Number(day.slice(0,4)));setMonth(Number(day.slice(5,7)));}setDrawer(undefined);
+     if(!day)return clearDates();
+     setFocusDay(day);setYear(Number(day.slice(0,4)));setMonth(Number(day.slice(5,7)));setDrawer(undefined);
     }}/></label>
-    {focusDay?<button className="button" onClick={()=>setFocusDay('')}>查看整月</button>:null}
+    {focusDay&&<>
+     <label>查看天数<select aria-label="查看天数" value={dayCount} onChange={e=>{setDayCount(Number(e.target.value));setDrawer(undefined);}}>
+      {Array.from({length:30},(_,i)=><option key={i+1} value={i+1}>{i+1} 天</option>)}
+     </select></label>
+     <button className="button" onClick={clearDates}>查看整月</button>
+    </>}
     {vehicleId?<button className="button" onClick={()=>{setVehicleId('');setModel('');setSearch('');}}>取消单车筛选</button>:null}
     <button className="button" onClick={refreshInventory}>刷新</button>
     <button className={'button'+(rotations.attention?' rotation-attention':'')} aria-expanded={rotations.expanded}
@@ -98,16 +118,16 @@ function Inventory(){
   {rotations.expanded&&<InventoryRotationQueue queue={rotations} write={write} refreshKey={refreshVersion}/>}
   {!read.value?<ReadState {...read}/>:<>
    <section className="panel luxury-inventory-overview" aria-label="全年库存">
-    {summary.map(value=><button key={value.month} type="button" aria-pressed={value.month===month} onClick={()=>{setFocusDay('');setMonth(value.month);}}>
+    {summary.map(value=><button key={value.month} type="button" aria-pressed={value.month===month} onClick={()=>{clearDates();setMonth(value.month);}}>
      <strong>{value.month} 月</strong><span>空闲 {value.free} 车日</span>{value.projected>0&&<small>预计 {value.projected} 车日</small>}
     </button>)}
    </section>
    <section className="panel luxury-inventory-month" aria-label="逐车月度排期">
-    <header><h2>{focusDay||month+' 月'} · 逐车排期</h2><ul className="luxury-inventory-legend">{inventoryStatuses.map(status=><li key={status}><span className="luxury-inventory-chip" data-status={status}>{statusMarks[status]}</span>{statusNames[status]}</li>)}</ul></header>
-    <p>预计空闲可登记意向，车辆实际释放后可锁车。</p>
+    <header><h2>{caption} · 逐车排期</h2><ul className="luxury-inventory-legend">{inventoryStatuses.map(status=><li key={status}><span className="luxury-inventory-chip" data-status={status}>{statusMarks[status]}</span>{statusNames[status]}</li>)}</ul></header>
+    <p>{focusDay&&dayCount>1?'连续 '+dayCount+' 天，按上海时间逐日展示。':''}预计空闲可登记意向，车辆实际释放后可锁车。</p>
     {fleet.length?<div className="luxury-inventory-table-scroll" tabIndex={0} aria-label="滚动查看全部日期和实车"><table>
-     <thead><tr><th scope="col">车牌 / 车型</th>{days.map(day=><th scope="col" key={day} data-today={day===today.day} data-chosen={day===focusDay}>
-      {Number(day.slice(-2))}<small>{weekdays[new Date(day+'T00:00:00Z').getUTCDay()]}</small>
+     <thead><tr><th scope="col">车牌 / 车型</th>{days.map(day=><th scope="col" key={day} data-today={day===today.day} data-chosen={!!focusDay} aria-label={day}>
+      {focusDay&&dayCount>1&&(day===focusDay||day.endsWith('-01'))?Number(day.slice(5,7))+'/':''}{Number(day.slice(-2))}<small>{weekdays[new Date(day+'T00:00:00Z').getUTCDay()]}</small>
      </th>)}</tr></thead>
      <tbody>{fleet.map(vehicle=><tr key={vehicle.vehicleId}>
       <th scope="row"><strong>{vehicle.plateNumber||'未登记车牌'}</strong><small>{vehicle.title}{vehicle.blindBoxHold?' · '+blindBoxLabels[vehicle.blindBoxHold.stage]:''}</small></th>
@@ -118,7 +138,7 @@ function Inventory(){
     </table></div>:<p className="luxury-inventory-empty">当前筛选没有可查看的豪车档案。</p>}
    </section>
    <section className="panel luxury-inventory-queue" aria-label="客户预约待办">
-    <header><h2>客户预约待办</h2><span>{focusDay?'当日':'本月'} {activeBookings.length} 笔 · 全年 {pending.length} 笔</span></header>{(vehicleId||search.trim())&&<p>待办按车型和日期汇总，含尚未分配实车的预约。</p>}
+    <header><h2>客户预约待办</h2><span>{!focusDay?'本月':dayCount===1?'当日':'所选时段'} {activeBookings.length} 笔 · 全年 {annualCount} 笔</span></header>{(vehicleId||search.trim())&&<p>待办按车型和日期汇总，含尚未分配实车的预约。</p>}
     <BookingRows rows={activeBookings} onOpen={openBooking}/>
    </section>
   </>}

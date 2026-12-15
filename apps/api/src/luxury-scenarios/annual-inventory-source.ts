@@ -7,7 +7,7 @@ import {shanghaiDay} from '../usage/rules';
 import {readAnnualCandidates} from './inventory';
 import {DAY_MS} from './pricing-types';
 import {readAnnualBlindBoxHolds} from './annual-inventory-blindbox';
-import {annualInventoryRange,businessMidnight,projectAnnualVehicle,serviceMidnight,type AnnualInventoryRange,type AssetCustody,type InventoryFact,type InventoryWindow} from './annual-inventory';
+import {inventoryCalendarRange,businessMidnight,projectAnnualVehicle,serviceMidnight,type AnnualInventoryRange,type AssetCustody,type InventoryFact,type InventoryWindow} from './annual-inventory';
 import {monthlyInventorySelect,scheduledSegmentEnd} from '../luxury-subscription/monthly-source';
 
 const luxuryKinds=['LUXURY_MAINCAR','LUXURY_LEGACY'];
@@ -176,7 +176,7 @@ export async function readSingleVehicleActivity(tx:Prisma.TransactionClient,id:s
 }
 
 export async function readAnnualInventory(tx:Prisma.TransactionClient,raw:unknown,now=new Date()){
- const range=annualInventoryRange(raw);
+ const {range,throughDate}=inventoryCalendarRange(raw);
  const [offers,blindBoxHolds]=await Promise.all([
   tx.mainCarOfferVersion.findMany({where:{status:'PUBLISHED'},orderBy:[{offerId:'asc'},{version:'desc'}]}),
   readAnnualBlindBoxHolds(tx,range.end,now),
@@ -197,7 +197,7 @@ export async function readAnnualInventory(tx:Prisma.TransactionClient,raw:unknow
   }),
   readPendingBookings(tx,range),
  ]);
- const meta={year:range.year,asOf:now.toISOString(),bookingEnabled:process.env.LUXURY_SCENE_TRANSACTIONS_ENABLED==='true',pendingBookings};
+ const meta={year:range.year,...(throughDate?{throughDate}:{}),asOf:now.toISOString(),bookingEnabled:process.env.LUXURY_SCENE_TRANSACTIONS_ENABLED==='true',pendingBookings};
  if(!assets.length)return {...meta,vehicles:[]};
  const [windows,{facts,custody,actualHoldIds}]=await Promise.all([
   availableWindows(tx,offers,range,now),

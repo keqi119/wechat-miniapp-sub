@@ -1,6 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {inventoryDay,inventoryMonth,parseLuxuryInventory} from './luxury/inventory-model.ts';
+import {inventoryDates,inventorySelection,inventoryDay,inventoryMonth,parseLuxuryInventory} from './luxury/inventory-model.ts';
+
+test('inventory deep links preserve valid Shanghai dates, bounded windows and terminal day checks',()=>{
+ const now={year:2026,month:12,day:'2026-12-05'};
+ const view=(q:string)=>inventorySelection(new URLSearchParams(q),now);
+ assert.deepEqual(view('startDate=2028-02-28&days=3'),{year:2028,month:2,startDate:'2028-02-28',days:3});
+ assert.deepEqual(inventoryDates('2028-02-28',3),['2028-02-28','2028-02-29','2028-03-01']);
+ assert.equal(inventoryDates('2026-12-31',30).at(-1),'2027-01-29');
+ for(const q of ['','days=4','startDate=2026-02-29','startDate=1999-12-31','startDate=2026-02-30','startDate=2026-01-01&startDate=2026-01-02']){
+  assert.deepEqual(view(q),{year:2026,month:12,startDate:'',days:1});
+ }
+ for(const q of ['0','-1','31','9.2','30&days=14','1e1'])assert.equal(view('startDate=2028-02-29&days='+q).days,1);
+ for(const days of [0,31,-1,2.5,NaN])assert.throws(()=>inventoryDates('2026-12-05',days));
+ assert.throws(()=>inventoryDates('2026-02-29',3));
+ assert.throws(()=>parseLuxuryInventory(data,2026,'2027-01-06'));
+ assert.throws(()=>parseLuxuryInventory({...data,throughDate:'2027-01-02'},2026,'2027-01-06'));
+ assert.equal(parseLuxuryInventory({...data,throughDate:'2027-01-06'},2026,'2027-01-06').throughDate,'2027-01-06');
+});
 
 const data={year:2026,asOf:'2026-12-07T01:00:00.000Z',vehicles:[{
  vehicleId:'car-a',plateNumber:'沪TEST1',title:'合成车辆',modelDefinitionId:'model-a',intervals:[

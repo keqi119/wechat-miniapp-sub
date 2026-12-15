@@ -15,22 +15,23 @@ type Review={items:Car[];total:number;page:number;pageSize:number;productVersion
 type Reference={id:string;version:number;title:string;status:string;policyDraft?:{stockMode?:string}};
 type Props={priceId:string;offerVersionId?:string;references?:Reference[];refreshVersion:number};
 function today(){return new Date(Date.now()+8*3600000).toISOString().slice(0,10);}
-function target(car:Car,priceId:string,view:string){
+function target(car:Car,priceId:string,view:string,startDate:string){
+ if(view==='schedule')return '#luxury-inventory?'+new URLSearchParams({vehicleId:car.vehicleId,startDate,days:'30'});
  if(view==='product')return '';
  if(view==='supply'||view==='listing')return supplyHref(car.vehicleId,'LUXURY_MAINCAR',priceId);
- return resourceHref('vehicles',car.vehicleId,['schedule','photos','documents','insurance','inspection','capital','battery-baas'].includes(view)?view:'overview');
+ return resourceHref('vehicles',car.vehicleId,['photos','documents','insurance','inspection','capital','battery-baas'].includes(view)?view:'overview');
 }
-function StockResult({car,priceId,automatic}:{car:Car;priceId:string;automatic:boolean}){
+function StockResult({car,priceId,automatic,startDate}:{car:Car;priceId:string;automatic:boolean;startDate:string}){
  const label=car.associated?'已关联':automatic&&!car.blockers.length&&car.link!=='DRAFT'?'按车型匹配':'未关联商品';
  return <tr>
-  <td><GuidanceLink href={target(car,priceId,'overview')}>{car.plateNumber||car.title}</GuidanceLink>
+  <td><GuidanceLink href={target(car,priceId,'overview',startDate)}>{car.plateNumber||car.title}</GuidanceLink>
    <small>{car.year?car.year+' 款':'年款待核对'} · {label}</small></td>
   <td>{car.ownerName||'合作方待核对'}<small>{car.shared?'共享已开启':'共享未开启'} · {links[car.link]}</small></td>
   <td>{car.blockers.length?car.blockers.map(b=>{
-   const href=target(car,priceId,b.target);
+   const href=target(car,priceId,b.target,startDate);
    return <div key={b.code}>{href?<GuidanceLink href={href}>{b.message}</GuidanceLink>:b.message}</div>;
   }):<span className="model-stock-ok">符合条件</span>}</td>
-  <td><GuidanceLink href={target(car,priceId,'schedule')}>档期</GuidanceLink>　<GuidanceLink href={target(car,priceId,'supply')}>管理车源</GuidanceLink></td>
+  <td><GuidanceLink href={target(car,priceId,'schedule',startDate)}>档期</GuidanceLink>　<GuidanceLink href={target(car,priceId,'supply',startDate)}>管理车源</GuidanceLink></td>
  </tr>;
 }
 
@@ -69,7 +70,7 @@ export function ModelStock({priceId,offerVersionId,references=[],refreshVersion}
    </div>
    {data.items.length?<div className="model-stock-table"><table>
     <thead><tr><th>实车 / 商品</th><th>合作方 / 共享与方案</th><th>供车条件</th><th>操作</th></tr></thead>
-    <tbody>{data.items.map(c=><StockResult automatic={automatic} key={c.vehicleId} car={c} priceId={priceId}/>)}</tbody>
+    <tbody>{data.items.map(c=><StockResult startDate={data.startDate} automatic={automatic} key={c.vehicleId} car={c} priceId={priceId}/>)}</tbody>
    </table></div>:<p>没有匹配此定价范围的实车。</p>}
    {data.total>20||page>1?<Pager page={page} total={data.total} locked={false} change={setPage}/>:null}
    <p className="model-stock-note">按所选日期起 30 天核对车况、授权、保险和档期。{automatic?'已关联数按发布清单统计。新增合格实车按车型匹配，确认首车时再锁定。':'关联关系按商品版本显示，核对不锁车。'}{!data.offerVersionId?'请先配置主驾商品的年款和车况范围。':''}</p>
@@ -118,7 +119,7 @@ function SceneWindow({ids,refreshVersion}:{ids:string[];refreshVersion:number}){
    <div className="model-stock-table"><table>
     <thead><tr><th>车型 / 年款</th><th>场景日价试算</th><th>登记实车</th><th>连续 {days} 天可用</th></tr></thead>
     <tbody>{read.value.items.map(item=><tr key={item.modelId}>
-     <td>{item.label?<GuidanceLink href={'#luxury-inventory?modelId='+encodeURIComponent(item.modelId)}>{item.label}</GuidanceLink>:'车型档案待核对'}</td>
+     <td>{item.label?<GuidanceLink href={'#luxury-inventory?'+new URLSearchParams({modelId:item.modelId,startDate:date,days:String(days)})}>{item.label}</GuidanceLink>:'车型档案待核对'}</td>
      <td>{item.dailyRates.length?item.dailyRates.map(n=>money(n)+' / 天').join('、'):'日价待核定'}</td>
      <td>已登记 {item.registered} 台</td>
      <td className={item.available?'model-stock-ok':undefined}>{item.available} 台可用</td>
