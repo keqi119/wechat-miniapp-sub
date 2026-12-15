@@ -83,7 +83,7 @@ export function BlindBoxLaunchReview({center=false,refreshVersion,write,locked,o
   </section>
   {selected&&<div id="draw-package-panel">
    <div className="lt-package-nav"><button type="button" className="text-button" disabled={locked} onClick={()=>center?open(selected,poolMode):document.getElementById('draw-package-table')?.scrollIntoView({block:'center'})}>返回套餐列表</button></div>
-   <BlindBoxPackagePanel poolMode={poolMode} onMode={setPoolMode} onDirty={setDirty} key={selected} packageKey={selected} refreshVersion={refreshVersion} write={write} onLockedChange={onLockedChange} onUpdated={onUpdated}/>
+   <BlindBoxPackagePanel center={center} poolMode={poolMode} onMode={setPoolMode} onDirty={setDirty} key={selected} packageKey={selected} refreshVersion={refreshVersion} write={write} onLockedChange={onLockedChange} onUpdated={onUpdated}/>
   </div>}
   <section hidden={center&&!settings} className="luxury-workbench-card lt-package-guide" aria-label="套餐规则与文书">
    <header><h2>套餐规则与文书</h2></header>

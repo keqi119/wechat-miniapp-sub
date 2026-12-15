@@ -8,13 +8,44 @@ import {ReadState,useQueue,useRead,type Action} from './workspace';
 import './blind-box-package.css';
 import {PoolEditor} from './pool-editor';
 import type {PoolRow,PoolTarget} from './blind-box-model';
-type Navigation={poolMode:boolean;onMode:(enabled:boolean)=>void;onDirty:(dirty:boolean)=>void};
+const sections=[['pricing','定价与里程'],['supply','车池与指定换用'],['album','商品图册'],['rules','规则与文书'],['preview','预览与发布']] as const;
+type PackageTab=typeof sections[number][0];
+const art=import.meta.glob<string>('../../../luxury-miniprogram/src/assets/drive/*.jpg',{eager:true,query:'?url',import:'default'});
+const mystery=Object.entries(art).find(([path])=>path.endsWith('/mystery.jpg'))?.[1];
+
+function DrawPreview({detail,config,supply,flex,dirty,album}:{
+ detail:PackageDetail;config:PackageConfiguration;supply:PoolRow[];flex:boolean;dirty:boolean;album:boolean;
+}){
+ const monthly=config.monthlyFen>0&&config.monthlyFen<=Math.floor(2147483647/3)?config.monthlyFen:0;
+ const scope=flex&&detail.pool?supply.filter(r=>r.random).map(r=>{
+  const model=detail.pool?.choices.find(x=>x.modelId===r.modelId&&x.year===r.year);
+  return model?model.brand+' '+model.name+' '+r.year+' 款':r.year+' 款 · 待核实';
+ }):detail.launch.models.filter(x=>config.poolMappings.some(m=>m.reference===x.reference)).map(x=>x.brand+' '+x.label+' '+x.year+' 款');
+ return <div className="lc-catalog-preview">
+  <figure>{mystery&&<img src={mystery} alt="抽卡订阅内置封面"/>}<figcaption>{config.name||detail.name}<small>{monthly?money(monthly)+' / 月':'待定价'}</small></figcaption></figure>
+  <div><h3>{album?'套餐图册 · 内置封面':dirty?'未保存预览':detail.selectedVersion?.status==='PUBLISHED'?'已发布套餐':'草稿预览'}</h3>
+   {album?<p>小程序抽卡入口共用此封面。套餐独立图册尚未启用，车辆档案实拍不会用于此处。</p>:<>
+    <div className="lc-grid"><table aria-label="套餐费用核对" style={{minWidth:260}}><tbody>
+     <tr><th>每月订阅费</th><td>{monthly?money(monthly):'待核对'}</td></tr>
+     <tr><th>履约保证金</th><td>{monthly?money(monthly*2):'待核对'}</td></tr>
+     <tr><th>{flex?'首月合计':'首期订阅费'}</th><td>{!flex?'按整段预付':monthly?money(monthly*3):'待核对'}</td></tr>
+     <tr><th>每月里程</th><td>{config.kilometersPerMonth||'待核对'} 公里</td></tr>
+    </tbody></table></div>
+    {flex&&<p>3 / 6 / 12 个月分别享有 90 / 180 / 360 天，首次交付起有效期分别为 12 / 12 / 15 个月。</p>}
+    <p>本包可随机抽取 {scope.length} 条车型年款，允许付费指定 {flex&&detail.pool?supply.filter(r=>r.designated).length:config.designatedModelIds.length} 条。按实际库存安排交付，跨包指定另行核对。</p>
+    <p>{scope.join('、')||'请核对车池范围。'}</p>
+   </>}
+  </div>
+ </div>;
+}
+
+type Navigation={center?:boolean;poolMode:boolean;onMode:(enabled:boolean)=>void;onDirty:(dirty:boolean)=>void};
 type Move=(row:PoolRow,target:PoolTarget,keep:boolean)=>Promise<void>;
 
 const statusNames={DRAFT:'草稿',PUBLISHED:'已发布',RETIRED:'历史版本'};
 const detailsPath=(path:string,version?:string)=>version?path+'?'+new URLSearchParams({versionId:version}):path;
 
-export function BlindBoxPackagePanel({packageKey,refreshVersion,write,onLockedChange,onUpdated,poolMode,onMode,onDirty}:Navigation&{packageKey:PackageKey;refreshVersion:number;write:boolean;onLockedChange:(locked:boolean)=>void;onUpdated:()=>void}){
+export function BlindBoxPackagePanel({center=false,packageKey,refreshVersion,write,onLockedChange,onUpdated,poolMode,onMode,onDirty}:Navigation&{packageKey:PackageKey;refreshVersion:number;write:boolean;onLockedChange:(locked:boolean)=>void;onUpdated:()=>void}){
  const [dirty,setDirty]=useState(false);
  useEffect(()=>{onDirty(dirty);return()=>onDirty(false);},[dirty,onDirty]);
  const [selectedId,setSelectedId]=useState('');
@@ -57,7 +88,7 @@ export function BlindBoxPackagePanel({packageKey,refreshVersion,write,onLockedCh
    <button className="button" disabled={queue.locked} onClick={()=>setSelectedId(inUse.id)}>查看第 {inUse.version} 版 · {statusNames[inUse.status]}</button>
   </div>:null}
   {queue.notice}
-  {version?<PackageForm key={version.id+':'+version.revision} detail={detail} initial={version.configuration} disabled={!draft||!write||queue.locked}
+  {version?<PackageForm center={center} key={version.id+':'+version.revision} detail={detail} initial={version.configuration} disabled={!draft||!write||queue.locked}
    poolMode={poolMode} onMode={onMode} onDirty={setDirty}
    onMove={(row,target,keepDesignated)=>run('移动车池年款',path+'/versions/'+encodeURIComponent(version.id)+'/pool-transfer',
     {revision:version.revision,modelId:row.modelId,targetVersionId:target.id,targetRevision:target.revision,keepDesignated},
@@ -71,7 +102,8 @@ export function BlindBoxPackagePanel({packageKey,refreshVersion,write,onLockedCh
  </section>;
 }
 
-function PackageForm({detail,initial,disabled,drafting,onArchives,onSave,onPublish,poolMode,onMode,onDirty,onMove}:Navigation&{onMove:Move;onArchives:(entries:PoolEntry[])=>Promise<void>;detail:PackageDetail;initial:PackageConfiguration;disabled:boolean;drafting:boolean;onSave:(config:PackageConfiguration)=>Promise<void>;onPublish:()=>Promise<void>}){
+function PackageForm({center=false,detail,initial,disabled,drafting,onArchives,onSave,onPublish,poolMode,onMode,onDirty,onMove}:Navigation&{onMove:Move;onArchives:(entries:PoolEntry[])=>Promise<void>;detail:PackageDetail;initial:PackageConfiguration;disabled:boolean;drafting:boolean;onSave:(config:PackageConfiguration)=>Promise<void>;onPublish:()=>Promise<void>}){
+ const [tab,section]=useState<PackageTab>(poolMode?'supply':'pricing');
  const [configuration,setConfiguration]=useState(initial);
  const [monthly,setMonthly]=useState((initial.monthlyFen/100).toFixed(2));
  const [error,setError]=useState<unknown>();
@@ -107,15 +139,20 @@ function PackageForm({detail,initial,disabled,drafting,onArchives,onSave,onPubli
   ].sort((a,b)=>a.reference-b.reference)}));
  }
  const pool=flex?detail.pool:undefined;
- const showPool=!!pool&&poolMode;
+ const showPool=!!pool&&(center?tab==='supply':poolMode);
  const activeRows=configuration.poolRows??pool?.rows??[];
- return <form onSubmit={save}>
-  {pool&&<div className="luxury-workbench-row-actions" role="group" aria-label="套餐设置">
+ const choose=(key:PackageTab)=>{section(key);setConfirmPublish(false);};
+ return <form className={center?'lc-editor':undefined} onSubmit={save}>
+  {center&&<nav className="pa-tabs lt-tabs" aria-label="套餐详情">
+   {sections.map(([key,label])=><button type="button" key={key} aria-pressed={tab===key} onClick={()=>choose(key)}>{label}</button>)}
+  </nav>}
+  {center&&(tab==='album'||tab==='preview')&&<DrawPreview detail={detail} config={current} supply={activeRows} flex={flex} dirty={dirty} album={tab==='album'}/>}
+  {!center&&pool&&<div className="luxury-workbench-row-actions" role="group" aria-label="套餐设置">
    <button type="button" className={'button'+(!showPool?' primary':'')} aria-pressed={!showPool} onClick={()=>onMode(false)}>套餐配置</button>
    <button type="button" className={'button'+(showPool?' primary':'')} aria-pressed={showPool} onClick={()=>onMode(true)}>车池管理 · {activeRows.length} 条年款</button>
    {dirty?<span>有未保存的修改</span>:null}
   </div>}
-  {!showPool&&<>
+  {(center?tab==='pricing':!showPool)&&<>
   <p><strong>{flex?'R5 · 按月预付':'R4 · 整段预付'}</strong>{flex?'　3 个月 / 90 天、6 个月 / 180 天均在 12 个月内用完，12 个月 / 360 天在 15 个月内用完。':'　按自然月对应日计月，沿用原合同。'}</p>
   <fieldset disabled={disabled} className="luxury-package-fields">
    <label>订阅包名称<input required maxLength={100} value={configuration.name} onChange={event=>setConfiguration({...configuration,name:event.target.value})}/></label>
@@ -124,7 +161,9 @@ function PackageForm({detail,initial,disabled,drafting,onArchives,onSave,onPubli
   </fieldset>
   <p>保证金 {monthlyFen?money(monthlyFen*2):'待核对'} · 最低 3 个月租金 {monthlyFen?money(monthlyFen*3):'待核对'}</p>
   </>}
-  {(!pool||showPool)&&canComplete&&archiveRows.length>0&&<section className="luxury-workbench-guide" aria-label="车池档案核对">
+  {center&&tab==='pricing'&&flex&&<p>按累计用车 30 天计一个订阅月。暂停保留已付时长及同月剩余里程。每次启用满 30 天后可自主暂停，须提前 72 小时申请并经同意、实际交车。最短暂停 7 天。换车不重置当次连续用车时长。</p>}
+  {center&&tab==='pricing'&&<p>单车连续使用满 720 小时须轮换。正常轮换免费，留用须经确认，按 999 元／日折至分钟。主动指定另收 999 元／日及 800 元／次服务费。</p>}
+  {(!center||tab==='supply')&&(!pool||showPool)&&canComplete&&archiveRows.length>0&&<section className="luxury-workbench-guide" aria-label="车池档案核对">
    <div className="luxury-workbench-row-actions">
     <button type="button" className="button" disabled={disabled||dirty} onClick={()=>{setChecked([]);setReview(review?undefined:archiveRows);}}>{review?'收起档案核对':'核对并补齐车池档案'}</button>
     <span>{dirty?'先保存当前修改，再继续核对。':`可匹配 ${archiveRows.filter(row=>row.modelId).length} 条，缺少 ${archiveRows.filter(row=>!row.modelId).length} 条。仅登记车型年款，库存以实际车辆为准。`}</span>
@@ -144,7 +183,7 @@ function PackageForm({detail,initial,disabled,drafting,onArchives,onSave,onPubli
     </div>
    </fieldset>}
   </section>}
-  {pool?showPool?<PoolEditor pool={pool} rows={activeRows} dirty={dirty} disabled={disabled} onMove={onMove}
+  {(!center||tab==='supply')&&(pool?showPool?<PoolEditor pool={pool} rows={activeRows} dirty={dirty} disabled={disabled} onMove={onMove}
    onChange={poolRows=>setConfiguration({...configuration,poolRows,poolMappings:[],designatedModelIds:[]})}/>:null:<>
   <details className="luxury-workbench-guide">
    <summary>随机车池配置 · 已选 {assignments.size}／{detail.launch.models.length} 条</summary>
@@ -179,8 +218,8 @@ function PackageForm({detail,initial,disabled,drafting,onArchives,onSave,onPubli
     {!designated.size?<p>先在<GuidanceLink href="#luxury-product-warehouse">豪车产品仓库</GuidanceLink>核定可指定车型的定价。</p>:null}
    </fieldset>
   </details>
-  </>}
-  {!showPool&&<details className="luxury-workbench-guide">
+  </>)}
+  {(center?tab==='rules':!showPool)&&<details open={center||undefined} className="luxury-workbench-guide">
    <summary>签署文书 · 已选 {Object.keys(configuration.documents).length}／{blindBoxDocumentRoles.length} 项</summary>
    <fieldset disabled={disabled} className="luxury-package-fields">
     {drafting&&available.length>0?<button className="button" type="button" onClick={()=>{
@@ -205,15 +244,21 @@ function PackageForm({detail,initial,disabled,drafting,onArchives,onSave,onPubli
    </fieldset>
   </details>}
   {error?<ErrorNotice error={error}/>:null}
-  {drafting&&<div className="luxury-workbench-row-actions">
+  {drafting&&!center&&<div className="luxury-workbench-row-actions">
    <button className="button primary" type="submit" disabled={disabled||!dirty}>保存草稿</button>
    <button className="button" type="button" disabled={!canPublish} onClick={()=>setConfirmPublish(true)}>发布订阅包</button>
    {dirty?<span>保存后重新核验发布条件</span>:blockers.length?<span className="luxury-workbench-badge is-pending">{blockers.length} 项待核对</span>:null}
   </div>}
-  {drafting&&!dirty&&blockers.length>0&&<details className="luxury-workbench-guide" open>
+  {drafting&&(!center||tab==='preview')&&!dirty&&blockers.length>0&&<details className="luxury-workbench-guide" open>
    <summary>发布前待处理事项</summary>
    <ul className="luxury-package-blockers">{blockers.map((row,index)=><li key={row.code+':'+index}><span>{row.message}</span>{row.documentRole?<>{' '}<GuidanceLink href={workbenchRuleHref(templates[row.documentRole].type)}>办理文书</GuidanceLink></>:row.code==='DRAW_NOTICE_REQUIRED'?<GuidanceLink href={workbenchRuleHref('luxury-draw-application')}>核对须知</GuidanceLink>:null}</li>)}</ul>
   </details>}
+  {center&&<div className="lc-bar">
+   <span>{dirty?'有未保存的修改':drafting?blockers.length?blockers.length+' 项待核对':'草稿已保存':'只读版本'}</span>
+   <button className="button" type="submit" disabled={disabled||!dirty||!current.name.trim()||!monthlyFen||monthlyFen<1||monthlyFen>Math.floor(2147483647/3)||!Number.isInteger(current.kilometersPerMonth)||current.kilometersPerMonth<1||current.kilometersPerMonth>999999}>保存草稿</button>
+   <button className="button" type="button" onClick={()=>choose('preview')}>客户端预览</button>
+   <button className="button primary" type="button" disabled={!canPublish} onClick={()=>{section('preview');setConfirmPublish(true);}}>发布新版</button>
+  </div>}
   {canPublish&&confirmPublish&&<div className="luxury-workbench-attention">
    <p>确认启用本版价格、车池、指定范围及文书。已签订阅按签约版本履行。</p>
    <div className="luxury-workbench-row-actions"><button className="button" type="button" onClick={()=>setConfirmPublish(false)}>取消</button>

@@ -1,6 +1,7 @@
 import {termPriceText} from './term-pricing';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {luxuryProductSections,type LuxuryProductSection} from '../luxury-product-framework';
+import type {DeskEditor} from './workbench-detail';
 import {LuxuryWorkbenchOverview} from '../luxury-product-workbench';
 import {api,can,money} from '../core';
 import {productWarehouseHref} from '../product-business';
@@ -53,7 +54,7 @@ function SourceWorkbench({center}:{center:boolean}){
  },[dirty,center,blindBox]);
  return <section className="luxury-admin luxury-workbench-host">
   <header><div><h1>{center?blindBox?'豪车抽卡订阅':'豪车主驾订阅':'豪车产品工作台'}</h1></div><div className="luxury-admin-actions"><button className="button" disabled={locked} onClick={()=>{if(leaveEditor())q.refresh();}}>刷新工作台</button>
-   {canReadSources&&!blindBox?<a className="button" href={productWarehouseHref('LUXURY',recordId||undefined)} aria-disabled={locked} onClick={event=>{if(locked||!center&&!leaveEditor())event.preventDefault();}}>{center?'历史版本':'返回豪车产品仓库'}</a>:null}
+   {canReadSources&&!blindBox&&(!center||!recordId)?<a className="button" href={productWarehouseHref('LUXURY',recordId||undefined)} aria-disabled={locked} onClick={event=>{if(locked||!center&&!leaveEditor())event.preventDefault();}}>{center?'历史版本':'返回豪车产品仓库'}</a>:null}
 
   </div></header>
   {q.notice}
@@ -61,13 +62,15 @@ function SourceWorkbench({center}:{center:boolean}){
    <a className={'button '+(!blindBox?'primary':'')} href="#luxury-product-workbench" aria-current={!blindBox?'page':undefined} aria-disabled={locked} onClick={event=>{if(locked||!leaveEditor())event.preventDefault();}}>主驾订阅</a>
    <a className={'button '+(blindBox?'primary':'')} href="#luxury-product-workbench?line=blind-box" aria-current={blindBox?'page':undefined} aria-disabled={locked} onClick={event=>{if(locked||!leaveEditor())event.preventDefault();}}>随机抽卡订阅</a>
   </nav>}
-  {blindBox?<BlindBoxLaunchReview center={center} onDirty={markDirty} refreshVersion={q.refreshVersion} write={rights.write} locked={locked} onLockedChange={setOfferLocked}/>:<LuxuryWorkbenchOverview center={center} leaveEditor={leaveEditor} albumDisabled={q.locked||offerLocked} guardAlbum={setAlbumLocked} section={section} recordId={editRecordId} refreshVersion={q.refreshVersion} locked={locked} canDraft={canDraft} canOffer={rights.write} onPricingRecord={selectSource} executePricing={q.execute}
-   savedProductId={q.completedAction?.source&&!q.completedAction.sourcePublication?q.completedResultId:undefined}
+  {blindBox?<BlindBoxLaunchReview center={center} onDirty={markDirty} refreshVersion={q.refreshVersion} write={rights.write} locked={locked} onLockedChange={setOfferLocked}/>:<LuxuryWorkbenchOverview center={center} dirty={dirty}
+    inlinePricing={(id,inline)=><SourceVersionEditor onDirty={markDirty} key={id+':'+q.refreshVersion} id={id} execute={q.execute} locked={locked} inline={inline}/>}
+    leaveEditor={leaveEditor} albumDisabled={q.locked||offerLocked} guardAlbum={setAlbumLocked} section={section} recordId={editRecordId} refreshVersion={q.refreshVersion} locked={locked} canDraft={canDraft} canOffer={rights.write} onPricingRecord={selectSource} executePricing={q.execute}
+   savedProductId={q.completedAction?.source&&!q.completedAction.sourcePublication&&!q.completedAction.versionChange?q.completedResultId:undefined}
    pricing={canDraft?editRecordId?<SourceVersionEditor onDirty={markDirty} key={editRecordId+':'+q.refreshVersion} id={editRecordId} execute={q.execute} locked={locked}/>:<SourceEditor onDirty={markDirty} key={q.refreshVersion} execute={q.execute} locked={locked}/>:<p>当前账号的权限仅支持查阅所授权的豪车产品资料。</p>}
    offers={(selection,opened)=><Products embedded {...selection} onCommitted={id=>{q.refresh();if(id)opened(id);}} onLockedChange={setOfferLocked}/>}/>}
  </section>;
 }
-function SourceVersionEditor({id,execute,locked,onDirty}:{id:string;execute:Execute;locked:boolean;onDirty:(value:boolean)=>void}){
+function SourceVersionEditor({id,execute,locked,onDirty,inline}:{inline?:DeskEditor;id:string;execute:Execute;locked:boolean;onDirty:(value:boolean)=>void}){
  const read=useCallback(async()=>{
   const record=await api.request<{id:string;revision:number;versions:SourceVersion[];luxuryPricingModelId?:string|null}>(itemPath('/admin/products',id),{permission:'products.read'});
   if(record.id!==id||!Number.isInteger(record.revision)||!record.versions.length||record.versions.some(v=>v.productId!==id||v.businessKind!=='LUXURY_MAINCAR'||![1,3].includes(v.configurationVersion)))throw Error('此产品无法作为主驾来源，请在豪车产品仓库核对业务与版本。');
@@ -82,7 +85,8 @@ function SourceVersionEditor({id,execute,locked,onDirty}:{id:string;execute:Exec
   return {id,revision:record.revision,versions:record.versions,version:{...version,luxuryPricingModelId:record.luxuryPricingModelId},suggestedScarcity:suggestions.size===1?[...suggestions][0]:undefined};
  },[id]);
  const source=useRead(read);
- return source.value?<SourceEditor onDirty={onDirty} execute={execute} locked={locked} prior={source.value}/>:<ReadState {...source}/>;
+ if(source.value&&inline&&source.value.version.id!==inline.expectedVersion)return <p role="alert">已产生新版本，请刷新工作台后继续。</p>;
+ return source.value?<SourceEditor inline={inline} onDirty={onDirty} execute={execute} locked={locked} prior={source.value}/>:<ReadState {...source}/>;
 }
 
 export function MainCarProductsPage(){return <Gate><Products/></Gate>;}
