@@ -46,7 +46,11 @@ export function singleVehicleDisclosureFiles(files:{fileId:string;vehicleIds:str
 
 export async function customerInsuredWindow(tx:InsuranceTx,vehicleId:string,startsAt:Date,endsAt:Date){
  const ids=await insuredWindowVersions(tx,vehicleId,startsAt,endsAt);
- if(!ids?.length)return false;
+ return !!ids&&disclosableCoverage(tx,vehicleId,ids);
+}
+
+async function disclosableCoverage(tx:InsuranceTx,vehicleId:string,ids:string[]){
+ if(!ids.length)return false;
  const versions=await tx.insurancePolicyVersion.findMany({where:{id:{in:ids}},select:{policyId:true,fileIds:true}});
  for(const v of versions){
   const bindings=await tx.insurancePolicyFile.findMany({where:{policyId:v.policyId,fileId:{in:v.fileIds},vehicleIds:{has:vehicleId}}});
@@ -56,22 +60,47 @@ export async function customerInsuredWindow(tx:InsuranceTx,vehicleId:string,star
 }
 
 export async function insuredWindowVersions(tx:InsuranceTx,vehicleId:string,startsAt:Date,endsAt:Date){
- if(!(startsAt<endsAt))return null;
- const [vehicle,policies]=await Promise.all([
-  tx.vehicle.findUnique({where:{id:vehicleId},select:{modelDefinitionId:true}}),policiesForVehicle(tx,vehicleId),
- ]);
- if(!vehicle)return null;
+ const data=await coverageTimeline(tx,vehicleId,startsAt,endsAt);
+ if(!data)return null;
+ const {vehicle,policies,dates}=data;
  const versions=new Set<string>();
- const boundaries=new Set([+startsAt]);
- for(const policy of policies)for(const v of policy.versions){
-  for(const at of [v.effectiveAt,v.startAt,v.endAt])if(startsAt<at&&at<endsAt)boundaries.add(+at);
- }
- for(const at of boundaries){
+ for(const at of dates.slice(0,-1)){
   const result=await verifiedCoverageAt(tx,vehicleId,vehicle.modelDefinitionId,'',new Date(at),policies);
   if(!result.ready)return null;
   for(const id of result.policyVersionIds)versions.add(id);
  }
  return [...versions].sort();
+}
+
+async function coverageTimeline(tx:InsuranceTx,vehicleId:string,startsAt:Date,endsAt:Date){
+ if(!(startsAt<endsAt))return null;
+ const [vehicle,policies]=await Promise.all([
+  tx.vehicle.findUnique({where:{id:vehicleId},select:{modelDefinitionId:true}}),policiesForVehicle(tx,vehicleId),
+ ]);
+ if(!vehicle)return null;
+ const boundaries=new Set([+startsAt,+endsAt]);
+ for(const policy of policies)for(const v of policy.versions){
+  for(const at of [v.effectiveAt,v.startAt,v.endAt])if(startsAt<at&&at<endsAt)boundaries.add(+at);
+ }
+ return {vehicle,policies,dates:[...boundaries].sort((a,b)=>a-b)};
+}
+
+/** Forecast windows are continuous only across adjacent proven intervals.
+ * A single uncovered minute splits them, even when the calendar day is the same. */
+export async function customerInsuranceWindows(tx:InsuranceTx,vehicleId:string,startsAt:Date,endsAt:Date){
+ const data=await coverageTimeline(tx,vehicleId,startsAt,endsAt);
+ const windows:{start:Date;end:Date}[]=[];
+ if(!data)return windows;
+ const {vehicle,policies,dates}=data;
+ for(let i=0;i+1<dates.length;i++){
+  const start=new Date(dates[i]),end=new Date(dates[i+1]);
+  const result=await verifiedCoverageAt(tx,vehicleId,vehicle.modelDefinitionId,'',start,policies);
+  if(!result.ready||!await disclosableCoverage(tx,vehicleId,result.policyVersionIds))continue;
+  const previous=windows[windows.length-1];
+  if(previous&&+previous.end===+start)previous.end=end;
+  else windows.push({start,end});
+ }
+ return windows;
 }
 
 async function verifiedCoverageAt(tx:InsuranceTx,vehicleId:string,modelDefinitionId:string|null,productVersionId:string,at:Date,policies:PolicyVersions):Promise<CoverageResult>{

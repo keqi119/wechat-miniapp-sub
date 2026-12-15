@@ -7,6 +7,8 @@ import {requireVehicleUnrestricted} from '../vehicles/operational-restrictions';
 import {snapshotProduct} from '../products/snapshot';
 import {shanghaiDay} from '../usage/rules';
 import type {ReturnDisposition} from './pricing-types';
+import {customerInsuredWindow} from '../insurance/delivery-coverage';
+import {sceneModelLinks} from './model-stock';
 import {requireSceneVehicleWindow} from './inventory';
 
 export function vehicleIdentification(v:any){return `${v.title}；VIN：${v.vin||'未登记'}；车牌：${v.plateNumber||'未登记'}；车况：${v.conditionDisclosure||'未披露'}`;}
@@ -38,10 +40,19 @@ export async function lockedCapacity(tx:any,booking:any,change:any,input:Capacit
    ensure(hold||!vehicle.luxurySupply?.excluded,409,'LUXURY_SUPPLY_EXCLUDED','该车已暂停参与新的豪车履约');
    ensure(vehicle.status==='PUBLISHED'&&vehicle.catalogPublished&&!vehicle.reservedOrderId&&!await tx.vehicleAssignment.count({where:{vehicleId,status:'ACTIVE'}}),409,'SCENE_VEHICLE_UNAVAILABLE','候选车须当前可分配');
    if(role==='OUTBOUND'){
-    const plan=await tx.subscriptionPlan.findFirst({where:{vehicleId,productVersionId:offered.productVersionId,active:true,listing:{visible:true,status:'PUBLISHED'}}});
-    ensure(plan,409,'SCENE_OFFER_UNAVAILABLE','候选车缺少对应商品');
-    const {listingId,listingRevision,sourceHash,...product}=await snapshotProduct(tx,plan.id);
-    ensure(canonicalHash(product)===offered.productHash,409,'SCENE_OFFER_UNAVAILABLE','候选车商品发生变化');
+    let needsPlan=true;
+    if(offered.stockMode==='MODEL'){
+     const link=(await sceneModelLinks(tx,offered,[vehicle])).get(vehicleId);
+     ensure(link,409,'SCENE_OFFER_UNAVAILABLE','该车的定价、车源或车型资格已变化');
+     needsPlan=link==='ACTIVE'||!input.allowModelStock;
+     ensure(await customerInsuredWindow(tx,vehicleId,input.startAt,input.endAt),409,'SCENE_INSURANCE_UNAVAILABLE','保险或披露材料未覆盖本次换用期间');
+    }
+    if(needsPlan){
+     const plan=await tx.subscriptionPlan.findFirst({where:{vehicleId,productVersionId:offered.productVersionId,active:true,listing:{visible:true,status:'PUBLISHED'}}});
+     ensure(plan,409,'SCENE_OFFER_UNAVAILABLE','候选车缺少对应商品');
+     const {listingId,listingRevision,sourceHash,...product}=await snapshotProduct(tx,plan.id);
+     ensure(canonicalHash(product)===offered.productHash,409,'SCENE_OFFER_UNAVAILABLE','候选车商品发生变化');
+    }
    }
   }
   await requireVehicleUnrestricted(tx,vehicleId,'ALLOCATION');

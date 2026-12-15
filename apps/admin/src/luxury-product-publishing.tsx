@@ -6,6 +6,7 @@ import {PriceDelta,RuleLedger,VersionLedger,type Desk,type DraftPrice} from './l
 import {GuidanceLink} from './guidance-link';
 import {productWarehouseHref} from './product-business';
 import {useListField} from './luxury/list-location';
+import {SceneStock} from './luxury/model-stock';
 import {ProductStockStep} from './luxury/product-stock-step';
 import {currentMainCarPricing,modelSceneDailyRent,type Offer,type Product} from './luxury/models';
 import {startingRate,termPriceText,pricingRows,termsFor,mainCarTerms,type DisplayTerm} from './luxury/term-pricing';
@@ -259,6 +260,7 @@ export function ProductPublishingSteps({desk,tab,setTab,preferred,comparison,onC
   document.getElementById(pricingForm)?.querySelector<HTMLInputElement>('input[name="monthly3"]')?.focus();
  };
  const reviewOffer=drafts[0]??live[0];
+ const sceneOffer=reviewOffer??current.offer;
  const phase=desk?.dirty?'有未保存的定价修改':source.status==='DRAFT'?'定价草稿':source.status==='PUBLISHED'?'已启用定价':source.status==='SUSPENDED'?'已停用':'历史版本';
  const [confirmRelease,setConfirmRelease]=useState(false);
  const combined=!!desk&&offersKnown&&!desk.dirty&&canDraft&&canOffer&&source.id===product.latest.id&&!!source.termMonthlyFees&&
@@ -327,7 +329,10 @@ export function ProductPublishingSteps({desk,tab,setTab,preferred,comparison,onC
     {combined?<p>点「发布新版」核对三档价格、将启用的车辆方案和商品范围。确认前不会更改线上内容。</p>:!live.length&&!drafts.length?<button type="button" className="text-button" disabled={locked} onClick={()=>setTab('supply')}>配置履约车辆与商品</button>:null}
    </WorkflowStep>}
    {tab==='supply'&&<WorkflowStep title="换用范围与库存" status={!offersKnown?'待读取':live.length?'按商品版本':drafts.length?'草稿待发布':'待配置'}>
-    <p>换用范围按主驾商品版本执行。实车档期和客户预约在豪车库存中办理。</p>
+    {desk&&sceneOffer?.policyDraft.sceneModelDefinitionIds?.length?<div>
+     <p>{reviewOffer?reviewOffer.status==='DRAFT'?'草稿':'已发布商品':'当前展示商品'} · 第 {sceneOffer?.version} 版 · 换用范围</p>
+     <SceneStock modelIds={sceneOffer?.policyDraft.sceneModelDefinitionIds??[]} refreshVersion={refreshVersion}/>
+    </div>:<p>换用范围按主驾商品版本执行。实车档期和客户预约在豪车库存中办理。</p>}
     {[...live,...drafts].map(offer=><div key={offer.id} className="luxury-publishing-scene-result"><button className="text-button" disabled={locked} onClick={()=>openOffers({...target,selectedId:offer.id})}>核对换用范围 · {offer.title} · 第 {offer.version} 版</button> <Badge ready={offer.policyDraft.sceneModelDefinitionIds!==undefined}>{sceneScopeLabel(offer)}</Badge></div>)}
     <div className="luxury-workbench-row-actions"><GuidanceLink href="#luxury-inventory">打开豪车库存</GuidanceLink><button className="text-button" disabled={locked} onClick={openCalendar}>核对平台排期日历</button></div>
    </WorkflowStep>}

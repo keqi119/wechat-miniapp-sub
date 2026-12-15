@@ -1,3 +1,5 @@
+import {customerInsuranceWindows} from '../insurance/delivery-coverage';
+import {sceneModelLinks} from './model-stock';
 import {HttpException} from '@nestjs/common';
 import type {Prisma} from '@prisma/client';
 import {ensure} from '../common/errors';
@@ -73,7 +75,11 @@ export async function readSceneOccupancy(tx:Prisma.TransactionClient,vehicleIds:
 // The year view reads the entire fleet. Resolve current listings together
 // and match each against its own validated offer before checking authority.
 export async function readAnnualCandidates(tx:Prisma.TransactionClient,snapshots:MainCarSnapshot[],range:{fromDate:string;throughDate:string}):Promise<CarAvailability[]>{
- if(!snapshots.length)return [];
+ const models=new Map(snapshots.filter(s=>s.stockMode==='MODEL').map(s=>[s.snapshotHash,s]));
+ const matched:CarAvailability[]=[];
+ for(const s of models.values())matched.push(...await readCandidates(tx,s,range,true));
+ snapshots=snapshots.filter(s=>s.stockMode!=='MODEL');
+ if(!snapshots.length)return matched;
  const grouped=new Map<string,Map<string,MainCarSnapshot>>();
  for(const s of snapshots){
   const models=grouped.get(s.productVersionId)??new Map<string,MainCarSnapshot>();
@@ -117,7 +123,7 @@ export async function readAnnualCandidates(tx:Prisma.TransactionClient,snapshots
     ...(term?{authorizedFrom:new Date(term.startsAt),authorizedUntil:new Date(term.endsAt)}:{})});
   }
  }
- return result;
+ return [...result,...matched];
 }
 
 export async function readCandidates(tx:Prisma.TransactionClient,snapshot:MainCarSnapshot,range:{fromDate:string;throughDate:string},forecast=false):Promise<CarAvailability[]>{
@@ -125,23 +131,36 @@ export async function readCandidates(tx:Prisma.TransactionClient,snapshot:MainCa
   where:{modelDefinitionId:{in:snapshot.modelDefinitionIds},virtualAcceptanceScopeId:null,luxurySupply:{isNot:{excluded:true}},catalogPublished:true,
    ...(forecast?{status:{in:['PUBLISHED','RESERVED','IN_USE']}}:{status:'PUBLISHED',holdId:null,reservedOrderId:null,assignments:{none:{status:'ACTIVE'}}}),
    operationalRestrictions:{none:{status:'ACTIVE',scopes:{has:'ALLOCATION'}}},
-   plans:{some:{productVersionId:snapshot.productVersionId,active:true,listing:{status:'PUBLISHED',visible:true}}}},
+   ...(snapshot.stockMode==='MODEL'?{}:{plans:{some:{productVersionId:snapshot.productVersionId,active:true,listing:{status:'PUBLISHED',visible:true}}}})},
   include:{modelDefinition:true,conditionAssessment:true,assignments:{where:{status:'ACTIVE'},select:{orderId:true,changeId:true},take:2}},
  });
+ const links=snapshot.stockMode==='MODEL'?await sceneModelLinks(tx,snapshot,vehicles):undefined;
  const result:CarAvailability[]=[];
  for(const vehicle of vehicles){
+  const link=links?.get(vehicle.id);
+  if(links&&!link)continue;
   const facts=mainCarVehicleFacts(snapshot,vehicle,typeof (snapshot.segmentedPolicy?.scarceVehicle??snapshot.scarceVehicle)!=='boolean');
   if(!facts.identity||!facts.withinLimits)continue;
   try{
-   const plan=await requireMainCarStockPlan(tx,vehicle.id,snapshot.productVersionId);
-   await checkMainCarStockPlan(tx,plan.id,snapshot.productHash);
+   if(!link||link==='ACTIVE'){
+    const plan=await requireMainCarStockPlan(tx,vehicle.id,snapshot.productVersionId);
+    await checkMainCarStockPlan(tx,plan.id,snapshot.productHash);
+   }
    const agreement=await readLuxuryInventoryWindow(tx,vehicle.id,startOfDay(range.fromDate),new Date(+startOfDay(range.throughDate)+DAY_MS));
    if(agreement){
     const inconsistent=vehicle.assignments.length>1||vehicle.assignments.some(a=>a.orderId!==vehicle.reservedOrderId);
     // Active cars may appear in the forecast only when their allocation pointers agree.
     if(inconsistent||!['PUBLISHED','IN_USE','RESERVED'].includes(vehicle.status))continue;
     const authority=agreement.luxuryTerm?{authorizedFrom:new Date(agreement.luxuryTerm.startsAt),authorizedUntil:new Date(agreement.luxuryTerm.endsAt)}:{};
-    result.push({...authority,vehicleId:vehicle.id,validFrom:agreement.validFrom,validUntil:agreement.validUntil,phase:vehicle.status as CarAvailability['phase'],holdId:vehicle.holdId,orderId:vehicle.reservedOrderId,assignmentChangeId:vehicle.assignments[0]?.changeId});
+    const base:CarAvailability={...authority,vehicleId:vehicle.id,validFrom:agreement.validFrom,validUntil:agreement.validUntil,phase:vehicle.status as CarAvailability['phase'],holdId:vehicle.holdId,orderId:vehicle.reservedOrderId,assignmentChangeId:vehicle.assignments[0]?.changeId};
+    if(!link)result.push(base);
+    else{
+     const start=new Date(Math.max(+startOfDay(range.fromDate),base.authorizedFrom?.getTime()??-Infinity,base.validFrom?+startOfDay(base.validFrom):-Infinity));
+     const end=new Date(Math.min(+startOfDay(range.throughDate)+DAY_MS,base.authorizedUntil?.getTime()??Infinity,base.validUntil?+startOfDay(base.validUntil)+DAY_MS:Infinity));
+     for(const window of await customerInsuranceWindows(tx,vehicle.id,start,end)){
+      result.push({...base,authorizedFrom:window.start,authorizedUntil:window.end});
+     }
+    }
    }
   }catch(error){if(!(error instanceof HttpException&&[400,403,404,409].includes(error.getStatus())))throw error;}
  }
@@ -233,12 +252,16 @@ export async function readSceneInventory(tx:Prisma.TransactionClient,snapshot:Ma
  return projectSceneInventory(range,candidates,[...occupied,...plan],booking);
 }
 
-export async function requireSceneInventory(tx:Prisma.TransactionClient,snapshot:MainCarSnapshot,start:Date,end:Date){
+export async function sceneVehiclesForWindow(tx:Prisma.TransactionClient,snapshot:MainCarSnapshot,start:Date,end:Date){
  const fromDate=shanghaiDay(start),throughDate=shanghaiDay(new Date(+end-1));
  const candidates=(await readCandidates(tx,snapshot,{fromDate,throughDate})).filter(c=>fits(c,start,end,new Map()));
  const occupied=await readSceneOccupancy(tx,candidates.map(c=>c.vehicleId),start,end);
  const blocked=new Set(occupied.map(row=>row.vehicleId));
- ensure(candidates.some(c=>!blocked.has(c.vehicleId)),409,'SCENE_STOCK_UNAVAILABLE','该时间段无可完整履约的场景车辆，请调整日期或车型');
+ return [...new Set(candidates.flatMap(c=>blocked.has(c.vehicleId)?[]:[c.vehicleId]))];
+}
+
+export async function requireSceneInventory(tx:Prisma.TransactionClient,snapshot:MainCarSnapshot,start:Date,end:Date){
+ ensure((await sceneVehiclesForWindow(tx,snapshot,start,end)).length,409,'SCENE_STOCK_UNAVAILABLE','该时间段无可完整履约的场景车辆，请调整日期或车型');
 }
 
 export async function requireSceneVehicleWindow(tx:Prisma.TransactionClient,vehicleId:string,start:Date,end:Date,ownHoldIds:string[]=[]){

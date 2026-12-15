@@ -11,7 +11,7 @@ import {retainFrozenSpelling} from './catalog-name';
 import {archiveCommand} from '../offline-documents/command';
 import {productVersionInclude} from '../products/types';
 import {isCurrentPublishedLuxuryPricingVersion,requireCurrentLuxuryPricingVersion} from '../products/model-pricing';
-import {validatePublishedVersion,versionSnapshot} from '../products/snapshot';
+import {requireMainCarProductSnapshot} from './product-source';
 import {shanghaiDay} from '../usage/rules';
 import {requirePublicationReady} from '../vehicles/publish-readiness';
 import {draftInput,publishInput,offerQuery} from './types';
@@ -30,11 +30,7 @@ export function readMainCarSourceProduct(tx:any,productVersionId:string){
  return tx.productVersion.findUnique({where:{id:productVersionId},include:productVersionInclude});
 }
 
-export function requireMainCarProductSnapshot(product:any){
- ensure(product?.status==='PUBLISHED'&&product.businessKind==='LUXURY_MAINCAR'&&product.publishedBy&&product.publishedAt,409,'MAINCAR_PRODUCT_UNAPPROVED','须选择已核定发布的主驾产品');
- validatePublishedVersion(product,true);
- return versionSnapshot(product);
-}
+export {requireMainCarProductSnapshot} from './product-source';
 
 export function readMainCarOfferDocuments(tx:any,row:any){
  const ids=[row.policyDraft?.quarterPolicyDocumentId,row.policyDraft?.monthlyPolicyDocumentId,row.policyDraft?.scenePolicyDocumentId].filter(Boolean);

@@ -17,7 +17,8 @@ type Tx=Prisma.TransactionClient;
 type Issue={code:string;message:string;target:string};
 type Price={id:string;productId:string;modelDefinitionIds:string[];vehicleIds:string[];version:number};
 type Window={startsAt:Date;endsAt:Date};
-type Link={productVersionId:string;visible:boolean;status:string;subscriptionPlan:{active:boolean};productVersion:{version:number;status:string}};
+import {supplyLink} from './stock-link';
+export {supplyLink} from './stock-link';
 const id=z.string().trim().min(1).max(200).refine(s=>!s.includes('\0'));
 const positive=z.string().regex(/^[1-9]\d{0,5}$/).transform(Number);
 const input=z.object({
@@ -25,15 +26,6 @@ const input=z.object({
  offerVersionId:id.optional(),page:positive.optional(),pageSize:positive.refine(v=>v<=20).optional(),
 }).strict();
 
-export function supplyLink(price:Price,links:Link[]){
- const exact=links.find(link=>link.productVersionId===price.id);
- const current=exact??links.filter(link=>link.productVersion.version<price.version).sort((a,b)=>b.productVersion.version-a.productVersion.version)[0];
- if(!current)return 'MISSING';
- if(!current.visible||current.status==='WITHDRAWN'||current.status==='REMOVED')return 'STOPPED';
- if(current.status==='DRAFT')return 'DRAFT';
- if(current.status!=='PUBLISHED'||!current.subscriptionPlan.active||current.productVersion.status!=='PUBLISHED')return 'STOPPED';
- return exact?'ACTIVE':'PREVIOUS';
-}
 export function supplyWindow(startDate:string){
  const startsAt=new Date(startDate+'T00:00:00+08:00');
  return {startsAt,endsAt:new Date(+startsAt+30*86400000)};

@@ -1,4 +1,5 @@
 import {useEffect,useState,type FormEvent} from 'react';
+import {SceneStock} from './model-stock';
 import type {DeskEditor} from './workbench-detail';
 import {money,moneyToCents} from '../core';
 import {ErrorNotice} from '../ui';
@@ -161,6 +162,7 @@ function SceneScopeEditor({mode,setMode,selected,setSelected,models,published}:{
  const [query,setQuery]=useState('');
  const keyword=query.trim().toLocaleLowerCase();
  const matches=keyword?models.filter(model=>modelLabel(model).toLocaleLowerCase().includes(keyword)):models;
+ const [inventory,showInventory]=useState(false);
  const missing=selected.filter(id=>!models.some(model=>model.id===id));
  return <fieldset className="luxury-scene-scope"><legend>允许换用的车型</legend>
   <div className="luxury-scene-scope-options">
@@ -173,6 +175,8 @@ function SceneScopeEditor({mode,setMode,selected,setSelected,models,published}:{
     <input type="checkbox" checked={selected.includes(model.id)} onChange={event=>setSelected(event.target.checked?[...selected,model.id]:selected.filter(id=>id!==model.id))}/>
     <span>{modelLabel(model)}{!published.has(model.id)&&<small> · 场景商品待上架</small>}</span>
    </label>)}{!matches.length&&<p>没有匹配的车型。</p>}</div>
+   {!!selected.length&&<><button className="text-button" type="button" aria-expanded={inventory} onClick={()=>showInventory(v=>!v)}>{inventory?'收起换用档期':'核对已选车型日价与档期'}</button>
+    {inventory&&<SceneStock modelIds={selected}/>}</>}
    {missing.map(id=><p key={id} role="status">一项已选车型资料待核对 <button type="button" className="text-button" onClick={()=>setSelected(selected.filter(value=>value!==id))}>移除</button></p>)}
   </>}
  </fieldset>;
