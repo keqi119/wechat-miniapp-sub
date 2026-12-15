@@ -31,7 +31,7 @@ export function useRead<T>(load:(signal?:AbortSignal)=>Promise<T>){
  useEffect(()=>{const controller=new AbortController();set(undefined);load(controller.signal).then(value=>{if(!controller.signal.aborted)set({load,value});},error=>{if(!controller.signal.aborted)set({load,error});});return()=>controller.abort();},[load,attempt]);
  return {...(state?.load===load?state:{}),retry:()=>retry(n=>n+1)};
 }
-export type Action={path:string;body:Record<string,unknown>;label:string;readPath:string;source?:boolean;updatePricingDraftId?:string;fixedRead?:boolean;relatedReads?:string[];sourcePublication?:{productId:string;versionId:string};offerVoidId?:string;packageWrite?:PackageWriteReadback};
+export type Action={path:string;body:Record<string,unknown>;label:string;readPath:string;source?:boolean;updatePricingDraftId?:string;fixedRead?:boolean;relatedReads?:string[];versionChange?:{productId:string;versionId:string;status:'SUSPENDED'|'PUBLISHED'};sourcePublication?:{productId:string;versionId:string};offerVoidId?:string;packageWrite?:PackageWriteReadback};
 export type Execute=(action:Action)=>Promise<void>;
 // A resource can reject an operation while the authenticated session remains valid.
 class PermissionDenial extends Error {
@@ -73,7 +73,7 @@ export function useQueue<T>(path:string,status:string,page:number,settings?:{fin
   scopedReadback.current=controller;
   const publication=action.sourcePublication;
   const recordId=action.offerVoidId||(!action.fixedRead?intent.resultId:undefined);
-  const target=publication?itemPath('/admin/products',publication.productId):recordId?itemPath(action.readPath,recordId):action.readPath;
+  const target=action.versionChange?itemPath('/admin/products',action.versionChange.productId):publication?itemPath('/admin/products',publication.productId):recordId?itemPath(action.readPath,recordId):action.readPath;
   try{
    await Promise.all([target,...action.relatedReads||[]].filter(url=>!orderId||url!==path).map(async url=>{
     const result=await api.request(url,{permission:action.source?'products.read':permission+'.read',signal:controller?.signal});
@@ -85,6 +85,14 @@ export function useQueue<T>(path:string,status:string,page:number,settings?:{fin
       !['3','6','12'].every(n=>version.termMonthlyFees?.[n]===(action.body.termMonthlyFees as Record<string,number>)[n]&&
         version.termDepositAmounts?.[n]===(action.body.termDepositAmounts as Record<string,number>)[n]))
        throw Error('当前定价草稿与保存内容不一致，请核对本版的月费和保证金。');
+    }
+    if(action.versionChange&&url===target){
+     const change=action.versionChange;
+     const record=result as {id:string;versions:{id:string;revision:number;status:string;businessKind:string}[]};
+     const version=record.versions?.find(v=>v.id===change.versionId);
+     if(!version||record.id!==change.productId||record.id!==intent.resultId||version.businessKind!=='LUXURY_MAINCAR'||
+      !Number.isSafeInteger(version.revision)||version.revision<=Number(action.body.revision)||version.status!==change.status)
+      throw Error('定价状态尚未核对，请重新读取选中的版本。');
     }
     if(publication&&url===target){
      const source=result as {id?:string;versions?:{id:string;revision:number;status:string;businessKind:string;publishedBy?:string;publishedAt?:string}[]};
@@ -169,7 +177,7 @@ export function useQueue<T>(path:string,status:string,page:number,settings?:{fin
  const notice=<>{visibleError?<ErrorNotice error={visibleError instanceof PermissionDenial?visibleError.denied:visibleError}/>:null}
  {denied&&<div className="luxury-admin-notice" role="status"><p>{phase==='readback'?'操作已提交，读取结果被拒绝。':phase==='unknown'?'原操作结果未知，重试被拒绝。':'本次写入被拒绝。'}请重新核验当前账号权限。</p><button className="button" disabled={disabled||verifying} onClick={()=>void verifyPermission()}>重新核验权限</button></div>}
  {!denied&&phase!=='idle'&&<div className="luxury-admin-notice" role="status"><p>{intent.snapshot?.label} · {phase==='conflict'?'资料已变化，请重新读取后核对。':phase==='readback'?'操作已提交，等待读回结果。':'请求结果未知，已保留原操作。'}</p><button className="button" disabled={disabled||intent.busy} onClick={()=>phase==='conflict'?void recover():intent.snapshot&&void execute(intent.snapshot)}>{phase==='conflict'?'重新读取并核对':phase==='readback'?'重新读取结果':'按原内容重试'}</button></div>}
- {intent.completed&&<p role="status">{intent.snapshot?.sourcePublication?'定价版本已发布并核对。请继续准备该版本的履约车辆。':intent.snapshot?.source&&settings?.intentScope==='pricing'?'定价草稿已保存。请在所选产品中核对并发布。':'操作已保存并回读。'}</p>}</>;
+ {intent.completed&&<p role="status">{intent.snapshot?.versionChange?intent.snapshot.label+'，状态已核对。':intent.snapshot?.sourcePublication?'定价版本已发布并核对。请继续准备该版本的履约车辆。':intent.snapshot?.source&&settings?.intentScope==='pricing'?'定价草稿已保存。请在所选产品中核对并发布。':'操作已保存并回读。'}</p>}</>;
  return {list,locked,execute,notice,refreshVersion,completedAction:intent.completed?intent.snapshot:undefined,completedResultId:intent.completed?intent.resultId:undefined,refresh:()=>refresh(n=>n+1)};
 }
 export function ReadState({error,retry}:{error?:unknown;retry:()=>void}){return error?<ErrorNotice error={error} retry={retry}/>:<Loading/>;}

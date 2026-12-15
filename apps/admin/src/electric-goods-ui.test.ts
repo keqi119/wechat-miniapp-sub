@@ -7,7 +7,9 @@ import {chromium,expect} from '@playwright/test';
 test('electric goods accepts only electric products and vehicles in search, create and batch even with a legacy API',async()=>{
  const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {api} from '/src/core';import {GoodsPage} from '/src/goods';api.setSession({user:{id:'staff',username:'demo',role:'OPERATIONS',permissions:['*']},csrfToken:'demo'});createRoot(document.getElementById('root')).render(<GoodsPage electricShelf/>);`;
  const result=await build({configFile:false,root:fileURLToPath(new URL('..',import.meta.url)),logLevel:'silent',define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api')},plugins:[{name:'shelf',resolveId:id=>id==='virtual:shelf.tsx'?id:undefined,load:id=>id==='virtual:shelf.tsx'?entry:undefined}],build:{write:false,minify:false,rolldownOptions:{input:'virtual:shelf.tsx'}}});
- const output=(Array.isArray(result)?result[0]:result).output;
+ const bundle=Array.isArray(result)?result[0]:result;
+ if(!('output' in bundle))throw Error('Expected a single build');
+ const output=bundle.output;
  const browser=await chromium.launch({headless:true}).catch(()=>chromium.launch({channel:'msedge',headless:true}));
  const cars=[{id:'a',title:'纯电甲',powertrainType:'PURE_ELECTRIC',modelDefinitionId:'m1'},{id:'b',title:'燃油乙',powertrainType:'FUEL',modelDefinitionId:'m2'}];
  const versions=['STANDARD_SUBSCRIPTION','LUXURY_MAINCAR'].map((businessKind,i)=>({id:'v'+i,productId:'p'+i,name:i?'豪车方案':'电车方案',status:'PUBLISHED',version:1,businessKind,vehicleIds:['a','b'],modelDefinitionIds:[]}));

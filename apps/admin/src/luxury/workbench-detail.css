@@ -1,0 +1,59 @@
+#luxury-product-steps,#draw-package-panel{min-width:0}
+.lc-desk>header p{overflow-wrap:anywhere}
+.lc-desk>header>div{flex:1 1 310px}
+.lc-versions .lc-row>span{flex:1 1 224px}
+.lc-grid th,.lc-grid td{max-width:none!important;white-space:normal;overflow:visible}
+.lc-desk .lc-grid table,.lc-editor .lc-grid table{table-layout:auto}
+.lc-desk .lc-grid .lc-amount{white-space:nowrap}
+.lc-editor .lc-catalog-preview p{margin:10px 0;line-height:1.7}
+.lc-desk .lc-review table tr td:last-child{white-space:nowrap}
+.lc-desk,.lc-editor{min-width:0;--lc-border:#dce4ee;--lc-ink:#182f4b;--lc-secondary:#546b86;font-variant-numeric:tabular-nums}
+.lc-desk [hidden],.lc-editor [hidden]{display:none!important}
+.lc-desk>header{position:sticky;top:0;background:#f7f9fc;z-index:4;border-bottom:1px solid var(--lc-border)}
+.lc-desk .lt-tabs.pa-tabs,.lc-editor .lt-tabs.pa-tabs{margin:0;gap:0 25px;display:flex;flex-wrap:wrap}
+.lc-grid{min-width:0;overflow-x:auto;border:1px solid var(--lc-border);border-radius:6px}
+.lc-grid table{border-collapse:collapse;min-width:620px;width:100%;font-size:13px;color:var(--lc-ink);background:white}
+.lc-grid :is(th,td){text-align:left!important;line-height:1.55;padding:8px 13px;border:0;border-top:1px solid #edf1f6}
+.lc-grid thead th{background:#f6f8fb;font-weight:500;color:#48627f;border:0;white-space:nowrap}
+.lc-grid tbody tr:hover,.lc-grid [aria-current=true]{background:#f3f8ff}
+.lc-grid tbody th{white-space:nowrap;font-weight:500}
+.lc-grid small{display:block;color:var(--lc-secondary);font-size:12px}
+.lc-grid .lc-amount{display:inline-block;margin-right:20px}
+.lc-grid .lc-warn{color:#9c5412}
+.lc-versions,.lc-review{padding:12px 14px;min-width:0;background:white}
+.lc-versions{border-bottom:1px solid var(--lc-border)}
+.lc-row,.lc-bar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;color:var(--lc-secondary);font-size:13px}
+.lc-row{padding-bottom:8px}
+.lc-row h3,.lc-review h3{margin:0;color:var(--lc-ink);font-size:15px;font-weight:600}
+.lc-row>span,.lc-bar>span{margin-right:auto}
+.lc-row label{display:flex;align-items:center;gap:8px;flex:1 1 320px}
+.lc-row input{flex:1;min-width:0;max-width:450px}
+.lc-confirm{background:#fff9ee;border:1px solid #f4d9a7;padding:12px 15px;margin:10px 0;font-size:13px;line-height:1.6}
+.lc-confirm p{margin:4px 0 10px}
+.lc-bar{position:sticky;bottom:0;z-index:5;border-top:1px solid var(--lc-border);padding:10px 14px;background:white;box-shadow:0 -4px 12px rgba(21,42,65,.045)}
+.lc-bar .button{padding:7px 15px;line-height:1.4;min-height:34px}
+.lc-checks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-block:1px solid var(--lc-border);background:#f7faff;margin-bottom:12px}
+.lc-checks button{background:none;padding:11px 15px;font-size:13px;text-align:left;border:0;min-width:0;color:#426481;cursor:pointer}
+.lc-checks button:hover{background:#edf5ff}
+.lc-checks b{display:block;color:#1d66b8;margin-bottom:3px}
+.lc-review p,.lc-editor p{font-size:13px;line-height:1.65;color:var(--lc-secondary)}
+.lc-editor>.lc-bar{margin-top:14px}
+.lc-catalog-preview{display:grid;gap:24px;grid-template-columns:225px minmax(0,1fr);max-width:900px;padding-block:20px}
+.lc-catalog-preview figure{margin:0;position:relative;color:white;overflow:hidden;background:#0b0e11;border-radius:15px;aspect-ratio:9/16;max-width:100%;align-self:start}
+.lc-catalog-preview figure img{width:100%;height:100%;object-fit:cover}
+.lc-catalog-preview figcaption{position:absolute;inset:auto 0 0;padding:45px 16px 23px;background:linear-gradient(transparent,rgba(0,0,0,.85));text-align:center;font-size:18px}
+.lc-catalog-preview figcaption small{display:block;font-size:13px;font-weight:400;margin-top:6px}
+.lc-catalog-preview h3{margin:6px 0}
+@media(max-width:850px){
+ .lc-desk>header{position:static;flex-wrap:wrap;gap:8px}
+ .lc-row label{align-items:flex-start;flex-direction:column}.lc-row input{width:100%;box-sizing:border-box}
+ .lc-desk>header>div{flex-basis:100%}
+ .lc-desk .lc-grid,.lc-editor .lc-grid{max-width:100%}
+ .lc-bar>span{width:100%}
+ .lc-bar .button{flex:1;min-width:0;white-space:normal;font-size:13px;padding:7px}
+ .lc-checks{grid-template-columns:1fr}
+ .lc-catalog-preview{grid-template-columns:minmax(0,1fr)}
+ .lc-catalog-preview figure{width:210px;margin:auto}
+ .lc-desk .lt-tabs.pa-tabs,.lc-editor .lt-tabs.pa-tabs{gap:0 13px}
+ .lc-versions,.lc-review,.lc-bar{padding:10px 6px}
+}

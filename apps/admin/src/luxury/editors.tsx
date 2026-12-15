@@ -1,4 +1,5 @@
 import {useEffect,useState,type FormEvent} from 'react';
+import type {DeskEditor} from './workbench-detail';
 import {money,moneyToCents} from '../core';
 import {ErrorNotice} from '../ui';
 import {productWarehouseHref} from '../product-business';
@@ -27,7 +28,7 @@ async function pricingSources(){
  const [models,versions]=await Promise.all([readModels(),mainCarProductVersions()]);
  return {models,versions};
 }
-export function SourceEditor({execute,locked,prior,onDirty}:{execute:Execute;locked:boolean;prior?:SourceRecord;onDirty?:(value:boolean)=>void}){
+export function SourceEditor({execute,locked,prior,onDirty,inline}:{inline?:DeskEditor;execute:Execute;locked:boolean;prior?:SourceRecord;onDirty?:(value:boolean)=>void}){
  const [dirty,mark]=useState(false);
  useEffect(()=>{onDirty?.(dirty);return()=>onDirty?.(false);},[dirty,onDirty]);
  const previous=prior?.version;
@@ -49,8 +50,15 @@ export function SourceEditor({execute,locked,prior,onDirty}:{execute:Execute;loc
  const sources=useRead(pricingSources),chosenModel=sources.value?.models.find(row=>row.id===model);
  const siblings=sources.value?.models.filter(m=>chosenModel&&m.brand===chosenModel.brand&&m.name===chosenModel.name&&m.modelYear!==chosenModel.modelYear)??[];
  const competing=sources.value?.versions.find(v=>v.productId!==prior?.id&&(v.luxuryPricingModelId===model||(['DRAFT','PUBLISHED','SUSPENDED'].includes(v.status)&&v.modelDefinitionIds.includes(model))));
+ const onQuote=inline?.onQuote;
+ const issue=priceError||(!chosenModel?'请核对适用车型与年款。':competing?'请在原产品中调整定价。':'');
+ useEffect(()=>{
+  if(!onQuote)return;
+  const rows=issue?[]:mainCarTerms.map(months=>({months,monthlyFeeAmount:cents(rates[months])!,depositAmount:cents(depositYuan[months])!}));
+  onQuote({rows,valid:!issue,message:issue});
+ },[onQuote,issue,rates,manual]);
  async function save(e:FormEvent<HTMLFormElement>){
-  e.preventDefault();if(locked||!chosenModel||competing)return;
+  e.preventDefault();if(locked||!chosenModel||competing||inline&&!dirty)return;
   const data=new FormData(e.currentTarget);setError(undefined);
   const scarcity=field(data,'scarcity');
   try{const body=sourceDraft({name:field(data,'name'),monthlyYuan:rates[3],sixMonthlyYuan:rates[6],twelveMonthlyYuan:rates[12],depositYuan,excessYuan:field(data,'excess'),mileagePerMonthKm:field(data,'mileage'),energyDescription:field(data,'energy'),conditions:field(data,'conditions'),scarceVehicle:scarcity==='scarce'?true:scarcity==='normal'?false:undefined,modelDefinitionIds:[chosenModel.id,...siblings.filter(m=>otherYears.includes(m.id)).map(m=>m.id)]});
@@ -60,8 +68,8 @@ export function SourceEditor({execute,locked,prior,onDirty}:{execute:Execute;loc
     ...(updateDraft?{updatePricingDraftId:previous.id}:{})});
   }catch(e){setError(e);}
  }
- return <form className="panel luxury-admin-form lt-pricing-editor" onChangeCapture={()=>mark(true)} onSubmit={save}><h2>{updateDraft?'编辑定价草稿':prior?'新建三档定价版本':'新增车型定价'}</h2><p>客户选择 3、6 或 12 个月，按所选档逐月预付。首次交付起 12 个月有效，最低付费 3 个月。每月 30 天，暂停后保留剩余时长。</p>
- {prior&&<p>{updateDraft?'正在编辑第 '+previous.version+' 版草稿。':'新版本参考原定价与条款。'}保存草稿不会更改在售商品或已签订单。</p>}
+ return <form id={inline?.formId} className="panel luxury-admin-form lt-pricing-editor" onChangeCapture={()=>mark(true)} onSubmit={save}>{!inline&&<h2>{updateDraft?'编辑定价草稿':prior?'新建三档定价版本':'新增车型定价'}</h2>}<p>客户选择 3、6 或 12 个月，按所选档逐月预付。首次交付起 12 个月有效，最低付费 3 个月。每月 30 天，暂停后保留剩余时长。</p>
+ {!inline&&prior&&<p>{updateDraft?'正在编辑第 '+previous.version+' 版草稿。':'新版本参考原定价与条款。'}保存草稿不会更改在售商品或已签订单。</p>}
  {error?<ErrorNotice error={error}/>:null}{!sources.value?<ReadState {...sources}/>:<fieldset disabled={locked}><Inputs name="name" label="产品名称" value={previous?.name}/>
  <label>适用车型与年款<select aria-label="适用车型与年款" required disabled={!!fixedModel} value={chosenModel?.id||''} onChange={e=>setModel(e.target.value)}><option value="">请选择车型</option>{sources.value.models.map(m=><option key={m.id} value={m.id}>{modelLabel(m)}</option>)}</select></label>
  {competing?<p>此车型已有定价。<a href={'#luxury-product-workbench?'+new URLSearchParams({record:competing.productId,view:'new-version'})}>打开原定价产品追加版本</a></p>:null}
@@ -93,10 +101,10 @@ export function SourceEditor({execute,locked,prior,onDirty}:{execute:Execute;loc
   <p>{previous?.termDepositAmounts?'本版沿用已保存的保证金。点「恢复默认」后，该档保证金随月费调整。':'默认保证金为该档月费的两倍，可按档修改。'}场景临租日价 <strong>{daily?money(daily):'—'}</strong>，按目标车 3 个月档计算。</p>
  </fieldset>
  <fieldset className="luxury-rule-check"><legend>里程与使用条件</legend><p>每服务月核验并结算超公里，未用额度不结转，同月主驾与场景车辆合并累计。普通车型15元/公里，特殊车型例外须在签前单列。</p><label>每服务月包含里程（公里）<input required type="number" name="mileage" min={0} step={1} defaultValue={previous?.configurationVersion===3?previous.mileagePerMonthKm:undefined}/></label><Inputs name="excess" label="核定超里程单价（元/公里）" value={previous?.configurationVersion===3?yuanInput(previous.excessMileagePriceAmount):'15.00'}/><Inputs name="energy" label="能源费用说明" value={previous?.energyDescription}/><Inputs name="conditions" label="适用条件" value={previous?.conditions} long/></fieldset>
- <div className="lt-save"><button className="button primary" disabled={!chosenModel||!!competing||!!priceError}>保存定价草稿</button>
+ {!inline&&<div className="lt-save"><button className="button primary" disabled={!chosenModel||!!competing||!!priceError}>保存定价草稿</button>
    {dirty&&<strong className="lt-dirty" role="status">定价有未保存的修改</strong>}
    <span>{priceError?'请核对三档月费和保证金。':(!chosenModel?'请选择适用车型与年款。':competing?'请在已有产品中修改定价。':'保存后可在车型详情核对并发布三档定价。')}</span>
-  </div></fieldset>}</form>;
+  </div>}</fieldset>}</form>;
 }
 
 export async function mainCarProductVersions(){
