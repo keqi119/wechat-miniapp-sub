@@ -25,6 +25,7 @@ export function verifyOfferPublishChecks(result:OfferPublishChecks,offerId:strin
  return {...result,canPublish};
 }
 
+import {supplyHref} from '../vehicle-supply-model';
 export function vehicleBlockerLink(vehicleId:string,productVersionId:string,blocker:PublishBlocker,ownerId?:string){
  if(blocker.code==='PARTNER_INFO')return {href:resourceHref('vehicles',vehicleId,'documents'),action:'核对合作方资料'};
  if(blocker.code==='PHOTOS')return {href:resourceHref('vehicles',vehicleId,'photos'),action:'补车辆照片'};
@@ -34,8 +35,6 @@ export function vehicleBlockerLink(vehicleId:string,productVersionId:string,bloc
  if(/MISMATCH|CONDITION/.test(blocker.code))
   return {href:resourceHref('vehicles',vehicleId,'inspection'),action:'核对车况'};
  if(/PLAN|PRODUCT|LISTING|STOCK_DISABLED/.test(blocker.code))
-  return {href:resourceHref('vehicles',vehicleId,'listing')+'&'+new URLSearchParams({
-   productLine:'LUXURY_MAINCAR',g_productVersionId:productVersionId
-  }),action:blocker.code==='MAINCAR_STOCK_DISABLED'?'核对共享车源':'核对履约方案'};
+  return {href:supplyHref(vehicleId,'LUXURY_MAINCAR',productVersionId),action:blocker.code==='MAINCAR_STOCK_DISABLED'?'核对共享车源':'核对履约方案'};
  return {href:resourceHref('vehicles',vehicleId,'overview'),action:'核对车辆档案'};
 }

@@ -1,5 +1,6 @@
 import {useCallback,useMemo,useState} from 'react';
 import {api} from '../core';
+import {supplyHref} from '../vehicle-supply-model';
 import {GuidanceLink} from '../guidance-link';
 import {Drawer} from '../ui';
 import {InventoryRotationQueue,useRotationQueue} from './inventory-rotations';
@@ -130,7 +131,7 @@ function DayDetails({vehicle,day,pending,onOpen,onIntent}:{vehicle:InventoryVehi
  const otherIntervals=hold?intervals.filter(interval=>interval.status!=='HELD'||interval.scenarioId):intervals;
  const affected=pending.filter(row=>!!vehicle.modelDefinitionId&&row.modelDefinitionIds.includes(vehicle.modelDefinitionId)&&inventoryDayOverlaps(row,day));
  return <div className="luxury-inventory-day">
-  <div className="luxury-inventory-day-actions"><strong data-status={status}>{holdStage?blindBoxLabels[holdStage]:statusNames[status]}</strong><GuidanceLink href={'#vehicles?record='+encodeURIComponent(vehicle.vehicleId)}>查看车辆档案</GuidanceLink>
+  <div className="luxury-inventory-day-actions"><strong data-status={status}>{holdStage?blindBoxLabels[holdStage]:statusNames[status]}</strong><GuidanceLink href={'#vehicles?record='+encodeURIComponent(vehicle.vehicleId)}>查看车辆档案</GuidanceLink>{api.session?.user.permissions.some(p=>p==='*'||p==='goods.read')&&api.session?.user.permissions.some(p=>p==='*'||p==='vehicles.read')?<GuidanceLink href={supplyHref(vehicle.vehicleId,'LUXURY_MAINCAR')}>管理共享车源</GuidanceLink>:null}
    {onIntent&&['FREE','PROJECTED_FREE'].includes(status)&&<button type="button" className="button primary" onClick={onIntent}>登记意向</button>}
   </div>
   {status==='PROJECTED_FREE'&&<p>预计可用时段随归还进度更新。实际释放后可发报价并锁车。</p>}

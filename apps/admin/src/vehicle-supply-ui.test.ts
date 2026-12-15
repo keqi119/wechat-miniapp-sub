@@ -1,0 +1,57 @@
+import test,{before,after} from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer,type Server} from 'node:http';
+import {fileURLToPath} from 'node:url';
+import {mkdir} from 'node:fs/promises';
+import {build} from 'vite';
+import {chromium,expect,type Browser} from '@playwright/test';
+import {publicationReadyFixture} from './vehicle-publication.test-support.ts';
+let browser:Browser,server:Server,origin:string;
+before(async()=>{
+ const entry=`import React from 'react';import{createRoot}from'react-dom/client';import{VehicleSupplyDesk}from'/src/vehicle-supply';import{supplyTarget}from'/src/vehicle-supply-model';import{api}from'/src/core';import'/src/style.css';api.setSession({user:{id:'operator',username:'local',role:'OPERATIONS',permissions:location.search==='?no'?['goods.read']:['*']},csrfToken:'demo'});createRoot(document.getElementById('root')).render(React.createElement(VehicleSupplyDesk,{target:supplyTarget(location.hash)}));`;
+ const built=await build({configFile:false,root:fileURLToPath(new URL('..',import.meta.url)),logLevel:'silent',define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api')},plugins:[{name:'catalog-workspace',resolveId:id=>id==='virtual:catalog-workspace'?id:undefined,load:id=>id==='virtual:catalog-workspace'?entry:undefined}],build:{write:false,minify:false,rolldownOptions:{input:'virtual:catalog-workspace'}}});
+ const out=(Array.isArray(built)?built[0]:built) as {output:{type:string;fileName:string;code?:string;source?:string|Uint8Array}[]},assets=new Map(out.output.map(v=>['/'+v.fileName,v])),html=`<html><head>${out.output.filter(v=>v.fileName.endsWith('.css')).map(v=>`<link rel="stylesheet" href="/${v.fileName}">`).join('')}</head><body style="margin:0"><div id="root"></div><script type="module" src="/${out.output.find(v=>v.type==='chunk')!.fileName}"></script></body></html>`;
+ server=createServer((req,res)=>{const a=assets.get(req.url!);res.setHeader('Content-Type',a?a.fileName.endsWith('.css')?'text/css':'text/javascript':'text/html');res.end(a?a.code||a.source:html);});await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));origin=`http://127.0.0.1:${(server.address() as {port:number}).port}`;try{browser=await chromium.launch({headless:true});}catch(e){if(!(e instanceof Error)||!e.message.includes("Executable doesn't exist"))throw e;browser=await chromium.launch({channel:'chrome',headless:true});}
+});
+after(async()=>{await browser?.close();if(server)await new Promise<void>(r=>server.close(()=>r()));});
+async function setup(hash:string,power='PURE_ELECTRIC'){
+ const page=await browser.newPage({viewport:{width:1366,height:780}}),reads:string[]=[],writes:string[]=[],errors:string[]=[];
+ page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(e.message));
+ const vehicle={id:'car',title:'合成车',revision:4,status:'PUBLISHED',catalogPublished:false,plateNumber:'演示牌照',powertrainType:power};
+ const plans=[['ev','电车短租'],['ev2','电车长租'],['mc1','车型第一版'],['mc2','车型第二版']].map(([id,name],k)=>({id,vehicleId:'car',revision:1,status:'PUBLISHED',visible:true,recommended:false,sortOrder:k,productVersionId:id,subscriptionPlanId:id,vehicle,
+ productVersion:{businessKind:k<2?'STANDARD_SUBSCRIPTION':'LUXURY_MAINCAR',id,version:k+1,name,status:'PUBLISHED'},
+ plan:{id,name,months:3,monthlyFeeAmount:11000,mileagePerMonthKm:1500,excessMileagePriceAmount:150,energyDescription:'自付',conditions:'无',benefits:[]}}));
+ await page.route('**/api/**',route=>{
+  const req=route.request(),url=new URL(req.url()),path=url.pathname.slice(4);
+  if(req.method()!=='GET'){writes.push(path);return route.abort();}
+  reads.push(path);
+  if(path==='/admin/vehicles/car')return route.fulfill({json:vehicle});
+  if(path==='/admin/goods'&&url.searchParams.get('vehicleId')==='car')return route.fulfill({json:{items:plans,total:plans.length,page:1,pageSize:20}});
+  if(path.endsWith('/catalog/readiness'))return route.fulfill({json:{...publicationReadyFixture('car',4),ready:true,catalogPublished:false,vehicleActivated:true,publishedPlanCount:2,blockers:[]}});
+  if(path.endsWith('/publish-readiness'))return route.fulfill({json:publicationReadyFixture('car',4)});
+  return route.fulfill({status:503,json:{error:{message:'测试数据暂缺'}}});
+ });
+ await page.goto(origin+'/'+hash);
+ return {page,reads,writes,errors};
+}
+test('per-car electric shelf and inventory each expose their own control and keep plan selection',async()=>{
+ for(const luxury of [false,true]){
+  const {page,writes,errors}=await setup(luxury?'#luxury-inventory?record=car&view=supply&versionId=mc2':'#goods?record=car&view=vehicle',luxury?'FUEL':'PURE_ELECTRIC');
+  try{
+   await expect(page.getByRole('heading',{name:luxury?'共享车源管理':'按车管理'})).toBeVisible();
+   await expect(page.locator('.vehicle-catalog-control')).toHaveAttribute('aria-label',luxury?'共享车源启用控制':'商品上架控制');
+   await expect(page.locator('.vehicle-product-slot')).toHaveCount(2);
+   await expect(page.locator('.vehicle-product-slot.is-selected')).toContainText(luxury?'车型第二版':'电车短租');
+   await expect(page.locator('.vehicle-product-line-tabs')).toHaveCount(0);
+   await expect(page.locator('.vehicle-product-slots')).not.toContainText(luxury?'电车长租':'车型第一版');
+   assert.deepEqual(errors,[]);assert.deepEqual(writes,[]);
+  }finally{await page.close();}
+ }
+});
+test('supply routes fail closed for non-EV, malformed origin or lost vehicle permission',async()=>{
+ for(const [hash,msg] of [['#goods?record=car&view=vehicle',/不属于电车/],['#goods?record=car&record=other&view=vehicle',/入口无效/],['?no#luxury-inventory?record=car&view=supply',/无权/]] as const){
+  const {page,writes,reads}=await setup(hash,'FUEL');
+  try{await expect(page.locator('body')).toContainText(msg);assert.deepEqual(writes,[]);assert.deepEqual(reads,hash.startsWith('#goods?record=car&view')?['/admin/vehicles/car']:[]);}
+  finally{await page.close();}
+ }
+});

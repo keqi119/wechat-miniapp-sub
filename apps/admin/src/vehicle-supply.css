@@ -1,0 +1,8 @@
+.vehicle-supply-desk{min-width:0}
+.vehicle-supply-desk>header,.vehicle-supply-desk>header>div{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.vehicle-supply-desk>header{margin:6px 0 12px}
+.vehicle-supply-desk>header>div{margin-left:auto}
+.vehicle-supply-desk>header>h1{font-size:19px;margin:0}
+.vehicle-supply-desk>header>strong{font-size:14px;font-weight:500;overflow-wrap:anywhere}
+.vehicle-supply-desk>.vehicle-listing-workspace{margin:0}
+@media(max-width:740px){.vehicle-supply-desk>header>div{margin-left:0}}
