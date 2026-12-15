@@ -1,4 +1,4 @@
-import {useState,type FormEvent} from 'react';
+import {useEffect,useState,type FormEvent} from 'react';
 import {money,moneyToCents} from '../core';
 import {ErrorNotice} from '../ui';
 import {productWarehouseHref} from '../product-business';
@@ -27,7 +27,9 @@ async function pricingSources(){
  const [models,versions]=await Promise.all([readModels(),mainCarProductVersions()]);
  return {models,versions};
 }
-export function SourceEditor({execute,locked,prior}:{execute:Execute;locked:boolean;prior?:SourceRecord}){
+export function SourceEditor({execute,locked,prior,onDirty}:{execute:Execute;locked:boolean;prior?:SourceRecord;onDirty?:(value:boolean)=>void}){
+ const [dirty,mark]=useState(false);
+ useEffect(()=>{onDirty?.(dirty);return()=>onDirty?.(false);},[dirty,onDirty]);
  const previous=prior?.version;
  const fixedModel=previous?.luxuryPricingModelId||(previous?.modelDefinitionIds.length===1?previous.modelDefinitionIds[0]:'');
  const [model,setModel]=useState(fixedModel),[error,setError]=useState<unknown>();
@@ -58,7 +60,7 @@ export function SourceEditor({execute,locked,prior}:{execute:Execute;locked:bool
     ...(updateDraft?{updatePricingDraftId:previous.id}:{})});
   }catch(e){setError(e);}
  }
- return <form className="panel luxury-admin-form lt-pricing-editor" onSubmit={save}><h2>{updateDraft?'编辑定价草稿':prior?'新建三档定价版本':'新增车型定价'}</h2><p>客户选择 3、6 或 12 个月，按所选档逐月预付。首次交付起 12 个月有效，最低付费 3 个月。每月 30 天，暂停后保留剩余时长。</p>
+ return <form className="panel luxury-admin-form lt-pricing-editor" onChangeCapture={()=>mark(true)} onSubmit={save}><h2>{updateDraft?'编辑定价草稿':prior?'新建三档定价版本':'新增车型定价'}</h2><p>客户选择 3、6 或 12 个月，按所选档逐月预付。首次交付起 12 个月有效，最低付费 3 个月。每月 30 天，暂停后保留剩余时长。</p>
  {prior&&<p>{updateDraft?'正在编辑第 '+previous.version+' 版草稿。':'新版本参考原定价与条款。'}保存草稿不会更改在售商品或已签订单。</p>}
  {error?<ErrorNotice error={error}/>:null}{!sources.value?<ReadState {...sources}/>:<fieldset disabled={locked}><Inputs name="name" label="产品名称" value={previous?.name}/>
  <label>适用车型与年款<select aria-label="适用车型与年款" required disabled={!!fixedModel} value={chosenModel?.id||''} onChange={e=>setModel(e.target.value)}><option value="">请选择车型</option>{sources.value.models.map(m=><option key={m.id} value={m.id}>{modelLabel(m)}</option>)}</select></label>
@@ -82,16 +84,17 @@ export function SourceEditor({execute,locked,prior}:{execute:Execute;locked:bool
       onChange={e=>setRates({...rates,[n]:e.target.value})}/></label>
      <div className="lt-deposit"><label><span>保证金（元）</span><input required aria-label={n+' 个月档履约保证金（元）'} inputMode="decimal" name={'deposit'+n} value={depositYuan[n]} placeholder="随月费计算"
       onChange={e=>setManual({...manual,[n]:e.target.value})}/></label>
-      {manual[n]!==undefined?<button type="button" className="text-button" aria-label={n+' 个月档恢复默认保证金'} onClick={()=>setManual({...manual,[n]:undefined})}>恢复默认</button>:<small>默认 × 2</small>}</div>
+      {manual[n]!==undefined?<button type="button" className="text-button" aria-label={n+' 个月档恢复默认保证金'} onClick={()=>{mark(true);setManual({...manual,[n]:undefined});}}>恢复默认</button>:<small>默认 × 2</small>}</div>
      <div className="lt-total"><strong>{valid?money(fee+deposit):'—'}</strong><small>{deposit?'含保证金 '+money(deposit):'首月合计'}</small></div>
     </div>;
    })}
   </div>
   {priceError&&(mainCarTerms.every(n=>rates[n]!=='')||mainCarTerms.some(n=>rates[n]!==''&&(!cents(rates[n])||!cents(depositYuan[n]))))?<p role="status" className="luxury-workbench-warning">{priceError}</p>:null}
-  <p>默认保证金随月费调整。手动修改后该档金额固定，可随时恢复默认。场景临租日价 <strong>{daily?money(daily):'—'}</strong>，按目标车 3 个月档计算。</p>
+  <p>{previous?.termDepositAmounts?'本版沿用已保存的保证金。点「恢复默认」后，该档保证金随月费调整。':'默认保证金为该档月费的两倍，可按档修改。'}场景临租日价 <strong>{daily?money(daily):'—'}</strong>，按目标车 3 个月档计算。</p>
  </fieldset>
  <fieldset className="luxury-rule-check"><legend>里程与使用条件</legend><p>每服务月核验并结算超公里，未用额度不结转，同月主驾与场景车辆合并累计。普通车型15元/公里，特殊车型例外须在签前单列。</p><label>每服务月包含里程（公里）<input required type="number" name="mileage" min={0} step={1} defaultValue={previous?.configurationVersion===3?previous.mileagePerMonthKm:undefined}/></label><Inputs name="excess" label="核定超里程单价（元/公里）" value={previous?.configurationVersion===3?yuanInput(previous.excessMileagePriceAmount):'15.00'}/><Inputs name="energy" label="能源费用说明" value={previous?.energyDescription}/><Inputs name="conditions" label="适用条件" value={previous?.conditions} long/></fieldset>
  <div className="lt-save"><button className="button primary" disabled={!chosenModel||!!competing||!!priceError}>保存定价草稿</button>
+   {dirty&&<strong className="lt-dirty" role="status">定价有未保存的修改</strong>}
    <span>{priceError?'请核对三档月费和保证金。':(!chosenModel?'请选择适用车型与年款。':competing?'请在已有产品中修改定价。':'保存后可在车型详情核对并发布三档定价。')}</span>
   </div></fieldset>}</form>;
 }
