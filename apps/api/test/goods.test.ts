@@ -39,7 +39,7 @@ test('goods selection freezes only explicit same-vehicle inspection revisions an
 });
 
 test('publishing a product never makes every matching vehicle a sellable plan',async()=>{
- const f=fixture();f.version.status='DRAFT';await new ProductService().publish(f.tx,actor,'product',{versionId:'version',revision:0,idempotencyKey:'publish-product'});
+ const f=fixture();f.version.status='DRAFT';f.version.minimumTermMonths=3;await new ProductService().publish(f.tx,actor,'product',{versionId:'version',revision:0,idempotencyKey:'publish-product'});
  assert.equal(f.version.status,'PUBLISHED');assert.equal(f.plans.length,0);assert.equal(f.listings.length,0);
 });
 test('goods draft freezes product facts but keeps its stable compatibility plan inactive and omits private vehicle facts',async()=>{

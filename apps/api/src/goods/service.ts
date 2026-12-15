@@ -1,3 +1,4 @@
+import {electricShelf} from './electric-shelf';
 import {audit,hash} from '../common/data';
 import {ensure} from '../common/errors';
 import {requireCurrentStaff} from '../auth/staff-session';
@@ -41,6 +42,7 @@ async function change(tx:any,id:string,revision:number,status:string,data:any){
 export class GoodsService {
  async list(tx:any,actor:ProductActor,query:any){
   await requireCurrentStaff(tx,actor,'goods',false);
+  if(Object.hasOwn(query,'shelf'))return electricShelf(tx,query,include,appGoodsView);
   const input=goodsListInput.parse({keyword:query.keyword??query.q??'',...(query.vehicleId!==undefined?{vehicleId:query.vehicleId}:{}),...(query.status?{status:query.status}:{}),...(query.page!==undefined?{page:query.page}:{}),...(query.pageSize!==undefined?{pageSize:query.pageSize}:{})});
   const where={...(input.vehicleId?{vehicleId:input.vehicleId}:{}),...(input.status?{status:input.status}:{}),...(input.keyword?{OR:[{id:{contains:input.keyword}},{vehicle:{title:{contains:input.keyword}}},{vehicle:{vin:{contains:input.keyword}}},{vehicle:{plateNumber:{contains:input.keyword}}},{productVersion:{name:{contains:input.keyword}}}]}:{})};
   const[rows,total]=await Promise.all([tx.vehicleListing.findMany({where,include,skip:(input.page-1)*input.pageSize,take:input.pageSize,orderBy:[{sortOrder:'asc'},{createdAt:'desc'},{id:'asc'}]}),tx.vehicleListing.count({where})]);

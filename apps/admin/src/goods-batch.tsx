@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {api,ApiError,type Page} from './core';
 import {Drawer,ErrorNotice,Loading} from './ui';
 import {goodsStatusLabel,publishedGoodsVersions,type Goods,type GoodsVehicle,type GoodsVersion} from './goods-model';
+import {electricChoices} from './electric-shelf';
 import {applicableVehicles,batchAction} from './goods-batch-model';
 
 type Vehicle=GoodsVehicle&{modelDefinitionId?:string|null};
@@ -24,14 +25,16 @@ function receipt(raw:unknown,pending:Pending,versionId:string):Goods{
  if(!row||!row.id||row.vehicleId!==pending.vehicleId||row.productVersionId!==versionId||row.status!==pending.expected||!Number.isSafeInteger(row.revision)||row.revision<0||pending.recordId&&row.id!==pending.recordId)throw new ApiError('商品回执不完整，请重试原请求核对结果',0,'INVALID_RESPONSE');
  return row;
 }
-export function GoodsBatch({onClose,onDone}:{onClose:()=>void;onDone:()=>void}){
+export function GoodsBatch({onClose,onDone,electricShelf=false}:{onClose:()=>void;onDone:()=>void;electricShelf?:boolean}){
  const [versions,setVersions]=useState<Version[]>([]),[vehicles,setVehicles]=useState<Vehicle[]>([]),[goods,setGoods]=useState<Goods[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState<unknown>();
  const [versionId,setVersionId]=useState(''),[selected,setSelected]=useState<string[]>([]),[rows,setRows]=useState<Row[]>([]),[busy,setBusy]=useState(false),[unknown,setUnknown]=useState(false),[stopped,setStopped]=useState(false);
  const session=useRef(api.session),pending=useRef<Pending|null>(null),run=useRef<{mode:'publish'|'withdraw';index:number;rows:Row[]}|null>(null),inflight=useRef(false),alive=useRef(true);
  useEffect(()=>{const abort=new AbortController();alive.current=true;
-  Promise.all([all<Vehicle>('/admin/vehicles','vehicles.read',abort.signal),all<{id:string;versions:Version[]}>('/admin/products','products.read',abort.signal),all<Goods>('/admin/goods','goods.read',abort.signal)]).then(([cars,products,list])=>{if(abort.signal.aborted)return;if(api.session!==session.current)throw new Error('登录会话已变化，请重新打开');setVehicles(cars);setVersions(publishedGoodsVersions(products) as Version[]);setGoods(list);}).catch(e=>{if(!abort.signal.aborted)setError(e);}).finally(()=>{if(!abort.signal.aborted)setLoading(false);});
+  Promise.all([all<Vehicle>('/admin/vehicles','vehicles.read',abort.signal),all<{id:string;versions:Version[]}>('/admin/products','products.read',abort.signal),all<Goods>('/admin/goods','goods.read',abort.signal)]).then(([cars,products,list])=>{if(abort.signal.aborted)return;if(api.session!==session.current)throw new Error('登录会话已变化，请重新打开');const all=publishedGoodsVersions(products) as Version[];
+   const choices=electricShelf?electricChoices(cars,all):{vehicles:cars,versions:all};
+   setVehicles(choices.vehicles);setVersions(choices.versions);setGoods(electricShelf?list.filter(s=>s.productVersion.businessKind==='STANDARD_SUBSCRIPTION'):list);}).catch(e=>{if(!abort.signal.aborted)setError(e);}).finally(()=>{if(!abort.signal.aborted)setLoading(false);});
   return()=>{alive.current=false;abort.abort();};
- },[]);
+ },[electricShelf]);
  const version=versions.find(v=>v.id===versionId);let candidates:Vehicle[]=[];
  try{if(version)candidates=applicableVehicles(version,vehicles);}catch{/* render error below */}
  const rowsForVersion=()=>candidates.map(vehicle=>{const matches=goods.filter(g=>g.vehicleId===vehicle.id&&g.productVersionId===versionId);if(matches.length>1)throw new Error('同车同产品存在多条商品，请先核对');return{vehicle,goods:matches[0]};});
