@@ -49,7 +49,7 @@ export function VehicleSchedule({vehicleId,vehicleRevision,refreshKey,active,pow
  const picked=view&&scheduleDay(view,date);
  const blanks=(new Date(Date.UTC(year,month-1,1)).getUTCDay()+6)%7;
  return <section className="vehicle-schedule" aria-label="本车档期">
-  {view?header:null}
+  {view?header:links}
   <div className="schedule-toolbar">
    <button className="button" type="button" aria-label="上个月" disabled={year===2000&&month===1} onClick={()=>move(-1)}>‹</button>
    <strong>{year} 年 {month} 月</strong>

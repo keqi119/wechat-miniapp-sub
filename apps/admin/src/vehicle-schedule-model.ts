@@ -11,7 +11,7 @@ type Group={name:string;random:boolean;designated:boolean};
 export type Schedule={
  vehicleId:string;revision:number;year:number;asOf:string;current:EventKind[]|null;
  shared:boolean|null;intervals:Period[];
- membership:{electric:boolean;mainPlan:boolean;main:boolean;scene:boolean;pools:Group[];unverified:boolean}|null;
+ membership:{electric:boolean;mainPlan:boolean;main:boolean;modelScope?:boolean;scene:boolean;pools:Group[];unverified:boolean}|null;
 };
 const priority:EventKind[]=['SCENE','DRAW','MAINCAR','ELECTRIC','OCCUPIED','MAINTENANCE','RESTRICTED','BOOKED','HELD','DISABLED','EXCLUDED','PROJECTED','UNKNOWN'];
 function timestamp(value:unknown):value is string{
@@ -28,6 +28,7 @@ export function parseSchedule(raw:unknown,vehicleId:string,revision:number|undef
   new Set(r.current).size!==actual.size||r.current.some(k=>!actual.has(k))):r.current!==null)throw Error('当前占用与档期不一致，请重新读取。');
  const m=r.membership;
  if(m===null?r.shared!==null:!m||typeof r.shared!=='boolean'||
+    m.modelScope!==undefined&&typeof m.modelScope!=='boolean'||
     [m.main,m.mainPlan,m.scene,m.electric,m.unverified].some(v=>typeof v!=='boolean')||!Array.isArray(m.pools)||
     m.pools.some(p=>!p||typeof p.name!=='string'||!p.name.trim()||typeof p.random!=='boolean'||typeof p.designated!=='boolean'||!p.random&&!p.designated))
   throw Error('参与业务尚未核实，请重新读取。');
@@ -55,6 +56,7 @@ export function membershipText(s:Schedule){
  if(m.electric)lines.push('电车订阅');
  if(m.main)lines.push('已关联主驾商品');
  else if(m.mainPlan)lines.push('已配主驾方案');
+ if(m.modelScope)lines.push('主驾车型范围');
  if(m.scene)lines.push('场景换用范围');
  for(const p of m.pools)lines.push(p.name+' · '+[p.random?'随机抽取':'',p.designated?'付费指定':''].filter(Boolean).join('、'));
  if(m.unverified)lines.push('部分商品范围待核对');

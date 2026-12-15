@@ -11,6 +11,15 @@ export function supplyHref(vehicleId:string,line:ProductLine,versionId?:string){
 }
 export function supplyTarget(hash:string):Target|'invalid'|null{
  const [name,query='']=hash.split('?'),params=new URLSearchParams(query);
+ // Deep links from old workbench tasks already identify the line and version.
+ // Unscoped archive bookmarks open the read-only schedule instead.
+ if(name==='#vehicles'&&params.getAll('view').includes('listing')&&params.has('productLine')){
+  if(hash.split('?').length!==2||params.get('productLine')!=='LUXURY_MAINCAR'||params.has('versionId')||
+    ['record','view','productLine','g_productVersionId'].some(key=>params.getAll(key).length>1))return 'invalid';
+  const vehicleId=params.get('record')??'',versionId=params.get('g_productVersionId');
+  if(!identifier.test(vehicleId)||versionId!==null&&!identifier.test(versionId))return 'invalid';
+  return {vehicleId,line:'LUXURY_MAINCAR',...(versionId?{versionId}:{})};
+ }
  const line=name==='#goods'?'STANDARD_SUBSCRIPTION':name==='#luxury-inventory'?'LUXURY_MAINCAR':null;
  if(!line||!params.getAll('view').includes(line==='LUXURY_MAINCAR'?'supply':'vehicle'))return null;
  const vehicleId=params.get('record')??'',versionId=params.get('versionId');

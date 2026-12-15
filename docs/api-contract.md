@@ -1417,7 +1417,7 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 
 - `GET /admin/luxury/maincar-releases/:productVersionId` 核对草稿和车源，支持可选 `stockMode=SELECTED|MODEL`。缺省沿用原配置，未指定的老商品保留原关联清单。`POST` 同一路径提交 `revision`、`idempotencyKey`、`planHash` 和核对时的车源模式。服务端重新核对并在同一事务内发布定价、履约引用和商品。需豪车、产品、商品三项对应权限，按车型匹配还需车辆读取权限。不会打开已关闭的展示、共享或交易开关。
 - `GET /admin/luxury/maincar-stock/:productVersionId` 必填 `startDate=YYYY-MM-DD`，可选 `offerVersionId`、`page`、`pageSize`（最大 20）。按上海时区起始日核对首个 30 天窗口，返回车辆、关联情况、缺项及原因。读取时不创建方案、不锁车。
-- `GET /admin/vehicles/:id/schedule?year=YYYY` 返回单车年度档期、车辆修订号、当前占用和按权限可见的业务归属。年度库存入口保留 `GET /admin/luxury/inventory`。
+- `GET /admin/vehicles/:id/schedule?year=YYYY` 返回单车年度档期、车辆修订号、当前占用和按权限可见的业务归属。`membership.main` 指发布时显式关联，`membership.mainPlan` 指车辆已有已发布的主驾履约方案，`membership.modelScope` 指位于按车型匹配的主驾商品范围内。即使处于人工排除、锁车或占用状态，也应保留范围信息。可供车数量须按业务与档期另查。无权读取归属时 `membership` 与 `shared` 均为 `null`。年度库存入口保留 `GET /admin/luxury/inventory`。
 - `GET /admin/luxury/inventory/vehicles/:id/supply` 读取豪车供车排除状态。`POST` 同一路径提交 `revision`、`vehicleRevision`、`excluded`、`reason` 和 `idempotencyKey`。排除及恢复仅影响新的豪车履约资格。恢复时仍须核对车辆状态、共享授权、产品范围和档期。
 - `GET /admin/luxury/maincar-requests/:id/eligible-stock` 供有权限的管理员或运营在审核中读取按车型匹配的首车候选。返回申请标识、修订号、商品版本、意向日期及 `items`。每项含实车标识、名称、车牌、年款、车辆修订号、是否需绑定方案和 `stockHash`。须有车辆、商品和豪车读取权限。候选仅供后台核对，不进入小程序公开目录。
 - `POST /admin/luxury/maincar-requests/:id/confirm-first-vehicle` 共用字段为 `revision`、`idempotencyKey`、`vehicleId`、`vehicleRevision`。手选模式仍须提供 `subscriptionPlanId`，按车型模式须改传本次 `stockHash`。二者互斥。后者在豪车、商品写入和车辆读取权限下复核申请、定价、授权、实车及档期，必要时在事务内创建履约关联并锁车。版本或车源变化返回冲突，应重新核对。任何一步失败均回退。申请时冻结的价格、保证金、商品范围和历史签约数据保持不变。
