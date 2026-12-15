@@ -14,7 +14,7 @@ before(async()=>{
  browser=await chromium.launch({headless:true}).catch((error:Error)=>{if(!error.message.includes("Executable doesn't exist"))throw error;return chromium.launch({channel:'chrome',headless:true});});
 });
 after(async()=>{await browser?.close();});
-async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record<string,unknown>[];published?:boolean;failAfterPost?:boolean},options:{versionChanges?:any[];wrongPricingRead?:boolean;pool?:any;album?:any;documents?:any[];failOnce?:string;offers?:typeof offer[];failDocuments?:boolean;failOffers?:boolean;versions?:typeof version[];pricingProducts?:{id:string;versions:typeof version[]}[];pricePosts?:unknown[];pricingDraftPosts?:Record<string,unknown>[];failPriceReadback?:boolean;offerPosts?:unknown[];scenes?:unknown[];packageWrites?:any[];packageHistory?:any[];r4Writes?:unknown[];readiness?:unknown}={}){
+async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record<string,unknown>[];published?:boolean;failAfterPost?:boolean},options:{catalogState?:any;catalogCalls?:any[];versionChanges?:any[];wrongPricingRead?:boolean;pool?:any;album?:any;documents?:any[];failOnce?:string;offers?:typeof offer[];failDocuments?:boolean;failOffers?:boolean;versions?:typeof version[];pricingProducts?:{id:string;versions:typeof version[]}[];pricePosts?:unknown[];pricingDraftPosts?:Record<string,unknown>[];failPriceReadback?:boolean;offerPosts?:unknown[];scenes?:unknown[];packageWrites?:any[];packageHistory?:any[];r4Writes?:unknown[];readiness?:unknown}={}){
  const page=await browser.newPage();page.setDefaultTimeout(5000);
  const saved:unknown[]=[],failures=new Set(options.failOnce?[options.failOnce]:[]);
  const packageBase='/api/admin/luxury/blind-box/packages';
@@ -73,6 +73,11 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
   if(options.r4Writes&&req.method()==='POST'&&url.pathname==='/api/admin/luxury/maincar/r4/document-drafts'){
    options.r4Writes.push(req.postDataJSON());return route.fulfill({json:{items:options.documents}});
   }
+  if(url.pathname==='/api/admin/luxury/catalog-settings'&&req.method()==='POST'){
+    const body=req.postDataJSON();options.catalogCalls!.push(body);
+    const {idempotencyKey,...data}=body;
+    options.catalogState={...data,revision:body.revision+1};return route.fulfill({json:options.catalogState});
+  }
   assert.equal(req.method(),'GET');
   if(failures.delete(url.pathname))return route.fulfill({status:503,json:{error:{message:'合成配置读取失败，请重试'}}});
   if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:output.filter(row=>row.fileName.endsWith('.css')).map(row=>'<link rel="stylesheet" href="/'+row.fileName+'">').join('')+'<div id="root"></div><script type="module" src="/'+output.find(row=>row.isEntry)!.fileName+'"></script>'});
@@ -85,13 +90,18 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
    scenarioTransactions:{ready:false,enabled:false,blockers:[{code:'SCENE_TRANSACTIONS_DISABLED',message:'新场景预约尚未开放'}],offers:[]},
   }});
   if(url.pathname==='/api/admin/luxury/blind-box/requests')return list([]);
-  if(url.pathname==='/api/public/luxury/blind-box/packages')return list([]);
+  if(url.pathname==='/api/admin/luxury/catalog-settings'){
+
+   return list(options.catalogState?[options.catalogState]:[]);
+  }
+  if(url.pathname==='/api/public/luxury/blind-box/packages')return list(packageVersion?.status==='PUBLISHED'&&options.catalogState?.visible?
+   [{...packageVersion,key:packageVersion.packageKey,depositFen:1230000,models:[packageModel],randomYearCount:1,canApply:false}]:[]);
   if(url.pathname==='/api/public/luxury/maincar-offers'){
    assert.equal(route.request().headers()['x-miniapp-appid'],'wxc7275031f0e23983');
-   const live=(options.offers||[]).filter((v:any)=>v.status==='PUBLISHED');
+   const live=(options.offers||[]).filter((v:any)=>v.status==='PUBLISHED'&&options.catalogState?.visible!==false);
    return list(live.filter((item:any)=>!live.some((other:any)=>other.offerId===item.offerId&&other.version>item.version)));
   }
-  if(url.pathname===packageBase)return list([{key:'PERFORMANCE',draft:packageVersion,published:null}]);
+  if(url.pathname===packageBase)return list([{key:'PERFORMANCE',draft:packageVersion?.status==='PUBLISHED'?null:packageVersion,published:packageVersion?.status==='PUBLISHED'?packageVersion:null}]);
   if(url.pathname===packageBase+'/PERFORMANCE')return route.fulfill({json:{
    key:'PERFORMANCE',name:'性能超跑',launch:{models:[packageModel]},selectedVersion:packageVersion,versions:packageVersion?[packageVersion,...(options.packageHistory??[]).filter(item=>item.id!==packageVersion.id)]:[],
    pool:options.pool?{...options.pool,rows:packageVersion?.configuration.poolRows??options.pool.rows}:undefined,
@@ -123,6 +133,63 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
   throw Error('Unexpected test request '+url.pathname);
  });await page.goto('https://luxury-framework.test/'+hash);return page;
 }
+
+test('center workbench labels a manually hidden item and keeps its published source available',async()=>{
+ const candidate={...offer,catalogState:'HIDDEN',status:'PUBLISHED',models:[{brand:'合成',name:'GT',modelYear:2026}]};
+ const page=await fixture('#luxury-product-workbench?center=1',undefined,{versions:[version],offers:[candidate]});
+ try{
+  const grid=page.getByRole('table',{name:'豪车产品发布进度'});
+  await expect(grid).toContainText('人工下架');await expect(grid).not.toContainText('已上架');
+  await page.getByLabel('筛选商品状态').selectOption('unlisted');await expect(grid.locator('tbody tr')).toHaveCount(1);
+  await grid.getByRole('button',{name:'管理',exact:true}).click();
+  await expect(page.getByRole('link',{name:'前往商品列表'})).toBeVisible();
+  await page.getByRole('button',{name:'履约与换用',exact:true}).first().click();
+  await expect(page.getByRole('button',{name:/核对 合成主驾商品/})).toBeVisible();
+ }finally{await page.close();}
+});
+
+test('center goods controls preserve product visibility and sort separately from pricing for both lines',async()=>{
+ for(const draw of [false,true]){
+  const catalogCalls:any[]=[],pkg={id:'box1',packageKey:'PERFORMANCE',version:2,status:'PUBLISHED',name:'性能超跑',monthlyFen:2222200};
+  const line=draw?'DRAW':'MAINCAR',subjectId=draw?'PERFORMANCE':'p1',versionId=draw?'box1':'o1';
+  const catalogState={line,subjectId,versionId,revision:2,visible:true,recommended:false,sortOrder:0};
+  const page=await fixture(draw?'#luxury-draw-catalog':'#luxury-maincar-catalog',undefined,{
+   catalogCalls,catalogState,versions:[version],offers:[{...offer,status:'PUBLISHED'}],packageHistory:[pkg],
+  });
+  try{
+   const dialog=page.getByRole('dialog',{name:'商品展示设置'}),open=page.getByRole('button',{name:'展示设置'});
+   await open.click();await expect(dialog).toBeVisible();
+   await dialog.getByRole('radio',{name:'下架',exact:true}).check();
+   await dialog.getByRole('button',{name:'取消'}).click();
+   assert.equal(catalogCalls.length,0);
+   await open.click();await expect(dialog.getByRole('radio',{name:'上架',exact:true})).toBeChecked();
+   await dialog.getByRole('radio',{name:'下架',exact:true}).check();
+   await dialog.getByLabel('优先推荐').check();
+   await dialog.getByRole('spinbutton').fill('10000');
+   const confirm=dialog.getByRole('button',{name:'确认下架'});
+   await expect(confirm).toBeDisabled();
+   await dialog.getByRole('spinbutton').fill('15');
+   for(const width of [1440,1050,768,390]){
+    await page.setViewportSize({width,height:820});
+    assert.ok(await dialog.evaluate(el=>el.getBoundingClientRect().right<=window.innerWidth&&el.scrollWidth<=el.clientWidth));
+    await page.screenshot({path:'.artifacts/center/settings-'+line+'-'+width+'.png'});
+   }
+   await confirm.click();await expect(dialog).toBeHidden();
+   await expect(page.getByRole('table')).toContainText('人工下架');
+   await expect(page.getByText(/上架 0 /)).toBeVisible();
+   assert.equal(catalogCalls.length,1);
+   const {idempotencyKey,...request}=catalogCalls[0];assert.ok(idempotencyKey);
+   assert.deepEqual(request,{line,subjectId,versionId,revision:2,visible:false,recommended:true,sortOrder:15});
+   await open.click();await expect(dialog.getByRole('spinbutton')).toHaveValue('15');
+   await dialog.getByRole('radio',{name:'上架',exact:true}).check();
+   await dialog.getByRole('button',{name:'确认上架'}).click();
+   await expect(page.getByRole('table')).toContainText('已上架');
+   assert.equal(catalogCalls[1].revision,3);assert.notEqual(catalogCalls[1].idempotencyKey,idempotencyKey);
+   await page.setViewportSize({width:1260,height:800});
+   await page.screenshot({path:'.artifacts/center/settings-'+line+'-done.png'});
+  }finally{await page.close();}
+ }
+});
 
 test('center version controls are explicit, retain earlier tiers and verify the selected version after suspend and resume',async()=>{
  const row=(n:number,months:number,fee:number)=>({...version,id:'pv'+n,configurationVersion:3,version:n,months,revision:n+3,monthlyFeeAmount:fee,scarceVehicle:false,mileagePerMonthKm:1800});

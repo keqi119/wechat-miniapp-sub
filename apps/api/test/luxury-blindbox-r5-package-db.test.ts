@@ -72,6 +72,12 @@ test('R5 operator registers nine drafts, activates matching sources and publishe
   assert.equal(product.canApply,false);
   assert.equal(product.packageHash,undefined);
 
+  const endpoint='/admin/luxury/catalog-settings';
+  const controls=async()=> (await h.get(endpoint+'?line=DRAW')).items.find((row:any)=>row.subjectId==='BUSINESS');
+  const published=await controls();assert.equal(published.versionId,live.id);
+  const paused=await h.post(endpoint,{...published,...command(published.revision),visible:false,recommended:true,sortOrder:8});
+  const shown=async()=> (await h.get(catalogue,{id:'test',headers:{'X-Miniapp-AppId':luxuryAppId}})).items;
+  assert.ok(!(await shown()).some((row:any)=>row.key==='BUSINESS'));
   // Published data is immutable. Adjustments start from an explicit next draft.
   const next=await h.post(url+'/versions',{...command(live.revision),baseVersionId:live.id,ruleVersionId:flexRule});
   const superUrl=root+'/PERFORMANCE',baseline=(await h.get(superUrl)).selectedVersion;
@@ -115,6 +121,9 @@ test('R5 operator registers nine drafts, activates matching sources and publishe
   assert.equal(newer.snapshot.designatedScope[0].modelId,id);
   assert.equal(newer.snapshot.poolMappings.some((x:any)=>x.modelId===id),false);
   assert.equal(newer.snapshot.poolMappings.some((x:any)=>x.modelId===car.id),true);
+  assert.ok(!(await shown()).some((row:any)=>row.key==='BUSINESS'));
+  assert.deepEqual(await controls(),{...paused,versionId:next.id});
+  await h.post(endpoint,{...paused,...command(paused.revision),versionId:next.id,visible:true});
   const after=await h.get(catalogue,{id:'test',headers:{'X-Miniapp-AppId':luxuryAppId}});
   const current=after.items.find((row:any)=>row.id===next.id);
   assert.equal(current.designatedModels.length,1);
@@ -126,6 +135,7 @@ test('R5 operator registers nine drafts, activates matching sources and publishe
   assert.equal(h.payment.providerCalls+h.esignCalls+h.externalCalls,0);
  }finally{
   try{
+   if(h.maker)await h.db.luxuryCatalogSetting.deleteMany({where:{line:'DRAW',updatedBy:h.maker.id}});
    if(h.maker)await h.db.luxuryBlindBoxPackageVersion.deleteMany({where:{packageKey:{in:['BUSINESS','PERFORMANCE']},createdBy:h.maker.id}});
    if(docs.length)await h.db.legalDocument.deleteMany({where:{id:{in:docs}}});
    if(models.length)await h.db.modelDefinition.deleteMany({where:{id:{in:models}}});

@@ -24,7 +24,7 @@ test('mixed catalog preserves valid pagination and separates missing scene stock
   const row={...published,id,offerId:id,revision:1,title:'GT',description:'性能主驾',category:'PERFORMANCE',modelDefinitionIds:['m'],yearMin:2020,yearMax:2026,conditionStandard:'车况已核',vehicleIds:['v'],productVersionId:'p',policyDraft:{quarterPolicyDocumentId:'q',scenePolicyDocumentId:'s',specialRestrictions:'无额外限制',conditionLimits:{allowFireDamage:false,allowFloodDamage:false,allowStructuralDamage:false}}};
   const publishedRow=id==='good'?{...row,policyDraft:{...row.policyDraft,sceneModelDefinitionIds:referenceModels.map(model=>model.id)}}:row;
   const snapshot=buildMainCarSnapshot(publishedRow,versionSnapshot(product),id==='stale'?[{...docs[0],content:'旧政策'},docs[1]]:docs,models,[...models,...referenceModels]);
-  return {...publishedRow,snapshot:id==='bad'?{...snapshot,snapshotHash:'bad'}:snapshot};
+  return {...publishedRow,productVersion:{productId:'catalog-'+id},snapshot:id==='bad'?{...snapshot,snapshotHash:'bad'}:snapshot};
  });
  const noBinding={count:async()=>0};
  let privatePhoto=false;
@@ -32,7 +32,8 @@ test('mixed catalog preserves valid pagination and separates missing scene stock
  const imageQueries:any[]=[];
  const imageReads:string[]=[];
  const samplePhoto=(coverFileId:string)=>({vin:stock.vin,coverFileId});
- const tx={luxuryModelAlbum:{findMany:async()=>[]},mainCarOfferVersion:{groupBy:async()=>rows.map(r=>({offerId:r.id,_max:{version:1}})),count:async({where}:any)=>where.version?0:rows.length,
+ const settings:any[]=[];
+ const tx={luxuryCatalogSetting:{findMany:async()=>settings},luxuryModelAlbum:{findMany:async()=>[]},mainCarOfferVersion:{groupBy:async()=>rows.map(r=>({offerId:r.id,_max:{version:1}})),count:async({where}:any)=>where.version?0:rows.length,
  findMany:async({skip=0,take}:any)=>rows.slice(skip,take===undefined?undefined:skip+take),findFirst:async({where}:any)=>rows.find(r=>r.id===where.id)},
  product:{findUnique:async()=>({luxuryPricingModelId:null})},productVersion:{findUnique:async()=>product},
  modelDefinition:{findMany:async(query:any)=>{
@@ -80,6 +81,11 @@ test('mixed catalog preserves valid pagination and separates missing scene stock
   assert.equal(imageQueries[0].select.vehicles.where.virtualAcceptanceScopeId,null);
   assert.ok(imageQueries[0].select.vehicles.take<=5);
   assert.ok(imageReads.includes('private-cover')&&imageReads.includes('reference-cover')&&!imageReads.includes('wrong-year-cover'));
+  settings.push({subjectId:'catalog-good',visible:false,recommended:false,sortOrder:0});
+  assert.equal((await listMainCarOffers(tx,{},false)).total,1);
+  assert.equal((await listSceneCatalog(tx,{})).total,2,'主驾下架不改变场景目录，包括未指定车型范围的历史换用');
+  await assert.rejects(detail('good'),(e:any)=>e.getStatus()===404);
+  settings.length=0;
   const empty={...rows[1],policyDraft:{...rows[1].policyDraft,sceneModelDefinitionIds:[]}};
   empty.snapshot=buildMainCarSnapshot(empty,versionSnapshot(product),docs,models);
   rows[1]=empty;

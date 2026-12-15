@@ -1,5 +1,6 @@
 import {Controller,Get,Header,HttpException,Inject,Req} from '@nestjs/common';
 import {flexRule,flexTerms} from './flex-policy';
+import {arrangeCatalog,settingsFor} from '../luxury-maincar/catalog-settings';
 import {Db} from '../common/db';
 import {ensure} from '../common/errors';
 import {luxuryAppId} from '../business-scope/policy';
@@ -33,7 +34,8 @@ export class LuxuryBlindBoxCatalogController{
     where:{packageKey:{in:blindBoxPackageKey.options},status:'PUBLISHED'},select:{id:true,packageKey:true},
    });
    const items=[];
-   for(const key of blindBoxPackageKey.options){
+   const ordered=arrangeCatalog(blindBoxPackageKey.options,key=>key,await settingsFor(tx,'DRAW'));
+   for(const key of ordered){
     const row=rows.find(item=>item.packageKey===key);
     if(!row)continue;
     try{

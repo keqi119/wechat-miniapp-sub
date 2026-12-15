@@ -1404,6 +1404,13 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - `GET /admin/luxury/blind-box/orders/:orderId/designations/:id/settlements` 与对应客户查询的 `late` 显示待核实或核定结果。客户仅查看本人业务的可公开摘要。证据和内部说明保持后台可见。
 - 后台于同一路径追加 `/:paymentId/late-preview`、`/:paymentId/late-confirm`，均用 POST，校验业务权限、可归责区间与证据、供方原因和已处理时段。确认必须携带预览的 `sourceHash` 和 `confirmed: true`，重新验证收款授权及金额并按原业务凭据防重。不计算超出用车段的另行用车价格，不自动认定严重违约。
 
+## 主驾与抽卡商品展示设置（1.4.44）
+
+- `GET /admin/luxury/catalog-settings?line=MAINCAR` 或 `line=DRAW` 需要当前后台会话及 `luxury.read`。返回 `{items}`，每项含 `line`、`subjectId`、`versionId`、`revision`、`visible`、`recommended`、`sortOrder`。主驾以定价产品 ID 标识，抽卡以套餐键标识。只列已有发布版本的产品，`versionId` 为该产品当前发布的商品或套餐版本。未经手工设置的商品沿用原展示逻辑，修订号为零，无推荐，排序值为零。读取不创建记录。
+- `POST /admin/luxury/catalog-settings` 需要 `luxury.write` 与 `goods.write`、有效会话及防伪令牌。请求使用上述完整字段并附 `idempotencyKey`。两个开关均为布尔值，排序值为 0 到 9999 的整数。响应为保存后的记录。服务端复核当前发布版本、修订号、操作者权限，事务内写入展示设置、审计记录和幂等结果。发布来源变化返回 `CATALOG_SOURCE_CHANGED`，设置已变返回 `REVISION_CONFLICT`，同键异参返回 `IDEMPOTENCY_CONFLICT`，均为 409。
+- 主驾后台列表与详情对已发布记录增加 `catalogState`，取值为 `VISIBLE`、`HIDDEN`、`HISTORY`。小程序目录不返回后台设置。先选择每组的最新发布版，按产品去重，再按展示设置筛选排序。推荐在前，组内按排序值升序，同值保留原顺序。主驾目录按筛选后的有效记录分页。商品下架后公开主驾详情返回 404，发起新申请时按原不可用错误返回 409。已受理申请仍可原键重放。
+- 上下架和推荐排序跨后续发布版本保留。不改定价版本开关、车辆供应资格、场景权益、已签快照及平台交易开关。
+
 ## 豪车商品图册与申请文书（1.3.15）
 
 - `GET /admin/luxury/product-versions/:versionId/album` 按主驾定价版本定位车型，要求有效后台会话、豪车及产品的读取权限。返回 `scopeKey, models, revision, preset, draft, published, publishedRevision, publishedAt`。同一定义集合与年款共用一份图册。品牌、车型或年款的实质变更使用新范围。仅对同标识、品牌和年款的法拉利 Portorfino / Portofino 作同名纠错。车辆档案显示当前定义，旧订单与合同的名称和快照摘要保留。

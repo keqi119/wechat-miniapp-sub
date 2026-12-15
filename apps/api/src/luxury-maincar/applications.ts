@@ -12,6 +12,7 @@ import type {CustomerBusinessScope} from '../business-scope/types';
 import {shanghaiDay} from '../usage/rules';
 import {submitInput,confirmInput,cancelInput,reviewInput,requestQuery} from './types';
 import {freezeMonthlyApplication,assertMainCarSnapshot,isSegmentedMainCar} from './policy';
+import {visibleMainCarVersions} from './catalog-settings';
 import {offerAvailable,checkOfferSources} from './offers';
 import {claimMainCarHold,eligibleMainCarStock} from './holds';
 import {requestDto,MainCarRequestDto,activeRequestStates} from './views';
@@ -28,7 +29,7 @@ export async function submitMainCarRequest(tx:any,scope:CustomerBusinessScope,ra
  return archiveCommand(tx,{id:customerId,role:'CUSTOMER'},'maincar-requests:'+appId,'SUBMIT',input,async()=>{
   ensure(input.requestedStartDate>=shanghaiDay(new Date()),400,'INVALID_START_DATE','申请起租日须为今日或未来日期');
   const offer=await tx.mainCarOfferVersion.findUnique({where:{id:input.offerVersionId}});
-  ensure(offer,409,'MAINCAR_OFFER_UNAVAILABLE','当前缺少可申请的主驾车源');
+  ensure(offer&&(await visibleMainCarVersions(tx)).includes(offer.id),409,'MAINCAR_OFFER_UNAVAILABLE','商品已下架或更新，请重新选择');
   const base=assertMainCarSnapshot(offer.snapshot);
   ensure(!base.termMonthlyFees||input.billingPolicy,409,'MAINCAR_SUBSCRIPTION_TERM_REQUIRED','请更新小程序并选择 3、6 或 12 个月订阅周期');
   const snapshot=input.billingPolicy?freezeMonthlyApplication(base,input.subscriptionMonths,input.offerSnapshotHash):base;
