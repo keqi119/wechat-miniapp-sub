@@ -47,6 +47,11 @@ export class ApiClient {
     return this.base+'/admin/luxury/product-versions/'+encodeURIComponent(versionId)+'/album/images/'+encodeURIComponent(id);
   }
   fileUrl(id: string): string { return `${this.base}/admin/files/${encodeURIComponent(id)}`; }
+  luxuryMaturityFileUrl(orderId:string,fileId:string):string {
+    if(!this.session||!can(this.session.user.permissions,'luxury-settlements.read')||!['ADMIN','OPERATIONS','FINANCE'].includes(this.session.user.role||''))throw new ApiError('无权读取结算凭据',403,'FORBIDDEN');
+    if(![orderId,fileId].every(id=>/^[\w-]{1,128}$/.test(id)))throw new ApiError('结算凭据来源无效',0,'INVALID_FILE_PATH');
+    return this.base+'/admin/luxury/blind-box/orders/'+orderId+'/maturity/files/'+fileId;
+  }
   luxuryResponsibilityFileUrl(orderId:string,segmentId:string,fileId?:string):string {
     if(!this.session||!can(this.session.user.permissions,'luxury-settlements.read')||!['ADMIN','OPERATIONS','FINANCE'].includes(this.session.user.role||'')||(!fileId&&!['ADMIN','FINANCE'].includes(this.session.user.role||'')))throw new ApiError('当前岗位无权读取本单退补依据',403,'FORBIDDEN');
     if(![orderId,segmentId,...(fileId?[fileId]:[])].every(id=>/^[A-Za-z0-9_-]+$/.test(id)))throw new ApiError('退补依据来源无效',0,'INVALID_FILE_PATH');

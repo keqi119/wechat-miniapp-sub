@@ -22,6 +22,48 @@
         <view><text>已付可用</text><view>{{view.paidLeft}}</view></view>
       </view>
       <view class="clock-note">已付可用已包含在订阅剩余内。每累计使用 30 天计一个月。</view>
+      <view wx:if="{{sheetError}}" role="alert" class="feedback">
+        <view class="luxury-note">{{sheetError}}</view>
+        <button class="luxury-secondary" bindtap="reload" disabled="{{busy}}">读取结算明细</button>
+      </view>
+      <view wx:elif="{{sheet}}" class="final-sheet">
+        <view class="eyebrow">到期结算　/　{{sheet.heading}}</view>
+        <block wx:if="{{sheet.ready}}">
+          <view class="final-amount">
+            <text>{{sheet.hasDue ? '冲抵后还需补交' : '拟退保证金'}}</text>
+            <text>{{sheet.hasDue ? sheet.due : sheet.refund}}</text>
+          </view>
+          <view wx:if="{{sheet.state === 'OBJECTED'}}" class="final-copy">你提出的异议　{{sheet.customerNote}}。运营重新核对期间，以上明细暂缓处理。</view>
+          <view wx:elif="{{sheet.state === 'ACCEPTED'}}" class="final-copy">已记录你的确认。实际收退款请查看账单。</view>
+          <view wx:else class="final-copy">应补订阅费 {{sheet.charge}}，其中保证金冲抵 {{sheet.use}}。确认明细不会自动扣款。</view>
+          <button class="note-toggle" bindtap="toggleSheet" aria-expanded="{{sheetExpanded}}">
+            <text>计算明细</text><text class="note-status">{{sheetExpanded ? '收起　−' : '展开　＋'}}</text>
+          </button>
+          <view wx:if="{{sheetExpanded}}" class="final-list">
+            <view class="pair"><text>实际收车</text><text>{{sheet.received}}</text></view>
+            <view class="pair"><text>到期失效</text><text>{{sheet.expired}}</text></view>
+            <view class="pair"><text>其中已付未用</text><text>{{sheet.paidTime}}</text></view>
+            <view wx:for="{{sheet.detail}}" wx:key="label" class="pair {{index===0 || index===6 ? 'final-group' : ''}}">
+              <text>{{item.label}}</text><text>{{item.value}}</text>
+            </view>
+            <view class="final-copy">{{sheet.note}}</view>
+            <view class="final-copy">失效时长不再单独收费。最低付费承诺只核算一次，未实际用车的补款不产生积分。</view>
+          </view>
+          <view wx:if="{{sheet.accept}}" class="final-actions">
+            <block wx:if="{{asking}}">
+              <textarea class="final-field" value="{{objection}}" maxlength="800" disabled="{{busy}}" aria-label="异议说明"
+                placeholder="请说明需要核对的时间或金额" placeholder-style="color:#a5a7ac" bindinput="inputObjection"/>
+              <button class="luxury-primary" disabled="{{!hasNote || busy}}" bindtap="objectSheet">提交异议</button>
+              <button class="quiet" disabled="{{busy}}" bindtap="toggleObjection">返回结算明细</button>
+            </block>
+            <block wx:else>
+              <button wx:if="{{sheetExpanded}}" class="luxury-primary" disabled="{{busy}}" bindtap="acceptSheet">确认结算明细</button>
+              <button class="quiet" disabled="{{busy}}" bindtap="toggleObjection">对明细有异议</button>
+            </block>
+          </view>
+        </block>
+        <view wx:else class="final-copy">运营正在核对实际交还及收付款记录。核对完成后，你可以在这里查看明细并提出异议。</view>
+      </view>
       <view class="reminders" wx:if="{{view.reminders.length}}">
         <view class="eyebrow" wx:if="{{view.historyOnly}}">历史提醒 · 金额与时长以结算记录为准</view>
         <view class="reminder" wx:for="{{view.reminders}}" wx:key="id">

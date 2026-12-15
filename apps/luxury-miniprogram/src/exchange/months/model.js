@@ -248,4 +248,51 @@ function resumeView(row,view,scarce=row?.window?.scarce){
   from,through,earliest:clock(from),start:clock(from).slice(0,10).replace(/\./g,'-'),end:clock(through).slice(0,10).replace(/\./g,'-')},
   selectedAt<=through?selectedAt:from);
 }
-module.exports={clock,markRead,calendar,resumeView,nextMonth,checkedBill,pauseView,selectPause};
+
+// Only the server issues a proposal. Reconcile the displayed figures with the
+// service ledger before offering either customer action.
+const sheetStates={WAITING:'等待核对',PRESENTED:'请核对结算明细',OBJECTED:'异议已提交',ACCEPTED:'你已确认明细',CHANGED:'明细更新中',EXECUTED:'结算已办理'};
+const sheetFields=['state','termState','sourceHash','revision','actions','amounts','note','customerNote','cause','receivedAt','firstAt','expiresAt'];
+const sheetMoney=['monthlyFen','minimumFen','paidRentFen','outstandingFen','excludedFen','chargeFen','depositFen','depositReceivedFen',
+ 'priorAppliedFen','priorReturnedFen','priorReservedFen','availableFen','depositUseFen','refundFen','balanceDueFen'];
+function yuan(fen){return '¥'+number(Math.floor(fen/100))+'.'+String(fen%100).padStart(2,'0');}
+function maturityView(row,s){
+ const b=row.balance;
+ check(row.ruleVersionId==='BLIND_BOX_FLEX_30D_V1'&&b&&['USED','EXPIRED'].includes(b.state)&&s&&
+  Object.hasOwn(sheetStates,s.state)&&Object.keys(s).every(k=>sheetFields.includes(k))&&
+  s.termState===b.state&&s.firstAt===b.firstAt&&s.expiresAt===b.expiresAt&&
+  /^[a-f0-9]{64}$/.test(s.sourceHash)&&integer(s.revision,0,2147483647)&&
+  Array.isArray(s.actions)&&(s.actions.length===0||s.state==='PRESENTED'&&s.actions.length===2&&
+   s.actions.includes('ACCEPT')&&s.actions.includes('OBJECT'))&&
+  [s.note,s.customerNote].every(t=>typeof t==='string'&&t.length<=800));
+ const state=s.state,heading=sheetStates[state],a=s.amounts;
+ if(state==='WAITING'||state==='CHANGED'){
+  check(a===null&&s.note===''&&s.customerNote===''&&s.cause===null);
+  return {state,heading,accept:false,ready:false};
+ }
+ check(a&&instant(s.receivedAt)&&s.receivedAt>=b.firstAt&&s.receivedAt<=b.asOf&&s.note.trim()&&
+  (state==='OBJECTED'?s.customerNote.trim():!s.customerNote)&&s.revision>=2&&
+  Object.keys(a).every(k=>sheetMoney.includes(k)||['months','usedMs','expiredMs','paidMonths','paidExpiredMs'].includes(k))&&
+  sheetMoney.every(k=>integer(a[k],0,2147483647))&&a.monthlyFen>0&&a.depositFen>0&&
+  a.months===b.subscriptionMonths&&a.paidMonths===b.paidMonths&&a.usedMs===b.usedMs&&
+  a.paidMonths===Math.ceil(a.usedMs/(30*day))&&a.expiredMs===a.months*30*day-a.usedMs&&
+  a.paidExpiredMs===a.paidMonths*30*day-a.usedMs&&a.paidExpiredMs<=a.expiredMs&&
+  a.minimumFen===3*a.monthlyFen&&a.paidRentFen===a.paidMonths*a.monthlyFen&&
+  a.outstandingFen===Math.max(0,a.minimumFen-a.paidRentFen)&&
+  (!a.outstandingFen?s.cause==='FULFILLED':a.excludedFen?['SUPPLIER','RELEASED'].includes(s.cause):s.cause==='CUSTOMER')&&
+  a.chargeFen===a.outstandingFen-a.excludedFen&&a.depositFen===a.depositReceivedFen&&
+  a.availableFen===a.depositReceivedFen-a.priorAppliedFen-a.priorReturnedFen-a.priorReservedFen&&
+  a.depositUseFen===Math.min(a.chargeFen,a.availableFen)&&a.balanceDueFen===a.chargeFen-a.depositUseFen&&
+  a.refundFen===a.availableFen-a.depositUseFen);
+ const detail=[
+  ['签约月费',a.monthlyFen],['最低付费 3 个月',a.minimumFen],['已付 '+a.paidMonths+' 个月',a.paidRentFen],
+  ['原差额',a.outstandingFen],['免计金额',a.excludedFen],['应补订阅费',a.chargeFen],
+  ['实收保证金',a.depositReceivedFen],['此前已冲抵',a.priorAppliedFen],['此前已退回',a.priorReturnedFen],
+  ['其他待退及预留',a.priorReservedFen],['可用保证金',a.availableFen],['用于补差',a.depositUseFen]
+ ].map(([label,amount])=>({label,value:yuan(amount)}));
+ return {state,heading,detail,accept:s.actions.includes('ACCEPT'),ready:true,
+  expired:span(a.expiredMs),paidTime:span(a.paidExpiredMs),received:clock(s.receivedAt),
+  note:s.note,customerNote:s.customerNote,refund:yuan(a.refundFen),charge:yuan(a.chargeFen),use:yuan(a.depositUseFen),
+  due:yuan(a.balanceDueFen),hasDue:a.balanceDueFen>0};
+}
+module.exports={maturityView,clock,markRead,calendar,resumeView,nextMonth,checkedBill,pauseView,selectPause};

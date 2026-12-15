@@ -2493,6 +2493,26 @@ model LuxuryDrawResume {
  @@index([orderId,revision],map:"LDResume_order_idx")
 }
 
+model LuxuryDrawMaturityEvent {
+ id String @id @default(cuid())
+ reservationId String
+ orderId String
+ customerId String
+ appId String
+ reservation LuxuryBlindBoxReservation @relation(fields:[reservationId,orderId,customerId,appId],references:[id,orderId,customerId,appId],onDelete:Restrict,onUpdate:Restrict,map:"LDMaturity_reservation_fkey")
+ action String
+ actorId String
+ actorType String
+ revision Int
+ eventHash String @unique
+ priorHash String?
+ sourceHash String
+ source Json
+ happenedAt DateTime
+ @@unique([reservationId,revision],map:"LDMaturity_sequence")
+ @@index([orderId,revision],map:"LDMaturity_order_idx")
+}
+
 model LuxuryDrawExpiryNotice {
  id String @id @default(cuid())
  reservationId String
@@ -2553,6 +2573,7 @@ model LuxuryBlindBoxReservation {
  flexResumes LuxuryDrawResume[]
  flexStays LuxuryDrawStay[]
  expiryNotices LuxuryDrawExpiryNotice[]
+ maturityEvents LuxuryDrawMaturityEvent[]
  advances LuxuryDrawAdvance[]
  pauseEvents LuxuryBlindBoxPauseEvent[]
  @@unique([id,orderId,customerId,appId],map:"LBBReservation_pause_key")

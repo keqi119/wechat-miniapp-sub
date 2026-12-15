@@ -11,7 +11,7 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
  import {api} from '/src/core';
  import '/src/style.css';
  import {SegmentCalendar} from '/src/luxury/segment-calendar';
- api.setSession({user:{id:'staff',username:'测试',role:'OPERATIONS',permissions:['luxury.read','luxury.write','files.write']},csrfToken:'test'});
+ api.setSession({user:{id:'staff',username:'测试',role:'ADMIN',permissions:['luxury-settlements.read','luxury-settlements.write','luxury.read','luxury.write','files.write']},csrfToken:'test'});
  createRoot(document.getElementById('root')).render(<SegmentCalendar orderId="demo" refreshKey={0} write={!location.search}/>);`;
  const built=await build({configFile:false,root:fileURLToPath(new URL('..',import.meta.url)),logLevel:'silent',
   define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api')},
@@ -22,6 +22,17 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
  const dir='.artifacts/draw-segments';await mkdir(dir,{recursive:true});
  const at=(date:string)=>Date.parse(date+'T09:00:00+08:00');
  const month=[at('2027-01-31'),at('2027-02-28'),at('2027-03-31'),at('2027-04-30')];
+ function sampleMaturity(){
+ const day=86400000,firstAt=Date.parse('2027-01-31T09:00:00+08:00'),expiresAt=Date.parse('2028-01-31T09:00:00+08:00');
+ const amounts={months:3,paidMonths:2,monthlyFen:120003,usedMs:40*day,expiredMs:50*day,paidExpiredMs:20*day,
+  minimumFen:360009,paidRentFen:240006,outstandingFen:120003,excludedFen:60001,chargeFen:60002,
+  depositFen:200000,depositReceivedFen:200000,priorAppliedFen:5000,priorReservedFen:10000,priorReturnedFen:0,
+  availableFen:185000,depositUseFen:60002,refundFen:124998,balanceDueFen:0};
+ return {revision:2,sourceHash:'c'.repeat(64),state:'PRESENTED',termState:'EXPIRED',actions:['ACCEPT','OBJECT'],
+  cause:'SUPPLIER',firstAt,expiresAt,receivedAt:firstAt+40*day,amounts,
+  note:'已核实供车中断，按确认记录免计部分费用。',customerNote:''};
+}
+ const maturityCommands:any[]=[];
  let scenario='early',reads=0;
  const errors:string[]=[];
  let readsPause=0,paused=false,flaky=true;
@@ -113,6 +124,13 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
    if(p==='/api/admin/luxury/blind-box/orders/demo/segments'&&req.method()==='GET'){
     reads++;return route.fulfill({json:fixture()});
    }
+   if(p==='/api/admin/luxury/blind-box/orders/demo/maturity'){
+    if(req.method()==='POST')maturityCommands.push(req.postDataJSON());
+    const v=sampleMaturity();
+    return route.fulfill({json:{...v,orderId:'demo',blockers:[],supplyReview:true,noticeCount:2,
+     state:maturityCommands.length?'PRESENTED':'PROPOSED',revision:maturityCommands.length?2:1,
+     actions:maturityCommands.length?['WITHDRAW']:['REVIEW','WITHDRAW'],evidence:[{id:'proof',size:234}]}});
+   }
    if(p==='/api/admin/luxury/blind-box/orders/demo/advance')return route.fulfill({json:{
     state:'DUE',kind:'DESIGNATED',sequence:2,amountFen:4512300,enabled:true,until:Date.parse('2027-03-03T09:00:00+08:00')}});
    if(p==='/api/admin/luxury/blind-box/orders/demo/flex-resume'){
@@ -162,6 +180,24 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
     await history.getByText('抽卡订阅即将到期').click();
     await expect(history.getByText('到期前可预约恢复用车。请核对剩余时长。').first()).toBeVisible();
     await expect(history.getByRole('button')).toHaveCount(0);
+    const sheet=panel.locator('.draw-maturity');
+    await sheet.getByRole('button',{name:'核对到期结算'}).click({timeout:2500});
+    await expect(sheet).toContainText('待独立复核');
+    await expect(sheet).toContainText('600.01');await expect(sheet).toContainText('1,249.98');
+    await expect(sheet).toContainText('其中已付未用');await expect(sheet).toContainText('20 天');
+    await expect(sheet.getByRole('link')).toHaveAttribute('href','/api/admin/luxury/blind-box/orders/demo/maturity/files/proof');
+    const review=sheet.getByRole('button',{name:'复核并交客户核对'});
+    await expect(review).toBeDisabled();
+    await sheet.getByRole('checkbox').check();
+    for(const width of [1440,768,390,320]){
+     await page.setViewportSize({width,height:844});
+     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+     await sheet.screenshot({path:dir+'/maturity-'+width+'.png'});
+    }
+    await review.click();await expect(sheet).toContainText('待客户核对');
+    assert.equal(maturityCommands.length,1);assert.deepEqual(Object.keys(maturityCommands[0]).sort(),['action','idempotencyKey','revision','sourceHash']);
+    assert.equal(maturityCommands[0].revision,1);assert.equal(maturityCommands[0].action,'REVIEW');
+    await sheet.getByRole('button',{name:'收起到期结算'}).click();
    }
    if(key==='flex'){
     await expect(panel).toContainText('50 天');

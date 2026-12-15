@@ -1,0 +1,133 @@
+import {useCallback,useRef,useState} from 'react';
+import {api,ApiError,can,money,moneyToCents} from '../core';
+import {FormFields} from '../domain-ui';
+import {ErrorNotice} from '../ui';
+import {useRead} from './workspace';
+import {settlementRight} from './scene-models';
+import {assertMaturity,captions,causes,timeUsed,type Step,type Sheet,type Figures,type Cause} from './draw-maturity-model';
+import './draw-maturity.css';
+
+const stamp=(t:number)=>new Date(t+28800000).toISOString().slice(0,19).replace('T',' ');
+const resultStates={PROPOSE:'PROPOSED',WITHDRAW:'OPEN',REVIEW:'PRESENTED'};
+type Input={action:Step;revision:number;sourceHash:string;idempotencyKey:string;note?:string;cause?:Cause;excludedFen?:number;evidenceFileIds?:string[]};
+function cents(v:string){try{return moneyToCents(v);}catch{return -1;}}
+function Breakdown({a,exclude}:{a:Figures;exclude:number}){
+ const due=a.outstandingFen-exclude,applied=Math.min(a.availableFen,due);
+ function lines(data:[string,number][]){
+  return data.map(([k,v])=><div key={k}><span>{k}</span><b>{money(v)}</b></div>);
+ }
+ return <div className="dm-columns">
+  <section><h5>最低付费承诺</h5>
+   {lines([['签约月费',a.monthlyFen],['最低 3 个月',a.minimumFen],['已付 '+a.paidMonths+' 个月',a.paidRentFen],
+    ['原差额',a.outstandingFen],['本次免计',exclude],['核对后应补',due]])}
+  </section>
+  <section><h5>履约保证金</h5>
+   {lines([['实收',a.depositReceivedFen],['已冲抵',a.priorAppliedFen],['已退回',a.priorReturnedFen],['其他待退及预留',a.priorReservedFen],
+    ['可用',a.availableFen],['拟用于补差',applied]])}
+  </section>
+  <aside><span>{due>applied?'扣除冲抵后待补':'拟退保证金'}</span>
+   <strong>{money(due>applied?due-applied:a.availableFen-applied)}</strong>
+   <span>只核对本次最低承诺与保证金。提交复核、确认明细均不会自动扣款或退款。</span>
+  </aside>
+ </div>;
+}
+function Statement({s,path,refresh}:{s:Sheet;path:string;refresh:()=>void}){
+ const a=s.amounts,permissions=api.session?.user.permissions??[];
+ const canDo=(x:Step)=>s.actions.includes(x)&&settlementRight(api.session?.user,true);
+ const propose=canDo('PROPOSE')&&can(permissions,'files.write'),review=canDo('REVIEW');
+ const [reason,select]=useState<Cause|''>(a?.outstandingFen?'':'FULFILLED');
+ const [exempt,edit]=useState(''),[note,why]=useState(''),[withdraw,explain]=useState('');
+ const [proof,attach]=useState<string[]>([]),[confirm,check]=useState(false);
+ const [pending,keep]=useState<Input>(),[loading,setBusy]=useState(false),[error,fail]=useState<unknown>();
+ const [locked,block]=useState(false),lock=useRef(false);
+ const frozen=loading||!!pending||locked;
+ const needsAmount=reason==='SUPPLIER'||reason==='RELEASED';
+ const exclude=needsAmount?cents(exempt):0;
+ const valid=!!reason&&(!needsAmount||!!a&&exclude>0&&exclude<=a.outstandingFen);
+ async function send(action:Step){
+  if(!canDo(action)||locked||lock.current||pending&&pending.action!==action)return;
+  if(action==='PROPOSE'&&(!propose||!valid||!note.trim()||!proof.length||proof.length>6)||
+    action==='REVIEW'&&!confirm||action==='WITHDRAW'&&!withdraw.trim())return;
+  const body=pending??{revision:s.revision,sourceHash:s.sourceHash,idempotencyKey:crypto.randomUUID(),action,
+   ...(action==='PROPOSE'?{cause:reason as Cause,excludedFen:exclude,evidenceFileIds:proof,note:note.trim()}:
+    action==='WITHDRAW'?{note:withdraw.trim()}:{})};
+  lock.current=true;setBusy(true);fail(undefined);
+  try{
+   const next=assertMaturity(await api.request<Sheet>(path,{permission:'luxury-settlements.write',method:'POST',body}),s.orderId);
+   if(next.revision!==s.revision+1||next.state!==resultStates[action])throw Error('记录已更新，请刷新核对后操作。');
+   block(true);keep(undefined);refresh();
+  }catch(e){
+   const retry=e instanceof ApiError&&(e.code==='NETWORK_ERROR'||e.status>=500);
+   keep(retry?body:undefined);block(!retry);fail(e);
+  }finally{setBusy(false);lock.current=false;}
+ }
+ return <>
+  <header><h4>到期结算　·　{captions[s.state]}</h4>
+   <button className="button" type="button" disabled={loading} onClick={refresh}>刷新结算</button>
+  </header>
+  {s.blockers.map(x=><p key={x} className="dm-alert">{x}</p>)}
+  {s.state==='CHANGED'&&<p className="dm-alert">收付或交还凭据已更新，原明细暂停使用。请先核对变化原因。</p>}
+  {a&&<>
+   <div className="dm-facts">
+    <span>累计用车 <b>{timeUsed(a.usedMs)}</b></span>
+    <span>到期失效 <b>{timeUsed(a.expiredMs)}</b></span>
+    <span>其中已付未用 <b>{timeUsed(a.paidExpiredMs)}</b></span>
+   </div>
+   <p className="dm-meta">实际收车 {stamp(s.receivedAt!)}　·　合同有效至 {stamp(s.expiresAt)}　·　到期提醒 {s.noticeCount} 次</p>
+   {s.customerNote&&<p className="dm-alert">客户异议　{s.customerNote}</p>}
+   {s.supplyReview&&a.outstandingFen>0&&<p className="dm-alert">存在供车异常或缺少到期提醒。请先核实受影响期间和免计金额，不能直接归责客户。</p>}
+   <Breakdown a={a} exclude={propose&&valid?exclude:a.excludedFen}/>
+   {s.cause&&<div className="dm-review">
+    <strong>{causes[s.cause]}</strong><span>{s.note}</span>
+    {s.evidence.map((f,i)=><a key={f.id} target="_blank" rel="noopener noreferrer"
+     href={api.luxuryMaturityFileUrl(s.orderId,f.id)}>核对凭证 {i+1}（{Math.ceil(f.size/1024)} KB）</a>)}
+   </div>}
+   {propose&&<fieldset disabled={frozen}>
+    <legend>{s.state==='OBJECTED'?'按异议重新核对':'拟定结算明细'}</legend>
+    <div className="dm-inputs">
+     <label>核定依据<select value={reason} onChange={e=>{select(e.target.value as Cause);edit('');}}>
+      {a.outstandingFen>0?<><option value="">选择依据</option>
+       {!s.supplyReview&&<option value="CUSTOMER">{causes.CUSTOMER}</option>}
+       <option value="SUPPLIER">{causes.SUPPLIER}</option><option value="RELEASED">{causes.RELEASED}</option>
+      </>:<option value="FULFILLED">{causes.FULFILLED}</option>}
+     </select></label>
+     {needsAmount&&<label>免计金额（元）<input inputMode="decimal" value={exempt} onChange={e=>edit(e.target.value)} placeholder="最多两位小数"/>
+      {!valid&&<span className="dm-alert">请输入大于零且不超过 {money(a.outstandingFen)} 的金额。</span>}</label>}
+    </div>
+    <label>给客户的核对说明<textarea rows={2} maxLength={800} value={note} placeholder="写明供车情况、核对区间及计算依据，请勿填写内部资料。" onChange={e=>why(e.target.value)}/></label>
+    <FormFields fields={[{key:'proof',kind:'files',label:'内部凭证（1 至 6 份）',required:true,
+      downloadAllowed:can(permissions,'files.read'),uploadFields:{purpose:'evidence'}}]} values={{proof}}
+      setValues={v=>attach(v.proof as string[])} disabled={frozen}/>
+    <button type="button" className="button primary" onClick={()=>send('PROPOSE')}
+     disabled={frozen||!valid||!note.trim()||!proof.length||proof.length>6}>提交独立复核</button>
+   </fieldset>}
+   {review&&<div className="dm-command"><label><input type="checkbox" disabled={frozen} checked={confirm}
+    onChange={e=>check(e.target.checked)}/> 已核对供车、收车、收付款及免计凭证</label>
+    <button className="button primary" type="button" disabled={!confirm||frozen} onClick={()=>send('REVIEW')}>复核并交客户核对</button></div>}
+   {s.state==='PROPOSED'&&!review&&<p>由另一位有权限的同事复核，复核通过后客户可查看明细。</p>}
+   {s.state==='ACCEPTED'&&<p>客户已确认本次明细，资金处理结果请另核对账单及退款记录。</p>}
+  </>}
+  {canDo('WITHDRAW')&&<details><summary>撤回本次明细</summary>
+   <label>撤回原因<input value={withdraw} maxLength={800} disabled={frozen} onChange={e=>explain(e.target.value)}/></label>
+   <button className="button" type="button" disabled={!withdraw.trim()||frozen} onClick={()=>send('WITHDRAW')}>确认撤回</button>
+  </details>}
+  {!!error&&<ErrorNotice error={error} retry={refresh}/>}
+  {pending&&<button type="button" className="button" disabled={loading} onClick={()=>send(pending.action)}>重试原操作</button>}
+ </>;
+}
+function ReadSheet({id,revision}:{id:string;revision:number}){
+ const path='/admin/luxury/blind-box/orders/'+encodeURIComponent(id)+'/maturity';
+ const read=useRead(useCallback(async(signal?:AbortSignal)=>assertMaturity(await api.request<Sheet>(path,
+  {signal,permission:'luxury-settlements.read'}),id),[path,id,revision]));
+ if(read.error)return read.error instanceof ApiError&&['DRAW_MATURITY_VERSION','BLIND_BOX_R4_CONTRACT_REQUIRED'].includes(read.error.code)?
+  <p>本单暂无已生效的灵活抽卡合同。旧版合同请按原约定结算。</p>:<ErrorNotice error={read.error} retry={read.retry}/>;
+ return read.value?<Statement key={read.value.sourceHash} s={read.value} path={path} refresh={read.retry}/>:<p role="status">正在核对本单用车与收付款记录…</p>;
+}
+export function DrawMaturity({orderId,refreshKey=0}:{orderId:string;refreshKey?:number}){
+ const [open,toggle]=useState(false);
+ if(!settlementRight(api.session?.user,false))return null;
+ return <div className="draw-maturity">
+  <button type="button" className="button" aria-expanded={open} onClick={()=>toggle(!open)}>{open?'收起到期结算':'核对到期结算'}</button>
+  {open&&<ReadSheet key={orderId} id={orderId} revision={refreshKey}/>}
+ </div>;
+}
