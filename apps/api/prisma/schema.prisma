@@ -1456,6 +1456,7 @@ model ServiceRequest {
  @@unique([customerId,idempotencyKey])
 }
 model Notification {
+ drawExpiryNotice LuxuryDrawExpiryNotice?
  id String @id @default(cuid())
  customerId String
  title String
@@ -2492,6 +2493,24 @@ model LuxuryDrawResume {
  @@index([orderId,revision],map:"LDResume_order_idx")
 }
 
+model LuxuryDrawExpiryNotice {
+ id String @id @default(cuid())
+ reservationId String
+ orderId String
+ customerId String
+ appId String
+ reservation LuxuryBlindBoxReservation @relation(fields:[reservationId,orderId,customerId,appId],references:[id,orderId,customerId,appId],onDelete:Restrict,onUpdate:Restrict,map:"LDExpiry_reservation_fkey")
+ notificationId String @unique
+ notification Notification @relation(fields:[notificationId],references:[id],onDelete:Restrict,onUpdate:Restrict,map:"LDExpiry_note_fkey")
+ stage Int
+ sentAt DateTime
+ expiresAt DateTime
+ sourceHash String @unique
+ source Json
+ @@unique([reservationId,stage],map:"LDExpiry_receipt_key")
+ @@index([orderId,sentAt],map:"LDExpiry_order_idx")
+}
+
 model LuxuryDrawStay {
  id String @id @default(cuid())
  reservationId String
@@ -2533,6 +2552,7 @@ model LuxuryBlindBoxReservation {
  flexPauses LuxuryDrawPause[]
  flexResumes LuxuryDrawResume[]
  flexStays LuxuryDrawStay[]
+ expiryNotices LuxuryDrawExpiryNotice[]
  advances LuxuryDrawAdvance[]
  pauseEvents LuxuryBlindBoxPauseEvent[]
  @@unique([id,orderId,customerId,appId],map:"LBBReservation_pause_key")

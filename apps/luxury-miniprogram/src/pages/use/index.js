@@ -4,20 +4,25 @@ const { load, go, loadSession, sameLoadSession } = require('../../utils/page');
 const {dashboardView}=require('../../utils/maincar');
 Page({
   onLoad:syncDriveInset,onResize:syncDriveInset,
-  data:{rotations:[],rotationFailed:false,segmentedSubscriptions:[],entry:null,subscription:null,bill:null,pending:null,loading:true,error:'',authenticated:false},
+  data:{rotations:[],expiries:[],rotationFailed:false,segmentedSubscriptions:[],entry:null,subscription:null,bill:null,pending:null,loading:true,error:'',authenticated:false},
   onShow(){return Promise.all([this.reload(),this.refreshRotations()]);},
-  onHide(){this.noticeSeq++;this.noticeOwner=null;this.setData({rotations:[],rotationFailed:false});},
+  onHide(){this.noticeSeq++;this.noticeOwner=null;this.setData({rotations:[],expiries:[],rotationFailed:false});},
   onUnload(){this._disposed=true;this.noticeSeq++;},
   async refreshRotations(){
     const seq=this.noticeSeq=(this.noticeSeq||0)+1,owner=service.blindBoxRequestOwner?.();
     this.noticeOwner=null;
-    this.setData({rotations:[],rotationFailed:false});
+    this.setData({rotations:[],expiries:[],rotationFailed:false});
     if(!owner)return;
     const active=()=>!this._disposed&&seq===this.noticeSeq&&owner===service.blindBoxRequestOwner();
     try{
-      const rotations=await service.getRotationNotices();
-      if(active()){this.noticeOwner=owner;this.setData({rotations});}
+      const {items:rotations,expiryItems:expiries,expiryError}=await service.getDrawNotices();
+      if(active()){this.noticeOwner=owner;this.setData({rotations,expiries,rotationFailed:!!expiryError});}
     }catch(e){if(active()&&e?.statusCode!==404&&e?.code!=='NOT_FOUND')this.setData({rotationFailed:true});}
+  },
+  openExpiry(e){
+    if(!this.noticeOwner||this.noticeOwner!==service.blindBoxRequestOwner())return;
+    const row=this.data.expiries.find(n=>n.orderId===e.currentTarget.dataset.orderId);
+    if(row)go('/exchange/months/index?orderId='+encodeURIComponent(row.orderId));
   },
   openRotation(e){
     if(!this.noticeOwner||this.noticeOwner!==service.blindBoxRequestOwner())return;

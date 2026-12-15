@@ -21,7 +21,7 @@ test('draw journey keeps one dark canvas and identifies free rotation before con
 });
 function fixture(){
  let owner='a',page,next=Promise.resolve([record]);const nav=[];
- const service={blindBoxRequestOwner:()=>owner,getRotationNotices:()=>next,getContext:()=>({authenticated:true}),
+ const service={blindBoxRequestOwner:()=>owner,getDrawNotices:async()=>{const v=await next;return Array.isArray(v)?{items:v,expiryItems:[]}:v;},getContext:()=>({authenticated:true}),
    getDashboard:async()=>({}),getMainCarRequests:async()=>({items:[]}),getLuxurySubscriptions:async()=>[{orderId:'main'}],
    mainCarPending:()=>null};
  const tools={load:async (p,fn)=>p.setData({...await fn(),loading:false}),go:v=>nav.push(v),loadSession:()=>owner,
@@ -48,4 +48,37 @@ test('slow or failed notices never replace the main-car order or leak to a subse
  change('b');resolve([record]);await first;assert.equal(page.data.rotations.length,0);
  queue(Promise.reject(Error('network')));await page.onShow();
  assert.equal(page.data.rotationFailed,true);assert.equal(page.data.segmentedSubscriptions[0].orderId,'main');
+});
+
+test('unread expiry navigates to the correct balance and never opens the rotation or payment page',async()=>{
+ const {page,nav,change,queue}=fixture();
+ const expiry={orderId:'draw-1',until:'2028-01-31 09:00'};
+ queue(Promise.resolve({items:[record],expiryItems:[expiry]}));
+ await page.onShow();
+ assert.equal(page.data.expiries[0].until,expiry.until);
+ assert.equal(page.data.rotations[0].id,'notice');
+ const open=orderId=>page.openExpiry({currentTarget:{dataset:{orderId}}});
+ open('else');assert.deepEqual(nav,[]);
+ open(expiry.orderId);assert.deepEqual(nav,['/exchange/months/index?orderId=draw-1']);
+ change('b');open(expiry.orderId);assert.equal(nav.length,1);
+ page.onHide();assert.equal(page.data.expiries.length,0);
+ const src=file=>fs.readFileSync(path.join(__dirname,'../src/pages/'+file+'/index.wxml'),'utf8');
+ assert.match(src('home'),/到期提醒/);assert.match(src('use'),/bindtap="openExpiry"/);
+});
+test('reminder and free rotation share one scoped read, invalid reminders cannot mask an available rotation',async()=>{
+ const {createBlindBoxAllocationApi}=require('../src/services/blind-box-allocations');
+ const session={token:'token',customer:{id:'id'},expiresAt:'2099-01-01'};
+ const good={orderId:'draw-1',expiresAt:Date.parse('2028-01-31T01:00:00Z')};
+ let calls=0,reply={items:[],expiryItems:[good]};
+ const api=createBlindBoxAllocationApi({apiBase:'https://test.invalid',storageKey:'x'},
+  req=>{calls++;assert.equal(req.method,'GET');req.success({statusCode:200,data:reply});},{getStorageSync:()=>session});
+ const inbox=await api.getDrawNotices();
+ assert.equal(calls,1);assert.equal(inbox.items.length,0);assert.equal(inbox.expiryItems.length,1);
+ assert.equal(inbox.expiryItems[0].orderId,'draw-1');assert.match(inbox.expiryItems[0].until,/09:00/);
+ for(const invalid of [[good,good],[{...good,orderId:'../invalid'}],[{...good,expiresAt:null}],null]){
+  reply.expiryItems=invalid;
+  const value=await api.getDrawNotices();assert.deepEqual(value.expiryItems,[]);assert.equal(value.expiryError,true);
+ }
+ reply={items:[]};
+ assert.deepEqual((await api.getDrawNotices()).expiryItems,[]);
 });

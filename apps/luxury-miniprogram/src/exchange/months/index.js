@@ -1,7 +1,7 @@
 const service=require('../../services/index');
 const {go,confirm}=require('../../utils/page');
-const {calendar,nextMonth,checkedBill,pauseView,resumeView,selectPause}=require('./model');
-const empty={resume:null,resumeError:'',resumeInvalid:false,placeMissing:false,place:'',pause:null,pauseError:'',pauseInvalid:false,advance:null,busy:false,advanceError:'',view:null,openMonth:0,error:'',login:false};
+const {calendar,markRead,nextMonth,checkedBill,pauseView,resumeView,selectPause}=require('./model');
+const empty={openNotice:'',marking:'',noticeError:'',resume:null,resumeError:'',resumeInvalid:false,placeMissing:false,place:'',pause:null,pauseError:'',pauseInvalid:false,advance:null,busy:false,advanceError:'',view:null,openMonth:0,error:'',login:false};
 Page({
  data:{...empty,loading:true},
  onLoad(query){this.orderId=query?.orderId;this.focusPause=query?.mode==='pause';this.serial=0;},
@@ -26,7 +26,7 @@ Page({
    const response=await service.getDrawServiceMonths(this.orderId);
    if(!active())return;
    const view=calendar(response);
-   this.setData({view,loading:false,openMonth:view.focus});
+   this.setData({view,loading:false,openMonth:view.focus,openNotice:view.historyOnly?'':view.reminders?.find(row=>!row.read)?.id||''});
    await Promise.all([view.needsAdvance?this.loadAdvance(view,active):null,
     view.flex&&['ACTIVE','PAUSED','RETURNED'].includes(view.state)?this.loadPause(active):null,
     view.flex&&view.state==='PAUSED'?this.loadResume(active):null]);
@@ -34,6 +34,25 @@ Page({
    if(!active())return;
    this.setData({...empty,loading:false,error:e?.statusCode===404?'未找到这笔用车记录，请返回订单核对。':'暂时无法核对用车记录，请重新读取或联系运营。'});
   }
+ },
+ toggleReminder(event){
+  if(!this.visible||this.data.marking||!this.current())return;
+  const id=event.currentTarget.dataset.id;
+  if(!this.data.view?.reminders?.some(row=>row.id===id))return;
+  this.setData({openNotice:this.data.openNotice===id?'':id,noticeError:''});
+ },
+ async markReminder(event){
+  if(!this.visible||this.data.marking||this.data.busy||!this.current())return;
+  const id=event.currentTarget.dataset.id,seq=this.serial;
+  if(!this.data.view?.reminders?.some(row=>row.id===id&&!row.read))return;
+  const active=()=>this.visible&&seq===this.serial&&this.current();
+  this.setData({marking:id,noticeError:''});
+  try{
+   const at=await service.readDrawExpiry(id,this.orderId);
+   if(active())this.setData({view:markRead(this.data.view,id,at)});
+  }catch{
+   if(active())this.setData({noticeError:'已读状态暂时无法核对，请稍后重试。'});
+  }finally{if(active())this.setData({marking:''});}
  },
  async loadResume(active){
   try{

@@ -31,11 +31,11 @@ export async function prepareRotationCars(h:JourneyHarness,first:Vehicle,deferAg
 }
 
 import {flexRule,flexMillis} from '../src/luxury-blindbox/flex-policy';
-export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|'RETAIN'|'PAUSE'|'FINAL'|'OVERDUE'|null=null,adjustRent=false,renewalFleet:readonly string[]=[],boundary?:'IN_USE'|'BACK'|'OUT'|'STOP'|'STOP_READY'|'EXCUSE'){
+export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,customer:any,other:any,startsAt:Date,exchange:'PAY'|'EXPIRED'|'DELIVER'|'LATE'|'RETAIN'|'PAUSE'|'FINAL'|'OVERDUE'|null=null,adjustRent=false,renewalFleet:readonly string[]=[],boundary?:'IN_USE'|'BACK'|'OUT'|'STOP'|'STOP_READY'|'EXCUSE'|'EXPIRY'){
  ctx.mock.timers.enable({apis:['Date'],now:Date.now()});
  const writer=new ContractPdfArtifactWriterService(h.db);
  // The 90 days of use plus a 15-day pause outlast the original 90-day fixture session.
- const expiration=new Date(+startsAt+(exchange==='OVERDUE'?460:120)*86400000);
+ const expiration=new Date(+startsAt+(exchange==='OVERDUE'||boundary==='EXPIRY'?460:120)*86400000);
  const plan=order.finalPlanSnapshot;
  const flex=plan.blindBoxPackageSnapshot.ruleVersionId===flexRule;
  await h.db.adminSession.updateMany({where:{adminId:{in:[h.maker.id,h.finance.id,h.reviewer.id]}},data:{expiresAt:expiration}});
@@ -680,6 +680,67 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    assert.equal(after.balance.totalLeftMs,2*flexMillis.period-120*60_000);
    assert.equal(after.balance.usedMs,flexMillis.period+120*60_000);
    assert.equal(await h.db.bill.count({where:{orderId:order.id}}),4);
+   return;
+  }
+  if(boundary==='EXPIRY'){
+   const {deliverDrawExpiry,expiryCandidates}=await import('../src/luxury-blindbox/expiry-service');
+   await prebook(+used.rotationDueAt);
+   const after=await checkPause(allocation.id,+used.rotationDueAt,640,0,(plan.months-1)*30,2);
+   const {day}=flexMillis,due=after.balance.expiresAt;
+   const tick=(at:number)=>ctx.mock.timers.setTime(at);
+   const issue=()=>h.db.serial(tx=>deliverDrawExpiry(tx,order.id));
+   const candidates=async()=> (await expiryCandidates(h.db,undefined,500)).map(c=>c.orderId);
+   tick(due-30*day-1);
+   assert.equal(await issue(),false);
+   tick(due-30*day);
+   assert.ok((await candidates()).includes(order.id));
+   assert.equal(await issue(),true);
+   assert.equal(await issue(),false);
+   const existing=await userCalendar();
+   assert.equal(existing.expiryNotices.length,1);
+   const initial=existing.expiryNotices[0];
+   assert.equal(initial.readAt,null);
+   assert.equal(initial.sentAt,Date.now());
+   assert.equal(initial.stage,30);
+   assert.equal(initial.paidLeftMs,0);
+   assert.equal(initial.totalLeftMs,after.balance.totalLeftMs);
+   assert.match(initial.content,/最低付费/);
+   assert.doesNotMatch(JSON.stringify(initial),/appId|customerId|contractId|orderId|signedHash|sourceHash|reservationId/);
+   const inboxFor=async(me:any)=> (await h.get('/customer/luxury/blind-box/rotation-notices',me)).expiryItems;
+   const unread=async()=> (await inboxFor(customer)).filter((r:any)=>r.orderId===order.id);
+   assert.deepEqual(await unread(),[{orderId:order.id,expiresAt:due}]);
+   assert.equal((await inboxFor(other)).some((r:any)=>r.orderId===order.id),false);
+   const path='/customer/notifications/'+initial.notificationId+'/read';
+   await h.reject(path,{},other,'NOT_FOUND');
+   ctx.mock.timers.tick(61000);
+   const readAt=Date.now();
+   await h.post(path,{},customer);
+   ctx.mock.timers.tick(60000);await h.post(path,{},customer);
+   const proof=(await staffCalendar()).expiryNotices[0];
+   assert.equal(proof.readAt,readAt);
+   assert.deepEqual(await unread(),[]);
+   assert.equal(proof.sentAt,initial.sentAt);
+   assert.equal(proof.content,initial.content);
+   tick(due-7*day);
+   const sent=await Promise.all([issue(),issue()]);
+   assert.equal(sent.filter(Boolean).length,1);
+   const latest=await userCalendar();
+   assert.deepEqual(latest.expiryNotices.map((p:any)=>p.stage),[7,30]);
+   assert.equal(latest.expiryNotices[0].readAt,null);
+   assert.deepEqual(await unread(),[{orderId:order.id,expiresAt:due}]);
+   tick(due);
+   assert.equal(await issue(),false);
+   const end=await userCalendar();
+   assert.equal(end.balance.state,'EXPIRED');
+   assert.equal(end.balance.totalLeftMs,0);
+   assert.equal(end.balance.minimumShortfallMonths,2);
+   assert.equal(end.expiryNotices[0].totalLeftMs,after.balance.totalLeftMs);
+   assert.deepEqual(await unread(),[]);
+   assert.equal(await h.db.bill.count({where:{orderId:order.id}}),2);
+   assert.equal(await h.db.luxuryDrawExpiryNotice.count({where:{orderId:order.id}}),2);
+   assert.equal(await h.db.notification.count({where:{resourceType:'luxury-draw-expiry',resourceId:order.id}}),2);
+   await assert.rejects(h.db.luxuryDrawExpiryNotice.updateMany({where:{orderId:order.id},data:{sourceHash:'0'.repeat(64)}}));
+   assert.equal(h.esignCalls+h.externalCalls,0);
    return;
   }
   if(plan.months===12){

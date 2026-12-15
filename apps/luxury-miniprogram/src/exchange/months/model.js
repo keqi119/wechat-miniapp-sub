@@ -51,6 +51,28 @@ function span(ms){
  const days=Math.floor(ms/day),hours=Math.floor(ms%day/3600000),minutes=Math.floor(ms%3600000/60000);
  return [days&&days+' 天',hours&&hours+' 小时',minutes&&minutes+' 分钟'].filter(Boolean).join(' ')||(ms?'不足 1 分钟':'0 天');
 }
+function reminders(rows=[],b){
+ check(Array.isArray(rows)&&rows.length<=2);
+ const allowed=['notificationId','title','content','sentAt','readAt','stage','totalLeftMs','paidLeftMs','expiresAt'];
+ return rows.map((n,i)=>{
+  check(n&&Object.keys(n).every(key=>allowed.includes(key))&&safeId(n.notificationId)&&
+   [7,30].includes(n.stage)&&b.firstAt&&n.expiresAt===b.expiresAt&&instant(n.sentAt)&&n.sentAt>=b.firstAt&&
+   n.sentAt<=b.asOf&&n.sentAt>=b.expiresAt-n.stage*day&&n.sentAt<b.expiresAt-(n.stage===7?0:7*day)&&
+   (!i||rows[0].stage<n.stage&&rows[0].notificationId!==n.notificationId)&&
+   (n.readAt===null||instant(n.readAt)&&n.readAt>=n.sentAt)&&
+   integer(n.totalLeftMs,1,b.entitlementDays*day)&&integer(n.paidLeftMs,0,Math.min(period,n.totalLeftMs))&&
+   typeof n.title==='string'&&n.title.trim()&&n.title.length<=60&&typeof n.content==='string'&&n.content.trim()&&n.content.length<=1800);
+  return {id:n.notificationId,title:n.title,content:n.content,sent:clock(n.sentAt).slice(0,16),sentMs:n.sentAt,
+   read:n.readAt?clock(n.readAt).slice(0,16):'',total:span(n.totalLeftMs),paid:span(n.paidLeftMs)};
+ });
+}
+function markRead(view,id,at){
+ return {...view,reminders:view.reminders.map(row=>{
+  if(row.id!==id)return row;
+  check(instant(at)&&at>=row.sentMs);
+  return {...row,read:clock(at).slice(0,16)};
+ })};
+}
 function flexView(raw){
  const {total,minimum,kilometers,balance:b,segments}=raw;
  check(!('orderId' in raw)&&validTier(b,total)&&minimum===3&&integer(kilometers,1,2e9)&&
@@ -78,7 +100,7 @@ function flexView(raw){
   return {month:m.month,start:clock(m.from),used:span(m.usedMs),finished:m.usedMs===period,cars:m.drives,
     mileage:'已核对 '+number(m.verifiedKm)+' 公里'+(m.readingPending?' · 其余待核对':'')};
  });
- return {flex:true,status:flexStates[b.state],state:b.state,total,first:pending?'交付后起算':clock(b.firstAt),
+ return {flex:true,historyOnly:expired||b.state==='TERMINATED'||b.state==='USED',reminders:reminders(raw.expiryNotices,b),status:flexStates[b.state],state:b.state,total,first:pending?'交付后起算':clock(b.firstAt),
   expiresAt:pending?'首次交付起 '+b.validityMonths+' 个月内':clock(b.expiresAt),basis:'每月 '+number(kilometers)+' 公里',
   totalLeft:span(b.totalLeftMs),paidLeft:span(b.paidLeftMs),continuous:span(b.continuousMs),
   retained:b.retainedUntil?clock(b.retainedUntil):'',
@@ -226,4 +248,4 @@ function resumeView(row,view,scarce=row?.window?.scarce){
   from,through,earliest:clock(from),start:clock(from).slice(0,10).replace(/\./g,'-'),end:clock(through).slice(0,10).replace(/\./g,'-')},
   selectedAt<=through?selectedAt:from);
 }
-module.exports={clock,calendar,resumeView,nextMonth,checkedBill,pauseView,selectPause};
+module.exports={clock,markRead,calendar,resumeView,nextMonth,checkedBill,pauseView,selectPause};

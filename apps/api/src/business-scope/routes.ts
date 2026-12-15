@@ -81,7 +81,7 @@ function financialRecord(scope:CustomerBusinessScope,category:string){
 }
 async function visibleNotification(tx:any,scope:CustomerBusinessScope,row:any){
  const type=row.resourceType,id=row.resourceId;
- if(type==='luxury-blind-box-pause'&&id)return scope.appId===luxuryAppId&&!!await tx.order.findFirst({
+ if((type==='luxury-blind-box-pause'||type==='luxury-draw-expiry')&&id)return scope.appId===luxuryAppId&&!!await tx.order.findFirst({
   where:{id,customerId:scope.customerId,originAppId:scope.appId,businessKind:'LUXURY_BLIND_BOX'},select:{id:true},
  });
  if(!type||!id||!['orders','applications','payments','refunds',...Object.keys(models)].includes(type))return false;

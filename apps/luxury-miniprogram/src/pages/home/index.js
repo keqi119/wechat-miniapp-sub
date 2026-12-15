@@ -8,7 +8,7 @@ function articlePlates(slide){
  return {detail:slide?.feature?.detail||'',away:slide?.feature?.away?.photo||''};
 }
 Page({
- data:{hasRotation:false,items:[],blindBoxItems:[],drawState:'loading',drawCopy,slides:[],current:0,totalText:'',loading:true,error:'',choices:[],top:64,active:null,plates:articlePlates(),anchor:'',broken:{}},
+ data:{hasRotation:false,hasExpiry:false,items:[],blindBoxItems:[],drawState:'loading',drawCopy,slides:[],current:0,totalText:'',loading:true,error:'',choices:[],top:64,active:null,plates:articlePlates(),anchor:'',broken:{}},
  onLoad(){
   let bottom=0,status=24;
   try{bottom=wx.getMenuButtonBoundingClientRect?.()?.bottom||0;}catch(_){}
@@ -24,17 +24,17 @@ Page({
  async peekRotation(generation){
   const owner=service.blindBoxRequestOwner?.();
   this.rotationOwner=null;
-  this.setData({hasRotation:false});
+  this.setData({hasRotation:false,hasExpiry:false});
   if(!owner)return;
   try{
-   const items=await service.getRotationNotices();
-   if(items.length&&this.visible&&this.generation===generation&&owner===service.blindBoxRequestOwner()){
-    this.rotationOwner=owner;this.setData({hasRotation:true});
+   const {items,expiryItems}=await service.getDrawNotices();
+   if((items.length||expiryItems.length)&&this.visible&&this.generation===generation&&owner===service.blindBoxRequestOwner()){
+    this.rotationOwner=owner;this.setData({hasRotation:!!items.length,hasExpiry:!!expiryItems.length});
    }
   }catch(_){/* The Use tab offers a dedicated retry. Keep the showroom available. */}
  },
  openRotation(){if(this.rotationOwner&&this.rotationOwner===service.blindBoxRequestOwner())go('/pages/use/index');},
- onHide(){this.visible=false;this.rotationOwner=null;this.generation++;this.setData({choices:[],hasRotation:false});},
+ onHide(){this.visible=false;this.rotationOwner=null;this.generation++;this.setData({choices:[],hasRotation:false,hasExpiry:false});},
  onUnload(){this.onHide();},
  refresh(){return this.onShow();},
  showSlide(index){

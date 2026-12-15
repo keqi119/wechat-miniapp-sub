@@ -42,3 +42,19 @@
  .draw-months li>div:nth-child(2){padding-bottom:6px;border-bottom:1px solid #dee6ed}
 }
 @media (max-width:520px){.draw-ledger-body{padding:12px}.draw-ledger-foot{padding:10px}.draw-ledger .draw-ledger-line{align-items:flex-start}}
+
+.draw-expiry-history{border-top:1px solid #d9e2ec;padding-top:14px;margin:16px 0}
+.draw-expiry-history h5{font-size:15px;margin:0}
+.draw-expiry-history summary{display:grid;grid-template-columns:16px 1.25fr 1fr 1fr;align-items:center;gap:4px 12px;cursor:pointer;padding:12px 6px;border-top:1px solid #e4eaf2;list-style:none}
+.draw-expiry-history summary::-webkit-details-marker{display:none}
+.draw-expiry-history summary::before{content:"";width:7px;height:7px;border:solid #536a83;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
+.draw-expiry-history details[open] summary::before{transform:rotate(45deg)}
+.draw-expiry-history summary:hover,.draw-expiry-history summary:focus-visible{background:#f4f8fc}
+.draw-expiry-history summary small{display:block;font-size:13px;line-height:1.65;font-variant-numeric:tabular-nums;color:#4e647b}
+.draw-expiry-history details>p{margin:0 0 12px;padding:12px 16px;background:#f3f7fb;line-height:1.8;overflow-wrap:anywhere}
+.draw-expiry-history .draw-unread{color:#915510}
+@container (max-width:740px){
+ .draw-expiry-history summary{grid-template-columns:12px 1fr;gap:6px;padding:12px 0}
+ .draw-expiry-history summary>span{grid-column:2}
+ .draw-expiry-history summary>span:not(:first-of-type){display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px}
+}
