@@ -15,6 +15,7 @@ export const officeInput=z.discriminatedUnion('action',[
  action.extend({action:z.literal('PROPOSE'),cause,note:text,excludedFen:z.number().int().nonnegative(),
   evidenceFileIds:z.array(key).min(1).max(6)}).strict(),
  action.extend({action:z.literal('REVIEW')}).strict(),
+ action.extend({action:z.literal('EXECUTE'),confirmed:z.literal(true)}).strict(),
  action.extend({action:z.literal('WITHDRAW'),note:text}).strict(),
 ]);
 export const customerInput=z.discriminatedUnion('action',[
@@ -34,7 +35,7 @@ export function adjustedAmounts(ctx:DrawMaturityBasis,p?:MaturityProposal){
  return a;
 }
 
-type Snap={basisHash:string;proposal?:MaturityProposal;amounts?:MaturityAmounts;note?:string;basis?:DrawMaturityBasis['basis']};
+type Snap={basisHash:string;settlementId?:string;settlementHash?:string;proposal?:MaturityProposal;amounts?:MaturityAmounts;note?:string;basis?:DrawMaturityBasis['basis']};
 function hashFor(row:Omit<LuxuryDrawMaturityEvent,'id'|'eventHash'|'source'>){
  return canonicalHash({reservationId:row.reservationId,orderId:row.orderId,appId:row.appId,customerId:row.customerId,
   action:row.action,actorType:row.actorType,actorId:row.actorId,revision:row.revision,priorHash:row.priorHash,
@@ -44,6 +45,7 @@ export async function maturityEvents(tx:Tx,ctx:DrawMaturityBasis){
  const {reservationId,orderId,customerId,appId}=ctx.basis;
  const rows=await tx.luxuryDrawMaturityEvent.findMany({where:{reservationId},orderBy:{revision:'asc'}});
  let offer:LuxuryDrawMaturityEvent|undefined,terms:MaturityProposal|undefined,reviewer:string|undefined;
+ let review:LuxuryDrawMaturityEvent|undefined,accepted:LuxuryDrawMaturityEvent|undefined;
  const allowed:Record<string,string[]>={OPEN:['PROPOSE'],PROPOSE:['REVIEW','WITHDRAW'],REVIEW:['OBJECT','ACCEPT','WITHDRAW'],
   WITHDRAW:['PROPOSE'],OBJECT:['PROPOSE'],ACCEPT:['EXECUTE'],EXECUTE:[]};
  for(const [i,row] of rows.entries()){
@@ -57,17 +59,19 @@ export async function maturityEvents(tx:Tx,ctx:DrawMaturityBasis){
    const checked=proposal.safeParse(s.proposal);
    ensure(checked.success&&s.basis&&s.basisHash===canonicalHash(s.basis)&&s.basis.reservationId===reservationId,
     409,'DRAW_MATURITY_CHAIN','核定依据与原订单不一致');
-   offer=row;terms=checked.data;reviewer=undefined;
+   offer=row;terms=checked.data;reviewer=undefined;review=undefined;
    const exact=adjustedAmounts({...ctx,basis:s.basis},terms);
    ensure(s.amounts&&canonicalHash(s.amounts)===canonicalHash(exact),409,'DRAW_MATURITY_CHAIN');
   }else{
    ensure(offer&&s.basisHash===(offer.source as unknown as Snap).basisHash,409,'DRAW_MATURITY_CHAIN');
-   if(row.action==='REVIEW')reviewer=row.actorId;
+   if(row.action==='REVIEW'){reviewer=row.actorId;review=row;}
+   if(row.action==='ACCEPT')accepted=row;
+   if(row.action==='EXECUTE')ensure(accepted&&s.settlementId&&code.safeParse(s.settlementHash).success,409,'DRAW_MATURITY_CHAIN');
   }
  }
  const last=rows.at(-1);
  const stale=offer&&ctx.basisHash!==(offer.source as unknown as Snap).basisHash;
- return {last,offer,terms,reviewer,stale,revision:last?.revision??0,priorHash:last?.eventHash??null,
+ return {last,offer,terms,reviewer,review,accepted,stale,revision:last?.revision??0,priorHash:last?.eventHash??null,
   sourceHash:canonicalHash({basisHash:ctx.basisHash,head:last?.eventHash??null}),note:(last?.source as unknown as Snap)?.note??''};
 }
 export type MaturityHistory=Awaited<ReturnType<typeof maturityEvents>>;

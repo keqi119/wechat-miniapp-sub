@@ -29,7 +29,10 @@ async function hasLuxuryBalance(tx:any,bill:any,order:any){
  return (bill.credits?.length??await tx.billCredit.count({where:{billId:bill.id}}))>0||(bill.adjustments?.length??await tx.billAdjustment.count({where:{billId:bill.id}}))>0;
 }
 export async function remainingBillPayment(tx:any,bill:any,order:any){
- const managed=await hasLuxuryBalance(tx,bill,order);
+ const drawMinimum=bill.type==='BLIND_BOX_MINIMUM';
+ if(drawMinimum)ensure(order?.businessKind==='LUXURY_BLIND_BOX'&&order.status==='SETTLING'&&
+  bill.orderId===order.id&&bill.customerId===order.customerId,409,'DRAW_MINIMUM_ORDER');
+ const managed=drawMinimum||await hasLuxuryBalance(tx,bill,order);
  if(!managed&&!await ordinaryReceivableScope(tx,bill,order))return bill.paidAmount===0?bill.amount:0;
  const full=await tx.bill.findUniqueOrThrow({where:{id:bill.id},include:billBalanceInclude}),cash=receivableCash(full);
  ensure(cash.valid&&cash.net===bill.paidAmount,409,'BILL_FUNDS_REVIEW','账单收退款需核对后再支付');

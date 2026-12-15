@@ -5,7 +5,7 @@ import {resolve} from 'node:path';
 import {PaymentReconciliationService} from '../src/billing/reconciliation';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {runSwapCommandJourney} from './v31-swap-command-journey';
 import {refundObligationPerformance,RefundObligationsService} from '../src/billing/refund-obligations';
 import {BillingController,BillingService} from '../src/billing/billing';
@@ -41,8 +41,8 @@ async function exercise(ctx:any,db:any,f:any){
   const accepted:any=await api.approve(bank1.id,{admin:reviewer});await billing.settleRefund(bank1.id,{status:'FAILED',providerRefundId:accepted.providerRefundId,nativeStatus:'CLOSED',evidenceSource:'QUERY',paymentId:bank1.paymentId,amount:bank1.amount,totalAmount:(await db.payment.findUniqueOrThrow({where:{id:bank1.paymentId}})).amount});
   rejectedCustomerIds.add(bank2.id);await assert.rejects(api.approve(bank2.id,{admin:reviewer}),code('REFUND_USER_ACCOUNT_ABNORMAL'));await assert.rejects(billing.syncRefund(bank2.id),code('REFUND_NOT_FOUND'));assert.equal((await db.refund.findUniqueOrThrow({where:{id:bank2.id}})).channelState,'NOT_ACCEPTED_UNAVAILABLE');
 
-  await bankExercise(ctx,db,api,billing,bank1,o,maker,reviewer,{deferConflict:true});
-  await bankExercise(ctx,db,api,billing,bank2,o,maker,reviewer,{reverse:true});
+  const firstReceipt=await bankExercise(ctx,db,api,billing,bank1,o,maker,reviewer,{deferConflict:true});
+  await bankExercise(ctx,db,api,billing,bank2,o,maker,reviewer,{reverse:true,firstReceipt});
   await bankTail(db,billing,bank1,o,await db.refund.findUniqueOrThrow({where:{id:bank1.id}}));
 
 }
@@ -66,7 +66,7 @@ async function lateRefundOnly(ctx:any,db:any,f:any,service:any,api:any,billing:a
  }
  const current=await db.payment.findUniqueOrThrow({where:{id:b.id}}),done=await db.serial((tx:any)=>reconciliation.submit(tx,maker,b.id,{revision:current.revision,idempotencyKey:randomUUID(),resolution:'REFUNDED',note:'原实收已经足额实际退款',evidenceFileIds:[file.id]}));await db.serial((tx:any)=>reconciliation.review(tx,reviewer,b.id,done.id,{revision:done.paymentRevision,idempotencyKey:randomUUID(),decision:'APPROVED',note:'独立核对真实足额退回'}));assert.equal((await db.payment.findUniqueOrThrow({where:{id:b.id}})).reconciliationRequired,false);
 }
-async function bankExercise(ctx:any,db:any,api:any,billing:any,bank:any,o:any,maker:any,reviewer:any,options:{reverse?:boolean;deferConflict?:boolean;pendingRace?:boolean}={}){
+async function bankExercise(ctx:any,db:any,api:any,billing:any,bank:any,o:any,maker:any,reviewer:any,options:{reverse?:boolean;deferConflict?:boolean;pendingRace?:boolean;firstReceipt?:string}={}){
   const current=await db.refund.findUniqueOrThrow({where:{id:bank.id}});
   const proof=await db.storedFile.create({data:{name:'本人原路不可用和银行账户合成凭据.pdf',storagePath:'synthetic',mimeType:'application/pdf',size:100,sha256:'9'.repeat(64),purpose:'refund-bank',customerId:o.customerId}});
   const customer=await db.customer.findUniqueOrThrow({where:{id:o.customerId}});
@@ -89,9 +89,11 @@ async function bankExercise(ctx:any,db:any,api:any,billing:any,bank:any,o:any,ma
   if((await db.payment.findUniqueOrThrow({where:{id:bank.paymentId}})).reconciliationRequired)await authorizeCurrent(db,maker,reviewer,o,bank.amount,replaced);
   approved=await api.bankVerify(bank.id,{...verification,revision:replaced.revision,accountHash:replaced.bankAccount.hash,idempotencyKey:randomUUID()},{admin:reviewer});
   if(options.reverse){await billing.settleRefund(bank.id,{status:'SUCCEEDED',providerRefundId:originalProviderId,paymentId:bank.paymentId,amount:bank.amount,totalAmount:(await db.payment.findUniqueOrThrow({where:{id:bank.paymentId}})).amount,succeededAt:new Date().toISOString(),nativeStatus:'SUCCESS',receiptDestination:'CUSTOMER',evidenceSource:'QUERY'});await assert.rejects(api.bankInstructions(bank.id,{admin:maker}),code('REFUND_BANK_STATE'));ctx.mock.timers.setTime(Date.now()+1000);approved=await db.refund.findUniqueOrThrow({where:{id:bank.id}});}
-  const bankEvidence=await db.storedFile.create({data:{name:'合成真实银行出款回单.pdf',storagePath:'synthetic',mimeType:'application/pdf',size:100,sha256:'7'.repeat(64),purpose:'refund-bank',adminId:maker.id}});
+  const bankEvidence=await db.storedFile.create({data:{name:'合成真实银行出款回单.pdf',storagePath:'synthetic',mimeType:'application/pdf',size:100,sha256:createHash('sha256').update('synthetic-receipt:'+bank.id).digest('hex'),purpose:'refund-bank',adminId:maker.id}});
   const paymentInput={revision:approved.revision,accountHash:approved.bankAccount.hash,amount:bank.amount,paidAt:new Date().toISOString(),payerName:'上海宁达信息科技有限公司',payerAccount:'1234567890123456',payeeAccount:'6222021234567890999',reference:'SYN-BANK-'+bank.id,evidenceFileIds:[bankEvidence.id],idempotencyKey:randomUUID()};
   await assert.rejects(api.bankRecord(bank.id,{...paymentInput,amount:bank.amount+1},{admin:maker}),code('REFUND_BANK_AMOUNT_TIME'));
+  if(options.firstReceipt)await assert.rejects(api.bankRecord(bank.id,{...paymentInput,
+   evidenceFileIds:[options.firstReceipt],idempotencyKey:randomUUID()},{admin:maker}),code('REFUND_BANK_RECEIPT_ALREADY_USED'));
   let recorded:any=await api.bankRecord(bank.id,paymentInput,{admin:maker});assert.equal(recorded.status,options.reverse?'SUCCEEDED':'PROCESSING');if(!options.reverse)assert.equal(recorded.succeededAt,null);
   if(options.pendingRace){await billing.settleRefund(bank.id,{...originalEvent,status:'SUCCEEDED',nativeStatus:'SUCCESS',receiptDestination:'CUSTOMER',succeededAt:new Date().toISOString()});recorded=await db.refund.findUniqueOrThrow({where:{id:bank.id}});await assert.rejects(api.bankInstructions(bank.id,{admin:reviewer}),code('REFUND_BANK_STATE'));}
   const reviewInput={revision:recorded.revision,sourceHash:recorded.bankExecution.sourceHash,decision:'VERIFIED',reason:'核验银行真实出款与本人账户、金额时间一致',idempotencyKey:randomUUID()};
@@ -100,6 +102,7 @@ async function bankExercise(ctx:any,db:any,api:any,billing:any,bank:any,o:any,ma
   await api.bankReview(bank.id,reviewInput,{admin:reviewer});assert.ok((await refundObligationPerformance(db,await db.refundObligation.findUniqueOrThrow({where:{id:o.id}}))).completedAmount>=bank.amount);
   if(options.pendingRace){const current=await db.refund.findUniqueOrThrow({where:{id:bank.id}});assert.equal(current.method,'WECHAT_ORIGINAL');assert.equal((current.duplicateReceipt as any).verifiedExtraAmount,bank.amount);assert.equal((current.duplicateReceipt as any).bankVerification.sourceHash,current.bankExecution.sourceHash);}
   else if(options.reverse){const current=await db.refund.findUniqueOrThrow({where:{id:bank.id}});assert.equal(current.method,'WECHAT_ORIGINAL');assert.equal((current.duplicateReceipt as any).bank.source.authorizationTiming,'AFTER_INVALIDATION');}else if(!options.deferConflict)await bankTail(db,billing,bank,o,origin);
+  return bankEvidence.id as string;
 }
 async function bankTail(db:any,billing:any,bank:any,o:any,origin:any){
   const deposits=await db.depositEntry.count({where:{refundId:bank.id}});

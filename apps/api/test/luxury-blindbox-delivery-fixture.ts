@@ -748,11 +748,23 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    const command=(q:any,action:string,fields={})=>({action,revision:q.revision,sourceHash:q.sourceHash,idempotencyKey:randomUUID(),...fields});
    const request=async()=>h.get(office,h.finance);
    await h.reject(person,undefined,other,'NOT_FOUND');
+   // Independent simulator hold leaves the deposit one cent short. It is
+   // unrelated to this settlement and cannot be posted as a cash receipt.
+   const pending=plan.months===6;
+   if(pending){
+    const {canonicalHash}=await import('../src/customers/types');
+    const held=await h.db.payment.findFirstOrThrow({where:{bill:{orderId:order.id,type:'DEPOSIT'},status:'SUCCEEDED'}});
+    const facts={originalPaymentAmount:held.amount,paymentId:held.id,amount:1,source:'isolated prior reservation'};
+    const key=canonicalHash(facts);
+    await h.db.refundObligation.create({data:{orderId:order.id,customerId:customer.id,ownerId:plan.lessorSnapshot.ownerId,
+     sourceId:randomUUID(),paymentId:held.id,sourceKind:'TEST_RESERVE',sourceKey:key,sourceHash:key,debtKey:key,source:facts,amount:1,
+     factAt:new Date(),amountConfirmedAt:new Date(),triggerAt:new Date(),workingDays:7,policyVersion:plan.blindBoxPackageSnapshot.ruleVersionId}});
+   }
    const start=await request(),price=plan.blindBoxPackageSnapshot.monthlyFen;
    assert.equal(start.state,'OPEN');
    assert.equal(start.amounts.chargeFen,price*2);assert.equal(start.amounts.expiredMs,(plan.months-1)*30*day);
    assert.equal(start.amounts.paidExpiredMs,0);assert.equal(start.amounts.paidRentFen,price);
-   assert.equal(start.amounts.availableFen,plan.blindBoxPackageSnapshot.depositFen);
+   assert.equal(start.amounts.availableFen,plan.blindBoxPackageSnapshot.depositFen-Number(pending));
    assert.equal((await h.get(person,customer)).amounts,null);
    const file=await h.proof(h.reviewer,'evidence',true);
    const propose=(q:any,excludedFen:number)=>command(q,'PROPOSE',{cause:excludedFen?'SUPPLIER':'CUSTOMER',
@@ -781,7 +793,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    assert.equal((await h.post(person,object,customer)).state,'OBJECTED');
    assert.equal((await request()).customerNote,object.note);
    await h.reject(person,command(sheet,'ACCEPT',{confirmed:true}),customer,'REVISION_CONFLICT');
-   const excluded=plan.months===3?price:2*price;
+   const excluded=pending?0:plan.months===3?price:2*price;
    const next=await h.post(office,propose(await request(),excluded),h.reviewer);
    await h.post(office,command(next,'REVIEW'),h.finance);
    sheet=await h.get(person,customer);
@@ -796,9 +808,123 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    assert.equal((await request()).state,'ACCEPTED');
    assert.equal(await h.db.bill.count({where:{orderId:order.id}}),2);
    assert.equal(await h.db.depositApplication.count({where:{orderId:order.id}}),0);
-   assert.equal(await h.db.refundObligation.count({where:{orderId:order.id}}),0);
+   assert.equal(await h.db.refundObligation.count({where:{orderId:order.id}}),Number(pending));
    assert.equal(await h.db.luxuryDrawMaturityEvent.count({where:{orderId:order.id}}),6);
    await assert.rejects(h.db.luxuryDrawMaturityEvent.updateMany({where:{orderId:order.id},data:{action:'ALTER'}}));
+   const execute=command(accepted,'EXECUTE',{confirmed:true});
+   await h.reject(person,execute,customer);
+   await h.reject(office,{...execute,confirmed:false},h.finance);
+   await h.reject(office,{...execute,depositUseFen:1},h.finance);
+   await h.reject(office,execute,h.maker,'FORBIDDEN');
+   await h.reject(office,{...execute,sourceHash:'a'.repeat(64)},h.finance,'DRAW_MATURITY_CHANGED');
+   await h.reject(office,{...execute,revision:accepted.revision-1},h.finance,'REVISION_CONFLICT');
+   assert.deepEqual((await request()).actions,['EXECUTE']);
+   const posted=await h.post(office,execute,h.finance);
+   assert.deepEqual(await h.post(office,execute,h.finance),posted);
+   await h.reject(office,{...execute,idempotencyKey:randomUUID()},h.finance,'REVISION_CONFLICT');
+   assert.equal(posted.state,'EXECUTED');assert.deepEqual(posted.actions,[]);
+   const legacy=await h.get(person,customer);
+   assert.equal(legacy.state,'EXECUTED');assert.equal('posting' in legacy,false);
+   const rich=person+'?posting=1';
+   const reread=await h.get(rich,customer);
+   assert.ok(reread.posting);assert.equal(reread.posting.chargeBillId,posted.posting.chargeBillId);
+   assert.equal(reread.posting.unpaidFen>0,!!reread.posting.chargeBillId);
+   await h.reject(rich,undefined,other,'NOT_FOUND');
+   assert.equal(reread.state,'EXECUTED');assert.deepEqual(reread.amounts,accepted.amounts);
+   assert.deepEqual(reread.actions,[]);assert.deepEqual((await request()).amounts,accepted.amounts);
+   assert.doesNotMatch(JSON.stringify(reread),/paymentId|customerId|contractId|orderId|appId|settlementId|reviewedBy|ownerId|createdBy/);
+   await h.reject(person,undefined,other,'NOT_FOUND');
+   const receipt=await h.db.luxurySubscriptionSettlement.findFirstOrThrow({where:{orderId:order.id,kind:'DRAW_MATURITY'}});
+   assert.equal(receipt.status,'EXECUTED');assert.equal(receipt.subscriptionId,null);
+   assert.equal(await h.db.luxurySubscriptionSettlement.count({where:{orderId:order.id}}),1);
+   const trail=await h.db.luxuryDrawMaturityEvent.findMany({where:{orderId:order.id},orderBy:{revision:'asc'}});
+   assert.equal(trail.length,7);assert.equal(trail[6].action,'EXECUTE');
+   assert.equal(receipt.drawAcceptanceHash,trail[5].eventHash);
+   assert.equal(+receipt.customerConfirmedAt!,+trail[5].happenedAt);
+   assert.equal(+receipt.executedAt!,+trail[6].happenedAt);
+   const charge=2*price-excluded;
+   const adjustment=await h.db.bill.findMany({where:{orderId:order.id,type:'BLIND_BOX_MINIMUM'}});
+   const offsets=await h.db.depositApplication.findMany({where:{orderId:order.id}});
+   assert.equal(adjustment.length,charge?1:0);assert.equal(offsets.length,charge?1:0);
+   if(charge){
+    assert.equal(adjustment[0].amount,charge);assert.equal(adjustment[0].status,pending?'PENDING':'PAID');assert.equal(adjustment[0].paidAmount,0);
+    assert.equal(offsets[0].targetBillId,receipt.chargeBillId);assert.equal(offsets[0].amount,charge-Number(pending));
+    assert.equal(await h.db.payment.count({where:{billId:adjustment[0].id}}),0);
+   }else assert.equal(receipt.chargeBillId,null);
+   if(pending){
+    assert.equal(charge,price*2);assert.equal(accepted.amounts.priorReservedFen,1);assert.equal(accepted.amounts.balanceDueFen,1);
+    assert.equal(reread.posting.unpaidFen,1);assert.equal(reread.posting.refundPendingFen,0);
+    assert.equal(await h.db.refundObligation.count({where:{orderId:order.id,sourceId:receipt.id}}),0);
+    const {BillingService}=await import('../src/billing/billing');
+    const {guardDrawMinimum}=await import('../src/luxury-blindbox/maturity-payment');
+    const current=await h.db.order.findUniqueOrThrow({where:{id:order.id}});
+    await guardDrawMinimum(h.db,adjustment[0],current,new Date());
+    await assert.rejects(guardDrawMinimum(h.db,{...adjustment[0],id:'wrong-bill'},current,new Date()));
+    await assert.rejects(guardDrawMinimum(h.db,adjustment[0],{...current,originAppId:'other'},new Date()));
+    const cash=new BillingService(h.db,h.payment,()=>new Date());
+    const channel={appId:order.originAppId,payerOpenId:identity.openId,merchantId:'synthetic-merchant'};
+    const {refundObligationGuard}=await import('../src/billing/refund-execution');
+    const depositPayment=await h.db.payment.findUniqueOrThrow({where:{id:offsets[0].sourcePaymentId}});
+    await assert.rejects(refundObligationGuard(h.db,depositPayment,1));
+    const outstanding=await h.db.payment.create({data:{...channel,billId:adjustment[0].id,customerId:customer.id,
+     amount:1,status:'PENDING',idempotencyKey:randomUUID()}});
+    ctx.mock.timers.tick(1000);
+    const event={...channel,amount:1,transactionId:'test-payment-'+randomUUID(),status:'SUCCEEDED' as const,succeededAt:new Date().toISOString()};
+    await assert.rejects(cash.settle(outstanding.id,{...event,amount:charge}));
+    const done=await cash.settle(outstanding.id,event);
+    assert.equal(done.reconciliationRequired,false,done.reconciliationReason??'');
+    await cash.settle(outstanding.id,event);
+    const paid=await h.db.bill.findUniqueOrThrow({where:{id:adjustment[0].id}});
+    assert.equal(paid.paidAmount,1);assert.equal(paid.status,'PAID');
+    const last=await h.get(rich,customer);
+    assert.equal(last.posting.unpaidFen,0);assert.equal(last.posting.appliedFen,charge-1);
+    assert.equal(last.amounts.balanceDueFen,1);
+    assert.equal(await h.db.luxuryPointsJournal.count({where:{customerId:customer.id}}),1);
+    assert.equal(h.esignCalls+h.externalCalls,0);
+    return;
+   }
+   const payable=await h.db.refundObligation.findMany({where:{orderId:order.id},include:{refunds:true}});
+   assert.equal(payable.length,1);assert.equal(payable[0].sourceId,receipt.id);
+   assert.equal(payable[0].sourceKind,'SUBSCRIPTION_DEPOSIT');assert.equal(payable[0].amount,accepted.amounts.refundFen);
+   assert.equal(+payable[0].triggerAt,+trail[5].happenedAt);assert.equal(payable[0].workingDays,7);
+   assert.equal(payable[0].refunds.length,0);assert.equal(reread.posting.returnedFen,0);
+   assert.equal(reread.posting.refundPendingFen,payable[0].amount);
+   assert.equal(reread.posting.appliedFen,charge);assert.equal(reread.posting.unpaidFen,0);
+   assert.equal((await h.db.order.findUniqueOrThrow({where:{id:order.id}})).status,'SETTLING');
+   await assert.rejects(h.db.luxurySubscriptionSettlement.update({where:{id:receipt.id},data:{status:'REJECTED'}}));
+   const desk='/admin/refunds/orders/'+order.id+'/obligations';
+   const refundList=await h.get(desk,h.finance);
+   const visible=refundList.items.find((item:any)=>item.id===payable[0].id);
+   assert.equal(visible.remainingAmount,payable[0].amount);
+   assert.equal(visible.availablePaymentCapacity,payable[0].amount);
+   assert.equal(visible.sourceRoute,office);
+   assert.deepEqual(refundList.candidates,[]);assert.deepEqual(refundList.amountStatements,[]);assert.deepEqual(refundList.dependencies,[]);
+   const {refundObligationGuard}=await import('../src/billing/refund-execution');
+   const payment=await h.db.payment.findUniqueOrThrow({where:{id:payable[0].paymentId}});
+   await assert.rejects(refundObligationGuard(h.db,payment,1));
+   await assert.rejects(refundObligationGuard(h.db,payment,payable[0].amount+1,payable[0].id));
+   await refundObligationGuard(h.db,payment,payable[0].amount,payable[0].id);
+   const attempt=await h.db.refund.create({data:{customerId:customer.id,paymentId:payment.id,obligationId:payable[0].id,
+    amount:payable[0].amount,status:'PROCESSING',requestedBy:h.reviewer.id,approvedBy:h.finance.id,
+    reason:'isolated return test',idempotencyKey:randomUUID()}});
+   const {BillingService}=await import('../src/billing/billing');
+   const cash=new BillingService(h.db,h.payment,()=>new Date());
+   assert.equal((await h.get(rich,customer)).posting.returnedFen,0);
+   assert.equal((await userCalendar()).balance.state,'EXPIRED');
+   const event={status:'SUCCEEDED' as const,providerRefundId:'test-'+randomUUID(),paymentId:payment.id,
+    amount:attempt.amount,totalAmount:payment.amount,merchantId:payment.merchantId!,succeededAt:new Date().toISOString()};
+   await assert.rejects(cash.settleRefund(attempt.id,{...event,amount:event.amount+1}));
+   await cash.settleRefund(attempt.id,event);
+   await cash.settleRefund(attempt.id,event);
+   assert.equal(await h.db.depositEntry.count({where:{orderId:order.id,refundId:attempt.id}}),1);
+   const settled=await h.get(rich,customer);
+   assert.deepEqual(settled.amounts,accepted.amounts);
+   assert.equal(settled.posting.returnedFen,event.amount);assert.equal(settled.posting.refundPendingFen,0);
+   assert.equal((await userCalendar()).balance.state,'EXPIRED');
+   assert.equal((await request()).posting.returnedFen,event.amount);
+   assert.equal((await h.get(desk,h.finance)).items.find((item:any)=>item.id===payable[0].id).remainingAmount,0);
+   assert.equal(await h.db.luxuryPointsJournal.count({where:{customerId:customer.id}}),1);
+   await assert.rejects(refundObligationGuard(h.db,payment,1,payable[0].id));
    assert.equal(h.esignCalls+h.externalCalls,0);
    return;
   }

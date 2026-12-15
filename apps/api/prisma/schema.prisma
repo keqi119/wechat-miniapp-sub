@@ -2495,6 +2495,7 @@ model LuxuryDrawResume {
 }
 
 model LuxuryDrawMaturityEvent {
+ postedSettlement LuxurySubscriptionSettlement?
  id String @id @default(cuid())
  reservationId String
  orderId String
@@ -2575,6 +2576,7 @@ model LuxuryBlindBoxReservation {
  flexStays LuxuryDrawStay[]
  expiryNotices LuxuryDrawExpiryNotice[]
  maturityEvents LuxuryDrawMaturityEvent[]
+ drawSettlements LuxurySubscriptionSettlement[]
  advances LuxuryDrawAdvance[]
  pauseEvents LuxuryBlindBoxPauseEvent[]
  @@unique([id,orderId,customerId,appId],map:"LBBReservation_pause_key")
@@ -5621,10 +5623,15 @@ model LuxuryRecoveryCompletion {
 
 model LuxurySubscriptionSettlement {
  id String @id @default(cuid())
- subscriptionId String
+ subscriptionId String?
+ drawReservationId String? @unique(map:"LSS_draw_reservation_key")
+ drawAppId String?
+ drawAcceptanceHash String? @unique(map:"LSS_draw_acceptance_key")
+ drawReservation LuxuryBlindBoxReservation? @relation(fields:[drawReservationId,orderId,customerId,drawAppId],references:[id,orderId,customerId,appId],onDelete:Restrict,onUpdate:Restrict,map:"LSS_draw_reservation_fkey")
+ drawAcceptance LuxuryDrawMaturityEvent? @relation(fields:[drawAcceptanceHash],references:[eventHash],onDelete:Restrict,onUpdate:Restrict,map:"LSS_draw_acceptance_fkey")
  orderId String
  customerId String
- subscription LuxurySubscription @relation(fields:[subscriptionId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
+ subscription LuxurySubscription? @relation(fields:[subscriptionId,orderId,customerId],references:[id,orderId,customerId],onDelete:Restrict,onUpdate:Restrict)
  kind String
  status String @default("PROPOSED")
  revision Int @default(0)

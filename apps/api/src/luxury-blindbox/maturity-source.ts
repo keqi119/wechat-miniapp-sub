@@ -23,6 +23,8 @@ export async function maturityBasis(tx:Tx,orderId:string,actor:DrawMaturityActor
  const {order,signed,r,assignments}=proof;
  ensure(signed.ruleVersionId===flexRule&&r.status==='PROMOTED'&&r.appId===luxuryAppId,
   409,'DRAW_MATURITY_VERSION','请按原签约版本核对本单结算');
+ const ownerId=(order.finalPlanSnapshot as {lessorSnapshot?:{ownerId?:string}}).lessorSnapshot?.ownerId;
+ ensure(ownerId,409,'DRAW_MATURITY_VERSION','请核对原签约出租方');
  const log=await pauseLog(tx,proof);
  const ledger=await flexAccount(tx,proof,at,false,log),b=ledger.balance;
  const pkg=parseBlindBoxPackageSnapshot(r.packageSnapshot);
@@ -71,6 +73,6 @@ export async function maturityBasis(tx:Tx,orderId:string,actor:DrawMaturityActor
   pauseHash:log.last?.eventHash??null,notices:reminders.map(n=>({id:n.notificationId,at:n.sentAt})),
   rent:bills.filter(x=>x.type==='SUBSCRIPTION').map(x=>({billId:x.id,amount:x.amount,sequence:x.sequence,
    paymentIds:x.payments.map(p=>p.id)}))};
- return {basis,reasons:reasons.map(maturityBlocker),basisHash:canonicalHash(basis)};
+ return {basis,ownerId,reasons:reasons.map(maturityBlocker),basisHash:canonicalHash(basis)};
 }
 export type DrawMaturityBasis=Awaited<ReturnType<typeof maturityBasis>>;

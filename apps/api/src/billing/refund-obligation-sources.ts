@@ -21,6 +21,12 @@ async function confirmed(tx:any,c:any){const key=canonicalHash(c),row=await tx.r
 export async function refundSources(tx:any,order:any){
  const candidates:any[]=[],statements:any[]=[],dependencies:any[]=[];const money=await cancellation04Money(tx,order.id);
  if((await import('../luxury-maincar/segmented-policy')).isSegmentedMainCar(order))return {candidates,statements,dependencies,money};
+ if(order.businessKind==='LUXURY_BLIND_BOX'&&order.finalPlanSnapshot?.blindBoxPackageSnapshot?.ruleVersionId==='BLIND_BOX_FLEX_30D_V1'){
+  // Maturity owns the deposit obligation. Do not propose a second settlement
+  // from the ordinary vehicle-return flow on the same closed draw period.
+  const {drawPosting}=await import('../luxury-blindbox/maturity-receipt');
+  if(await drawPosting(tx,order.id))return {candidates,statements,dependencies,money};
+ }
  const add=async(c:any)=>{if(!c.amount)return;if(c.confirmation){if(!candidates.some(v=>v.sourceKey===c.sourceKey))candidates.push(c);}else{const s=await confirmed(tx,c);if(s.confirmation){if(!candidates.some(v=>v.sourceKey===s.sourceKey))candidates.push(s);}else statements.push(s);}};
  const cancel=await tx.orderPreDeliveryCancellation.findFirst({where:{orderId:order.id},orderBy:{version:'desc'}});
  if(cancel){const s=await readCase04(tx,cancel.id),v=caseView04(s);if(v.effectiveAt&&v.amountConfirmedAt){await historicalCancellation04Source(tx,cancel);for(const p of cancel.proposal.money.payments){const costs=cancel.proposal.costs.filter((r:any)=>r.paymentId===p.paymentId).reduce((n:number,r:any)=>n+r.amount,0);await add(candidate(order,cancel.ownerId,'CANCEL04',cancel.id,p,p.amount-p.refundedAmount-costs,v.effectiveAt,{id:v.amountConfirmationFactId,confirmedAt:v.amountConfirmedAt,sourceHash:v.amountConfirmationFactHash},{proposalHash:cancel.proposalHash,effectiveFactId:v.effectiveFactId,costAmount:costs,baselineRefundIds:p.refunds.filter((r:any)=>r.status==='SUCCEEDED').map((r:any)=>r.id)}));}
