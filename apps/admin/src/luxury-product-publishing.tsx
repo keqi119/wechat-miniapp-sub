@@ -304,9 +304,9 @@ export function ProductPublishingSteps({desk,tab,setTab,preferred,comparison,onC
     </div>:null}
     <button type="button" className="text-button" disabled={locked} onClick={()=>setTab('supply')}>核对履约与换用 →</button>
    </WorkflowStep>}
-   {tab==='supply'&&<><WorkflowStep title="准备履约车辆" status={readyPrice?'逐车核验':'等待定价发布'}>
-    <p>给实车关联本版定价，启用对应履约方案及共享车源，再核对车况和合作协议。</p>
-    {desk?<ProductStockStep source={source} vehicleIds={scopedVehicles} refreshVersion={refreshVersion}/>:readyPrice?<><button className="button" disabled={locked} aria-expanded={showStock} onClick={toggleStock}>{showStock?'收起履约车源':'核对履约车源'}</button>{showStock?<ProductStockStep source={source} vehicleIds={scopedVehicles} refreshVersion={refreshVersion}/>:null}</>:null}
+   {tab==='supply'&&<><WorkflowStep title="准备履约车辆" status={desk&&source.configurationVersion===3?'按车型和日期核对':readyPrice?'逐车核验':'等待定价发布'}>
+    {(!desk||source.configurationVersion!==3)&&<p>给实车关联本版定价，启用对应履约方案及共享车源，再核对车况和合作协议。</p>}
+    {desk?<ProductStockStep source={source} references={[...drafts,...live]} offerVersionId={reviewOffer?.id} vehicleIds={scopedVehicles} refreshVersion={refreshVersion}/>:readyPrice?<><button className="button" disabled={locked} aria-expanded={showStock} onClick={toggleStock}>{showStock?'收起履约车源':'核对履约车源'}</button>{showStock?<ProductStockStep source={source} vehicleIds={scopedVehicles} refreshVersion={refreshVersion}/>:null}</>:null}
    </WorkflowStep>
    <WorkflowStep title="配置主驾商品" status={!offersKnown?'待读取':drafts.length?`${drafts.length} 个草稿`:live.length?'已配置':'待配置'} ready={!!live.length}>
     <p>确认车型年款、车况、履约车辆和允许换用的车型，引用已启用的里程及场景服务政策。</p>

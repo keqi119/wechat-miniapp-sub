@@ -8,6 +8,7 @@ import {checkedCatalogReadiness} from '../vehicle-catalog-model';
 import {checkPublishReadiness, publicationCheckHref} from '../vehicle-publish-readiness-model';
 import {carLabel, type Car, type Product} from './models';
 import {Pager, ReadState, useRead} from './workspace';
+import {ModelStock} from './model-stock';
 import './product-stock-step.css';
 
 type Partner = {id: string; name: string};
@@ -17,7 +18,7 @@ type StockCar = Car & {
   cooperationOwner?: Partner | null;
   cooperationRegistration?: {status: 'PENDING_AGREEMENT' | 'CONFLICT'; owners: Partner[]} | null;
 };
-type Props = {source: Product; refreshVersion: number; vehicleIds?: readonly string[]};
+type Props = {source: Product; refreshVersion: number; offerVersionId?:string; references?:{id:string;title:string;version:number;status:string}[]; vehicleIds?: readonly string[]};
 type Gap = {message: string; label: string; href: string};
 const vehicleStates: Record<string, string> = {
   DRAFT: '车辆待激活',
@@ -56,6 +57,12 @@ function listingHref(vehicleId: string, versionId: string) {
 
 export function ProductStockStep(props: Props) {
   const user = api.session?.user;
+  if (props.source.configurationVersion===3 && props.source.businessKind==='LUXURY_MAINCAR' && (props.references||props.offerVersionId)) {
+    if (!can(user?.permissions || [], 'vehicles.read')) return <p>当前账号无权查看车辆档案。</p>;
+    if (!['ADMIN','OPERATIONS'].includes(user?.role||'')||!['goods','luxury','products'].every(p=>can(user?.permissions||[],p+'.read')))
+      return <p>当前账号无权核对全部履约条件。</p>;
+    return <ModelStock key={props.source.id} priceId={props.source.id} references={props.references} offerVersionId={props.offerVersionId} refreshVersion={props.refreshVersion}/>;
+  }
   if (props.source.status !== 'PUBLISHED' || props.source.businessKind !== 'LUXURY_MAINCAR') {
     return <p>请先发布此车型定价，再配置履约车辆。</p>;
   }
