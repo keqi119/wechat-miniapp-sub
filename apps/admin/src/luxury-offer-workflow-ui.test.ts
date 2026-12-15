@@ -85,7 +85,7 @@ test('authorized publishing needs no independent attestation and enforces curren
   await open.click();
   await expect(page.getByText('合成单车履约方案尚未上架',{exact:true})).toBeVisible();
   await expect(page.getByText('合成车况核验待补',{exact:true})).toBeVisible();
-  await expect(page.getByRole('link',{name:'核对履约方案',exact:true})).toHaveAttribute('href',/#vehicles\?.*record=c1.*view=listing.*productLine=LUXURY_MAINCAR.*g_productVersionId=v1/);
+  await expect(page.getByRole('link',{name:'核对履约方案',exact:true})).toHaveAttribute('href',/#luxury-inventory\?.*record=c1.*view=supply.*versionId=v1/);
   await expect(page.getByRole('link',{name:'核对车况',exact:true})).toHaveAttribute('href',/#vehicles\?.*record=c2.*view=inspection/);
   await expect(page.getByRole('link',{name:'补车辆照片',exact:true})).toHaveAttribute('href',/#vehicles\?.*record=c1.*view=photos/);
   await expect(page.getByRole('link',{name:'核对合作方资料',exact:true})).toHaveAttribute('href',/#vehicles\?.*record=c1.*view=documents/);

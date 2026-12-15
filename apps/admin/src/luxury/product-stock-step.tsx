@@ -2,6 +2,7 @@ import {useCallback, useState} from 'react';
 import {api, can, type Page} from '../core';
 import {type Goods} from '../goods-model';
 import {goodsAppDisplayView} from '../goods-app-display-model';
+import {supplyHref} from '../vehicle-supply-model';
 import {GuidanceLink, resourceHref} from '../guidance-link';
 import {checkedCatalogReadiness} from '../vehicle-catalog-model';
 import {checkPublishReadiness, publicationCheckHref} from '../vehicle-publish-readiness-model';
@@ -50,8 +51,7 @@ async function readStockDirectory<T extends {id: string}>(path: string, query: U
 }
 
 function listingHref(vehicleId: string, versionId: string) {
-  return resourceHref('vehicles', vehicleId, 'listing')
-    + '&' + new URLSearchParams({productLine: 'LUXURY_MAINCAR', g_productVersionId: versionId});
+  return supplyHref(vehicleId,'LUXURY_MAINCAR',versionId);
 }
 
 export function ProductStockStep(props: Props) {
@@ -98,7 +98,7 @@ function StockDirectory({source, refreshVersion, vehicleIds = [], canInspect}: P
             {open?.id !== car.id && <span>未核验</span>}
             {canInspect ? <button type="button" className="button" aria-expanded={open?.id === car.id}
               onClick={() => setOpenedCar(open?.id === car.id ? undefined : car.id)}>{open?.id === car.id ? '收起履约条件' : '核对本车履约条件'}</button>
-              : <GuidanceLink href={listingHref(car.id, source.id)}>查看车辆商品展示</GuidanceLink>}
+              : <GuidanceLink href={listingHref(car.id, source.id)}>管理共享车源</GuidanceLink>}
           </div>
           {open?.id === car.id && <StockDetail key={car.id} car={car} source={source} refreshVersion={refreshVersion}/>}
         </li>)}
@@ -141,7 +141,7 @@ function StockDetail({car, source, refreshVersion}: {car: StockCar; source: Prod
   for (const check of checks) {
     if (check.required && !check.passed && check.key !== 'PRODUCT') {
       for (const message of check.messages.length ? check.messages : [`${check.label}待补全`]) {
-        gaps.push({message, label: advice[check.targetView] || '查看资料', href: publicationCheckHref(car.id, check.targetView)});
+        gaps.push({message, label: advice[check.targetView] || '查看资料', href: check.targetView==='listing'?href:publicationCheckHref(car.id, check.targetView)});
       }
     }
   }

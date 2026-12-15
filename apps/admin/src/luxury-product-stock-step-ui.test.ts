@@ -75,9 +75,9 @@ test('车源步骤按定价范围列车，点开后才核验，其他定价的�
     const href = await page.getByRole('link',{name:'办理本车履约方案'}).getAttribute('href');
     const target = new URLSearchParams(href!.split('?')[1]);
     assert.equal(target.get('record'),'car');
-    assert.equal(target.get('view'),'listing');
-    assert.equal(target.get('productLine'),'LUXURY_MAINCAR');
-    assert.equal(target.get('g_productVersionId'),'price-2');
+    assert.equal(href!.split('?')[0],'#luxury-inventory');
+    assert.equal(target.get('view'),'supply');
+    assert.equal(target.get('versionId'),'price-2');
     assert.equal(target.get('returnTo'),'#luxury-product-workbench?record=price&view=stock');
     assert.deepEqual(details.sort(), ['/api/admin/goods','/api/admin/vehicles/car/catalog/readiness']);
   } finally {
