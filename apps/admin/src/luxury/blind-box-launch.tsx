@@ -15,8 +15,18 @@ type LaunchPackage={
 };
 type LivePackage={key:PackageKey;draft:{version:number}|null;published:{version:number;monthlyFen:number}|null};
 
-export function BlindBoxLaunchReview({refreshVersion,write,locked,onLockedChange,onDirty}:{onDirty?:(value:boolean)=>void;refreshVersion:number;write:boolean;locked:boolean;onLockedChange:(locked:boolean)=>void}){
- const [selected,setSelected]=useState<PackageKey>();
+export function BlindBoxLaunchReview({center=false,refreshVersion,write,locked,onLockedChange,onDirty}:{center?:boolean;onDirty?:(value:boolean)=>void;refreshVersion:number;write:boolean;locked:boolean;onLockedChange:(locked:boolean)=>void}){
+ const packageFromHash=()=>{
+  const key=new URLSearchParams(window.location.hash.split('?')[1]).get('package');
+  return center&&(key==='PERFORMANCE'||key==='BUSINESS')?key as PackageKey:undefined;
+ };
+ const [selected,setSelected]=useState<PackageKey|undefined>(packageFromHash);
+ const [settings,setSettings]=useState(false);
+ useEffect(()=>{
+  if(!center)return;
+  const sync=()=>{setSelected(packageFromHash());setPoolMode(false);};
+  window.addEventListener('hashchange',sync);return()=>window.removeEventListener('hashchange',sync);
+ },[center]);
  const [poolMode,setPoolMode]=useState(false);
  const [dirty,setDirty]=useState(false);
  useEffect(()=>{onDirty?.(dirty);return()=>onDirty?.(false);},[dirty,onDirty]);
@@ -24,6 +34,13 @@ export function BlindBoxLaunchReview({refreshVersion,write,locked,onLockedChange
  function open(key:PackageKey,pool:boolean){
   const close=selected===key&&poolMode===pool;
   if(dirty&&(close||selected!==key)&&!window.confirm('草稿有未保存的修改，确认放弃这些修改？'))return;
+  if(center){
+   const args=new URLSearchParams(window.location.hash.split('?')[1]);
+   args.delete('line');if(close)args.delete('package');else args.set('package',key);
+   const path='#luxury-draw-workbench'+(args.toString()?'?'+args:'');
+   window.history[!selected&&!close?'pushState':'replaceState'](window.history.state,'',path);
+   window.dispatchEvent(new Event('process-location'));setSettings(false);
+  }
   setSelected(close?undefined:key);setPoolMode(pool);
   if(!close)requestAnimationFrame(()=>document.getElementById('draw-package-panel')?.scrollIntoView({block:'nearest'}));
  }
@@ -37,8 +54,8 @@ export function BlindBoxLaunchReview({refreshVersion,write,locked,onLockedChange
  const overview=read.value??(selected&&!read.error?previous:undefined);
  if(!overview)return <ReadState {...read}/>;
  return <section className="luxury-workbench-overview" aria-label="随机抽卡订阅">
-  <section className="luxury-workbench-card">
-   <header><h2>抽卡套餐</h2><span className="lt-package-hint">车池范围与实际可交付库存分开核对</span></header>
+  <section hidden={center&&!!selected} className="luxury-workbench-card">
+   <header><h2>抽卡套餐</h2>{center?<button className="button" aria-expanded={settings} onClick={()=>setSettings(!settings)}>全局设置</button>:<span className="lt-package-hint">车池范围与实际可交付库存分开核对</span>}</header>
    <div id="draw-package-table" className="luxury-publishing-table lt-packages"><table aria-label="首发订阅包">
     <thead><tr><th scope="col">套餐与版本</th><th scope="col">月费 / 保证金</th><th scope="col">最低付费承诺</th>
      <th scope="col">月度里程</th><th scope="col">车型年款</th><th scope="col">操作</th></tr></thead>
@@ -46,29 +63,29 @@ export function BlindBoxLaunchReview({refreshVersion,write,locked,onLockedChange
      const live=versions.value?.items.find(row=>row.key===pkg.key);
      const missing=pkg.models.filter(m=>!m.candidateModelIds.length).length;
      return <tr key={pkg.key} className={pkg.key===selected?'is-selected':undefined}>
-      <th scope="row">{pkg.name}<small>{pkg.edition?'第 '+pkg.edition+' 版'+(pkg.editionState==='DRAFT'?'草稿':'已发布'):'初始模板'}</small>
+      <th scope="row">{center?<button className="text-button" disabled={locked} onClick={()=>open(pkg.key,false)}>{pkg.name}</button>:pkg.name}<small>{pkg.edition?'第 '+pkg.edition+' 版'+(pkg.editionState==='DRAFT'?'草稿':'已发布'):'初始模板'}</small>
        {live?.published&&pkg.edition!==live.published.version&&<small>已发布第 {live.published.version} 版 · {money(live.published.monthlyFen)}/月</small>}
        {!versions.value&&<small>版本状态待核对</small>}
       </th>
-      <td><strong>{money(pkg.monthlyFen)}</strong><small>{money(pkg.depositFen)}</small></td>
+      <td><strong>{money(center&&live?.published?live.published.monthlyFen:pkg.monthlyFen)}</strong><small>{center&&live?.published&&pkg.edition!==live.published.version?'线上保证金待核对':money(pkg.depositFen)}</small></td>
       <td>{pkg.minimumMonths} 个月<small>{money(pkg.minimumRentFen)}</small></td>
       <td>{pkg.kilometersPerMonth} 公里<small>超出 {money(pkg.excessMileageFen)}/公里</small></td>
       <td>{pkg.models.length} 条年款<small className={missing?'lt-unlisted':undefined}>{missing?missing+' 条待匹配':
        pkg.models.every(m=>m.random!==undefined)?'随机 '+pkg.models.filter(m=>m.random).length+' · 指定 '+pkg.models.filter(m=>m.designated).length:'待配置车池'}</small></td>
-      <td><div className="lt-shortcuts">
+      <td><div className="lt-shortcuts">{center?<button className="text-button" type="button" disabled={locked} onClick={()=>open(pkg.key,false)}>管理</button>:<>
        <button className="text-button" type="button" aria-label={(selected===pkg.key&&!poolMode?'收起':write?'配置':'查看')+pkg.name}
         aria-expanded={selected===pkg.key&&!poolMode} disabled={locked} onClick={()=>open(pkg.key,false)}>{selected===pkg.key&&!poolMode?'收起配置':write?'套餐配置':'查看套餐'}</button>
        <button className="text-button" type="button" aria-label={pkg.name+'车池管理'} aria-expanded={selected===pkg.key&&poolMode} disabled={locked}
-        onClick={()=>open(pkg.key,true)}>{selected===pkg.key&&poolMode?'收起车池':'车池管理'}</button>
+        onClick={()=>open(pkg.key,true)}>{selected===pkg.key&&poolMode?'收起车池':'车池管理'}</button></>}
       </div></td>
      </tr>;})}</tbody>
    </table></div>
   </section>
   {selected&&<div id="draw-package-panel">
-   <div className="lt-package-nav"><button type="button" className="text-button" onClick={()=>document.getElementById('draw-package-table')?.scrollIntoView({block:'center'})}>返回套餐列表</button></div>
+   <div className="lt-package-nav"><button type="button" className="text-button" disabled={locked} onClick={()=>center?open(selected,poolMode):document.getElementById('draw-package-table')?.scrollIntoView({block:'center'})}>返回套餐列表</button></div>
    <BlindBoxPackagePanel poolMode={poolMode} onMode={setPoolMode} onDirty={setDirty} key={selected} packageKey={selected} refreshVersion={refreshVersion} write={write} onLockedChange={onLockedChange} onUpdated={onUpdated}/>
   </div>}
-  <section className="luxury-workbench-card lt-package-guide" aria-label="套餐规则与文书">
+  <section hidden={center&&!settings} className="luxury-workbench-card lt-package-guide" aria-label="套餐规则与文书">
    <header><h2>套餐规则与文书</h2></header>
    <p>新版套餐按月预付，累计用车 30 天为一个订阅月，暂停保留已付余额。3、6 个月档分别可用 90、180 天，首次交车起 12 个月内有效。12 个月档可用 360 天，首次交车起 15 个月内有效。已签订阅沿用原规则。</p>
    {overview.items.map(pkg=><details key={pkg.key} className="luxury-workbench-guide">

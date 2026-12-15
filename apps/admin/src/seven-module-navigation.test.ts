@@ -16,10 +16,10 @@ test('simple cooperation role access stays discoverable without defaulting to le
 
 test('ADMIN groups implemented business modules with customers first and independent finance', () => {
   const nav = navigationFor('ADMIN');
-  assert.deepEqual(nav.filter(item => item.kind === 'business').map(item => item.key), ['customers', 'vehicles', 'depreciation', 'products', 'goods', 'orders', 'contract-center', 'finance']);
+  assert.deepEqual(nav.filter(item => item.kind === 'business').map(item => item.key), ['customers', 'vehicles', 'depreciation', 'products', 'orders', 'contract-center', 'finance']);
   assert.deepEqual(nav.filter(item => item.kind === 'shared').map(item => item.key), ['dashboard', 'settings']);
-  assert.deepEqual(nav.map(item => item.label), ['驾驶舱', '客户管理', '车辆管理', '折旧管理', '产品中心', '商品中心', '订单管理中心', '合同管理中心', '财务管理', '系统管理']);
-  assert.equal(moduleForRoute('goods')?.key, 'goods');
+  assert.deepEqual(nav.map(item => item.label), ['驾驶舱', '客户管理', '车辆管理', '折旧管理', '产品中心', '订单管理中心', '合同管理中心', '财务管理', '系统管理']);
+  assert.equal(moduleForRoute('goods')?.key, 'products');
   assert.equal(moduleForRoute('plans'), undefined);
   assert.equal(routeAllowed('plans','ADMIN',['*']),false);
   for (const route of ['bills', 'payments', 'deposits', 'refunds', 'return-settlements']) assert.equal(moduleForRoute(route)?.key, 'finance');

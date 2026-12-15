@@ -56,7 +56,7 @@ test('vehicle products split both lines and preview luxury maincar and scenes wi
  const f=await setup({total:3,mixed:true});try{
   await expect(f.page.getByRole('article',{name:'订阅产品 1',exact:true})).toBeVisible();await expect(f.page.getByRole('article',{name:'订阅产品 2',exact:true})).toHaveCount(0);
   await f.page.getByRole('button',{name:'豪车订阅',exact:true}).click();await expect(f.page.getByRole('heading',{name:'主驾履约方案'})).toBeVisible();await expect(f.page.getByRole('article',{name:'订阅产品 1',exact:true})).toHaveCount(0);await expect(f.page.getByRole('article',{name:'订阅产品 2',exact:true})).toBeVisible();
-  await expect(f.page.getByRole('heading',{name:'合成豪车主驾',exact:true})).toBeVisible();await expect(f.page.getByRole('heading',{name:'合成场景车型',exact:true})).toBeVisible();await expect(f.page.getByText('场景规则待核定',{exact:true})).toBeVisible();assert.equal(f.requests.some(path=>path.includes('/good-2/app-preview')),false);
+  await expect(f.page.getByRole('heading',{name:/合成豪车主驾.*2018–2020/})).toBeVisible();await expect(f.page.getByRole('heading',{name:'合成场景车型',exact:true})).toBeVisible();await expect(f.page.getByText('场景规则待核定',{exact:true})).toBeVisible();assert.equal(f.requests.some(path=>path.includes('/good-2/app-preview')),false);
   await f.page.getByRole('button',{name:'历史待归类',exact:true}).click();await expect(f.page.getByRole('article',{name:'订阅产品 3',exact:true})).toBeVisible();await expect(f.page.getByRole('button',{name:'新增产品卡槽',exact:true})).toHaveCount(0);
  }finally{await f.page.close();}
 });

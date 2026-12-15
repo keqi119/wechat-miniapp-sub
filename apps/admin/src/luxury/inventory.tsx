@@ -29,7 +29,7 @@ export function LuxuryInventoryPage(){return <Gate><Inventory/></Gate>;}
 
 function Inventory(){
  const [today]=useState(inventoryToday);
- const [year,setYear]=useState(today.year),[month,setMonth]=useState(today.month),[model,setModel]=useState('');
+ const [year,setYear]=useState(today.year),[month,setMonth]=useState(today.month),[model,setModel]=useState(()=>[...new Set(new URLSearchParams(window.location.hash.split('?')[1]).getAll('modelId').filter(Boolean))].join(','));
  const [drawer,setDrawer]=useState<DrawerContent>();
  const [refreshVersion,refresh]=useState(0);
  const refreshInventory=useCallback(()=>refresh(value=>value+1),[]);
@@ -47,9 +47,10 @@ function Inventory(){
   }
   return [...options].sort((a,b)=>a[1].localeCompare(b[1],'zh-CN'));
  },[read.value]);
- const selectedModel=models.some(([id])=>id===model)?model:'';
- const fleet=useMemo(()=>read.value?.vehicles.filter(vehicle=>!selectedModel||vehicle.modelDefinitionId===selectedModel)??[],[read.value,selectedModel]);
- const pending=read.value?.pendingBookings.filter(row=>!selectedModel||!row.modelDefinitionIds.length||row.modelDefinitionIds.includes(selectedModel))??[];
+ const selectedModel=model;
+ const selectedIds=useMemo(()=>new Set(selectedModel.split(',').filter(Boolean)),[selectedModel]);
+ const fleet=useMemo(()=>read.value?.vehicles.filter(vehicle=>!selectedModel||selectedIds.has(vehicle.modelDefinitionId??''))??[],[read.value,selectedModel,selectedIds]);
+ const pending=read.value?.pendingBookings.filter(row=>!selectedModel||!row.modelDefinitionIds.length||row.modelDefinitionIds.some(id=>selectedIds.has(id)))??[];
  const summary=useMemo(()=>months.map(value=>{
   const result={month:value,free:0,projected:0};
   for(const day of inventoryMonth(year,value))for(const vehicle of fleet){
@@ -72,7 +73,7 @@ function Inventory(){
     <strong role="status">{year} 年</strong>
     <button className="button" aria-label="下一年" disabled={year>=9998} onClick={()=>chooseYear(year+1)}>›</button>
     <button className="button" onClick={()=>{chooseYear(today.year);setMonth(today.month);}}>回到本月</button>
-    <label>车型 <select value={selectedModel} onChange={event=>setModel(event.target.value)}><option value="">全部车型</option>{models.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
+    <label>车型 <select value={selectedModel} onChange={event=>setModel(event.target.value)}><option value="">全部车型</option>{model&&!models.some(([id])=>id===model)&&<option value={model}>{selectedIds.size>1?'产品范围 · '+selectedIds.size+' 条年款':'指定车型未匹配'}</option>}{models.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
     <button className="button" onClick={refreshInventory}>刷新</button>
     <button className={'button'+(rotations.attention?' rotation-attention':'')} aria-expanded={rotations.expanded}
      onClick={rotations.toggle}>轮换待办 {rotations.count}{rotations.attention?' · '+rotations.attention+' 项需关注':''}</button>

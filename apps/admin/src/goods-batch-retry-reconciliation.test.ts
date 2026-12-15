@@ -57,7 +57,7 @@ test('retry of an uncertain create only reconciles the original draft and stops 
       if (!url.pathname.startsWith('/api/')) return route.continue();
       const path = url.pathname.slice(4);
       if (request.method() === 'GET') {
-        const data = path === '/admin/vehicles' ? cars : path === '/admin/products' ? [{ id: 'p1', versions: [version] }] : path === '/admin/goods' ? goods : null;
+        const data = ['/admin/vehicles/filter-options','/admin/model-definitions'].includes(path) ? [] : path === '/admin/vehicles' ? cars : path === '/admin/products' ? [{ id: 'p1', versions: [version] }] : path === '/admin/goods' ? goods : null;
         assert.notEqual(data, null, `unexpected GET ${path}`);
         return route.fulfill({ json: { items: data, total: data!.length, page: 1, pageSize: Number(url.searchParams.get('pageSize')) } });
       }

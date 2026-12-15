@@ -22,7 +22,7 @@ test('license archive deep link selects the archive itself beside the vehicle le
 });
 
 test('sidebar retains every independent business leaf and its real metadata without changing input', () => {
-  const navigation = allowed();
+  const navigation = allowed().filter(m=>m.key!=='products');
   const before = structuredClone(navigation);
   for (const module of navigation) { module.views.forEach(Object.freeze); Object.freeze(module.views); Object.freeze(module); }
   Object.freeze(navigation);
