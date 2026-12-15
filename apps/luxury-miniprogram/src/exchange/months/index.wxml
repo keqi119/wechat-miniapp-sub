@@ -30,10 +30,19 @@
         <view class="eyebrow">到期结算　/　{{sheet.heading}}</view>
         <block wx:if="{{sheet.ready}}">
           <view class="final-amount">
-            <text>{{sheet.hasDue ? '冲抵后还需补交' : '拟退保证金'}}</text>
-            <text>{{sheet.hasDue ? sheet.due : sheet.refund}}</text>
+            <text>{{sheet.label}}</text>
+            <text>{{sheet.value}}</text>
           </view>
-          <view wx:if="{{sheet.state === 'OBJECTED'}}" class="final-copy">你提出的异议　{{sheet.customerNote}}。运营重新核对期间，以上明细暂缓处理。</view>
+          <block wx:if="{{sheet.posted}}">
+            <view wx:if="{{sheet.pending}}" class="final-copy">
+              <view wx:if="{{sheet.partReturned}}">本次应退 {{sheet.refund}}，已退回 {{sheet.returned}}。</view>
+              <view>{{sheet.hasDeadline ? '退款截止时间　' : ''}}{{sheet.deadline}}</view>
+            </view>
+            <view wx:elif="{{sheet.hasRefund}}" class="final-copy">本次应退保证金已全部退回。</view>
+            <view wx:else class="final-copy">本次应补 {{sheet.charge}}，保证金已冲抵 {{sheet.use}}<text wx:if="{{sheet.paidPart && sheet.hasDue}}">，另已付 {{sheet.settled}}</text>。</view>
+            <button wx:if="{{sheet.billId}}" class="luxury-primary" disabled="{{busy}}" bindtap="showMaturityBill">查看补差账单</button>
+          </block>
+          <view wx:elif="{{sheet.state === 'OBJECTED'}}" class="final-copy">你提出的异议　{{sheet.customerNote}}。运营重新核对期间，以上明细暂缓处理。</view>
           <view wx:elif="{{sheet.state === 'ACCEPTED'}}" class="final-copy">已记录你的确认。实际收退款请查看账单。</view>
           <view wx:else class="final-copy">应补订阅费 {{sheet.charge}}，其中保证金冲抵 {{sheet.use}}。确认明细不会自动扣款。</view>
           <button class="note-toggle" bindtap="toggleSheet" aria-expanded="{{sheetExpanded}}">
@@ -46,6 +55,10 @@
             <view wx:for="{{sheet.detail}}" wx:key="label" class="pair {{index===0 || index===6 ? 'final-group' : ''}}">
               <text>{{item.label}}</text><text>{{item.value}}</text>
             </view>
+            <block wx:if="{{sheet.posted}}">
+              <view class="pair final-group"><text>确认明细</text><text>{{sheet.confirmedAt}}</text></view>
+              <view class="pair"><text>结算入账</text><text>{{sheet.postedAt}}</text></view>
+            </block>
             <view class="final-copy">{{sheet.note}}</view>
             <view class="final-copy">失效时长不再单独收费。最低付费承诺只核算一次，未实际用车的补款不产生积分。</view>
           </view>

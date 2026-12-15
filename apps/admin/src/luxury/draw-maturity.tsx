@@ -8,10 +8,21 @@ import {assertMaturity,captions,causes,timeUsed,type Step,type Sheet,type Figure
 import './draw-maturity.css';
 
 const stamp=(t:number)=>new Date(t+28800000).toISOString().slice(0,19).replace('T',' ');
-const resultStates={PROPOSE:'PROPOSED',WITHDRAW:'OPEN',REVIEW:'PRESENTED'};
-type Input={action:Step;revision:number;sourceHash:string;idempotencyKey:string;note?:string;cause?:Cause;excludedFen?:number;evidenceFileIds?:string[]};
+const resultStates={PROPOSE:'PROPOSED',WITHDRAW:'OPEN',REVIEW:'PRESENTED',EXECUTE:'EXECUTED'};
+type Input={action:Step;revision:number;sourceHash:string;idempotencyKey:string;note?:string;cause?:Cause;excludedFen?:number;evidenceFileIds?:string[];confirmed?:boolean};
 function cents(v:string){try{return moneyToCents(v);}catch{return -1;}}
-function Breakdown({a,exclude}:{a:Figures;exclude:number}){
+function Receipt({a,p}:{a:Figures;p:NonNullable<Sheet['posting']>}){
+ const [label,amount]:[string,number]=p.unpaidFen?['待补订阅费',p.unpaidFen]:a.balanceDueFen?['补差已结清',a.balanceDueFen]:
+  p.refundPendingFen?['待退保证金',p.refundPendingFen]:a.refundFen?['保证金已退回',p.returnedFen]:['本次应付余额',0];
+ return <aside>
+  <span>{label}</span><strong>{money(amount)}</strong>
+  {a.refundFen>0?<><span>本次应退 {money(a.refundFen)}</span><span>其中已退 {money(p.returnedFen)}</span>
+   {p.refundPendingFen>0&&<span>退款截止 <time>{p.refundDueAt?stamp(p.refundDueAt):'工作日历待核对'}</time></span>}</>:
+   <><span>保证金已冲抵 {money(p.appliedFen)}</span>
+    <span>{a.balanceDueFen?'另已付 '+money(a.balanceDueFen-p.unpaidFen):'无需另行支付'}</span></>}
+ </aside>;
+}
+function Breakdown({a,exclude,posting}:{a:Figures;exclude:number;posting?:Sheet['posting']}){
  const due=a.outstandingFen-exclude,applied=Math.min(a.availableFen,due);
  function lines(data:[string,number][]){
   return data.map(([k,v])=><div key={k}><span>{k}</span><b>{money(v)}</b></div>);
@@ -22,19 +33,19 @@ function Breakdown({a,exclude}:{a:Figures;exclude:number}){
     ['原差额',a.outstandingFen],['本次免计',exclude],['核对后应补',due]])}
   </section>
   <section><h5>履约保证金</h5>
-   {lines([['实收',a.depositReceivedFen],['已冲抵',a.priorAppliedFen],['已退回',a.priorReturnedFen],['其他待退及预留',a.priorReservedFen],
-    ['可用',a.availableFen],['拟用于补差',applied]])}
+   {lines([['实收',a.depositReceivedFen],['此前已冲抵',a.priorAppliedFen],['此前已退回',a.priorReturnedFen],['其他待退及预留',a.priorReservedFen],
+    [posting?'入账前可用':'可用',a.availableFen],[posting?'本次已冲抵':'拟用于补差',applied]])}
   </section>
-  <aside><span>{due>applied?'扣除冲抵后待补':'拟退保证金'}</span>
+  {posting?<Receipt a={a} p={posting}/>:<aside><span>{due>applied?'扣除冲抵后待补':'拟退保证金'}</span>
    <strong>{money(due>applied?due-applied:a.availableFen-applied)}</strong>
-   <span>只核对本次最低承诺与保证金。提交复核、确认明细均不会自动扣款或退款。</span>
-  </aside>
+   <span>仅含本次最低付费承诺和保证金。</span>
+  </aside>}
  </div>;
 }
 function Statement({s,path,refresh}:{s:Sheet;path:string;refresh:()=>void}){
  const a=s.amounts,permissions=api.session?.user.permissions??[];
  const canDo=(x:Step)=>s.actions.includes(x)&&settlementRight(api.session?.user,true);
- const propose=canDo('PROPOSE')&&can(permissions,'files.write'),review=canDo('REVIEW');
+ const propose=canDo('PROPOSE')&&can(permissions,'files.write'),review=canDo('REVIEW'),execute=canDo('EXECUTE');
  const [reason,select]=useState<Cause|''>(a?.outstandingFen?'':'FULFILLED');
  const [exempt,edit]=useState(''),[note,why]=useState(''),[withdraw,explain]=useState('');
  const [proof,attach]=useState<string[]>([]),[confirm,check]=useState(false);
@@ -47,10 +58,10 @@ function Statement({s,path,refresh}:{s:Sheet;path:string;refresh:()=>void}){
  async function send(action:Step){
   if(!canDo(action)||locked||lock.current||pending&&pending.action!==action)return;
   if(action==='PROPOSE'&&(!propose||!valid||!note.trim()||!proof.length||proof.length>6)||
-    action==='REVIEW'&&!confirm||action==='WITHDRAW'&&!withdraw.trim())return;
+    (action==='REVIEW'||action==='EXECUTE')&&!confirm||action==='WITHDRAW'&&!withdraw.trim())return;
   const body=pending??{revision:s.revision,sourceHash:s.sourceHash,idempotencyKey:crypto.randomUUID(),action,
    ...(action==='PROPOSE'?{cause:reason as Cause,excludedFen:exclude,evidenceFileIds:proof,note:note.trim()}:
-    action==='WITHDRAW'?{note:withdraw.trim()}:{})};
+    action==='WITHDRAW'?{note:withdraw.trim()}:action==='EXECUTE'?{confirmed:true}:{})};
   lock.current=true;setBusy(true);fail(undefined);
   try{
    const next=assertMaturity(await api.request<Sheet>(path,{permission:'luxury-settlements.write',method:'POST',body}),s.orderId);
@@ -73,10 +84,13 @@ function Statement({s,path,refresh}:{s:Sheet;path:string;refresh:()=>void}){
     <span>到期失效 <b>{timeUsed(a.expiredMs)}</b></span>
     <span>其中已付未用 <b>{timeUsed(a.paidExpiredMs)}</b></span>
    </div>
-   <p className="dm-meta">实际收车 {stamp(s.receivedAt!)}　·　合同有效至 {stamp(s.expiresAt)}　·　到期提醒 {s.noticeCount} 次</p>
+   <div className="dm-meta"><span>实际收车 <time>{stamp(s.receivedAt!)}</time></span>
+    <span>合同有效至 <time>{stamp(s.expiresAt)}</time></span><span>到期提醒 <span>{s.noticeCount} 次</span></span></div>
    {s.customerNote&&<p className="dm-alert">客户异议　{s.customerNote}</p>}
-   {s.supplyReview&&a.outstandingFen>0&&<p className="dm-alert">存在供车异常或缺少到期提醒。请先核实受影响期间和免计金额，不能直接归责客户。</p>}
-   <Breakdown a={a} exclude={propose&&valid?exclude:a.excludedFen}/>
+   {propose&&s.supplyReview&&a.outstandingFen>0&&<p className="dm-alert">存在供车异常或缺少到期提醒。请先核实受影响期间和免计金额，不能直接归责客户。</p>}
+   <Breakdown a={a} posting={s.posting} exclude={propose&&valid?exclude:a.excludedFen}/>
+   {s.posting&&<div className="dm-meta"><span>客户确认 <time>{stamp(s.posting.confirmedAt)}</time></span>
+    <span>结算入账 <time>{stamp(s.posting.postedAt)}</time></span></div>}
    {s.cause&&<div className="dm-review">
     <strong>{causes[s.cause]}</strong><span>{s.note}</span>
     {s.evidence.map((f,i)=><a key={f.id} target="_blank" rel="noopener noreferrer"
@@ -105,7 +119,10 @@ function Statement({s,path,refresh}:{s:Sheet;path:string;refresh:()=>void}){
     onChange={e=>check(e.target.checked)}/> 已核对供车、收车、收付款及免计凭证</label>
     <button className="button primary" type="button" disabled={!confirm||frozen} onClick={()=>send('REVIEW')}>复核并交客户核对</button></div>}
    {s.state==='PROPOSED'&&!review&&<p>由另一位有权限的同事复核，复核通过后客户可查看明细。</p>}
-   {s.state==='ACCEPTED'&&<p>客户已确认本次明细，资金处理结果请另核对账单及退款记录。</p>}
+   {execute?<div className="dm-command"><label><input type="checkbox" disabled={frozen} checked={confirm}
+    onChange={e=>check(e.target.checked)}/> 已核对客户确认的金额。入账不会自动扣款或退款。</label>
+    <button className="button primary" type="button" disabled={!confirm||frozen} onClick={()=>send('EXECUTE')}>确认入账</button>
+   </div>:s.state==='ACCEPTED'&&<p>客户已确认明细，等待财务核对入账。</p>}
   </>}
   {canDo('WITHDRAW')&&<details><summary>撤回本次明细</summary>
    <label>撤回原因<input value={withdraw} maxLength={800} disabled={frozen} onChange={e=>explain(e.target.value)}/></label>
@@ -121,7 +138,7 @@ function ReadSheet({id,revision}:{id:string;revision:number}){
   {signal,permission:'luxury-settlements.read'}),id),[path,id,revision]));
  if(read.error)return read.error instanceof ApiError&&['DRAW_MATURITY_VERSION','BLIND_BOX_R4_CONTRACT_REQUIRED'].includes(read.error.code)?
   <p>本单暂无已生效的灵活抽卡合同。旧版合同请按原约定结算。</p>:<ErrorNotice error={read.error} retry={read.retry}/>;
- return read.value?<Statement key={read.value.sourceHash} s={read.value} path={path} refresh={read.retry}/>:<p role="status">正在核对本单用车与收付款记录…</p>;
+ return read.value?<Statement key={read.value.revision+'-'+read.value.sourceHash} s={read.value} path={path} refresh={read.retry}/>:<p role="status">正在核对本单用车与收付款记录…</p>;
 }
 export function DrawMaturity({orderId,refreshKey=0}:{orderId:string;refreshKey?:number}){
  const [open,toggle]=useState(false);
