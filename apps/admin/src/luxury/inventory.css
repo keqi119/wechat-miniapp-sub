@@ -7,6 +7,8 @@
 .luxury-inventory-toolbar p,.luxury-inventory-month p,.luxury-inventory-queue header span,.luxury-inventory-day p{font-size:12px;color:#54657c}
 .luxury-inventory-toolbar p{margin-top:3px}
 .luxury-inventory-tools label{display:flex;align-items:center;gap:5px;font-size:12px}
+.luxury-inventory-tools input{min-width:0;width:138px;padding:4px 7px;font:inherit;color:inherit;border:1px solid #dce4ed;border-radius:5px;min-height:30px;background:white}
+.luxury-inventory-table-scroll th[data-chosen=true]{background:#e5f1ff;color:#143d72}
 .luxury-inventory-tools select{max-width:min(40vw,235px);min-height:30px;padding:4px 7px;background:#fff;border:1px solid #dce4ed;border-radius:4px;font:inherit;color:inherit}
 .luxury-inventory .button{min-height:29px;padding:3px 8px;font-size:12px}
 .luxury-inventory-overview{display:grid;grid-template-columns:repeat(12,minmax(64px,1fr));gap:4px;padding:7px;overflow:auto}

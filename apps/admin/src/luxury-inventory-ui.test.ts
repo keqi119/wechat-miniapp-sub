@@ -79,6 +79,14 @@ test('annual fleet narrows by model and opens real appointment details and an in
     await page.screenshot({path:'.artifacts/draw-designation/return-'+width+'.png'});
   }
   await page.getByRole('dialog').getByRole('button',{name:'关闭面板'}).click();
+  await page.getByRole('searchbox',{name:'车牌或车型'}).fill('牌a');
+  await expect(page.getByRole('row',{name:/合成牌B/})).toHaveCount(0);
+  await expect(page.getByRole('row',{name:/合成牌A/})).toBeVisible();
+  await page.getByRole('searchbox',{name:'车牌或车型'}).fill('');
+  await page.getByLabel('查看日期',{exact:true}).fill('2026-12-08');
+  await expect(page.locator('thead th[data-chosen=true]')).toHaveCount(1);
+  await expect(page.getByRole('button',{name:/合成牌A .*2026-12-08 · 已预约/})).toBeVisible();
+  await page.getByRole('button',{name:'查看整月',exact:true}).click();
   await page.getByRole('combobox',{name:'车型'}).selectOption('model-a');
   await expect(page.getByRole('row',{name:/合成牌B/})).toHaveCount(0);
   await page.getByRole('button',{name:/合成牌A .*2026-12-08 · 已预约/}).click();
