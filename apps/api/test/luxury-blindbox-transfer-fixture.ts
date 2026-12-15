@@ -6,9 +6,9 @@ import type {TestContext} from 'node:test';
 import type {LuxuryBlindBoxCustody} from '@prisma/client';
 import type {JourneyHarness} from './seven-module-journey-fixtures';
 
-export type RecoveryFlows={crossing?:{boundary:'IN_USE'|'BACK'|'OUT';pay:()=>Promise<number>};adjustRent?:boolean;sign:(id:string,rotation:boolean)=>Promise<void>;deliver:(id:string,km:number)=>Promise<LuxuryBlindBoxCustody>};
+export type RecoveryFlows={excuse?:boolean;pause?:{prebook:(plannedAt:number)=>Promise<void>;prepared:boolean};crossing?:{boundary:'IN_USE'|'BACK'|'OUT';pay:()=>Promise<number>};adjustRent?:boolean;sign:(id:string,rotation:boolean)=>Promise<void>;deliver:(id:string,km:number)=>Promise<LuxuryBlindBoxCustody>};
 export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustody,customer:any,other:any,
- path:string,paymentId:string,d:any,ctx:TestContext,{sign,deliver,adjustRent,crossing}:RecoveryFlows,late=false){
+ path:string,paymentId:string,d:any,ctx:TestContext,{sign,deliver,adjustRent,crossing,pause,excuse}:RecoveryFlows,late=false){
  const {orderId}=used,route=path+'/transfers',ops=route.replace('/customer/','/admin/');
  const head=()=>h.get(ops,h.maker),mine=()=>h.get(route,customer);
  const order=()=>h.db.order.findUniqueOrThrow({where:{id:orderId}});
@@ -129,6 +129,71 @@ export async function transferJourney(h:JourneyHarness,used:LuxuryBlindBoxCustod
  await h.reject(prepare,{...input,version:input.version==='0'.repeat(64)?'1'.repeat(64):'0'.repeat(64)},h.maker,'REVISION_CONFLICT');
  const oldHold=(await locks())[0];
  assert.notEqual(oldHold.vehicleId,used.vehicleId);
+ if(excuse){
+  const when=Date.parse(d.endsAt);
+  const staffPath='/admin/luxury/blind-box/orders/'+orderId+'/flex-pause';
+  const minePath=staffPath.replace('/admin/','/customer/');
+  assert.ok(!(await h.get(staffPath,h.maker)).actions.includes('EXCUSE'));
+  ctx.mock.timers.setTime(when);
+  const back={...common,leg:third.nextLeg,readingKm:drive.readingKm+18,actualAt:new Date(when).toISOString(),
+   fileIds:[await evidence()],version:third.version,idempotencyKey:randomUUID()};
+  const returned=await h.post(ops,back);
+  assert.deepEqual(await h.post(ops,back),returned);
+  const review=await h.get(staffPath,h.maker);
+  assert.equal(review.state,'REVIEW');
+  assert.deepEqual(review.actions,['EXCUSE']);
+  assert.ok(!(await h.get(minePath,customer)).actions.includes('EXCUSE'));
+  assert.equal((await locks()).length,1);
+  const body={action:'EXCUSE',cause:'SUPPLIER',reason:'模拟供方不能继续安排车辆，已核对收回记录与凭据',
+   fileIds:[await evidence()],revision:review.revision,sourceHash:review.sourceHash,idempotencyKey:randomUUID()};
+  await h.reject(staffPath,body,h.finance,'FORBIDDEN');
+  await h.reject(staffPath,{...body,sourceHash:'0'.repeat(64)},h.maker,'DRAW_PAUSE_CHANGED');
+  const done=await h.post(staffPath,body);
+  assert.deepEqual(await h.post(staffPath,body),done);
+  assert.equal(done.effectiveAt,when);
+  assert.equal((await head()).pausedAt,when);
+  assert.equal((await locks()).length,0);
+  return;
+ }
+ if(pause){
+  const next=pause.prepared?await h.post(prepare,input):null;
+  assert.equal(Date.parse(d.endsAt),due);
+  await pause.prebook(due);
+  const fresh=await head();
+  assert.equal(fresh.canPrepareReturn,false);
+  assert.equal(fresh.pauseAt,due);
+  assert.equal((await mine()).pauseAt,due);
+  const customerRecord=(await h.get(path.slice(0,path.lastIndexOf('/')),customer)).items[0];
+  assert.equal(customerRecord.pauseAt,due);
+  assert.equal(customerRecord.recovery,undefined);
+  if(!next)await h.reject(prepare,{...input,version:fresh.version},h.maker,'DRAW_PAUSE_BOOKED');
+  ctx.mock.timers.setTime(due);
+  assert.equal((await advance()).state,'WAITING');
+  const back={...common,leg:fresh.nextLeg,readingKm:drive.readingKm+18,actualAt:new Date(due).toISOString(),
+    fileIds:[await evidence()],version:fresh.version,idempotencyKey:randomUUID()};
+  const returned=await h.post(ops,back);
+  assert.deepEqual(await h.post(ops,back),returned);
+  const final=await head();
+  assert.equal(final.nextLeg,null);
+  assert.equal(final.canPrepareReturn,false);
+  assert.equal(final.recovery,undefined);
+  assert.equal(final.pausedAt,due);
+  assert.equal((await locks()).length,0);
+  if(next){
+   assert.equal((await h.db.luxuryBlindBoxAllocation.findUniqueOrThrow({where:{id:next.id}})).status,'CANCELLED');
+   assert.equal(await h.db.vehicleHold.count({where:{blindBoxAllocationId:next.id,status:'HELD'}}),0);
+  }
+  assert.equal((await order()).currentAssignmentId,null);
+  assert.equal((await advance()).state,'PAUSED');
+  const receipt=await h.db.vehicleReceiptEvent.findFirstOrThrow({where:{orderId,handoverId:returned.id}});
+  assert.notEqual(receipt.handoverId,original.id);
+  const last=await h.db.luxuryDrawPause.findFirstOrThrow({where:{orderId,action:'RECEIVE'}});
+  assert.equal((last.source as any).receipt.id,receipt.id);
+  assert.equal((last.source as any).receipt.proof,returned.id);
+  assert.equal((await h.get(path.slice(0,path.lastIndexOf('/')),customer)).items[0].transferStage,'PAUSED');
+  assert.equal(await points(),beforePoints+379700);
+  return;
+ }
  const setReady=(id:string,ready:boolean)=>h.db.vehicle.update({where:{id},data:{catalogPublished:ready}});
  await setReady(oldHold.vehicleId,false);
  await setReady(used.vehicleId,false);

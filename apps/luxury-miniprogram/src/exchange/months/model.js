@@ -150,7 +150,9 @@ function pauseView(row){
   typeof row.sourceHash==='string'&&/^[a-f0-9]{64}$/.test(row.sourceHash)&&instant(row.asOf));
  const state=row.state,request=row.actions.includes('REQUEST'),withdraw=row.actions.includes('WITHDRAW');
  check(!withdraw||state==='REQUESTED');
- const status={state,title:selfPauseTitles[state],request,withdraw,enabled:row.enabled};
+ const designated=row.designatedDueAt!=null;
+ if(designated)check(instant(row.designatedDueAt)&&(row.directAt==null||row.designatedDueAt===row.directAt));
+ const status={state,title:selfPauseTitles[state],request,withdraw,enabled:row.enabled,designated};
  if(state==='REQUESTED'||state==='APPROVED'||state==='PAUSED'){
   const approved=state==='APPROVED';
   if(state==='PAUSED'){

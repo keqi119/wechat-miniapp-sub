@@ -78,6 +78,11 @@ test('a return allocation can only be opened from the matching confirmed exchang
  for(const bad of [{id:'../wrong',status:'READY'},{id:'b',status:'ARCHIVED'},{}])
   assert.throws(()=>get({...r,recovery:bad}));
  assert.throws(()=>get({...r,offer:{...r.offer,returnKind:'END_SEGMENT'}}));
+ const paused={...r,pauseAt:Date.parse(end),recovery:undefined};
+ assert.match(get(paused).pending.progress.note,/实际收车后暂停/);
+ assert.equal(get(paused).pending.progress.returnId,'');
+ assert.throws(()=>get({...paused,recovery:r.recovery}));
+ assert.throws(()=>get({...paused,pauseAt:Date.parse(end)+1}));
  const restored={...r,status:'CLOSED',revision:2,locked:false,transferStage:'RESTORED',
   handovers:[...r.handovers,step('DESIGNATED_RETURN','ret')],recovery:{id:'back',status:'CONFIRMED'},
   offer:{...offer,revision:2,status:'COMPLETED'}};
@@ -94,6 +99,16 @@ test('B08 return while waiting for recovery and returned at segment end have dis
  assert.equal(result.pending,null);
  assert.equal(result.items[0].progress.steps.length,3);
  assert.equal(result.items[0].statusText,'交接已完成');
+ const stopped={...r,status:'CLOSED',revision:2,locked:false,transferStage:'PAUSED',offer:{...offer,revision:2,status:'COMPLETED'}};
+ const view=item=>readList({...info,ruleVersionId:'BLIND_BOX_FLEX_30D_V1',current:null,items:[item]},'order');
+ const row=view(stopped).items[0];
+ assert.equal(row.statusText,'已交还并暂停');
+ assert.equal(row.progress.returnId,'');
+ assert.equal(row.progress.paused,true);
+ assert.equal(view(stopped).recentPause.id,stopped.id);
+ assert.throws(()=>list(stopped));
+ assert.throws(()=>view({...stopped,handovers:handovers.slice(0,2)}));
+ assert.throws(()=>view({...stopped,recovery:{id:'wrong',status:'READY'}}));
 });
 function fixture(context={}){
  let page,owner='self';

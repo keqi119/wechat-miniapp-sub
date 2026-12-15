@@ -74,7 +74,9 @@ export async function resumeEvidence(tx:Tx,a:LuxuryBlindBoxAllocation,prior:Luxu
  const proof=parsed.data;
  const {orderId,contractId,customerId,appId}=a;
  const head={orderId,contractId,customerId,appId,reservationId:proof.segmentReservationId,packageHash:proof.packageHash};
- const receipt=receiptOf(prior);
+ const exchange=prior.returnKind==='EXCHANGE_RETURN'?
+  await (await import('./designation-pause')).designatedReturn(tx,prior):null;
+ const receipt=exchange?.receipt??receiptOf(prior);
  checked(prior.id===proof.custodyId&&prior.customerId===customerId&&prior.contractId===contractId&&
   prior.orderId===orderId&&prior.segmentReservationId===head.reservationId&&receipt.id===proof.receiptId);
  const pause=await tx.luxuryDrawPause.findUnique({where:{eventHash:proof.pauseHash}});
@@ -96,14 +98,15 @@ export async function resumeEvidence(tx:Tx,a:LuxuryBlindBoxAllocation,prior:Luxu
  checked(reservation?.appId===appId&&reservation.customerId===customerId&&reservation.orderId===orderId&&
   reservation.status==='PROMOTED'&&reservation.ruleVersionId===flexRule&&reservation.packageHash===head.packageHash&&
   reservation.poolVersionId===a.poolVersionId&&canonicalHash(reservation.packageSnapshot.scope)===canonicalHash(a.poolSnapshot));
- const bridge:ResumeBridge={custodyId:prior.id,sourceKey:a.sourceKey,reservationId:reservation.id,from:+a.startsAt,until:+a.endsAt};
- return {proof,bridge,reservation,prior};
+ const bridge:ResumeBridge={...(exchange?{designated:{vehicleId:exchange.head.vehicleId,receivedAt:receipt.receivedAt}}:{}),
+  custodyId:prior.id,sourceKey:a.sourceKey,reservationId:reservation.id,from:+a.startsAt,until:+a.endsAt};
+ return {proof,bridge,reservation,prior,receipt,exchange};
 }
 
 export function resumeArchive(resumed:Awaited<ReturnType<typeof resumeEvidence>>){
  checked(resumed.proof.position&&resumed.prior.returnedAt);
  return {position:resumed.proof.position,resume:{approvalHash:resumed.proof.approvalHash,allocationId:resumed.prior.allocationId,
-  oldVin:resumed.prior.vin,receiptId:resumed.proof.receiptId,receivedAt:resumed.prior.returnedAt.toISOString(),
+  oldVin:resumed.exchange?.vin??resumed.prior.vin,receiptId:resumed.receipt.id,receivedAt:new Date(resumed.receipt.receivedAt).toISOString(),
   returnLocation:resumed.proof.returnLocation,receiver:resumed.proof.receiver}};
 }
 

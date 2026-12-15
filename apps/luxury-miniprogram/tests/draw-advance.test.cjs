@@ -119,6 +119,11 @@ const draftPause={asOf:clockPause-75*3600000,sourceHash:'e'.repeat(64),revision:
  state:'NONE',directAt:clockPause,window:{from:clockPause,through:clockPause+30*86400000}};
 test('R5 pause picker keeps the exact VIN deadline, renders Shanghai time and rejects invented dates',()=>{
  const ui=model.pauseView(draftPause);
+ const specified=model.pauseView({...draftPause,designatedDueAt:clockPause});
+ assert.equal(specified.designated,true);
+ assert.equal(specified.selectedAt,clockPause);
+ assert.equal(specified.direct,true);
+ assert.throws(()=>model.pauseView({...draftPause,designatedDueAt:clockPause+1}));
  assert.equal(ui.date,'2027-03-02');assert.equal(ui.time,'09:00');assert.equal(ui.selectedAt,clockPause);
  assert.match(ui.scheduled,/09:00:22/);assert.equal(ui.direct,true);
  assert.equal(model.selectPause(ui,'date','2027-03-03').direct,false);

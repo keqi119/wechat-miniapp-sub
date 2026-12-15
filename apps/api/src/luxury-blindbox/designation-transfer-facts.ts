@@ -67,7 +67,7 @@ export async function readTransferFacts(tx:Tx,orderId:string,designationId:strin
  const rows=await tx.luxuryBlindBoxDesignationTransfer.findMany({where:{checkoutId:checkout.id},include:{handover:true}});
  rows.sort((a,b)=>legs.indexOf(a.leg as Leg)-legs.indexOf(b.leg as Leg)||a.revision-b.revision);
  const active:DbRow[]=[];
- let prior:DbRow|undefined,originalReceipt:string|null=null;
+ let prior:DbRow|undefined,originalReceipt:string|null=null,designatedReceipt:string|null=null;
  for(const r of rows){
   const prev=prior?.leg===r.leg?prior:null;
   validTransfer(r.revision===(prev?.revision??0)+1&&r.handover.previousHandoverId===(prev?.handoverId??null)&&
@@ -77,6 +77,7 @@ export async function readTransferFacts(tx:Tx,orderId:string,designationId:strin
   checkTransferWindow({leg:r.leg as Leg,actualAt:r.handover.actualAt!,startsAt:d.startsAt,endsAt:d.endsAt,now,paidAt:checkout.confirmedAt,
    priorAt:active.at(-1)?.handover.actualAt??null});
   if(r.leg==='ORIGINAL_RETURN')originalReceipt=receipt!.id;
+  if(r.leg==='DESIGNATED_RETURN')designatedReceipt=receipt!.id;
   if(r.handover.status!=='SUPERSEDED')active.push(r);
   prior=r;
  }
@@ -84,7 +85,7 @@ export async function readTransferFacts(tx:Tx,orderId:string,designationId:strin
  const nextLeg=nextTransfer(active.map(r=>({leg:r.leg,status:r.handover.status})));
  const version=canonicalHash({binding:v.binding,status:d.status,stage:v.stage,paidRevision:v.revision,
   chain:active.map(r=>[r.sourceHash,r.handover.status,r.handover.assignmentId])});
- return {v,active,version,nextLeg,original,originalReceipt,previous:prior?.sourceHash??null};
+ return {v,active,version,nextLeg,original,originalReceipt,designatedReceipt,previous:prior?.sourceHash??null};
 }
 export type TransferFacts=Awaited<ReturnType<typeof readTransferFacts>>;
 

@@ -28,11 +28,12 @@ export async function transferView(tx:Tx,orderId:string,id:string,staff:boolean,
  const pending=s.nextLeg==='ORIGINAL_RETURN'&&v.stage!=='BOOKED';
  const nextLeg=pending?null:s.nextLeg;
  const next=nextLeg?vehicleFor(v,nextLeg):null;
- const recoverable=s.original.returnPlan.kind!=='END_SEGMENT'&&active[1]?.handover.status==='COMPLETED';
+ const pause=await (await import('./designation-pause')).exchangePause(tx,s);
+ const recoverable=!pause.pausedAt&&s.original.returnPlan.kind!=='END_SEGMENT'&&active[1]?.handover.status==='COMPLETED';
  const recovery=recoverable?await tx.luxuryBlindBoxAllocation.findFirst({where:{orderId,contractId:v.d.contractId,customerId:v.d.customerId,
   appId:v.d.appId,sourceKey:'recovery:'+s.custody.id},select:{id:true,status:true,startsAt:true,endsAt:true}}):null;
- const canPrepareReturn=staff&&recoverable&&!recovery&&v.d.status==='CONFIRMED'&&now<s.custody.segmentEndAt;
- return {orderId,designationId:id,nextLeg,steps,startsAt:v.d.startsAt,endsAt:v.d.endsAt,returnKind:s.original.returnPlan.kind,
+ const canPrepareReturn=staff&&!pause.pauseAt&&recoverable&&!recovery&&v.d.status==='CONFIRMED'&&now<s.custody.segmentEndAt;
+ return {orderId,designationId:id,nextLeg,steps,...pause,startsAt:v.d.startsAt,endsAt:v.d.endsAt,returnKind:s.original.returnPlan.kind,
   ...(recovery?{recovery}:{}),pendingCancellation:pending,...(staff?{canPrepareReturn,version:s.version,nextVehicle:next&&{plate:next.plate,vin:next.vin,model:next.model,year:next.year,lessorName:next.lessorName},
    location:nextLeg==='DESIGNATED_RETURN'?v.request.returnLocation:v.request.outboundLocation}:{})};
 }
@@ -91,11 +92,11 @@ export async function registerTransfer(tx:Tx,orderId:string,id:string,actor:stri
   if(leg==='ORIGINAL_RETURN'){
    await tx.luxuryBlindBoxCustody.update({where:{id:d.custodyId,AND:[{returnHandoverId:null}]},data:{
     returnHandoverId:h.id,returnKind:'EXCHANGE_RETURN',returnedAt:actualAt,receiptEventId:event.id}});
-  }else if(s.original.returnPlan.kind==='END_SEGMENT'){
-   const reason='本段结束，指定车已实际收回';
-   await tx.luxuryBlindBoxDesignation.update({where:{id,status:'CONFIRMED',revision:1},data:{status:'CLOSED',revision:2,closedAt:now,closedBy:actor,closeReason:reason}});
-   await tx.luxuryBlindBoxDesignationOffer.update({where:{id:v.offer.id,status:'CONFIRMED',revision:1},data:{status:'COMPLETED',revision:2,
-    releasedAt:now,releasedBy:actor,releaseReason:reason}});
+  }else{
+   const reason=f.ruleVersionId===flexRule?
+    await (await import('./designation-pause')).receiveDesignatedCar(tx,s,{id:event.id,proof:h.id,receivedAt:+actualAt},actor,now):
+    s.original.returnPlan.kind==='END_SEGMENT'?'本段结束，指定车已实际收回':null;
+   if(reason)await (await import('./designation-pause')).completeExchange(tx,s,actor,now,reason);
   }
  }
  await audit(tx,actor,'BLIND_BOX_DESIGNATION_TRANSFER','handovers',h.id,{designationId:id,leg,sourceHash});

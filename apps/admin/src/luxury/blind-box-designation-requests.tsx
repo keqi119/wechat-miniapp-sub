@@ -164,7 +164,7 @@ export function DesignationRequests({orderId,path,rows,write,refreshKey,onTransf
   </div>}
   {pending&&<Pending key={[pending.id,pending.revision,pending.offer?.id,pending.offer?.status].join('-')} path={path} request={pending} row={rows.find(c=>c.id===pending.custodyId&&c.orderId===orderId)} write={write} reload={read.retry}/>}
   {read.value.filter(r=>r.settlement&&(!prior.includes(r)||r.paymentReview||r.settlement!=='APPROVE')).map(r=>
-   <DesignationStatements key={r.id+'-'+r.transferStage} started={!!r.transferStage} returned={['RETURN_DUE','RESTORED','RETURNED'].includes(r.transferStage||'')} path={path} id={r.id} orderId={orderId} write={write} label={r.label+' · '+when(r.startsAt)}
+   <DesignationStatements key={r.id+'-'+r.transferStage} started={!!r.transferStage} returned={['RETURN_DUE','RESTORED','RETURNED','PAUSED'].includes(r.transferStage||'')} path={path} id={r.id} orderId={orderId} write={write} label={r.label+' · '+when(r.startsAt)}
     reload={read.retry} attention={!!r.paymentReview||['REQUEST','ASSESS','OPINION','REVISE'].includes(r.settlement!)}/>)}
   {!!prior.length&&<details><summary>历史指定换车申请 · {prior.length} 笔　最近{prior[0].offer?.status==='CANCELLED'?'已取消':statuses[prior[0].status]}</summary>
    {prior.map(v=><div key={v.id} className="blind-application-route"><span>{v.label} · {v.year} 款</span><span>{when(v.startsAt)} · {v.days} 天</span>

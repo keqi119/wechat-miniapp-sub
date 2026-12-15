@@ -52,6 +52,8 @@ async function recoverySource(tx:Tx,orderId:string,designationId:string,at:Date)
 }
 type Source=Awaited<ReturnType<typeof recoverySource>>;
 export async function requireLiveRecovery(tx:Tx,source:Source){
+ ensure(!(await (await import('./designation-pause')).exchangePause(tx,source.s)).pauseAt,
+  409,'DRAW_PAUSE_BOOKED','已确认直接交还暂停，无需安排返程车辆');
  const {v,active}=source.s,{d,offer}=v;
  const order=await tx.order.findUniqueOrThrow({where:{id:d.orderId}});
  check(order.status==='ACTIVE'&&order.vehicleId===source.binding.vehicleId&&order.customerId===d.customerId&&order.originAppId===d.appId&&

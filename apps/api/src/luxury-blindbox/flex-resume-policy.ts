@@ -53,4 +53,5 @@ export const resumeProof=z.object({
  segmentEndAt:stamp,scarce:z.boolean(),position:drawPosition.optional(),fallback:rotationProof.shape.fallback,
 }).strict();
 export type ResumeProof=z.infer<typeof resumeProof>;
-export type ResumeBridge={custodyId:string;sourceKey:string;reservationId:string;from:number;until:number};
+export type ResumeBridge={custodyId:string;sourceKey:string;reservationId:string;from:number;until:number;
+ designated?:{vehicleId:string;receivedAt:number}};

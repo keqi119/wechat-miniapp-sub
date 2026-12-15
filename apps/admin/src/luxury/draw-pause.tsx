@@ -10,13 +10,14 @@ const labels={NONE:'尚未申请暂停',REQUESTED:'待安排收车',APPROVED:'�
 type Props={orderId:string;write:boolean;onChanged?:()=>void};
 type Data={orderId:string;state:keyof typeof labels;requestedAt:number|null;plannedAt:number|null;
  approvedAt:number|null;location:string;receiver:string;reason:string;enabled:boolean;actions:string[];
- effectiveAt:number|null;earliestResumeAt:number|null;revision:number;sourceHash:string};
+ exchangeReturnedAt?:number;effectiveAt:number|null;earliestResumeAt:number|null;revision:number;sourceHash:string};
 function time(n:number){return new Date(n+28800000).toISOString().slice(0,19).replace('T',' ');}
 function check(v:Data,orderId:string){
  if(v?.orderId!==orderId||!Object.hasOwn(labels,v.state)||!Number.isSafeInteger(v.revision)||v.revision<0||
   !/^[a-f0-9]{64}$/.test(v.sourceHash)||!Array.isArray(v.actions)||
   !v.actions.every(k=>['APPROVE','DECLINE','EXCUSE'].includes(k))||
   ['REQUESTED','APPROVED'].includes(v.state)&&(!v.requestedAt||!v.plannedAt||v.plannedAt-v.requestedAt<72*3600000)||
+  v.exchangeReturnedAt!==undefined&&(v.state!=='REVIEW'||!Number.isSafeInteger(v.exchangeReturnedAt)||v.exchangeReturnedAt<=0||v.exchangeReturnedAt>8e15)||
   v.state==='APPROVED'&&(!v.approvedAt||!v.location?.trim()||!v.receiver?.trim())||
   v.state==='PAUSED'&&(!v.effectiveAt||!v.earliestResumeAt||v.earliestResumeAt<v.effectiveAt))
   throw Error('申请时间或归属不一致，请与原单核对。');
@@ -53,7 +54,7 @@ function Arrangement({s,path,write,onChanged,refresh}:{s:Data;path:string;refres
   }finally{locked.current=false;sending(false);}
  }
  return <section className="draw-flex-pause">
-  <div className="draw-ledger-line"><h4>暂停用车</h4><strong>{labels[s.state]}</strong>
+  <div className="draw-ledger-line"><h4>暂停用车</h4><strong>{s.exchangeReturnedAt?'指定车已收回':labels[s.state]}</strong>
   </div>
   {s.requestedAt&&s.plannedAt&&<div className="flex-appointments">
    <div>申请时间（北京）<b>{time(s.requestedAt)}</b></div>
@@ -72,9 +73,12 @@ function Arrangement({s,path,write,onChanged,refresh}:{s:Data;path:string;refres
    <label>退回说明<input value={reason} disabled={frozen} maxLength={320} onChange={e=>why(e.target.value)}/></label>
    <button type="button" className="button" disabled={frozen||!reason.trim()} onClick={()=>submit('DECLINE')}>退回申请</button>
   </details>}
-  {s.state==='REVIEW'&&<p>已实际收车，尚未满足自主暂停条件。请先核对交还原因及实车凭证。</p>}
+  {s.state==='REVIEW'&&(s.exchangeReturnedAt?
+   <p>收车时间 {time(s.exchangeReturnedAt)}。正常返程请继续办理交车。仅供方原因中断用车或无法按约接收时，在下方核对凭证。</p>:
+   <p>已实际收车，尚未满足自主暂停条件。请先核对交还原因及实车凭证。</p>)}
   {excuse&&<details><summary>核对非客户原因交还</summary>
-   <label>交还原因<select value={cause} disabled={frozen} onChange={e=>select(e.target.value)}>
+   {s.exchangeReturnedAt&&<p>确认后将以实际收车时间暂停订阅，同时释放尚未交付的返程车。已发生的换车费用另行核算。</p>}
+    <label>交还原因<select value={cause} disabled={frozen} onChange={e=>select(e.target.value)}>
     <option value="SUPPLIER">供方中断服务或车辆安全原因</option>
     <option value="REFUSED_RETURN">供方无法按约接收</option>
    </select></label>

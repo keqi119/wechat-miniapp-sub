@@ -97,6 +97,10 @@ export async function prepareBlindBoxRotation(tx:Tx,orderId:string,input:Rotatio
 export async function cancelUnusedRotation(tx:Tx,orderId:string,custodyId:string,returnedAt:Date){
  const allocation=await tx.luxuryBlindBoxAllocation.findUnique({where:{sourceKey:'rotation:'+custodyId}});
  if(!allocation||allocation.status==='CANCELLED')return;
+ await cancelUndeliveredAllocation(tx,orderId,allocation,returnedAt);
+}
+
+export async function cancelUndeliveredAllocation(tx:Tx,orderId:string,allocation:import('@prisma/client').LuxuryBlindBoxAllocation,returnedAt:Date){
  const {currentHoldId,currentVehicleId}=allocation;
  ensure(allocation.orderId===orderId&&currentHoldId&&currentVehicleId,409,'BLIND_BOX_ROTATION_SOURCE','请核对轮换车占用来源');
  const delivered=await tx.luxuryBlindBoxCustody.findUnique({where:{allocationId:allocation.id},select:{id:true}});

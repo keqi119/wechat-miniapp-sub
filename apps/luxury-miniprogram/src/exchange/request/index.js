@@ -2,7 +2,7 @@ const service=require('../../services/index');
 const {go,confirm}=require('../../utils/page');
 const {selection,readList,readOptions,readRecord,line}=require('./model');
 
-const clear={flex:false,paymentReview:false,followup:null,current:null,pending:null,items:[],quote:null,chosen:null,date:'',time:'',days:3,
+const clear={recentPause:null,flex:false,paymentReview:false,followup:null,current:null,pending:null,items:[],quote:null,chosen:null,date:'',time:'',days:3,
  outboundLocation:'',returnLocation:'',same:false,problem:'',message:'',error:'',ok:'',history:false,
  loading:false,busy:false,checking:false,failed:false,unknown:false};
 const periods=Array.from({length:12},(_,i)=>(i+3)+' 天');
@@ -82,8 +82,10 @@ Page({
   if(r?.settlement)go('/exchange/settlement/index?orderId='+this.orderId+'&designationId='+r.id);
  },
  signIn(){go('/pages/profile/index');},
- months(){
-  if(this.data.busy||!this.current()||!this.data.flex||!this.data.pending?.booked)return;
+ months(e){
+  const row=e?.currentTarget?.dataset?.request;
+  if(this.data.busy||!this.current()||!this.data.flex)return;
+  if(row?!this.data.items.some(i=>i.id===row&&i.progress?.paused):!this.data.pending?.booked)return;
   go('/exchange/months/index?orderId='+encodeURIComponent(this.orderId));
  },
  history(){if(this.current())this.setData({history:!this.data.history});},

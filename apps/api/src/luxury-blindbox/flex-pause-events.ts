@@ -28,7 +28,8 @@ function receiptOf(c:LuxuryBlindBoxCustody){
  ok(c.returnKind==='SEGMENT_RETURN'&&c.receiptEventId&&c.returnHandoverId&&c.returnedAt);
  return {id:c.receiptEventId,receivedAt:+c.returnedAt,proof:c.returnHandoverId};
 }
-export function derivePauses(head:Head,rows:LuxuryDrawPause[],cars:LuxuryBlindBoxCustody[]){
+export function derivePauses(head:Head,rows:LuxuryDrawPause[],cars:LuxuryBlindBoxCustody[],
+ designated=new Map<string,ReturnProof>()){
  let previous:LuxuryDrawPause|null=null,request:Proposal|null=null,plan:Plan|null=null;
  const events:FlexEvent[]=[];
  let arranged:Plan|null=null;
@@ -50,8 +51,9 @@ export function derivePauses(head:Head,rows:LuxuryDrawPause[],cars:LuxuryBlindBo
    request=null;
   }else{
    const c=cars.find(c=>c.id===x.custodyId);
-   ok(c&&c.contractId===head.contractId&&c.segmentReservationId===head.reservationId&&
-    x.receipt&&canonicalHash(receiptOf(c))===canonicalHash(x.receipt)&&x.receipt.receivedAt<=+row.occurredAt);
+   const actual=c?.returnKind==='EXCHANGE_RETURN'?designated.get(c.id):c&&receiptOf(c);
+   ok(c&&actual&&c.contractId===head.contractId&&c.segmentReservationId===head.reservationId&&
+    x.receipt&&canonicalHash(actual)===canonicalHash(x.receipt)&&x.receipt.receivedAt<=+row.occurredAt);
    if(row.action==='RECEIVE'){
     const paused=plan&&pausedEvent(plan,x.receipt);
     ok(paused);events.push(paused);arranged=plan;
@@ -69,7 +71,16 @@ export function derivePauses(head:Head,rows:LuxuryDrawPause[],cars:LuxuryBlindBo
 export async function pauseLog(tx:Tx,p:DrawUse){
  const head=pauseHead(p);
  const rows=await tx.luxuryDrawPause.findMany({where:{reservationId:head.reservationId},orderBy:{revision:'asc'}});
- return {head,...derivePauses(head,rows,p.custodies)};
+ const designated=new Map<string,ReturnProof>();
+ for(const row of rows){
+  if(!['RECEIVE','EXCUSE'].includes(row.action))continue;
+  const c=p.custodies.find(c=>c.id===(row.source as Snapshot).custodyId);
+  if(c?.returnKind==='EXCHANGE_RETURN'){
+   const {designatedReturn}=await import('./designation-pause');
+   designated.set(c.id,(await designatedReturn(tx,c)).receipt);
+  }
+ }
+ return {head,...derivePauses(head,rows,p.custodies,designated)};
 }
 
 export async function appendPause(tx:Tx,head:Head,last:LuxuryDrawPause|null,actor:{actorId:string;actorType:'CUSTOMER'|'ADMIN'},
@@ -90,10 +101,11 @@ export async function appendPause(tx:Tx,head:Head,last:LuxuryDrawPause|null,acto
 
 // A pickup is received even if the requested time or minimum duration was
 // missed. Such a return stays reviewable. It cannot manufacture a paid month.
-export async function recordPauseReceipt(tx:Tx,c:LuxuryBlindBoxCustody,actorId:string,now:Date){
+export async function recordPauseReceipt(tx:Tx,c:LuxuryBlindBoxCustody,actorId:string,now:Date,
+ alternate?:{receipt:ReturnProof;endsAt:number}){
  const last=await tx.luxuryDrawPause.findFirst({where:{reservationId:c.segmentReservationId},orderBy:{revision:'desc'}});
  if(last?.action!=='APPROVE')return;
- const receipt=receiptOf(c),x=last.source as Snapshot;
+ const receipt=alternate?.receipt??receiptOf(c),x=last.source as Snapshot;
  const request=await tx.luxuryDrawPause.findUniqueOrThrow({where:{eventHash:last.priorHash!}});
  const planned=(request.source as Snapshot).plannedAt;
  if(!planned||receipt.receivedAt<planned)return;
@@ -104,8 +116,8 @@ export async function recordPauseReceipt(tx:Tx,c:LuxuryBlindBoxCustody,actorId:s
  const previous=before?(before.source as Snapshot).receipt?.receivedAt:null;
  const legs=await tx.vehicleAssignment.findMany({where:{orderId:c.orderId},select:{startAt:true,endAt:true}});
  const continuous=legs.reduce((ms,a)=>ms+(a.endAt&&+a.startAt>=(previous??0)?+a.endAt-+a.startAt:0),0);
- if(continuous<flexMillis.period||receipt.receivedAt>=+c.segmentEndAt)return;
- await appendPause(tx,head,last,{actorId,actorType:'ADMIN'},'RECEIVE',{receipt,custodyId:c.id},now);
+ if(continuous<flexMillis.period||receipt.receivedAt>=(alternate?.endsAt??+c.segmentEndAt))return;
+ return appendPause(tx,head,last,{actorId,actorType:'ADMIN'},'RECEIVE',{receipt,custodyId:c.id},now);
 }
 export function lastReason(row:LuxuryDrawPause|null){
  return row?.action==='DECLINE'?(row.source as Snapshot).reason??'':'';

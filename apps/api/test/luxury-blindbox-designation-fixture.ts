@@ -26,7 +26,7 @@ export async function designationJourney(h:JourneyHarness,used:LuxuryBlindBoxCus
  await h.reject(admin,undefined,h.finance,'FORBIDDEN');
  const state=await h.get(path,customer);
  assert.equal(state.current?.custodyId,used.id,JSON.stringify(state));
- const daysToWait=flows?.crossing?.boundary==='OUT'?30:flows?.crossing?28:1;
+ const daysToWait=flows?.pause?27:flows?.crossing?.boundary==='OUT'?30:flows?.crossing?28:1;
  const startsAt=new Date(+used.deliveredAt+daysToWait*86400000).toISOString();
  const options=path+'/options?custodyId='+used.id+'&days=3&startsAt='+encodeURIComponent(startsAt);
  await h.reject(options,undefined,other,'NOT_FOUND');

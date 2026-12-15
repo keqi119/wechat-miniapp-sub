@@ -55,8 +55,11 @@ export async function reconcileBlindBoxHandover(tx:Tx,orderId:string,handoverId:
   new Date(Math.min(expiry,+reservation.endsAt));
  assertActualDelivery(event,assignment,{startsAt:reservation.startsAt,endsAt:segmentEndAt},now);
  await requireOnlineConfirmation(tx,event);
- const returning=previous?.segmentReservationId===reservation.id&&previous.returnKind==='EXCHANGE_RETURN';
- const resumed=scope.ruleVersionId===flexRule&&previous?.returnKind==='SEGMENT_RETURN'&&previous.segmentReservationId===reservation.id;
+ const exchange=previous?.segmentReservationId===reservation.id&&previous.returnKind==='EXCHANGE_RETURN';
+ const resumed=scope.ruleVersionId===flexRule&&previous?.segmentReservationId===reservation.id&&
+  (previous.returnKind==='SEGMENT_RETURN'||exchange&&!!event.blindBoxAllocationId&&!!await tx.luxuryBlindBoxAllocation.count({
+   where:{id:event.blindBoxAllocationId,orderId,contractId:scope.contractId,sourceKey:{startsWith:'resume:'}}}));
+ const returning=exchange&&!resumed;
  const sourceKey=resumed?{startsWith:'resume:'}:previous?.segmentReservationId===reservation.id?(returning?'recovery:':'rotation:')+previous.id:'reservation:'+reservation.id;
  const allocation=await tx.luxuryBlindBoxAllocation.findFirst({where:{sourceKey,...(resumed?{id:event.blindBoxAllocationId??''}:{}),contractId:scope.contractId,orderId,customerId:scope.customerId,
   appId:scope.appId,status:'CONFIRMED',currentVehicleId:event.vehicleId,poolVersionId:reservation.poolVersionId,ruleVersionId:scope.ruleVersionId,
@@ -70,8 +73,8 @@ export async function reconcileBlindBoxHandover(tx:Tx,orderId:string,handoverId:
   (!documents.crossLessor||check.some(row=>row.label==='跨出租方确认单档案版本'&&row.value===documents.crossLessor!.archiveVersionId)),
   409,'BLIND_BOX_HANDOVER_SOURCE_CHANGED','客户已确认交接凭据中的签署档案与本车不符');
  const restored=returning?await (await import('./designation-recovery')).verifyRecoveryDelivery(tx,allocation,at,now):null;
- assertPriorCustody(previous,event.vehicleId,reservation.id,allocation.sourceKey,at,restored?.bridge,
-  resumed?(await (await import('./flex-resume-events')).resumeEvidence(tx,allocation,previous)).bridge:null);
+ const restart=resumed?await (await import('./flex-resume-events')).resumeEvidence(tx,allocation,previous):null;
+ assertPriorCustody(previous,event.vehicleId,reservation.id,allocation.sourceKey,at,restored?.bridge??restart?.exchange?.head,restart?.bridge);
  const receipt=await tx.luxuryBlindBoxDraw.findFirst({where:{allocationId:allocation.id,holdId:allocation.currentHoldId,
   vehicleId:event.vehicleId,modelKey:allocation.currentModelKey??'',revision:allocation.revision-1,createdAt:{lte:at}}});
  ensure(receipt,409,'BLIND_BOX_CONFIRMED_ALLOCATION_REQUIRED','交付车辆与本次确认的抽取结果不一致');

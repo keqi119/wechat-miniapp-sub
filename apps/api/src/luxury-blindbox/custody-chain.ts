@@ -55,6 +55,7 @@ export async function verifiedCustodyHead(tx:Tx,order:Order,contractId:string,pa
   const resumed=a.sourceKey.startsWith('resume:')?await (await import('./flex-resume-events')).resumeEvidence(tx,a,prior):null;
   assertPriorCustody(prior,c.vehicleId,c.segmentReservationId,a.sourceKey,c.deliveredAt,extra,resumed?.bridge);
   let recoveryPosition;
+  if(resumed)extra=null;
   if(extra){
    const {source,proof}=await (await import('./designation-recovery')).readRecovery(tx,a,now);
    recoveryPosition=proof.position;

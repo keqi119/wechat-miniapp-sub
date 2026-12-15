@@ -60,7 +60,7 @@ function heldFees(v){
  const o=v.offer;
  const booked=v.status==='CONFIRMED';
  if(o?.status==='COMPLETED'){
-  check(v.status==='CLOSED'&&v.revision===2&&o.revision===2&&v.locked===false&&o.canPay===false&&id(o.id)&&['RETURNED','RESTORED'].includes(v.transferStage));
+  check(v.status==='CLOSED'&&v.revision===2&&o.revision===2&&v.locked===false&&o.canPay===false&&id(o.id)&&['RETURNED','RESTORED','PAUSED'].includes(v.transferStage));
   return {held:false};
  }
  if(o?.status==='CANCELLED'){
@@ -94,6 +94,7 @@ const milestones={
  IN_USE:['指定车使用中','请按约定时间和地点归还指定车。'],
  RETURN_DUE:['指定车已归还','请按约定办理返程，收车凭据已留存。'],
  RESTORED:['返程车已交付','本次换车已完成，继续使用原订阅。'],
+ PAUSED:['已交还并暂停','本次已直接交还指定车，无需再接返程车。恢复用车时，从原套餐重新抽取。'],
  RETURNED:['交接已完成','指定车已归还，费用另行结算。'],
 };
 function readProgress(v,quote){
@@ -101,8 +102,8 @@ function readProgress(v,quote){
  if(stage===undefined){check(!records&&!v.recovery);return null;}
  check((quote.booked||v.status==='CLOSED')&&Object.hasOwn(milestones,stage)&&Array.isArray(records));
  const legs=['ORIGINAL_RETURN','DESIGNATED_DELIVERY','DESIGNATED_RETURN'],names=['交还原车','接收指定车','交还指定车'];
- const length=stage==='ORIGINAL_RETURNED'?1:['RETURN_DUE','RETURNED','RESTORED'].includes(stage)?3:2;
- check(length===records.length&&new Set(records.map(x=>x.id)).size===length&&(['RETURNED','RESTORED'].includes(stage))===(v.status==='CLOSED'));
+ const length=stage==='ORIGINAL_RETURNED'?1:['RETURN_DUE','RETURNED','RESTORED','PAUSED'].includes(stage)?3:2;
+ check(length===records.length&&new Set(records.map(x=>x.id)).size===length&&(['RETURNED','RESTORED','PAUSED'].includes(stage))===(v.status==='CLOSED'));
  let at=0;
  const steps=legs.slice(0,length).map((leg,i)=>{
   const h=records.find(r=>r.leg===leg);
@@ -112,10 +113,11 @@ function readProgress(v,quote){
   return {id:h.id,label:names[i],date:shortTime(h.actualAt),done:status==='COMPLETED'};
  });
  const back=v.recovery;
+ if(v.pauseAt!=null)check(stage==='IN_USE'&&!back&&Number.isSafeInteger(v.pauseAt)&&v.pauseAt>0&&v.pauseAt<=time(v.endsAt));
  const labels={READY:'查看返程安排',DRAWN:'核对返程车辆',CONFIRMED:stage==='RESTORED'?'查看返程记录':'查看返程交接'};
  if(back)check(['IN_USE','RETURN_DUE','RESTORED'].includes(stage)&&v.offer?.returnKind!=='END_SEGMENT'&&id(back.id)&&Object.hasOwn(labels,back.status));
  if(stage==='RESTORED')check(back?.status==='CONFIRMED');
- return {steps,title:milestones[stage][0],note:milestones[stage][1],returnId:back?.id||'',returnAction:back?labels[back.status]:'',reviewId:stage==='PUBLISHED'?steps[1].id:''};
+ return {steps,paused:stage==='PAUSED',title:milestones[stage][0],note:v.pauseAt?'已约 '+shortTime(new Date(v.pauseAt).toISOString())+' 交还指定车，实际收车后暂停，无需再接返程车。':milestones[stage][1],returnId:back?.id||'',returnAction:back?labels[back.status]:'',reviewId:stage==='PUBLISHED'?steps[1].id:''};
 }
 function readRecord(v,orderId){
  check(v?.orderId===orderId&&id(v.id)&&id(v.custodyId)&&Object.hasOwn(states,v.status)&&
@@ -129,6 +131,7 @@ function readList(raw,orderId){
  const now=time(raw.checkedAt),c=raw.current;
  const seen=new Set(),requests=[],items=[];
  for(const r of raw.items){
+  check(r?.transferStage!=='PAUSED'&&r?.pauseAt==null||raw.ruleVersionId==='BLIND_BOX_FLEX_30D_V1');
   const v=readRecord(r,orderId);
   check(!seen.has(v.id));seen.add(v.id);
   if(v.booked)requests.push(v);
@@ -140,6 +143,7 @@ function readList(raw,orderId){
  const records=items.filter(i=>i.settlement);
  const first=records.find(i=>i.settlement!=='APPROVE')||records[0];
  const followup=first?{id:first.id,label:first.label,more:records.length-1}:null;
- return {followup,flex:raw.ruleVersionId==='BLIND_BOX_FLEX_30D_V1',paymentReview:raw.items.some(r=>r.paymentReview===true),checkedAt:raw.checkedAt,current:c||null,pending:requests[0]||null,items,message:raw.message||''};
+ const recentPause=!c&&!requests.length&&items[0]?.progress?.paused?{id:items[0].id,label:items[0].label}:null;
+ return {recentPause,followup,flex:raw.ruleVersionId==='BLIND_BOX_FLEX_30D_V1',paymentReview:raw.items.some(r=>r.paymentReview===true),checkedAt:raw.checkedAt,current:c||null,pending:requests[0]||null,items,message:raw.message||''};
 }
 module.exports={costs,fees,id,instant,local,selection,readList,readOptions,readRecord,line};

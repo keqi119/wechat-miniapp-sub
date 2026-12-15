@@ -24,7 +24,12 @@ type Prior={id:string;vehicleId:string;segmentReservationId:string;returnedAt:Da
 export function assertPriorCustody(prior:Prior|null,vehicleId:string,segmentId:string,sourceKey:string,at:Date,exchange?:ExchangeHead|null,resume?:ResumeBridge|null){
  ensure(!prior||prior.returnedAt&&prior.returnedAt<=at,409,'BLIND_BOX_PREVIOUS_RETURN_REQUIRED','原车实际归还后方可起算新车周期');
  if(resume){
-  ensure(!exchange&&prior?.returnKind==='SEGMENT_RETURN'&&prior.segmentReservationId===segmentId&&
+  const {designated:d}=resume;
+  const received=d?prior?.returnKind==='EXCHANGE_RETURN'&&prior.returnedAt&&exchange?.count===1&&
+   exchange.assignmentId===null&&exchange.returnedAt&&prior.returnedAt<=exchange.returnedAt&&exchange.returnedAt<=at&&
+   exchange.vehicleId===d.vehicleId&&prior.vehicleId!==d.vehicleId&&+exchange.returnedAt===d.receivedAt:
+   !exchange&&prior?.returnKind==='SEGMENT_RETURN';
+  ensure(received&&prior&&prior.segmentReservationId===segmentId&&
    resume.reservationId===segmentId&&resume.custodyId===prior.id&&sourceKey===resume.sourceKey&&
    /^resume:[a-f0-9]{64}$/.test(sourceKey)&&+at>=resume.from&&+at<resume.until,
    409,'DRAW_RESUME_CHANGED','请先核对已生效暂停以及本次预约时段');
