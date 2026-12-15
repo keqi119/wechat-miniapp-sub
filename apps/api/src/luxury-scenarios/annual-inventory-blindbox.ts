@@ -106,9 +106,9 @@ function describeBlindBoxHold(hold:HoldSource,now:Date,reservations:Map<string,R
 }
 
 /** Display metadata only. The annual and admission readers keep their existing conservative hold intervals. */
-export async function readAnnualBlindBoxHolds(tx:Prisma.TransactionClient,through:Date,now:Date){
+export async function readAnnualBlindBoxHolds(tx:Prisma.TransactionClient,through:Date,now:Date,vehicleId?:string){
  const holds=await tx.vehicleHold.findMany({
-  where:{status:'HELD',createdAt:{lt:through},OR:[
+  where:{...(vehicleId?{vehicleId}:{}),status:'HELD',createdAt:{lt:through},OR:[
    {kind:'LUXURY_BLIND_BOX_RESERVATION',blindBoxReservation:{appId:luxuryAppId}},
    {kind:designationHoldKind,designationOffer:{designation:{appId:luxuryAppId}}},
    {kind:blindBoxKind,blindBoxAllocation:{appId:luxuryAppId}},

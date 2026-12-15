@@ -48,6 +48,15 @@ async function readPendingBookings(tx:Prisma.TransactionClient,range:AnnualInven
  });
 }
 
+type UseKind='MAINCAR'|'ELECTRIC'|'SCENE'|'DRAW'|'OCCUPIED';
+type ScheduleFact=InventoryFact&{kind?:UseKind|'MAINTENANCE'|'RESTRICTED'};
+type ScheduleCustody=AssetCustody&{kind?:UseKind};
+function assignmentKind(kind?:string|null):UseKind{
+ if(kind==='LUXURY_MAINCAR'||kind==='LUXURY_LEGACY')return 'MAINCAR';
+ if(kind==='LUXURY_BLIND_BOX')return 'DRAW';
+ if(kind==='STANDARD_SUBSCRIPTION')return 'ELECTRIC';
+ return 'OCCUPIED';
+}
 async function readVehicleActivity(tx:Prisma.TransactionClient,ids:string[],range:AnnualInventoryRange,now:Date,
  blindBoxHolds:Awaited<ReturnType<typeof readAnnualBlindBoxHolds>>){
  const vehicleId={in:ids};
@@ -56,7 +65,7 @@ async function readVehicleActivity(tx:Prisma.TransactionClient,ids:string[],rang
  const [assignments,segments,stages,holds,workOrders,restrictions]=await Promise.all([
   tx.vehicleAssignment.findMany({
    where:{vehicleId,startAt:{lt:range.end},OR:[{status:'ACTIVE'},{status:'CLOSED',endAt:{gt:range.start}}]},
-   select:{vehicleId:true,orderId:true,startAt:true,endAt:true,status:true,changeId:true,
+   select:{vehicleId:true,orderId:true,startAt:true,endAt:true,status:true,changeId:true,order:{select:{businessKind:true}},
     blindBoxCustodies:{select:{id:true,customerId:true,deliveredAt:true,returnedAt:true,rotationDueAt:true,segmentEndAt:true}}},
   }),
   tx.luxuryServiceSegment.findMany({
@@ -99,9 +108,9 @@ async function readVehicleActivity(tx:Prisma.TransactionClient,ids:string[],rang
  }):[];
  const retainedUntil=new Map(retentions.map(row=>[row.custodyId,row._max.endsAt]));
 
- const facts=new Map<string,InventoryFact[]>();
- const custody=new Map<string,AssetCustody>();
- const add=(id:string,fact:InventoryFact)=>{
+ const facts=new Map<string,ScheduleFact[]>();
+ const custody=new Map<string,ScheduleCustody>();
+ const add=(id:string,fact:ScheduleFact)=>{
   const group=facts.get(id)??[];
   group.push(fact);
   facts.set(id,group);
@@ -112,13 +121,14 @@ async function readVehicleActivity(tx:Prisma.TransactionClient,ids:string[],rang
  }
  for(const assignment of assignments){
   const id=assignment.vehicleId,scene=assignment.changeId?scenes.get(assignment.changeId):undefined;
+  const kind=scene?'SCENE':assignmentKind(assignment.order?.businessKind);
   const box=assignment.blindBoxCustodies?.[0];
   if(box?.returnedAt){
-   add(id,{start:box.deliveredAt,end:box.returnedAt,status:'IN_USE'});
+   add(id,{start:box.deliveredAt,end:box.returnedAt,status:'IN_USE',kind:'DRAW'});
    continue;
   }
   if(assignment.endAt){
-   add(id,{start:assignment.startAt,end:assignment.endAt,status:'IN_USE',scenarioId:scene?.id});
+   add(id,{start:assignment.startAt,end:assignment.endAt,status:'IN_USE',kind,scenarioId:scene?.id});
    continue;
   }
   if(assignment.status!=='ACTIVE')continue;
@@ -131,6 +141,7 @@ async function readVehicleActivity(tx:Prisma.TransactionClient,ids:string[],rang
   const boxRelease=box&&new Date(Math.min(+box.segmentEndAt,Math.max(+box.rotationDueAt,+(retentionEnd??box.rotationDueAt))));
   const previous=custody.get(id);
   custody.set(id,{
+   kind:previous?'OCCUPIED':box?'DRAW':kind,
    since:previous&&previous.since<assignment.startAt?previous.since:assignment.startAt,
    status:'IN_USE',
    expectedRelease:previous?null:box?boxRelease:scene?sceneRelease:mainRelease,
@@ -150,13 +161,18 @@ async function readVehicleActivity(tx:Prisma.TransactionClient,ids:string[],rang
  }
  for(const work of workOrders){
   const day=work.scheduledAt&&businessMidnight(shanghaiDay(work.scheduledAt));
-  if(work.status==='PENDING'&&day)add(work.vehicleId,{start:day,end:new Date(+day+DAY_MS),status:'UNAVAILABLE'});
-  if(maintenanceStates.includes(work.status))add(work.vehicleId,{start:work.occurredAt,end:range.end,status:'UNAVAILABLE'});
+  if(work.status==='PENDING'&&day)add(work.vehicleId,{kind:'MAINTENANCE',start:day,end:new Date(+day+DAY_MS),status:'UNAVAILABLE'});
+  if(maintenanceStates.includes(work.status))add(work.vehicleId,{kind:'MAINTENANCE',start:work.occurredAt,end:range.end,status:'UNAVAILABLE'});
  }
  for(const restriction of restrictions){
-  add(restriction.vehicleId,{start:restriction.createdAt,end:restriction.releasedAt??range.end,status:'UNAVAILABLE'});
+  add(restriction.vehicleId,{kind:'RESTRICTED',start:restriction.createdAt,end:restriction.releasedAt??range.end,status:'UNAVAILABLE'});
  }
  return {facts,custody,actualHoldIds:new Set(holds.map(h=>h.id))};
+}
+
+export async function readSingleVehicleActivity(tx:Prisma.TransactionClient,id:string,range:AnnualInventoryRange,now:Date){
+ const draws=await readAnnualBlindBoxHolds(tx,range.end,now,id);
+ return readVehicleActivity(tx,[id],range,now,draws);
 }
 
 export async function readAnnualInventory(tx:Prisma.TransactionClient,raw:unknown,now=new Date()){
