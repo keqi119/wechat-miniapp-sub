@@ -30,7 +30,7 @@ function Badge({children,ready=false}:{children:ReactNode;ready?:boolean}){
 const sourceLabel=(source:PricingVersion)=>{
  if(source.status==='PUBLISHED'&&source.configurationVersion===3&&source.currentPricingVersionId===undefined)return '定价车型待登记';
  if(source.status==='PUBLISHED'&&source.currentPricingVersionId!==undefined){
-  if(source.currentPricingVersionId!==source.id)return '历史已发布定价';
+  if(source.currentPricingVersionId!==source.id&&currentMainCarPricing(source))return '已启用 · 历史定价';
   if(typeof source.scarceVehicle!=='boolean')return '预约分类待确认';
  }
  return source.status==='DRAFT'?'定价草稿':source.status==='PUBLISHED'?(source.configurationVersion===3?'定价已发布':'连续版已发布'):source.status==='SUSPENDED'?'定价已暂停':source.status==='RETIRED'?'定价已停用':'定价待核验';

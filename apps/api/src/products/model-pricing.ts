@@ -92,6 +92,7 @@ export async function registerExistingMainCarFamily(tx: any, family: PricingFami
 const issuedPriceStatuses = ['PUBLISHED', 'SUSPENDED', 'RETIRED'];
 type PricingVersion = { id: string; version: number; status: string; businessKind?: string | null };
 
+// Default selection only. Suspending the newest version must not switch the storefront to an older one.
 export function currentLuxuryPricingVersionId(versions: PricingVersion[]) {
   const mostRecent = versions.reduce<PricingVersion | undefined>((latest, version) =>
     version.businessKind === 'LUXURY_MAINCAR' && issuedPriceStatuses.includes(version.status) &&
@@ -109,26 +110,26 @@ function priceMatchesRegisteredModel(row: PricingSource, modelId: string) {
   return row.modelDefinitionIds[0] === modelId;
 }
 
-async function matchesCurrentIssuedPrice(tx: any, row: PricingSource) {
-  const latest = await tx.productVersion.findFirst({
-    where: { productId: row.productId, businessKind: 'LUXURY_MAINCAR', status: { in: issuedPriceStatuses } },
-    select: { id: true, status: true }, orderBy: { version: 'desc' },
+// Re-read the exact version the offer references, including its family. A higher version
+// can be issued without suspending any previously enabled prices.
+async function matchesEnabledPrice(tx: any, row: PricingSource) {
+  const selected = await tx.productVersion.findFirst({
+    where: { id: row.id, productId: row.productId, businessKind: 'LUXURY_MAINCAR', status: 'PUBLISHED' },
+    select: { id: true, status: true },
   });
-  return !!latest && latest.id === row.id && latest.status === 'PUBLISHED';
+  return !!selected && selected.id === row.id && selected.status === 'PUBLISHED';
 }
 
-/** Existing issued legacy offers keep their price; registered families accept
- * new business only at their current published price. This never rewrites a snapshot.
- */
+/** A published offer retains its enabled price. Unregistered legacy sources are read-only. */
 export async function isCurrentPublishedLuxuryPricingVersion(tx: any, row: (PricingSource & { status: string }) | null) {
   if (row?.status !== 'PUBLISHED') return false;
   const family = await readPricingFamily(tx, row.productId);
   if (!family) return false;
   if (!family.luxuryPricingModelId) return true;
-  return priceMatchesRegisteredModel(row, family.luxuryPricingModelId) && await matchesCurrentIssuedPrice(tx, row);
+  return priceMatchesRegisteredModel(row, family.luxuryPricingModelId) && await matchesEnabledPrice(tx, row);
 }
 
-/** Preparing or publishing a new offer requires an explicitly registered current price. */
+/** Preparing or publishing requires an explicitly selected, registered and enabled price. */
 export async function requireCurrentLuxuryPricingVersion(tx: any, row: PricingSource) {
   const family = await readPricingFamily(tx, row.productId);
   ensure(family?.luxuryPricingModelId,
@@ -137,6 +138,6 @@ export async function requireCurrentLuxuryPricingVersion(tx: any, row: PricingSo
     409, 'LUXURY_PRICING_SCARCITY_REQUIRED', '请追加当前车型定价版本，明确正常或稀缺后发布');
   ensure(priceMatchesRegisteredModel(row, family.luxuryPricingModelId),
     409, 'LUXURY_PRICING_LEGACY_SCOPE', '当前定价版本与登记车型不一致，请先核对');
-  ensure(await matchesCurrentIssuedPrice(tx, row),
-    409, 'LUXURY_PRICING_NOT_CURRENT', '请选择该车型当前已发布的定价版本');
+  ensure(await matchesEnabledPrice(tx, row),
+    409, 'LUXURY_PRICING_NOT_CURRENT', '该定价版本未启用，请核对版本状态后再操作');
 }

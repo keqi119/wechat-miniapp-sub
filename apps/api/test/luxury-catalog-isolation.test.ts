@@ -32,7 +32,7 @@ test('mixed catalog preserves valid pagination and separates missing scene stock
  const imageQueries:any[]=[];
  const imageReads:string[]=[];
  const samplePhoto=(coverFileId:string)=>({vin:stock.vin,coverFileId});
- const tx={mainCarOfferVersion:{groupBy:async()=>rows.map(r=>({offerId:r.id,_max:{version:1}})),count:async({where}:any)=>where.version?0:rows.length,
+ const tx={luxuryModelAlbum:{findMany:async()=>[]},mainCarOfferVersion:{groupBy:async()=>rows.map(r=>({offerId:r.id,_max:{version:1}})),count:async({where}:any)=>where.version?0:rows.length,
  findMany:async({skip=0,take}:any)=>rows.slice(skip,take===undefined?undefined:skip+take),findFirst:async({where}:any)=>rows.find(r=>r.id===where.id)},
  product:{findUnique:async()=>({luxuryPricingModelId:null})},productVersion:{findUnique:async()=>product},
  modelDefinition:{findMany:async(query:any)=>{

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { offerPriceIsCurrent } from '../src/luxury-maincar/offers';
+import { requireCurrentLuxuryPricingVersion } from '../src/products/model-pricing';
 import { command, JourneyHarness } from './seven-module-journey-fixtures';
 
 function pricing(modelDefinitionId: string, name: string, scarceVehicle: boolean) {
@@ -73,7 +75,26 @@ test('同一车型的并发建价仅注册一个家族，价格版本可追加�
     assert.equal(historic.status, firstPublished.status);
     assert.equal(historic.scarceVehicle, false);
     assert.equal(historic.monthlyFeeAmount, 3050000);
+    const enabled = (id: string) => offerPriceIsCurrent(h.db, {productVersionId:id});
+    assert.equal(await enabled(first.id), true, 'Publishing a new price must not invalidate the existing offer');
+    await requireCurrentLuxuryPricingVersion(h.db, historic);
+    assert.equal(await enabled(second.id), true);
+    const manual = { ...command(firstPublished.revision), reason:'只暂停原版' };
+    const stop = path+'/versions/'+first.id+'/suspend';
+    const suspended = await h.post(stop, manual);
+    assert.equal((await h.post(stop, manual)).revision, suspended.revision, 'A repeated command has one effect');
+    assert.equal(await enabled(first.id), false);
+    assert.equal(await enabled(second.id), true);
+    await assert.rejects(requireCurrentLuxuryPricingVersion(h.db, historic),
+      (error: any) => error.getResponse()?.error?.code === 'LUXURY_PRICING_NOT_CURRENT');
+    const restore = path+'/versions/'+first.id+'/resume';
+    await h.reject(restore, { ...command(firstPublished.revision), reason:'过期操作' }, h.maker, 'REVISION_CONFLICT');
+    await h.post(restore, { ...command(suspended.revision), reason:'恢复原版' });
+    assert.equal(await enabled(first.id), true);
+    assert.equal((await h.get(path)).currentPricingVersionId, second.id, 'Restoring an older price does not choose it for display');
     await h.post(path+'/versions/'+second.id+'/suspend', { ...command(secondPublished.revision), reason: '合成验收暂停' });
+    assert.equal(await enabled(first.id), true);
+    assert.equal(await enabled(second.id), false);
     assert.equal((await h.get(path)).currentPricingVersionId, null, 'The latest inactive price cannot fall back to an older version');
   } finally {
     await h.close();

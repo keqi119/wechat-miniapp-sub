@@ -58,7 +58,7 @@ test('current pricing excludes drafts and never falls back after the most recent
   assert.equal(currentLuxuryPricingVersionId([first, { ...second, status: 'RETIRED' }]), null);
 });
 
-test('new offers require the exact current registered price and a confirmed normal or scarce choice', async () => {
+test('new offers require an explicitly enabled registered price and a confirmed normal or scarce choice', async () => {
   const tx = {
     product: { findUnique: async () => ({ luxuryPricingModelId: 'one-model' }) },
     productVersion: { findFirst: async () => ({ id: 'current', status: 'PUBLISHED' }) },
@@ -98,14 +98,28 @@ test('new pricing requires a concrete model year, with an existing pricing confl
 });
 
 
-test('existing retail eligibility blocks a replaced price and can still read a published unregistered legacy source', async () => {
+test('existing retail eligibility follows manual status even after a newer price is released', async () => {
   const current = { ...base, productId: 'family', id: 'current', status: 'PUBLISHED' };
   const registered = {
     product: { findUnique: async () => ({ luxuryPricingModelId: 'one-model' }) },
     productVersion: { findFirst: async () => ({ id: 'current', status: 'PUBLISHED' }) },
   };
+  const earlier = { ...current, id: 'earlier-issued', scarceVehicle: false };
+  registered.productVersion.findFirst = async (...args: any[]) => {
+    const { where } = args[0];
+    assert.equal(where.businessKind, 'LUXURY_MAINCAR');
+    assert.equal(where.productId, current.productId);
+    return { id: where.id || current.id, status: where.id === 'off' ? 'SUSPENDED' : 'PUBLISHED' };
+  };
   assert.equal(await isCurrentPublishedLuxuryPricingVersion(registered, current), true);
-  assert.equal(await isCurrentPublishedLuxuryPricingVersion(registered, { ...current, id: 'earlier-issued' }), false);
+  assert.equal(await isCurrentPublishedLuxuryPricingVersion(registered, earlier), true);
+  await requireCurrentLuxuryPricingVersion(registered, earlier);
+  assert.equal(await isCurrentPublishedLuxuryPricingVersion(registered, { ...earlier, id: 'off' }), false);
+  await assert.rejects(requireCurrentLuxuryPricingVersion(registered, { ...earlier, id: 'off' }),
+    (error: any) => error.getResponse()?.error?.code === 'LUXURY_PRICING_NOT_CURRENT');
+  for (const status of ['DRAFT', 'RETIRED', 'SUSPENDED']) {
+    assert.equal(await isCurrentPublishedLuxuryPricingVersion(registered, { ...earlier, status }), false);
+  }
   assert.equal(await isCurrentPublishedLuxuryPricingVersion(registered, { ...current, status: 'SUSPENDED' }), false);
   assert.equal(await isCurrentPublishedLuxuryPricingVersion(registered, { ...current, modelDefinitionIds: ['other-model'] }), false);
   const legacy = { product: { findUnique: async () => ({ luxuryPricingModelId: null }) } };
