@@ -63,7 +63,7 @@ async function cooperation(tx:any,vehicleId:string,at:Date):Promise<CooperationO
  if(legacy?.status!=='APPROVED'||!legacy.reviewedBy||!legacy.reviewedAt||!owner||owner.status==='SUSPENDED'||owner.cooperationMode==='SIMPLE')return null;
  return{id:owner.id,name:owner.name,source:'LEGACY_OWNER_BINDING'};
 }
-async function ownerVehicleIds(tx:any,ownerId:string,at:Date){
+export async function ownerVehicleIds(tx:any,ownerId:string,at:Date){
  const [simple,legacy]=await Promise.all([tx.partnerAgreementVehicle.findMany({where:{ownerId},select:{vehicleId:true}}),tx.ownerVehicle.findMany({where:{ownerId,status:'APPROVED'},select:{vehicleId:true}})]);
  const ids:string[]=[];
  for(const vehicleId of new Set<string>([...simple,...legacy].map(row=>row.vehicleId))){if((await cooperation(tx,vehicleId,at))?.id===ownerId)ids.push(vehicleId);}

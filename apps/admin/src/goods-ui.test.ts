@@ -18,7 +18,7 @@ test('actual goods workspace creates drafts, explicitly publishes, handles confl
   try{browser=await chromium.launch({headless:true});}catch(error){if(!(error instanceof Error)||!error.message.includes("Executable doesn't exist"))throw error;browser=await chromium.launch({channel:'chrome',headless:true});}
   const page=await browser.newPage({viewport:{width:1440,height:900}}),requests:string[]=[],mutations:{path:string;body:any}[]=[],errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
   let role='OPERATIONS',permissions=['goods.read','goods.write','vehicles.read','products.read','plans.read','plans.write'],conflict=true;
-  const vehicle={id:'car-1',title:'本地合成车辆',vin:'LTEST000000000001',plateNumber:'沪QA0001',status:'PUBLISHED'};
+  const vehicle={id:'car-1',powertrainType:'PURE_ELECTRIC',title:'本地合成车辆',vin:'LTEST000000000001',plateNumber:'示例甲',status:'PUBLISHED'};
   const version={id:'version-2',productId:'product-1',version:2,name:'城市订阅',status:'PUBLISHED',businessKind:'STANDARD_SUBSCRIPTION',vehicleIds:['car-1'],modelDefinitionIds:[]};
   const plan={id:'plan-1',name:'城市订阅',months:12,monthlyFeeAmount:123456,mileagePerMonthKm:1500,excessMileagePriceAmount:150,energyDescription:'充换电自付',conditions:'本地合成条款',benefits:['合同期内换车一次']};
   let goods={id:'good-1',vehicleId:vehicle.id,productVersionId:version.id,subscriptionPlanId:plan.id,revision:0,status:'DRAFT',visible:true,recommended:false,sortOrder:0,source:'EXPLICIT',vehicle,productVersion:version,plan};
@@ -30,7 +30,7 @@ test('actual goods workspace creates drafts, explicitly publishes, handles confl
     if(path==='/admin/goods'){assert.equal(body.revision,0);assert.equal(body.productVersionId,version.id);assert.equal(body.status,undefined);goods={...goods,revision:1};json=projectedGoods();}
     else if(path.endsWith('/publish')&&conflict){conflict=false;goods={...goods,revision:2};status=409;json={error:{code:'REVISION_CONFLICT',message:'商品已被其他同事更新，请重新核对'}};}
     else {assert.equal(body.revision,goods.revision);goods={...goods,...(req.method()==='PATCH'?{visible:body.visible,recommended:body.recommended,sortOrder:body.sortOrder}:{}),revision:goods.revision+1,status:path.endsWith('/publish')?'PUBLISHED':path.endsWith('/withdraw')?'WITHDRAWN':goods.status};json=projectedGoods();}
-   }else if(path==='/admin/goods')json={items:[projectedGoods()],total:1,page:1,pageSize:12};
+   }else if(path==='/admin/goods')json=url.searchParams.get('shelf')==='ELECTRIC'?{shelf:'ELECTRIC',groupBy:'vehicle',items:[{vehicleId:vehicle.id,vehicle,slots:[projectedGoods()]}],total:1,page:1,pageSize:12}:{items:[projectedGoods()],total:1,page:1,pageSize:12};
    else if(path==='/admin/goods/good-1')json=projectedGoods();
    else if(path==='/admin/goods/good-1/publish-readiness')json=publicationReadyFixture(vehicle.id,0,goods);
    else if(/^\/admin\/vehicles\/[^/]+\/photos\/publication-photo$/.test(path))return route.fulfill({contentType:'image/png',body:publicationPhoto});
@@ -42,7 +42,7 @@ test('actual goods workspace creates drafts, explicitly publishes, handles confl
    else if(path==='/admin/plans/plan-1')json=plan;
    await route.fulfill({status,contentType:'application/json',body:JSON.stringify(json)});
   });
-  await page.goto(origin+'/#goods');await expect(page.getByRole('heading',{name:'车辆基本套餐',exact:true})).toBeVisible();
+  await page.goto(origin+'/#goods');await expect(page.getByRole('heading',{name:'电车商品',exact:true})).toBeVisible();
   await expect(page.getByText('¥1,234.56',{exact:true}).first()).toBeVisible();assert.equal(requests.some(p=>p.startsWith('/admin/products')||p.startsWith('/admin/vehicles')),false);
   await page.getByRole('button',{name:'新增商品',exact:true}).click();await page.getByLabel('车辆', {exact:true}).selectOption(vehicle.id);await page.getByLabel('产品版本',{exact:true}).selectOption(version.id);
   assert.equal(await page.getByLabel('产品版本',{exact:true}).locator('option').filter({hasText:'不可选'}).count(),0);
@@ -55,7 +55,7 @@ test('actual goods workspace creates drafts, explicitly publishes, handles confl
   const edit=mutations.find(m=>m.path==='/admin/goods/good-1')!;assert.equal(edit.body.vehicleId,undefined);assert.equal(edit.body.productVersionId,undefined);assert.equal(edit.body.monthlyFeeAmount,undefined);assert.equal(edit.body.source,undefined);assert.equal(edit.body.visible,false);
   await page.getByRole('button',{name:'下架产品方案',exact:true}).click();await page.getByLabel('操作说明',{exact:true}).fill('本地核对下架');await page.getByRole('button',{name:'确认下架产品方案',exact:true}).click();await expect(page.getByText('方案已下架',{exact:true}).first()).toBeVisible();
   requests.length=0;await page.goto(origin+'/?legacy#plans');await expect(page.getByRole('heading',{name:'兼容套餐入口已停用',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'新增套餐',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'编辑套餐',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'启用套餐',exact:true})).toHaveCount(0);assert.equal(requests.some(p=>p.startsWith('/admin/plans')),false);
-  permissions=['goods.read'];requests.length=0;await page.goto(origin+'/?readonly#goods');await expect(page.getByRole('heading',{name:'车辆基本套餐',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'新增商品',exact:true})).toHaveCount(0);assert.equal(requests.some(p=>p.startsWith('/admin/products')||p.startsWith('/admin/vehicles')),false);
+  permissions=['goods.read'];requests.length=0;await page.goto(origin+'/?readonly#goods');await expect(page.getByRole('heading',{name:'电车商品',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'新增商品',exact:true})).toHaveCount(0);assert.equal(requests.some(p=>p.startsWith('/admin/products')||p.startsWith('/admin/vehicles')),false);
   const shots=fileURLToPath(new URL('../../../../reports/ui/',import.meta.url));await mkdir(shots,{recursive:true});await page.screenshot({path:shots+'goods-desktop.png',fullPage:true});await page.setViewportSize({width:390,height:844});await expect(page.locator('.inherited-admin-sider-inner')).toHaveAttribute('aria-hidden','true');await expect.poll(async()=>{const box=await page.locator('.inherited-admin-sider').boundingBox();return box?box.x+box.width:0;}).toBeLessThanOrEqual(0.5);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:shots+'goods-mobile.png',fullPage:true});
   for(const deniedRole of ['FINANCE','SUPPORT','OPERATIONS']){role=deniedRole;permissions=deniedRole==='OPERATIONS'?['products.read']:['*'];requests.length=0;await page.goto(origin+'/?denied='+role+'#goods');await expect(page.getByRole('heading',{name:'当前账号无权访问此模块'})).toBeVisible();assert.equal(requests.some(p=>p.startsWith('/admin/goods')),false);}
   assert.deepEqual(errors,[]);
