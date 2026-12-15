@@ -1,4 +1,5 @@
 import {useCallback} from 'react';
+import {DrawMaturity} from './draw-maturity';
 import {api} from '../core';
 import {ErrorNotice} from '../ui';
 import {useRead} from './workspace';
@@ -114,6 +115,7 @@ export function DrawBalance({v,reload}:{v:DrawLedger;reload:()=>void}){
     <span>{m.readingPending?'尚有读数待核对':'读数齐全'}</span>
    </li>)}
   </ol>}
+  {['EXPIRED','USED'].includes(b.state)&&<DrawMaturity key={v.orderId} orderId={v.orderId} refreshKey={b.asOf}/>}
   <ExpiryHistory v={v}/>
   <p>累计使用 30 天为一个订阅月。换车不重置当月里程，恢复用车先接续已付余额。</p>
   <p className="draw-ledger-dates"><span>核对时间（北京时间）</span><span>{stamp(b.asOf)}</span></p>

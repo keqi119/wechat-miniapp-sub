@@ -164,6 +164,17 @@ function createBlindBoxAllocationApi(config, request, platform) {
       typeof row.readAt==='string'&&Number.isSafeInteger(Date.parse(row.readAt)));
     return Date.parse(row.readAt);
   }
+  async function drawMaturity(id,input){
+    check(typeof id==='string'&&/^[\w-]{1,128}$/.test(id));
+    const path=base+'orders/'+pathId(id)+'/maturity';
+    if(input===undefined)return call('GET',path);
+    const {action,revision:r,sourceHash,idempotencyKey,note,confirmed}=input;
+    const accept=action==='ACCEPT';
+    check(revision(r)&&r>=2&&sha256(sourceHash)&&text(idempotencyKey)&&idempotencyKey.length>=8&&idempotencyKey.length<=128&&
+      Object.keys(input).every(k=>['action','revision','sourceHash','idempotencyKey',accept?'confirmed':'note'].includes(k))&&
+      (accept?confirmed===true:action==='OBJECT'&&text(note)&&note.length<=800));
+    return call('POST',path,{action,revision:r,sourceHash,idempotencyKey,...(accept?{confirmed:true}:{note:note.trim()})});
+  }
   async function drawAdvance(id,input){
     check(typeof id==='string' && /^[\w-]{1,128}$/.test(id));
     const path=base+'orders/'+pathId(id)+'/advance';
@@ -191,6 +202,6 @@ function createBlindBoxAllocationApi(config, request, platform) {
       (action==='WITHDRAW'||action==='REQUEST'&&Number.isSafeInteger(plannedAt)&&text(location)&&typeof scarce==='boolean'));
     return call('POST',path,{action,revision:r,sourceHash,idempotencyKey,...(action==='REQUEST'?{plannedAt,location,scarce}:{})});
   }
-  return {readDrawExpiry,getDrawServiceMonths,drawResume,drawAdvance,drawPause:(id,p)=>period(id,p),drawStay:(id,p)=>period(id,p,true),designationOrders,designationRequest,getDrawNotices:inbox,getRotationNotices:async()=>(await inbox()).items,getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
+  return {drawMaturity,readDrawExpiry,getDrawServiceMonths,drawResume,drawAdvance,drawPause:(id,p)=>period(id,p),drawStay:(id,p)=>period(id,p,true),designationOrders,designationRequest,getDrawNotices:inbox,getRotationNotices:async()=>(await inbox()).items,getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
 }
 module.exports={createBlindBoxAllocationApi};

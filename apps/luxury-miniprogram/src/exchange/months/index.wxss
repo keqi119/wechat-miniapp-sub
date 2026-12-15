@@ -96,3 +96,15 @@
 .note-copy{padding-bottom:24rpx;color:#dadbdd;font:400 max(14px,28rpx)/1.9 system-ui,sans-serif}
 .note-end{flex-wrap:wrap;margin-top:18rpx}
 .journal .note-read,.journal .note-read[disabled]{width:auto;padding:0 0 0 12rpx;font-size:max(14px,27rpx);white-space:nowrap}
+
+.final-sheet{padding:38rpx 0 12rpx;border-top:1rpx solid #3b3d3e;margin-top:34rpx;font-variant-numeric:tabular-nums}
+.final-amount{display:flex;flex-direction:column;gap:8rpx;margin-top:26rpx;color:#dfdfe1;font:400 max(14px,27rpx)/1.45 system-ui,sans-serif}
+.final-amount text:last-child{font:400 max(31px,68rpx)/1.25 Georgia,serif;color:#faf8f2;overflow-wrap:anywhere}
+.final-copy{margin:17rpx 0 22rpx;font:400 max(14px,27rpx)/1.8 system-ui,sans-serif;color:#c1c4c8;white-space:pre-wrap;word-break:break-word}
+.final-list .pair{display:flex;justify-content:space-between;align-items:baseline;gap:16rpx;flex-wrap:wrap;padding:9rpx 0;border:none}
+.final-list .pair.final-group{border-top:1rpx solid #323537;margin-top:16rpx;padding-top:26rpx}
+.final-list .pair text:last-child{max-width:100%;color:#faf9f6;margin-left:auto}
+.final-list .final-copy:first-of-type{color:#f2dfbc}
+.final-actions{margin:36rpx auto 4rpx}
+.final-field{width:100%;box-sizing:border-box;padding:24rpx;border:1rpx solid #64676a;border-radius:16rpx;height:190rpx;color:#faf9f6;background:#17191b;margin-bottom:24rpx;font:400 max(15px,30rpx)/1.7 system-ui,sans-serif}
+.journal .final-actions button{min-height:44px}

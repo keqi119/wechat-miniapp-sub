@@ -1,5 +1,7 @@
 /** Only these financial subroutes inherit settlement grants under /luxury. */
 export function luxuryFinanceRoute(path:string,method:string){
+ if(['GET','HEAD'].includes(method)&&/^\/admin\/luxury\/blind-box\/orders\/[^/]+\/maturity\/files\/[^/]+\/?$/.test(path))return true;
+ if(['GET','HEAD','POST'].includes(method)&&/^\/admin\/luxury\/blind-box\/orders\/[^/]+\/maturity\/?$/.test(path))return true;
  if(['GET','HEAD'].includes(method)&&/^\/admin\/luxury\/subscriptions\/[^/]+\/confirmation-forms(?:\/[^/]+\/pdf)?\/?$/.test(path))return true;
  if(['GET','HEAD'].includes(method)&&/^\/admin\/luxury\/subscriptions\/[^/]+\/(?:recoveries|customer-charges(?:\/[^/]+\/files\/[^/]+)?)\/?$/.test(path))return true;
  if(method==='POST'&&/^\/admin\/luxury\/subscriptions\/[^/]+\/customer-charges(?:\/[^/]+\/(?:review|resolve|resolve-review|execute))?\/?$/.test(path))return true;

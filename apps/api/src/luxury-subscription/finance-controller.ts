@@ -1,3 +1,4 @@
+import {readMaturity,changeMaturity,maturityFile} from '../luxury-blindbox/maturity-service';
 import {readCustomerClaims,proposeCustomerClaim,commandCustomerClaim,claimEvidenceFile} from './customer-claims';
 import {readRecoveries,proposeRecovery,reviewAndCompleteRecovery} from './recovery';
 import {respondOrResolveSubscriptionSettlement} from './finance-settlement';
@@ -27,6 +28,27 @@ async function recoveryStaff(tx:any,req:any){const actor=await requireCurrentSta
 @Controller()
 export class LuxurySubscriptionFinanceController{
  constructor(@Inject(Db)private db:Db){}
+
+ @Get('admin/luxury/blind-box/orders/:orderId/maturity')
+ maturityRead(@Param('orderId')id:string,@Req()req:any){
+  return this.db.serial(async tx=>readMaturity(tx,id,{staff:await staff(tx,req)}));
+ }
+ @Get('admin/luxury/blind-box/orders/:orderId/maturity/files/:fileId')
+ async maturityEvidence(@Param('orderId')id:string,@Param('fileId')fileId:string,@Req()req:any,@Res()res:any){
+  return streamFile(await this.db.serial(async tx=>maturityFile(tx,id,fileId,await staff(tx,req))),res);
+ }
+ @Post('admin/luxury/blind-box/orders/:orderId/maturity')
+ manageMaturity(@Param('orderId')id:string,@Req()req:any,@Body()body:unknown){
+  return this.db.serial(async tx=>changeMaturity(tx,id,{staff:await staff(tx,req,true)},body));
+ }
+ @Get('customer/luxury/blind-box/orders/:orderId/maturity')
+ customerMaturity(@Param('orderId')id:string,@Req()req:any){
+  return this.db.serial(async tx=>readMaturity(tx,id,{customer:await customerScope(tx,req)}));
+ }
+ @Post('customer/luxury/blind-box/orders/:orderId/maturity')
+ respondMaturity(@Param('orderId')id:string,@Req()req:any,@Body()body:unknown){
+  return this.db.serial(async tx=>changeMaturity(tx,id,{customer:await customerScope(tx,req)},body));
+ }
 
  @Get('admin/luxury/subscriptions/:orderId/customer-charges') claims(@Param('orderId')o:string,@Req()r:any){return this.db.serial(async tx=>readCustomerClaims(tx,o,await staff(tx,r)));}
  @Get('customer/luxury/subscriptions/:orderId/customer-charges') customerClaims(@Param('orderId')o:string,@Req()r:any){return this.db.serial(async tx=>readCustomerClaims(tx,o,await customer(tx,r,o)));}

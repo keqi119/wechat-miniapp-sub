@@ -1,5 +1,12 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 新版抽卡最低付费与保证金核对 1.4.38
+
+- `GET /admin/luxury/blind-box/orders/:id/maturity` 需要豪车结算读权限。仅适用 `BLIND_BOX_FLEX_30D_V1`。实际交车、实际收车、暂停履行、已付月份或保证金凭据不能对应时，返回待核对项目或拒绝报价。履行中、未实际收回、续费未结或其他账务未清时不得据此提交。
+- 同路径 `POST` 需要财务或管理员的豪车结算写权限和交易开关。所有写命令传 `action, revision, sourceHash, idempotencyKey`，串行核对来源及版本。初核 `PROPOSE` 加核定类型 `cause`（`FULFILLED`、`CUSTOMER`、`SUPPLIER`、`RELEASED`）、免计金额 `excludedFen`、对客说明 `note`、1 至 6 份 `evidenceFileIds`。收车异常或到期失效且缺少提醒时不直接归责客户。另一位工作人员 `REVIEW` 后才向本人展示并通知。确认前 `WITHDRAW` 须注明 `note`。同一订单下 `GET maturity/files/:fileId` 校验当前凭据、归属、文件摘要与读权限。
+- `GET /customer/luxury/blind-box/orders/:id/maturity` 限本小程序及订单本人。仅提供核对所需收支、时长与说明，不下发后台人员、附件、交易流水号及审核记录。客户主动 `POST` 同一路径，确认用 `ACCEPT` 和 `confirmed:true`，异议用 `OBJECT` 和 `note`。异议后须重新初核、独立复核，旧确认失效。打开页面、读取提醒均无确认效力。
+- 金额为整数分。差额取签约月费三倍减去已付订阅费后的非负数，再扣已核实免计。保证金实收扣除既往冲抵、实退与预留后才可用于本次补差。未用时长和其中已付时长分别展示。此版仅核对明细，未发起真实冲抵、补账或退款。
+
 ## 随机抽卡的到期提醒与查看记录 1.4.37
 
 - `GET /api/customer/luxury/blind-box/orders/:id/segments` 和对应的 `/api/admin/...` 仅为累计 30 天计月的新签抽卡订单增加 `expiryNotices[]`。每行包含 `notificationId,stage,title,content,sentAt,readAt,expiresAt,totalLeftMs,paidLeftMs`，时间和时长均为毫秒，未读为 `readAt:null`。按发送时间降序，保留发送当时的余额。当前余额只读 `balance`。客户仅可查看本小程序本人的订单。运营仍需原有读取权限。

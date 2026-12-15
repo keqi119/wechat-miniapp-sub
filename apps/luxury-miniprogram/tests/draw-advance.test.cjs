@@ -133,6 +133,92 @@ test('receipt rechecks notification, app transport, resource and order before sh
  assert.equal(calls.length,2);
 });
 
+function sampleMaturity(){
+ const day=86400000,firstAt=Date.parse('2027-01-31T09:00:00+08:00'),expiresAt=Date.parse('2028-01-31T09:00:00+08:00');
+ const amounts={months:3,paidMonths:2,monthlyFen:120003,usedMs:40*day,expiredMs:50*day,paidExpiredMs:20*day,
+  minimumFen:360009,paidRentFen:240006,outstandingFen:120003,excludedFen:60001,chargeFen:60002,
+  depositFen:200000,depositReceivedFen:200000,priorAppliedFen:5000,priorReservedFen:10000,priorReturnedFen:0,
+  availableFen:185000,depositUseFen:60002,refundFen:124998,balanceDueFen:0};
+ return {revision:2,sourceHash:'c'.repeat(64),state:'PRESENTED',termState:'EXPIRED',actions:['ACCEPT','OBJECT'],
+  cause:'SUPPLIER',firstAt,expiresAt,receivedAt:firstAt+40*day,amounts,
+  note:'已核实供车中断，按确认记录免计部分费用。',customerNote:''};
+}
+function closedLedger(){
+ const row=expiryLedger();
+ Object.assign(row.balance,{state:'EXPIRED',asOf:row.expiresAt,earliestResumeAt:null,expiredMs:50*86400000,
+  totalLeftMs:0,paidLeftMs:0,minimumShortfallMonths:1});
+ row.expired=true;row.segments[0].state='EXPIRED';
+ return row;
+}
+test('only reviewed R5 statements show expired vs prepaid time; inconsistent evidence fails closed',()=>{
+ const row=closedLedger(),sample=sampleMaturity();
+ const view=model.maturityView(row,sample);
+ assert.equal(view.accept,true);
+ assert.equal(view.paidTime,'20 天');
+ assert.equal(view.expired,'50 天');
+ assert.match(view.refund,/1,249.98/);assert.match(view.charge,/600.02/);
+ for(const patch of [{chargeFen:60001},{depositUseFen:0},{expiredMs:0},{paidExpiredMs:0},{refundFen:1000},{minimumFen:42},
+  {paidMonths:1},{priorReservedFen:0},{depositReceivedFen:1},{balanceDueFen:0.5}]){
+  assert.throws(()=>model.maturityView(row,{...sample,amounts:{...sample.amounts,...patch}}));
+ }
+ for(const patch of [{state:'WAITING'},{actions:['REVIEW']},{state:'ACCEPTED'},{customerId:'c'}, {firstAt:sample.firstAt+1},
+  {expiresAt:sample.expiresAt-1},{note:1},{sourceHash:'x'}]){
+  assert.throws(()=>model.maturityView(row,{...sample,...patch}));
+ }
+ const wait=model.maturityView(row,{...sample,state:'WAITING',note:'',cause:null,actions:[],amounts:null});
+ assert.ok(!wait.accept&&!wait.refund);
+ assert.throws(()=>model.maturityView(drawLedger(),sample));
+});
+test('read-only on arrival, explicit objection or confirmation targets one reviewed version, never a payment',async()=>{
+ for(const action of ['OBJECT','ACCEPT']){
+  const {page,nav,service}=instance(),row=closedLedger(),posts=[];
+  service.getDrawServiceMonths=async()=>row;
+  let current=sampleMaturity();
+  service.drawMaturity=async(id,cmd)=>{
+   assert.equal(id,'sub-01');
+   if(cmd){
+    posts.push(cmd);
+    current={...current,revision:3,state:action==='ACCEPT'?'ACCEPTED':'OBJECTED',actions:[],customerNote:cmd.note||''};
+   }
+   return current;
+  };
+  await page.onShow();assert.equal(posts.length,0);
+  assert.equal(page.data.sheet.accept,true);
+  if(action==='OBJECT'){
+   await page.objectSheet();assert.equal(posts.length,0);
+   page.inputObjection({detail:{value:'  请核对收到车辆的时间  '}});
+  }
+  const submit=()=>action==='ACCEPT'?page.acceptSheet():page.objectSheet();
+  await Promise.all([submit(),submit()]);await submit();
+  assert.equal(posts.length,1);assert.equal(posts[0].action,action);
+  assert.equal(posts[0].amounts,undefined);assert.equal(posts[0].revision,2);assert.equal(posts[0].sourceHash,'c'.repeat(64));
+  assert.ok(posts[0].idempotencyKey.length>=8);
+  if(action==='ACCEPT')assert.equal(posts[0].confirmed,true);
+  else assert.equal(posts[0].note,'请核对收到车辆的时间');
+  assert.equal(page.data.sheet.state,current.state);
+  assert.ok(!page.data.sheet.accept);assert.deepEqual(nav,[]);
+  page.onHide();assert.equal(page.data.sheet,null);
+ }
+ const {page,change,service}=instance();
+ service.getDrawServiceMonths=async()=>closedLedger();
+ service.drawMaturity=async()=>sampleMaturity();await page.onShow();
+ change();await page.acceptSheet();assert.equal(page.data.sheet,null);
+});
+test('maturity command transport rejects authority, amount, missing consent and changed identity',async()=>{
+ const calls=[],session={token:'test',customer:{id:'a'},expiresAt:'2099-01-01'};
+ const api=createBlindBoxAllocationApi({apiBase:'https://test.invalid',storageKey:'luxury'},
+  req=>{calls.push(req);req.success({statusCode:200,data:sampleMaturity()});},{getStorageSync:()=>session});
+ const cmd={revision:2,sourceHash:'c'.repeat(64),idempotencyKey:'confirm-1',action:'ACCEPT',confirmed:true};
+ await api.drawMaturity('sub-01');await api.drawMaturity('sub-01',cmd);
+ assert.equal(calls[0].method,'GET');assert.equal(calls[1].method,'POST');
+ assert.equal(calls[0].url,'https://test.invalid/api/customer/luxury/blind-box/orders/sub-01/maturity');
+ for(const patch of [{action:'PROPOSE'},{confirmed:false},{chargeFen:1},{revision:1.5},{action:'OBJECT',note:' '}]){
+  await assert.rejects(api.drawMaturity('sub-01',{...cmd,...patch}));
+ }
+ await assert.rejects(api.drawMaturity('../other'));session.token='';await assert.rejects(api.drawMaturity('sub-01',cmd));
+ assert.equal(calls.length,2);
+});
+
 function instance(){
  let page,owner='owner',calls=0;
  const nav=[];

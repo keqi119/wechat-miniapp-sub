@@ -1,13 +1,13 @@
 const service=require('../../services/index');
 const {go,confirm}=require('../../utils/page');
-const {calendar,markRead,nextMonth,checkedBill,pauseView,resumeView,selectPause}=require('./model');
-const empty={openNotice:'',marking:'',noticeError:'',resume:null,resumeError:'',resumeInvalid:false,placeMissing:false,place:'',pause:null,pauseError:'',pauseInvalid:false,advance:null,busy:false,advanceError:'',view:null,openMonth:0,error:'',login:false};
+const {maturityView,calendar,markRead,nextMonth,checkedBill,pauseView,resumeView,selectPause}=require('./model');
+const empty={sheet:null,sheetError:'',asking:false,objection:'',hasNote:false,sheetExpanded:false,openNotice:'',marking:'',noticeError:'',resume:null,resumeError:'',resumeInvalid:false,placeMissing:false,place:'',pause:null,pauseError:'',pauseInvalid:false,advance:null,busy:false,advanceError:'',view:null,openMonth:0,error:'',login:false};
 Page({
  data:{...empty,loading:true},
  onLoad(query){this.orderId=query?.orderId;this.focusPause=query?.mode==='pause';this.serial=0;},
  onShow(){this.visible=true;return this.reload();},
- onHide(){this.resumeIntent=null;this.pauseIntent=null;this.intent=null;this.visible=false;this.serial++;this.owner=null;this.setData({...empty,loading:true});},
- onUnload(){this.visible=false;this.serial++;this.owner=null;},
+ onHide(){this.proposal=null;this.resumeIntent=null;this.pauseIntent=null;this.intent=null;this.visible=false;this.serial++;this.owner=null;this.setData({...empty,loading:true});},
+ onUnload(){this.proposal=null;this.visible=false;this.serial++;this.owner=null;},
  current(){
   if(this.owner&&this.owner===service.blindBoxRequestOwner())return true;
   this.owner=null;
@@ -17,7 +17,7 @@ Page({
  async reload(){
   if(!this.visible)return;
   const seq=++this.serial,owner=service.blindBoxRequestOwner();
-  this.resumeIntent=null;this.pauseIntent=null;this.intent=null;this.owner=owner;
+  this.proposal=null;this.resumeIntent=null;this.pauseIntent=null;this.intent=null;this.owner=owner;
   if(!owner){this.setData({...empty,loading:false,login:true,error:'登录后可查看本单用车记录。'});return;}
   if(!this.orderId){this.setData({...empty,loading:false,error:'请从抽卡与轮换进入本单。'});return;}
   this.setData({...empty,loading:true});
@@ -27,13 +27,60 @@ Page({
    if(!active())return;
    const view=calendar(response);
    this.setData({view,loading:false,openMonth:view.focus,openNotice:view.historyOnly?'':view.reminders?.find(row=>!row.read)?.id||''});
-   await Promise.all([view.needsAdvance?this.loadAdvance(view,active):null,
+   await Promise.all([view.flex&&['EXPIRED','USED'].includes(view.state)?this.loadSheet(response,active):null,
+    view.needsAdvance?this.loadAdvance(view,active):null,
     view.flex&&['ACTIVE','PAUSED','RETURNED'].includes(view.state)?this.loadPause(active):null,
     view.flex&&view.state==='PAUSED'?this.loadResume(active):null]);
   }catch(e){
    if(!active())return;
    this.setData({...empty,loading:false,error:e?.statusCode===404?'未找到这笔用车记录，请返回订单核对。':'暂时无法核对用车记录，请重新读取或联系运营。'});
   }
+ },
+ async loadSheet(row,active){
+  try{
+   const response=await service.drawMaturity(this.orderId);
+   if(!active())return;
+   const sheet=maturityView(row,response);
+   this.proposal=sheet.accept?{revision:response.revision,sourceHash:response.sourceHash,row}:null;
+   this.setData({sheet,sheetExpanded:sheet.accept});
+  }catch(e){
+   if(active())this.setData({sheetError:'结算依据暂时无法核对，请重新读取。'});
+  }
+ },
+ toggleSheet(){if(!this.data.busy&&this.current()&&this.data.sheet?.ready)this.setData({sheetExpanded:!this.data.sheetExpanded});},
+ toggleObjection(){if(!this.data.busy&&this.current()&&this.data.sheet?.accept)this.setData({asking:!this.data.asking});},
+ inputObjection(e){
+  if(!this.current()||this.data.busy||!this.data.sheet?.accept)return;
+  const objection=e.detail.value;
+  this.setData({objection,hasNote:!!objection.trim()});
+ },
+ objectSheet(){return this.replySheet('OBJECT');},
+ acceptSheet(){return this.replySheet('ACCEPT');},
+ async replySheet(action){
+  const s=this.data.sheet,p=this.proposal;
+  if(!this.visible||this.data.busy||!s?.accept||!p||!this.current())return;
+  const accept=action==='ACCEPT',note=this.data.objection.trim(),seq=this.serial;
+  if(accept&&this.data.asking||!accept&&(!note||note.length>800))return;
+  const active=()=>this.visible&&seq===this.serial&&this.current();
+  this.setData({busy:true,sheetError:''});
+  try{
+   const title=accept?'确认本单结算明细？':'提交异议？';
+   const body=accept?'应补订阅费 '+s.charge+'，其中保证金冲抵 '+s.use+'。'+
+    (s.hasDue?'还需补交 '+s.due:'拟退保证金 '+s.refund)+'。本次不会付款。':'运营将按你的说明重新核对，当前明细暂停确认。';
+   if(!await confirm(title,body)||!active())return;
+   const result=await service.drawMaturity(this.orderId,{action,revision:p.revision,sourceHash:p.sourceHash,
+    idempotencyKey:'dm-'+p.sourceHash.slice(0,40)+'-'+action,...(accept?{confirmed:true}:{note})});
+   if(!active())return;
+   const next=maturityView(p.row,result);
+   if(result.revision!==p.revision+1||next.state!==(accept?'ACCEPTED':'OBJECTED')||
+     JSON.stringify(next.detail)!==JSON.stringify(s.detail)||s.note!==next.note||!accept&&next.customerNote!==note)throw Error('changed');
+   this.proposal=null;
+   this.setData({sheet:next,asking:false,objection:'',hasNote:false,sheetExpanded:false});
+  }catch(e){
+   if(!active())return;
+   this.proposal=null;
+   this.setData({sheet:null,sheetError:'未能核实处理结果，请重新读取最新明细后核对。'});
+  }finally{if(active())this.setData({busy:false});}
  },
  toggleReminder(event){
   if(!this.visible||this.data.marking||!this.current())return;
