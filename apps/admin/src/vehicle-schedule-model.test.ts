@@ -1,12 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseSchedule,scheduleDay,monthShift,displayDateTime} from './vehicle-schedule-model.ts';
+import {membershipText,parseSchedule,scheduleDay,monthShift,displayDateTime} from './vehicle-schedule-model.ts';
 
 const sample={vehicleId:'car',revision:3,year:2026,asOf:'2026-12-15T01:00:00.000Z',shared:true,
  current:['SCENE'],membership:{main:true,mainPlan:true,electric:false,scene:true,pools:[{name:'测试包',random:false,designated:true}],unverified:false},
  intervals:[{startAt:'2026-12-14T16:00:00.000Z',endAt:'2026-12-15T16:00:00.000Z',kind:'SCENE'},
  {startAt:'2026-12-15T02:00:00.000Z',endAt:'2026-12-15T03:00:00.000Z',kind:'MAINTENANCE'}]};
 const read=(value:unknown)=>parseSchedule(value,'car',3,2026);
+test('model scope is shown separately from a bound plan or current availability',()=>{
+ const row={...sample,shared:false,membership:{...sample.membership,main:false,mainPlan:false,modelScope:true}};
+ const summary=membershipText(read(row)).join(' ');
+ assert.match(summary,/主驾车型范围/);
+ assert.doesNotMatch(summary,/已关联主驾|已配主驾|可交付|可申请/);
+ assert.throws(()=>read({...row,membership:{...row.membership,modelScope:'true'}}));
+ assert.ok(membershipText(read(sample)).includes('已关联主驾商品'));
+});
 test('a luxury exclusion leaves existing uses visible and is not an electric stop',()=>{
  const exclusion={startAt:sample.asOf,endAt:'2026-12-31T16:00:00.000Z',kind:'EXCLUDED'};
  const row=read({...sample,current:['SCENE','EXCLUDED'],intervals:[...sample.intervals,exclusion]});

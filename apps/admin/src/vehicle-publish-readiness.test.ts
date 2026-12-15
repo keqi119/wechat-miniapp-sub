@@ -18,7 +18,7 @@ after(async()=>{await browser?.close();await server?.close();});
 async function fixture(options:{status?:string;disclosure?:string;code?:string;visible?:boolean}={}){
  const page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(6000);page.setDefaultNavigationTimeout(60000);
  const errors:string[]=[],violations:string[]=[],writes:{path:string;body:any}[]=[];let detailReads=0;
- const entity={id:'car',title:'合成激活车辆',vin:'TESTVIN0000000001',plateNumber:'沪A合成',brand:'合成品牌',model:'合成车型',year:2024,city:'上海',status:options.status??'DRAFT',revision:1,mileageKm:1000,conditionDisclosure:options.disclosure??'',reservedOrderId:null,catalogPublished:false};
+ const entity={id:'car',powertrainType:'PURE_ELECTRIC',title:'合成激活车辆',vin:'TESTVIN0000000001',plateNumber:'沪A合成',brand:'合成品牌',model:'合成车型',year:2024,city:'上海',status:options.status??'DRAFT',revision:1,mileageKm:1000,conditionDisclosure:options.disclosure??'',reservedOrderId:null,catalogPublished:false};
  const session={user:{id:'publish-test',username:'本地合成员工',role:'OPERATIONS',permissions:['vehicles.read','vehicles.write','goods.read']},csrfToken:'synthetic-csrf'};
  const good={id:'good',revision:1,status:'PUBLISHED',visible:options.visible??true,recommended:false,sortOrder:0,vehicleId:'car',productVersionId:'version',subscriptionPlanId:'plan',source:'EXPLICIT',vehicle:{id:'car',title:entity.title,status:entity.status,catalogPublished:false},appDisplay:{state:'NOT_VISIBLE',visible:false,available:false,reasons:[{code:'CATALOG_NOT_PUBLISHED',message:'商品尚未上架'}],checkedAt:'2026-11-05T00:00:00Z'},productVersion:{businessKind:'STANDARD_SUBSCRIPTION',id:'version',version:1,name:'合成已发布订阅产品',status:'PUBLISHED'},plan:{id:'plan',name:'合成套餐',months:12,monthlyFeeAmount:439900,mileagePerMonthKm:1500,excessMileagePriceAmount:150,energyDescription:'客户自付',conditions:'合成条款',benefits:[]}};
  await page.addInitScript(()=>{(window as any).publishToastHistory=[];new MutationObserver(()=>{const text=document.querySelector('.toast')?.textContent;if(text)(window as any).publishToastHistory.push(text);}).observe(document,{childList:true,subtree:true,characterData:true});});
@@ -32,6 +32,7 @@ async function fixture(options:{status?:string;disclosure?:string;code?:string;v
    if(path==='/admin/vehicles')return route.fulfill({json:{items:[entity],total:1,page:1,pageSize:12}});
    if(path==='/admin/vehicles/car'){detailReads++;return route.fulfill({json:entity});}
    if(path==='/admin/goods')return route.fulfill({json:{items:[good],total:1,page:1,pageSize:20}});
+   if(path==='/admin/vehicles/car/schedule')return route.fulfill({json:{year:Number(url.searchParams.get('year')),asOf:url.searchParams.get('year')+'-01-03T01:00:00.000Z',current:[],vehicleId:entity.id,revision:entity.revision,intervals:[],membership:null,shared:null}});
    if(path==='/admin/vehicles/car/publish-readiness'){const result=publicationReadyFixture('car',entity.revision);if(!entity.conditionDisclosure.trim()){result.ready=false;result.checks[result.checks.findIndex(check=>check.key==='CONDITION')]={...result.checks[result.checks.findIndex(check=>check.key==='CONDITION')],passed:false,messages:['请完善基础车况判断'] as string[]};}return route.fulfill({json:result});}
    if(path==='/admin/vehicles/car/catalog/readiness'){const result=publicationReadyFixture('car',entity.revision);if(!entity.conditionDisclosure.trim()){result.ready=false;result.checks[result.checks.findIndex(check=>check.key==='CONDITION')]={...result.checks[result.checks.findIndex(check=>check.key==='CONDITION')],passed:false,messages:['请完善基础车况判断'] as string[]};}const activated=entity.status==='PUBLISHED';return route.fulfill({json:{...result,catalogPublished:false,vehicleActivated:activated,publishedPlanCount:1,ready:result.ready&&activated,blockers:activated?[]:[{code:'VEHICLE_NOT_ACTIVATED',message:'车辆未激活'}]}});}
    if(path==='/admin/vehicles/car/photos')return route.fulfill({json:{vehicleId:'car',vehicleRevision:entity.revision,coverFileId:null,mediaFileIds:[],items:[]}});
@@ -46,8 +47,13 @@ async function fixture(options:{status?:string;disclosure?:string;code?:string;v
   }
   violations.push(request.method()+' '+path);return route.fulfill({status:404,json:{error:{code:'UNEXPECTED_FIXTURE_ROUTE'}}});
  });
- await page.goto(origin+'/publish.html#vehicles?record=car&view=listing');await expect(page.getByRole('article',{name:'合成已发布订阅产品'})).toBeVisible();
- return{page,entity,errors,violations,writes,detailReads:()=>detailReads};
+ await page.goto(origin+'/publish.html#vehicles?record=car&view=schedule');
+ await expect(page.getByRole('tab',{name:'车辆档期',exact:true})).toHaveAttribute('aria-selected','true');
+ const openDesk=async()=>{
+  await page.getByRole('link',{name:'电车按车管理',exact:true}).click();
+  await expect(page.getByRole('article',{name:'合成已发布订阅产品'})).toBeVisible();
+ };
+ return{page,openDesk,entity,errors,violations,writes,detailReads:()=>detailReads};
 }
 
 for(const code of ['ACTIVATION_REQUIREMENTS','VEHICLE_RESERVED']){
@@ -71,7 +77,7 @@ for(const code of ['REVISION_CONFLICT','VERSION_CONFLICT']){
 }
 for(const status of ['DRAFT','UNPUBLISHED']){
  test(`${status} vehicle does not claim actual App visibility from its published product setting`,{timeout:90000},async()=>{
-  const f=await fixture({status,disclosure:status==='DRAFT'?'   ':'本地合成披露'});try{
+  const f=await fixture({status,disclosure:status==='DRAFT'?'   ':'本地合成披露'});try{await f.openDesk();
    const card=f.page.getByRole('article',{name:'合成已发布订阅产品'});await expect(card.getByText('方案已上架',{exact:true})).toBeVisible();await expect(card).toContainText('展示设置');await expect(card).toContainText('允许展示');await expect(card).not.toContainText('对客可见');await expect(card).toContainText('车辆未激活，当前不在App展示');
    const condition=f.page.locator('[data-publish-check=\"CONDITION\"]');if(status==='DRAFT')await expect(condition).toContainText('待补全');else await expect(condition).toContainText('已完成');
    assert.equal(f.writes.length,0);assert.deepEqual(f.errors,[]);assert.deepEqual(f.violations,[]);if(status==='DRAFT')await f.page.screenshot({path:evidence+'draft-published-product.png',fullPage:true});
@@ -80,14 +86,15 @@ for(const status of ['DRAFT','UNPUBLISHED']){
 }
 for(const visible of [true,false]){
  test(`published vehicle preserves ${visible?'allowed':'hidden'} product display setting without a false missing-disclosure warning`,{timeout:90000},async()=>{
-  const f=await fixture({status:'PUBLISHED',disclosure:'本地合成披露',visible});try{
+  const f=await fixture({status:'PUBLISHED',disclosure:'本地合成披露',visible});try{await f.openDesk();
    const card=f.page.getByRole('article',{name:'合成已发布订阅产品'});await expect(card).toContainText(visible?'允许展示':'隐藏');await expect(card).not.toContainText('车辆未激活');await expect(f.page.getByText('车况披露未填写，请点击“编辑车辆”补充真实车况后再上架。',{exact:true})).toHaveCount(0);assert.equal(f.writes.length,0);assert.deepEqual(f.errors,[]);assert.deepEqual(f.violations,[]);
   }finally{await f.page.close();}
  });
 }
-test('successful vehicle publication clears the cached product notice without remounting or manually refreshing slots',{timeout:90000},async()=>{
+test('round trip through activation refreshes the electric desk without publishing a customer offer',{timeout:90000},async()=>{
  const f=await fixture({code:'SUCCESS',disclosure:'本地合成披露'});try{
-  const card=f.page.getByRole('article',{name:'合成已发布订阅产品'});await expect(card).toContainText('车辆未激活');await f.page.getByRole('button',{name:'激活车辆',exact:true}).click();const form=f.page.locator('.record-form');await form.getByRole('checkbox').check();await form.getByRole('button',{name:'激活车辆',exact:true}).click();
-  await expect(form).toHaveCount(0);await expect(f.page.getByRole('button',{name:'停用车辆',exact:true})).toBeVisible();await expect(card).not.toContainText('车辆未激活');await expect(card.getByText('方案已上架',{exact:true})).toBeVisible();await expect(f.page.getByRole('region',{name:'商品上架控制',exact:true})).toContainText('商品未上架');assert.equal(f.writes.length,1);assert.deepEqual(f.errors,[]);assert.deepEqual(f.violations,[]);
+  await f.openDesk();
+  const card=f.page.getByRole('article',{name:'合成已发布订阅产品'});await expect(card).toContainText('车辆未激活');await f.page.locator('.process-return button').click();await f.page.getByRole('button',{name:'激活车辆',exact:true}).click();const form=f.page.locator('.record-form');await form.getByRole('checkbox').check();await form.getByRole('button',{name:'激活车辆',exact:true}).click();
+  await expect(form).toHaveCount(0);await expect(f.page.getByRole('button',{name:'停用车辆',exact:true})).toBeVisible();await f.openDesk();await expect(card).not.toContainText('车辆未激活');await expect(card.getByText('方案已上架',{exact:true})).toBeVisible();await expect(f.page.getByRole('region',{name:'商品上架控制',exact:true})).toContainText('商品未上架');assert.equal(f.writes.length,1);assert.deepEqual(f.errors,[]);assert.deepEqual(f.violations,[]);
  }finally{await f.page.close();}
 });

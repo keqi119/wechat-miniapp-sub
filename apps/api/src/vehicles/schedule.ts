@@ -27,11 +27,11 @@ async function vehicleMembership(tx:Prisma.TransactionClient,car:Car){
  const mainPlan=enabled.some(x=>x.productVersion.businessKind==='LUXURY_MAINCAR');
  const [offers,packages]=await Promise.all([
   tx.mainCarOfferVersion.findMany({where:{status:'PUBLISHED'},orderBy:[{offerId:'asc'},{version:'desc'}],
-   select:{id:true,offerId:true,version:true,vehicleIds:true,snapshot:true}}),
+   select:{id:true,offerId:true,version:true,vehicleIds:true,snapshot:true,productVersion:{select:{status:true}}}}),
   tx.luxuryBlindBoxPackageVersion.findMany({where:{status:'PUBLISHED'},orderBy:[{packageKey:'asc'},{version:'desc'}],
    select:{packageKey:true,version:true,snapshot:true,snapshotHash:true}}),
  ]);
- let scene=false,main=false,unverified=false;
+ let scene=false,main=false,modelScope=false,unverified=false;
  const seen=new Set<string>();
  for(const row of offers){
   if(seen.has(row.offerId))continue;
@@ -39,6 +39,11 @@ async function vehicleMembership(tx:Prisma.TransactionClient,car:Car){
   const snap=catalogSnapshot(row);
   if(!snap){unverified=true;continue;}
   if(row.vehicleIds.includes(car.id))main=true;
+  // A matching model is not proof of availability. Keep the signed scope,
+  // manual assignment, and current restrictions distinct in the operator view.
+  if(snap.stockMode==='MODEL'&&row.productVersion.status==='PUBLISHED'&&model&&year!=null&&
+     year>=snap.yearMin&&year<=snap.yearMax&&snap.modelDefinitionIds.includes(model)&&
+     snap.models.some(m=>m.id===model&&m.modelYear===year))modelScope=true;
   if(model&&snap.sceneModelDefinitionIds?.includes(model))scene=true;
  }
  const pools:{name:string;random:boolean;designated:boolean}[]=[];
@@ -54,7 +59,7 @@ async function vehicleMembership(tx:Prisma.TransactionClient,car:Car){
    if(random||designated)pools.push({name:snap.name,random,designated});
   }catch{unverified=true;}
  }
- return {electric,mainPlan,main,scene,pools,unverified};
+ return {electric,mainPlan,main,modelScope,scene,pools,unverified};
 }
 
 export async function readVehicleSchedule(tx:Prisma.TransactionClient,actor:StaffActor,id:string,query:unknown,now=new Date()){

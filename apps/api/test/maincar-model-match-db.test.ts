@@ -112,6 +112,12 @@ test('自动匹配只绑定已授权合格实车，首次联合发布按确认�
   const publicOffer=()=>h.get(publicPath+result.id,customer);
   assert.equal((await publicOffer()).canApply,false);
   const later=await add();
+  const schedule=()=>h.get('/admin/vehicles/'+later+'/schedule?year='+new Date(Date.now()+8*3600000).getUTCFullYear());
+  const joined=await schedule();
+  assert.equal(joined.membership.main,false);
+  assert.equal(joined.membership.modelScope,true);
+  assert.equal(joined.membership.mainPlan,false);
+  assert.deepEqual(joined.current,[]);
   const catalog=await publicOffer();
   assert.equal(catalog.canApply,true);
   assert.equal(catalog.snapshotHash,(row.snapshot as any).snapshotHash);
@@ -142,6 +148,9 @@ test('自动匹配只绑定已授权合格实车，首次联合发布按确认�
   const auth='/admin/luxury/inventory/vehicles/'+later+'/supply';
   const grant=await h.get(auth);
   const hidden=await h.post(auth,{...command(grant.revision),vehicleRevision:grant.vehicleRevision,excluded:true,reason:'合成留车'});
+  const heldOut=await schedule();
+  assert.equal(heldOut.membership.modelScope,true);
+  assert.ok(heldOut.current.includes('EXCLUDED'));
   assert.equal((await choices()).items.length,0);
   await h.reject(confirm,input,h.maker,'REVISION_CONFLICT');
   assert.equal(await listings(),0);
@@ -156,6 +165,10 @@ test('自动匹配只绑定已授权合格实车，首次联合发布按确认�
   const application=await h.db.application.findUniqueOrThrow({where:{id:assigned.applicationId}});
   const hold=await h.db.vehicleHold.findUniqueOrThrow({where:{applicationId:application.id}});
   assert.equal(hold.status,'HELD');assert.equal(hold.vehicleId,later);
+  const reserved=await schedule();
+  assert.equal(reserved.membership.mainPlan,true);
+  assert.equal(reserved.membership.modelScope,true);
+  assert.ok(reserved.current.includes('HELD'));
   assert.equal((application.mainCarSnapshot as any).vehicleIds.includes(later),false);
   const quote=await h.get('/admin/applications/'+application.id+'/final-plan-defaults');
   assert.equal(quote.source.productVersionId,next.id);

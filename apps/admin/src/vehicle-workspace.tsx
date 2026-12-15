@@ -11,7 +11,7 @@ import type {InsurancePolicy} from './insurance-registration';
 import {checkPublishReadiness} from './vehicle-publish-readiness-model';
 import {VehicleBaasPanel} from './vehicle-baas-panel';
 import {VehicleSchedule} from './vehicle-schedule';
-import {VehicleProductSlots} from './vehicle-product-slots';
+import {VehiclePublishReadiness} from './vehicle-publish-readiness';
 import {VehicleDocuments} from './vehicle-documents';
 import {VehicleAssetPanel,type VehicleAssetPanelProps} from './asset-profile';
 import {VehicleOverview} from './vehicle-overview';
@@ -23,10 +23,10 @@ export type VehicleWorkspaceProps={
  overview?:ReactNode;operations?:ReactNode;layout?:'page'|'embedded';detailError?:unknown;detailRefreshing?:boolean;
  renderValues:(value:Record<string,unknown>)=>ReactNode;slots?:{asset?:ReactNode;maintenance?:ReactNode;plates?:ReactNode};
 };
-const tabs=[{key:'overview',label:'车辆概览'},{key:'documents',label:'权证资料'},{key:'photos',label:'车辆照片'},{key:'inspection',label:'车况查验'},{key:'insurance',label:'保险信息'},{key:'battery-baas',label:'电池 BaaS'},{key:'schedule',label:'车辆档期'},{key:'listing',label:'商品展示'},{key:'valuation',label:'估值与折旧'},{key:'capital',label:'资本与分润'},{key:'unclassified',label:'待分类资料'}];
+const tabs=[{key:'overview',label:'车辆概览'},{key:'documents',label:'权证资料'},{key:'photos',label:'车辆照片'},{key:'inspection',label:'车况查验'},{key:'insurance',label:'保险信息'},{key:'battery-baas',label:'电池 BaaS'},{key:'schedule',label:'车辆档期'},{key:'valuation',label:'估值与折旧'},{key:'capital',label:'资本与分润'},{key:'unclassified',label:'待分类资料'}];
 const text=(value:unknown,fallback='未登记')=>typeof value==='string'&&value.trim()?value:typeof value==='number'&&Number.isFinite(value)?String(value):fallback;
-const currentTab=()=>{const value=new URLSearchParams(window.location.hash.split('?')[1]).get('view'),key=value==='insurance-battery'?'battery-baas':value;return tabs.some(tab=>tab.key===key)?key!:'overview';};
-const links={orders:['订单与租赁','orders'],goods:['商品中心','goods'],insurance:['保单档案','insurance'],baas:['BAAS 合同','baas-contracts'],depreciation:['折旧策略','depreciation-policies'],forecast:['车辆预测','residual-forecasts'],valuation:['人工估值','vehicle-valuations'],costs:['内部成本台账','asset-costs'],partners:['合作商档案','partners']} as const;
+const currentTab=()=>{const value=new URLSearchParams(window.location.hash.split('?')[1]).get('view'),key=value==='listing'?'schedule':value==='insurance-battery'?'battery-baas':value;return tabs.some(tab=>tab.key===key)?key!:'overview';};
+const links={orders:['订单与租赁','orders'],insurance:['保单档案','insurance'],baas:['BAAS 合同','baas-contracts'],depreciation:['折旧策略','depreciation-policies'],forecast:['车辆预测','residual-forecasts'],valuation:['人工估值','vehicle-valuations'],costs:['内部成本台账','asset-costs'],partners:['合作商档案','partners']} as const;
 
 /** Source: subscription-Saas db4b48c vehicle-workspace; current API and permission boundaries remain authoritative. */
 export function VehicleWorkspace(props:VehicleWorkspaceProps){
@@ -37,8 +37,8 @@ export function VehicleWorkspace(props:VehicleWorkspaceProps){
  return <VehicleWorkspaceBody key={scope} {...props}/>;
 }
 function VehicleWorkspaceBody({entity,status,actions,emptyActionMessage,onRefresh,overview,operations,detailError,detailRefreshing=false,slots}:VehicleWorkspaceProps){
- const [baasFrozen,setBaasFrozen]=useState(false),[goodsFrozen,setGoodsFrozen]=useState(false),[photosFrozen,setPhotosFrozen]=useState(false),[insuranceFrozen,setInsuranceFrozen]=useState(false);
- const frozen=baasFrozen||goodsFrozen||photosFrozen||insuranceFrozen,frozenRef=useRef(false);frozenRef.current=frozen;
+ const [baasFrozen,setBaasFrozen]=useState(false),[photosFrozen,setPhotosFrozen]=useState(false),[insuranceFrozen,setInsuranceFrozen]=useState(false);
+ const frozen=baasFrozen||photosFrozen||insuranceFrozen,frozenRef=useRef(false);frozenRef.current=frozen;
  const [tab,setTab]=useState(currentTab),[visited,setVisited]=useState(()=>new Set([currentTab()])),[readVersion,setReadVersion]=useState(0),scroll=useRef<HTMLDivElement>(null),positions=useRef<Record<string,number>>({}),active=useRef(tab);
  const blocked=detailRefreshing||!!detailError;
  const refresh=useRef(onRefresh),alive=useRef(true);refresh.current=onRefresh;
@@ -66,7 +66,9 @@ function VehicleWorkspaceBody({entity,status,actions,emptyActionMessage,onRefres
   refreshKey={readVersion} active={!blocked&&tab===(compact?'overview':'schedule')} powertrainType={entity.powertrainType} modelId={entity.modelDefinitionId}
   compact={compact} onOpen={()=>select('schedule')}/>;
  const content:Record<string,ReactNode>={
-  schedule:schedule(false),
+  schedule:<>{schedule(false)}<VehiclePublishReadiness vehicleId={vehicleId}
+   vehicleRevision={typeof entity.revision==='number'?entity.revision:undefined} refreshKey={readVersion}
+   active={tab==='schedule'} archive compact/></>,
   overview:<>
    {overviewFacts}{schedule(true)}{slots?.maintenance?<section className="vehicle-workspace-maintenance" aria-label="保养提醒">{slots.maintenance}</section>:null}{overview?card('车辆办理资料',overview):null}
   </>,
@@ -74,9 +76,8 @@ function VehicleWorkspaceBody({entity,status,actions,emptyActionMessage,onRefres
   photos:<VehiclePhotos vehicleId={String(entity.id)} refreshKey={readVersion} onUpdated={onRefresh} onFrozenChange={setPhotosFrozen}/>,
   inspection:<VehicleInspections vehicleId={String(entity.id)} refreshKey={readVersion} onUpdated={()=>{setReadVersion(value=>value+1);onRefresh();}}/>,
   unclassified:<VehicleDocuments vehicleId={String(entity.id)} refreshKey={readVersion} onUpdated={()=>setReadVersion(value=>value+1)} view="unclassified"/>,
-  insurance:<>{card('本车保险信息',<fieldset disabled={insuranceFrozen} style={{border:0,padding:0,margin:0,minWidth:0}}><VehicleInsuranceSummary vehicleId={vehicleId} refreshKey={readVersion}/></fieldset>,<CommandBoundary disabled={blocked||baasFrozen||goodsFrozen||photosFrozen}><VehiclePolicyRegistration vehicleId={vehicleId} onRegistered={policyRegistered} onFrozenChange={setInsuranceFrozen}/></CommandBoundary>)}<CommandBoundary disabled={insuranceFrozen}><VehicleDocuments vehicleId={vehicleId} refreshKey={readVersion} onUpdated={()=>setReadVersion(value=>value+1)} view="insurance"/></CommandBoundary></>,
+  insurance:<>{card('本车保险信息',<fieldset disabled={insuranceFrozen} style={{border:0,padding:0,margin:0,minWidth:0}}><VehicleInsuranceSummary vehicleId={vehicleId} refreshKey={readVersion}/></fieldset>,<CommandBoundary disabled={blocked||baasFrozen||photosFrozen}><VehiclePolicyRegistration vehicleId={vehicleId} onRegistered={policyRegistered} onFrozenChange={setInsuranceFrozen}/></CommandBoundary>)}<CommandBoundary disabled={insuranceFrozen}><VehicleDocuments vehicleId={vehicleId} refreshKey={readVersion} onUpdated={()=>setReadVersion(value=>value+1)} view="insurance"/></CommandBoundary></>,
   'battery-baas':<><VehicleBaasPanel vehicleId={String(entity.id)} refreshKey={readVersion} disabled={blocked} onFrozenChange={setBaasFrozen}/></>,
-  listing:<VehicleProductSlots vehicleId={String(entity.id)} vehicleStatus={typeof entity.status==='string'?entity.status:undefined} vehicleRevision={typeof entity.revision==='number'?entity.revision:undefined} refreshKey={readVersion} active={tab==='listing'} layout="workspace" onFrozenChange={setGoodsFrozen} onVehicleUpdated={onRefresh}/>,
   valuation:<>{card('估值与折旧记录',<><p className="vehicle-workspace-empty">暂无本页可展示的估值与折旧汇总。请进入对应记录核对本车依据、金额与生效日期。</p>{entries(['forecast','valuation','depreciation'])}</>)}</>,
   capital:<>{card('成本与合作记录',<><p className="vehicle-workspace-empty">暂无本页可展示的成本与分润明细。请在获授权的台账中核对车辆及来源。</p>{entries(['costs','partners'])}</>)}</>,
  };

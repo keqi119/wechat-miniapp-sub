@@ -35,6 +35,21 @@ async function setup(hash:string,power='PURE_ELECTRIC'){
  await page.goto(origin+'/'+hash);
  return {page,reads,writes,errors};
 }
+test('old versioned stock tasks and the new electric desk return to the exact source section',async()=>{
+ for(const [target,from,power] of [
+  ['#vehicles?record=car&view=listing&productLine=LUXURY_MAINCAR&g_productVersionId=mc2',
+   '#luxury-product-workbench?record=p1&view=stock&versionId=mc2','FUEL'],
+  ['#goods?record=car&view=vehicle','#vehicles?record=car&view=schedule','PURE_ELECTRIC'],
+ ] as const){
+  const {page,writes,errors}=await setup(target+'&returnTo='+encodeURIComponent(from),power);
+  try{
+   await expect(page.locator('.process-return button')).toHaveCount(1);
+   await page.locator('.process-return button').click();
+   await expect.poll(()=>new URL(page.url()).hash).toBe(from);
+   assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
+  }finally{await page.close();}
+ }
+});
 test('per-car electric shelf and inventory each expose their own control and keep plan selection',async()=>{
  for(const luxury of [false,true]){
   const {page,writes,errors}=await setup(luxury?'#luxury-inventory?record=car&view=supply&versionId=mc2':'#goods?record=car&view=vehicle',luxury?'FUEL':'PURE_ELECTRIC');

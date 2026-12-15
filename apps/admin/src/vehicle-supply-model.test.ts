@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {supplyHref,supplyTarget,checkSupplyVehicle} from './vehicle-supply-model.ts';
+test('legacy vehicle listing with an explicit model goes directly to its own stock desk',()=>{
+ const base='#vehicles?record=car&view=listing';
+ const target=base+'&productLine=LUXURY_MAINCAR&g_productVersionId=price-2';
+ assert.deepEqual(supplyTarget(target+'&returnTo=%23vehicles'),{vehicleId:'car',line:'LUXURY_MAINCAR',versionId:'price-2'});
+ assert.equal(supplyTarget(base),null);
+ for(const wrong of [target+'&record=other',target+'&productLine=LUXURY_MAINCAR',target+'&g_productVersionId=price-1',
+  target+'&versionId=price-2',target.replace('price-2','../bad'),target.replace('price-2',''),target+'&view=overview',
+  base+'&productLine=OTHER'])assert.equal(supplyTarget(wrong),'invalid');
+ assert.equal(supplyTarget(target.replace('view=listing','view=overview')),null);
+});
 test('separate per-car routes keep a version without hijacking old goods records',()=>{
  const ev=supplyHref('ev','STANDARD_SUBSCRIPTION'),main=supplyHref('m','LUXURY_MAINCAR','v3');
  assert.equal(ev,'#goods?record=ev&view=vehicle');

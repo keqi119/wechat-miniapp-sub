@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {api,ApiError,can} from './core';
 import {CommandBoundary} from './domain-ui';
+import {ProcessReturn} from './process-navigation-ui';
 import {GuidanceLink,resourceHref} from './guidance-link';
 import {goodsAccess} from './goods-model';
 import {VehicleLuxurySupply} from './vehicle-luxury-supply';
@@ -41,6 +42,7 @@ function VehicleSupplyBody({target:{vehicleId,line,versionId}}:{target:Exclude<D
   <header><h1>{luxury?'共享车源管理':'按车管理'}</h1>
    {car?<strong>{car.title} · {car.plateNumber||'未登记车牌'}</strong>:null}
    <div>{frozen||adjusting?<span role="status">请先核对当前操作结果</span>:<>
+    {api.session?<ProcessReturn userId={api.session.user.id}/>:null}
     <GuidanceLink href={luxury?'#luxury-inventory':'#goods'}>{luxury?'返回豪车库存':'返回商品列表'}</GuidanceLink>
     <GuidanceLink href={resourceHref('vehicles',vehicleId,'overview')}>车辆档案</GuidanceLink>
     <button className="button" onClick={refresh} disabled={pending}>刷新车辆</button>
