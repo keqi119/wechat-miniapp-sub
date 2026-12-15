@@ -7,6 +7,7 @@ import {audit,hash} from '../common/data';
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {archiveCommand} from '../offline-documents/command';
+import {matchModelStock} from './model-supply';
 import {GoodsService} from '../goods/service';
 import {ProductService} from '../products/service';
 import {productVersionInclude} from '../products/types';
@@ -18,7 +19,8 @@ import {commandInput,policyDraft} from './types';
 import {luxuryCommercialRevision} from './segmented-policy';
 
 type Tx=Prisma.TransactionClient;
-const submit=commandInput.extend({planHash:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
+const previewInput=z.object({stockMode:z.enum(['MODEL','SELECTED']).optional()}).strict();
+const submit=commandInput.extend({...previewInput.shape,planHash:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
 const permissions=['luxury','products','goods'];
 async function authorize(tx:Tx,actor:StaffActor,write:boolean){
  for(const permission of permissions)await requireCurrentStaff(tx,actor,permission,write);
@@ -42,7 +44,8 @@ function stockAction(target:Slot|undefined,prior:Slot|undefined,explicit:boolean
  return 'BLOCKED';
 }
 
-async function prepare(tx:Tx,actor:StaffActor,id:string){
+async function prepare(tx:Tx,actor:StaffActor,id:string,mode?:'MODEL'|'SELECTED'){
+ const now=new Date();
  const price=await tx.productVersion.findUnique({where:{id},include:productVersionInclude});
  ensure(price?.businessKind==='LUXURY_MAINCAR',404,'NOT_FOUND','主驾定价不存在');
  ensure(price.configurationVersion===3&&price.termMonthlyFees&&price.termDepositAmounts&&typeof price.scarceVehicle==='boolean'&&
@@ -62,8 +65,17 @@ async function prepare(tx:Tx,actor:StaffActor,id:string){
  ensure(base,409,'MAINCAR_RELEASE_SOURCE','尚未设置履约与换用，请先配置主驾商品');
  const previous=base.status==='DRAFT'&&base.productVersionId===id;
  ensure(previous||base.productVersionId!==id,409,'REVISION_CONFLICT','该版定价和商品已发布，请刷新后核对');
- const {title,description,category,modelDefinitionIds,yearMin,yearMax,conditionStandard,vehicleIds}=base;
- const rules=policyDraft.parse(base.policyDraft);
+ const {title,description,category,modelDefinitionIds,yearMin,yearMax,conditionStandard}=base;
+ const {stockMode:sourceMode,...terms}=policyDraft.parse(base.policyDraft);
+ const stockMode=mode??sourceMode??'SELECTED';
+ const matched=stockMode==='MODEL';
+ if(matched)await requireCurrentStaff(tx,actor,'vehicles',false);
+ const {vehicleIds,skipped}=matched?await matchModelStock(tx,price,{
+  modelDefinitionIds,yearMin,yearMax,conditionLimits:terms.conditionLimits,vehicleIds:base.vehicleIds,
+ },now):{vehicleIds:base.vehicleIds,skipped:[]};
+ const rules={...terms,...(matched?{stockMode:'MODEL' as const}:{})};
+ // Never overwrite a reviewed draft or a signed source with an expanded VIN list.
+ const append=!previous||matched||!!sourceMode;
  const projected={title,description,category,modelDefinitionIds,yearMin,yearMax,conditionStandard,vehicleIds,productVersionId:id,
   policyDraft:previous?rules:{...rules,scarce:price.scarceVehicle,commercialRevision:luxuryCommercialRevision}};
  const ids=[...vehicleIds].sort();
@@ -80,12 +92,12 @@ async function prepare(tx:Tx,actor:StaffActor,id:string){
   const target=matches.find(row=>row.productVersionId===id);
   const prior=matches.find(row=>row.productVersionId===current?.productVersionId)
    ??matches.filter(row=>row.productVersionId!==id).sort((a,b)=>b.productVersion.version-a.productVersion.version)[0];
-  const action=vehicle?.catalogPublished?stockAction(target,prior,previous):'BLOCKED';
+  const action=vehicle?.catalogPublished?stockAction(target,prior,previous||matched):'BLOCKED';
   if(action!=='KEEP')pending.add(vehicleId);
   return {id:vehicleId,title:vehicle?.title,plateNumber:vehicle?.plateNumber,action,slot:target};
  });
- const candidate={...base,...projected,status:'DRAFT',version:previous?base.version:base.version+1};
- const checks=await checkMainCarPublication(tx,actor,candidate,new Date(),{price,pending});
+ const candidate={...base,...projected,status:'DRAFT',version:append?base.version+1:base.version};
+ const checks=await checkMainCarPublication(tx,actor,candidate,now,{price,pending});
  const blockers=checks.sourceBlockers;
  if(!checks.latest)blockers.push({code:'REVISION_CONFLICT',message:'请先核对最新商品版本'});
  if(!modelDefinitionIds.every(model=>price.modelDefinitionIds.includes(model)))
@@ -103,7 +115,7 @@ async function prepare(tx:Tx,actor:StaffActor,id:string){
   tx.legalDocument.findMany({where:{id:{in:documentIds}},select:{id:true,title:true,version:true,content:true},orderBy:{id:'asc'}}),
  ]);
  const view={productId,productVersionId:id,priceVersion:price.version,priceStatus:price.status,revision:price.revision,
-  baseId:base.id,baseVersion:base.version,baseStatus:base.status,append:!previous,title,visible:setting?.visible??true,
+  baseId:base.id,baseVersion:base.version,baseStatus:base.status,append,title,stockMode,skipped,visible:setting?.visible??true,
   currentId:current?.id??null,termMonthlyFees:price.termMonthlyFees,termDepositAmounts:price.termDepositAmounts,
   allowedModels:projected.policyDraft.sceneModelDefinitionIds?.length??null,
   sceneModels:scenes.map(row=>[row.brand,row.name,row.modelYear+' 款'].join(' ')),
@@ -115,9 +127,9 @@ async function prepare(tx:Tx,actor:StaffActor,id:string){
  return {preview:{...view,planHash},base,links,projected};
 }
 
-export async function previewMainCarRelease(tx:Tx,actor:StaffActor,id:string){
+export async function previewMainCarRelease(tx:Tx,actor:StaffActor,id:string,raw:unknown={}){
  await authorize(tx,actor,false);
- return (await prepare(tx,actor,id)).preview;
+ return (await prepare(tx,actor,id,previewInput.parse(raw).stockMode)).preview;
 }
 
 /** The caller supplies one serializable transaction for the entire change, including the receipt. */
@@ -126,7 +138,7 @@ export async function releaseMainCar(tx:Tx,actor:StaffActor,id:string,raw:unknow
  await authorize(tx,actor,true);
  await tx.$queryRaw`SELECT id FROM "ProductVersion" WHERE id=${id} FOR UPDATE`;
  return archiveCommand(tx,actor,'maincar-release:'+id,'RELEASE',input,async()=>{
-  const {preview,base,links,projected}=await prepare(tx,actor,id);
+  const {preview,base,links,projected}=await prepare(tx,actor,id,input.stockMode);
   ensure(input.revision===preview.revision&&input.planHash===preview.planHash,409,'REVISION_CONFLICT','定价、商品或车源状态已变化，请重新预览');
   ensure(preview.canPublish,409,'MAINCAR_RELEASE_BLOCKED','尚有项目阻止发布，请先核对车源和文书');
   const key=(step:string,item='')=>hash(['maincar-release',actor.id,id,input.idempotencyKey,step,item]);
@@ -144,10 +156,10 @@ export async function releaseMainCar(tx:Tx,actor:StaffActor,id:string,raw:unknow
   }
   const offer=preview.append?await createMainCarDraft(tx,actor,{
    ...projected,previousVersionId:base.id,revision:base.revision,idempotencyKey:key('draft'),
-  }):base;
+  },preview.stockMode==='MODEL'):base;
   const result=await publishMainCarOffer(tx,actor,{offerVersionId:offer.id,revision:offer.revision,idempotencyKey:key('offer')});
   const receipt={id:result.id,productId:preview.productId,productVersionId:id,version:result.version,
-   visible:preview.visible,stockCount:links.length,planHash:input.planHash};
+   visible:preview.visible,stockCount:links.length,stockMode:preview.stockMode,planHash:input.planHash};
   await audit(tx,actor.id,'RELEASE','maincar-release',result.id,receipt);
   return receipt;
  });

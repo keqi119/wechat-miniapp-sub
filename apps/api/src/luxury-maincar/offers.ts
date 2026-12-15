@@ -109,8 +109,9 @@ export async function offerAvailable(tx:any,row:any,startDay=shanghaiDay(new Dat
   throw error;
  }
 }
-export async function createMainCarDraft(tx:any,actor:StaffActor,raw:unknown){
+export async function createMainCarDraft(tx:any,actor:StaffActor,raw:unknown,modelRelease=false){
  const input=draftInput.parse(raw);
+ ensure(!input.policyDraft.stockMode||modelRelease,409,'MAINCAR_MODEL_RELEASE_REQUIRED','自动匹配须在确认发布新版时核对');
  await requireCurrentStaff(tx,actor,'luxury',true);
  await tx.$executeRaw`UPDATE "AdminUser" SET id=id WHERE id=${actor.id}`;
  return archiveCommand(tx,actor,'maincar-offers','DRAFT',input,async()=>{

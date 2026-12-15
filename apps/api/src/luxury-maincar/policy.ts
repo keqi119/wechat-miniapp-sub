@@ -69,7 +69,9 @@ export function buildMainCarSnapshot(row:any,product:any,docs:any[],modelSources
  ensure([product.monthlyFeeAmount,product.excessMileagePriceAmount].every(value=>Number.isInteger(value)&&value>0&&value<=2147483647),409,'MAINCAR_PRICE_REQUIRED','请先核定并发布月费及超里程单价');
  ensure(draft.conditionLimits&&draft.specialRestrictions&&row.vehicleIds.length,409,'MAINCAR_OFFER_INCOMPLETE','请核定车况、特殊限制及真实车源');
  ensure(!segmented||product.monthlyFeeAmount<=715827882,409,'MAINCAR_PRICE_REQUIRED','最低三个月承诺超过金额上限');
+ if(draft.stockMode)ensure(segmented&&product.termMonthlyFees&&product.termDepositAmounts,409,'MAINCAR_MODEL_REQUIRED','按车型供车须使用三档月费和保证金');
  const data={
+  ...(draft.stockMode?{stockMode:draft.stockMode}:{}),
   ...(segmented&&product.termDepositAmounts?{termDepositAmounts:termDepositAmountsInput.parse(product.termDepositAmounts)}:{}),
   ...(segmented&&product.termMonthlyFees?{termMonthlyFees:termMonthlyFeesInput.parse(product.termMonthlyFees)}:{}),
   ...(r4?{documentRelease:'R4' as const}:{}),
@@ -84,7 +86,7 @@ export function buildMainCarSnapshot(row:any,product:any,docs:any[],modelSources
  };
  return {...data,snapshotHash:canonicalHash(data)};
 }
-export type MainCarSnapshot={termDepositAmounts?:TermDepositAmounts;termMonthlyFees?:TermMonthlyFees;billingPolicy?:typeof monthlyBillingPolicy;baseOfferSnapshotHash?:string;baseMonths?:number;firstMonthRentFen?:number;monthlyTermsText?:string;documentRelease?:'R4';schema:string;offerId:string;offerVersionId:string;version:number;title:string;description:string;category:string;models:ModelSource[];modelDefinitionIds:string[];yearMin:number;yearMax:number;conditionStandard:string;conditionLimits:{allowFireDamage:boolean;allowFloodDamage:boolean;allowStructuralDamage:boolean};specialRestrictions:string;vehicleIds:string[];productVersionId:string;productHash:string;monthlyFeeAmount:number;months:number;depositKind:string;depositAmount:number;excessMileagePriceAmount:number;scarceVehicle?:boolean;minimumTermMonths?:number;validityMonths?:number;minimumSegmentMonths?:number;segmentedPolicy?:(typeof dailyRentSegmentedCommercialPolicy|typeof segmentedCommercialPolicy|typeof legacySegmentedCommercialPolicy)&{scarceVehicle:boolean};mileagePolicy:{policyVersion:string;quarterMonths?:number;quarterAllowanceKm?:number;monthlyAllowanceKm?:number;document:{documentId:string;version:number;contentHash:string}};sceneModelDefinitionIds?:string[];sceneModels?:ModelSource[];scenePolicy:{policyVersion:string;document:{documentId:string;version:number;contentHash:string};pricingRule?:ScenePricingRule};snapshotHash:string};
+export type MainCarSnapshot={stockMode?:'MODEL';termDepositAmounts?:TermDepositAmounts;termMonthlyFees?:TermMonthlyFees;billingPolicy?:typeof monthlyBillingPolicy;baseOfferSnapshotHash?:string;baseMonths?:number;firstMonthRentFen?:number;monthlyTermsText?:string;documentRelease?:'R4';schema:string;offerId:string;offerVersionId:string;version:number;title:string;description:string;category:string;models:ModelSource[];modelDefinitionIds:string[];yearMin:number;yearMax:number;conditionStandard:string;conditionLimits:{allowFireDamage:boolean;allowFloodDamage:boolean;allowStructuralDamage:boolean};specialRestrictions:string;vehicleIds:string[];productVersionId:string;productHash:string;monthlyFeeAmount:number;months:number;depositKind:string;depositAmount:number;excessMileagePriceAmount:number;scarceVehicle?:boolean;minimumTermMonths?:number;validityMonths?:number;minimumSegmentMonths?:number;segmentedPolicy?:(typeof dailyRentSegmentedCommercialPolicy|typeof segmentedCommercialPolicy|typeof legacySegmentedCommercialPolicy)&{scarceVehicle:boolean};mileagePolicy:{policyVersion:string;quarterMonths?:number;quarterAllowanceKm?:number;monthlyAllowanceKm?:number;document:{documentId:string;version:number;contentHash:string}};sceneModelDefinitionIds?:string[];sceneModels?:ModelSource[];scenePolicy:{policyVersion:string;document:{documentId:string;version:number;contentHash:string};pricingRule?:ScenePricingRule};snapshotHash:string};
 /** Never mutate the price version or reuse a customer-selected period as an initial bill count. */
 export function freezeMonthlyApplication(base:MainCarSnapshot,months:number,expectedHash:string):MainCarSnapshot{
  const source=assertMainCarSnapshot(base),term=monthlyTermMonths(months);
@@ -99,6 +101,7 @@ export function freezeMonthlyApplication(base:MainCarSnapshot,months:number,expe
 export function assertMainCarSnapshot(snapshot:any):MainCarSnapshot{
  ensure(snapshot&&typeof snapshot==='object'&&!Array.isArray(snapshot),409,'MAINCAR_SNAPSHOT_INVALID','主驾冻结条款缺失');
  const {snapshotHash,...data}=snapshot;
+ if(data.stockMode!==undefined)ensure(data.stockMode==='MODEL'&&data.termMonthlyFees&&data.termDepositAmounts&&isSegmentedMainCar(data),409,'MAINCAR_SNAPSHOT_INVALID','主驾车源范围与定价不符');
  if(data.termDepositAmounts!==undefined){
   const deposits=termDepositAmountsInput.safeParse(data.termDepositAmounts);
   ensure(deposits.success&&isSegmentedMainCar(data)&&data.depositKind==='FIXED'&&validTermDeposits(data.termMonthlyFees,deposits.data),409,'MAINCAR_SNAPSHOT_INVALID','请核对各订阅周期的履约保证金');

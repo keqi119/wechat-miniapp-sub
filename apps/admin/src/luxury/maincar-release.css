@@ -4,6 +4,11 @@
 .lc-release>header,.lc-release>footer,.lc-release-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 14px}
 .lc-release>header,.lc-release>footer{flex-shrink:0;padding:12px 18px;border-block-end:1px solid #e1e8ef}
 .lc-release>footer{justify-content:flex-end;gap:10px;border-top:1px solid #e1e8ef;border-bottom:none}
+.lc-stock-policy{border-block:1px solid #e3eaf4;margin-top:14px;padding:10px 0 6px}
+.lc-stock-policy label{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;font-size:14px;font-weight:600;gap:5px 10px}
+.lc-stock-policy select{width:auto;max-width:100%;font-size:13px;font-weight:400;padding:4px 10px;border:1px solid #c8d6e7;background:#fff;border-radius:5px}
+.lc-release .lc-stock-policy p,.lc-release .lc-stock-omitted p{color:#51627b;font-size:12px}
+.lc-stock-omitted p{overflow-wrap:anywhere}
 .lc-release h2,.lc-release h3{font-size:16px;margin:0}
 .lc-release h3{font-size:14px;margin:12px 0 4px}
 .lc-release p{margin:4px 0;color:#475970}

@@ -31,7 +31,7 @@ export function useRead<T>(load:(signal?:AbortSignal)=>Promise<T>){
  useEffect(()=>{const controller=new AbortController();set(undefined);load(controller.signal).then(value=>{if(!controller.signal.aborted)set({load,value});},error=>{if(!controller.signal.aborted)set({load,error});});return()=>controller.abort();},[load,attempt]);
  return {...(state?.load===load?state:{}),retry:()=>retry(n=>n+1)};
 }
-export type Action={path:string;body:Record<string,unknown>;label:string;readPath:string;source?:boolean;release?:{productId:string;versionId:string;vehicleIds:string[]};updatePricingDraftId?:string;fixedRead?:boolean;relatedReads?:string[];versionChange?:{productId:string;versionId:string;status:'SUSPENDED'|'PUBLISHED'};sourcePublication?:{productId:string;versionId:string};offerVoidId?:string;packageWrite?:PackageWriteReadback};
+export type Action={path:string;body:Record<string,unknown>;label:string;readPath:string;source?:boolean;release?:{productId:string;versionId:string;vehicleIds:string[];stockMode?:'MODEL'|'SELECTED'};updatePricingDraftId?:string;fixedRead?:boolean;relatedReads?:string[];versionChange?:{productId:string;versionId:string;status:'SUSPENDED'|'PUBLISHED'};sourcePublication?:{productId:string;versionId:string};offerVoidId?:string;packageWrite?:PackageWriteReadback};
 export type Execute=(action:Action)=>Promise<void>;
 // A resource can reject an operation while the authenticated session remains valid.
 class PermissionDenial extends Error {
@@ -80,8 +80,9 @@ export function useQueue<T>(path:string,status:string,page:number,settings?:{fin
     if(action.release){
      const release=action.release;
      if(url===target){
-      const offer=result as {id:string;productVersionId:string;status:string;vehicleIds:string[]};
+      const offer=result as {id:string;productVersionId:string;status:string;vehicleIds:string[];policyDraft?:{stockMode?:string}};
       if(!intent.resultId||offer.id!==intent.resultId||offer.productVersionId!==release.versionId||offer.status!=='PUBLISHED'||
+       release.stockMode&&(offer.policyDraft?.stockMode??'SELECTED')!==release.stockMode||
        offer.vehicleIds?.length!==release.vehicleIds.length||!release.vehicleIds.every(id=>offer.vehicleIds.includes(id)))
        throw Error('商品发布结果待核对，请重新读取。');
      }else{
