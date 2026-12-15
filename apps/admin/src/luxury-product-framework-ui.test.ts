@@ -267,6 +267,12 @@ test('managed pool edits one archived year, adds a new model, and keeps paid-onl
   const row=table.getByRole('row').filter({hasText:'488 Spider'});
   await row.getByRole('checkbox',{name:'随机抽取'}).uncheck();
   await row.getByRole('checkbox',{name:'付费指定'}).check();
+  let confirms=0;
+  page.on('dialog',async d=>{confirms++;await d.dismiss()});
+  await page.getByRole('link',{name:'主驾订阅'}).click();
+  await page.getByRole('button',{name:'刷新工作台'}).click();
+  assert.equal(confirms,2);
+  await expect(row.getByRole('checkbox',{name:'付费指定'})).toBeChecked();
   await page.getByRole('button',{name:'从车型档案新增'}).click();
   await page.getByLabel('搜索车型档案').fill('新车型');
   await page.getByRole('checkbox',{name:'合成 新车型 2025 款'}).check();
@@ -589,13 +595,158 @@ test('a saved price draft remains editable in place and different guarantee read
   }finally{await page.close();}
  }
 });
+test('workbench matches published prices and preview until the new draft is published',async()=>{
+ const live={...version,configurationVersion:3,scarceVehicle:false,months:3,mileagePerMonthKm:2000,
+  monthlyFeeAmount:4512300,termMonthlyFees:{3:4512300,6:4112300,12:3712300},termDepositAmounts:{3:9024600,6:8224600,12:7424600}};
+ const later={...live,id:'v2',version:2,revision:3,status:'DRAFT',monthlyFeeAmount:4650000,
+   termMonthlyFees:{3:4650000,6:4180000,12:3810000},termDepositAmounts:{3:8100000,6:6100000,12:5000000}};
+ const item={...offer,version:5,title:'主驾 · 欧陆 GT',models:[{brand:'宾利',name:'欧陆 GT',modelYear:2020}],
+  termMonthlyFees:live.termMonthlyFees,termDepositAmounts:live.termDepositAmounts,status:'PUBLISHED',canApply:true,availableVehicleIds:['c1']};
+ const page=await fixture(undefined,undefined,{versions:[later,live],offers:[item]});
+ try{
+  await page.setViewportSize({width:1060,height:735});
+  const table=page.getByRole('table',{name:'豪车产品发布进度'});
+  const details=page.getByRole('region',{name:'小程序商品预览'});
+  await expect(table).toContainText('37,123.00');
+  await expect(table).not.toContainText('38,100.00');
+  await expect(table).toContainText('可申请');
+  await expect(table).toContainText('定价草稿');
+  await expect(table).toContainText('1 个已发布');
+  await table.getByRole('button',{name:'预览',exact:true}).click();
+  await expect(details).toContainText(/37,123.*起/);
+  await expect(details).toContainText('商品第 5 版');
+  await expect(page.getByLabel('定价版本',{exact:true})).toHaveValue('v1');
+  await page.getByRole('button',{name:'返回车型列表',exact:true}).click();
+  await page.getByRole('button',{name:'最新定价',exact:true}).click();
+  await expect(table).toContainText('38,100.00');
+  await expect(table).toContainText('61,000.00');
+  await expect(table).not.toContainText('37,123.00');
+  await expect(table).toContainText('未上架');
+  await table.getByRole('button',{name:'预览',exact:true}).click();
+  await expect(details).toContainText('草稿预览');
+  await expect(details).toContainText(/38,100.*起/);
+  await expect(details).not.toContainText('可提交主驾申请');
+  const select=page.getByLabel('筛选商品状态');
+  await select.selectOption('draft');
+  await expect(table).toContainText('宾利');
+  await page.getByRole('button',{name:'线上价优先',exact:true}).click();
+  await expect(table).toContainText('37,123.00');
+  await page.getByRole('searchbox',{name:'查找车型产品'}).fill('GT 2020');
+  await expect(table).toContainText('宾利');
+  await page.getByRole('searchbox',{name:'查找车型产品'}).fill('不存在的名称');
+  await page.getByRole('button',{name:'清空筛选'}).click();
+  await expect(select).toHaveValue('all');
+  await expect(table).toContainText('宾利');
+  assert.ok(await table.evaluate(el=>el.scrollWidth<=el.parentElement!.clientWidth+2));
+ }finally{await page.close();}
+});
+
+test('workbench keeps the selected showroom offer in a shared pricing row, including an older live version',async()=>{
+ const current={...version,configurationVersion:3,scarceVehicle:false,months:3,monthlyFeeAmount:4512300,
+  termMonthlyFees:{3:4512300,6:4112300,12:3712300}};
+ const v2={...current,id:'v2',version:2,monthlyFeeAmount:4856700,termMonthlyFees:{3:4856700,6:4512300,12:3972300}};
+ const items=[current,v2].map((v,i)=>({...offer,id:'product'+i,offerId:'family'+i,productVersionId:v.id,
+  termMonthlyFees:v.termMonthlyFees,title:'商品 '+(i+1),status:'PUBLISHED',canApply:i===1,availableVehicleIds:i?['c1']:[]}));
+ const page=await fixture(undefined,undefined,{versions:[v2,current],offers:items});
+ try{
+  const table=page.getByRole('table',{name:'豪车产品发布进度'});
+  const offerPicker=table.getByRole('combobox',{name:/选择展示商品/});
+  await offerPicker.selectOption('product1');
+  await expect(table).toContainText('39,723.00');
+  await expect(table).toContainText('可申请');
+  await offerPicker.selectOption('product0');
+  await expect(table).toContainText('37,123.00');
+  await expect(table).toContainText('暂不可申请');
+  await table.getByRole('button',{name:'预览',exact:true}).click();
+  const detail=page.getByRole('region',{name:'小程序商品预览'});
+  await expect(detail).toContainText(/37,123.*起/);
+  await expect(page.getByLabel('定价版本',{exact:true})).toHaveValue('v1');
+  await expect(page.getByLabel('预览版本',{exact:true})).toHaveValue('product0');
+  await page.reload();
+  const compare=page.getByLabel('预览版本',{exact:true});
+  await expect(compare).toHaveValue('product0');
+  await expect(offerPicker).toHaveValue('product0');
+  await compare.selectOption('product1');
+  await expect(detail).toContainText(/39,723.*起/);
+  await expect(page.getByLabel('定价版本',{exact:true})).toHaveValue('v1');
+  await page.reload();
+  await expect(compare).toHaveValue('product1');
+  await expect(offerPicker).toHaveValue('product0');
+  await expect(page.getByLabel('定价版本',{exact:true})).toHaveValue('v1');
+ }finally{await page.close();}
+});
+
+test('workbench protects unsaved pricing and restores the draft after cancelling navigation',async()=>{
+ const published={...version,configurationVersion:3,scarceVehicle:false,months:3,monthlyFeeAmount:4512300,
+  termMonthlyFees:{3:4512300,6:4112300,12:3712300}};
+ const page=await fixture(undefined,undefined,{versions:[published],offers:[]});
+ try{
+  await page.getByRole('button',{name:'定价',exact:true}).click();
+  const field=page.getByLabel('6 个月档履约保证金（元）',{exact:true});
+  await field.fill('50000.01');
+  await expect(page.getByText('定价有未保存的修改',{exact:true})).toBeVisible();
+  let messages=0,leave=false;page.on('dialog',async d=>{messages++;if(leave)await d.accept();else await d.dismiss();});
+  await page.getByRole('button',{name:'定价',exact:true}).click();
+  await expect(field).toHaveValue('50000.01');
+  assert.equal(messages,0);
+  for(const action of [
+   page.getByRole('button',{name:'刷新工作台'}),
+   page.getByRole('link',{name:'随机抽卡订阅'}),
+   page.getByRole('button',{name:'预览',exact:true}),
+   page.getByRole('button',{name:'返回车型详情'}),
+  ]){
+   await action.click();
+   await expect(field).toHaveValue('50000.01');
+  }
+  assert.equal(messages,4);
+  leave=true;await page.getByRole('button',{name:'返回车型详情'}).click();
+  await expect(field).toHaveCount(0);
+  await page.getByRole('link',{name:'随机抽卡订阅'}).click();
+  await expect(page.getByRole('table',{name:'首发订阅包'})).toBeVisible();
+  assert.equal(messages,5);
+ }finally{await page.close();}
+});
+
+test('workbench shows current pool and prices first, keeps historical document setup separate',async()=>{
+ const page=await fixture('#luxury-product-workbench?line=blind-box');
+ try{
+  await page.setViewportSize({width:1040,height:690});
+  const table=page.getByRole('table',{name:'首发订阅包'});
+  await expect(table).toContainText('初始模板');
+  await expect(table).toContainText('2 条年款');
+  await expect(table).toContainText('1 条待匹配');
+  await expect(page.getByText('车池范围与实际可交付库存分开核对',{exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'套餐规则与文书'})).toContainText('新版套餐按月预付');
+  await expect(table.getByRole('button',{name:'性能超跑车池管理'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'登记 R4 文书'})).not.toBeVisible();
+  await table.getByRole('button',{name:'配置性能超跑'}).click();
+  await expect(page.getByRole('button',{name:'新建首版草稿'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'登记 R5 文书'})).toBeVisible();
+  await page.getByText('历史合同与文书',{exact:true}).click();
+  await expect(page.getByRole('button',{name:'登记 R4 文书'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'返回套餐列表',exact:true})).toBeVisible();
+  assert.ok(await table.evaluate(el=>el.scrollWidth<=el.parentElement!.clientWidth+2));
+ }finally{await page.close();}
+});
+
 test('legacy price summaries do not imply an application is available with the selected tier',async()=>{
  const legacy={...offer,status:'PUBLISHED',canApply:true,months:12,monthlyFeeAmount:3712300,depositAmount:7424600,
  publishedTerms:[{months:3,monthlyFeeAmount:4512300,depositAmount:9024600},{months:6,monthlyFeeAmount:4112300,depositAmount:8224600},{months:12,monthlyFeeAmount:3712300,depositAmount:7424600}]};
- const page=await fixture('#luxury-product-workbench',undefined,{versions:[{...version,configurationVersion:3,scarceVehicle:false,monthlyFeeAmount:3712300}],offers:[legacy]});
+ const page=await fixture('#luxury-product-workbench',undefined,{versions:[{...version,configurationVersion:3,scarceVehicle:false,monthlyFeeAmount:3712300}],offers:[legacy],
+  readiness:{scope:'GLOBAL_CONFIGURATION',orderVerificationRequired:true,
+   catalog:{ready:true,usableVersions:1,publishedVersions:1,blockers:[],offers:[{id:legacy.id,ready:true,blockers:[]}]},
+   maincarTransactions:{ready:false,enabled:false,blockers:[]},scenarioTransactions:{ready:false,enabled:false,blockers:[]}}});
  try{
   const table=page.getByRole('table',{name:'豪车产品发布进度'});
-  await expect(table).toContainText('待统一定价');
+  await expect(table).toContainText('仅供预览');
+  const status=page.getByRole('region',{name:'主驾开放状态'});
+  await expect(status).toContainText('可申请 0 个');
+  await expect(status).toContainText('1 个分档商品仅供预览');
+  await expect(status.getByRole('link',{name:'查看申请'})).toHaveCount(0);
+  await expect(table).toContainText('分档发布');
+  await expect(table).not.toContainText('待统一定价');
+  await page.getByLabel('筛选商品状态').selectOption('review');
+  await expect(table).toContainText('仅供预览');
   await table.getByRole('button',{name:'预览',exact:true}).click();
   const details=page.getByRole('region',{name:'选中产品的办理步骤'});
   await expect(details).toContainText('37,123.00 起');

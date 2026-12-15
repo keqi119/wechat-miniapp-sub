@@ -91,3 +91,32 @@
  .lt-filters>span{margin-left:0}
  .lt-filters .luxury-publishing-search input{width:100%}
 }
+.lt-price-view{display:inline-flex;padding:2px;background:#edf2f8;border:1px solid #d7e0ec;border-radius:6px}
+.lt-price-view button,.lt-package-nav button{appearance:none;border:none;line-height:1.5;color:#46607d;background:none;font:inherit;font-size:13px;padding:5px 11px;border-radius:4px;cursor:pointer}
+.lt-price-view button[aria-pressed=true]{background:#fff;color:#125dc7;box-shadow:0 1px 3px #102c501a;font-weight:600}
+.lt-offer-choice{display:block;max-width:158px;margin-top:6px;color:#345475;background:white;border:1px solid #cbd8e6;border-radius:4px;font-size:12px;min-height:27px}
+.luxury-workbench-overview :is(.lt-products,.lt-packages) small.lt-unlisted,.lt-dirty{color:#92560c}
+.lt-dirty{font-size:12px}
+.lt-back-list{margin-left:auto}
+.lt-packages.luxury-publishing-table{border-radius:6px}
+.lt-packages.luxury-publishing-table tbody :is(td,th){padding:12px 10px;font-size:13px;line-height:1.6}
+.lt-packages.luxury-publishing-table :is(td,th){white-space:nowrap;vertical-align:middle}
+.lt-packages.luxury-publishing-table tbody th{border-left:3px solid transparent}
+.lt-packages.luxury-publishing-table small,.lt-package-hint{font-size:12px;color:#526b88;font-weight:400}
+.lt-packages.luxury-publishing-table small{display:block}
+.lt-packages.luxury-publishing-table .is-selected th{border-left-color:#1469cf}
+.lt-packages.luxury-publishing-table .is-selected{background:#eef6ff}
+.lt-packages .lt-shortcuts .text-button{background:transparent;font-size:13px;white-space:nowrap}
+.lt-packages.luxury-publishing-table tbody th{color:#16324c;font-weight:600}
+.lt-compare small{font-weight:400;color:#526b88;line-height:1.5}
+.lt-package-guide>p{font-size:13px;line-height:1.8;color:#49617c}
+.lt-package-nav{display:flex;justify-content:flex-end;margin:-6px 0 2px}
+#draw-package-panel{min-width:0;scroll-margin-top:82px}
+.lt-package-guide details{margin:6px 0}
+@media(max-width:1100px){
+ .lt-packages.luxury-publishing-table :is(td,th){white-space:normal}
+ .lt-packages.luxury-publishing-table .lt-shortcuts{flex-direction:column;align-items:start;gap:6px}
+ .lt-filters{gap:8px}
+ .lt-filters input{width:190px}
+ .lt-price-view button{padding-inline:8px}
+}

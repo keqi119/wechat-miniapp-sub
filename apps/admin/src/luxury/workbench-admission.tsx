@@ -2,7 +2,8 @@ import {useCallback,type ReactNode} from 'react';
 import {api} from '../core';
 import {GuidanceLink} from '../guidance-link';
 import {useRead} from './workspace';
-import type {Offer} from './models';
+import type {Offer,Product} from './models';
+import {displayOnly} from './term-preview';
 import type {WorkbenchSceneOffer} from '../luxury-product-publishing';
 
 type Blocker={code:string;message:string};
@@ -21,8 +22,8 @@ function State({title,ready,value,reason,children}:{title:string;ready?:boolean;
 function reasons(blockers:Blocker[]){
  return [...new Set(blockers.map(row=>row.message))].join('；');
 }
-export function WorkbenchAdmission({offers,scenes,refreshVersion,locked,showRules,showCalendar,showProducts}:{
- offers?:Offer[];scenes?:WorkbenchSceneOffer[];refreshVersion:number;locked:boolean;
+export function WorkbenchAdmission({offers,products,scenes,refreshVersion,locked,showRules,showCalendar,showProducts}:{
+ offers?:Offer[];products?:Product[];scenes?:WorkbenchSceneOffer[];refreshVersion:number;locked:boolean;
  showRules:()=>void;showCalendar:()=>void;showProducts:()=>void;
 }){
  const load=useCallback(async(signal?:AbortSignal)=>{
@@ -38,7 +39,10 @@ export function WorkbenchAdmission({offers,scenes,refreshVersion,locked,showRule
  </section>;
  const {catalog,maincarTransactions:main,scenarioTransactions:scene}=read.value;
  const readyVersions=new Set(catalog.offers.filter(item=>item.ready).map(item=>item.id));
- const applicable=offers?.filter(offer=>readyVersions.has(offer.id)&&offer.canApply).length;
+ const byId=new Map(products?.map(source=>[source.id,source]));
+ const available=products?offers?.filter(offer=>readyVersions.has(offer.id)&&offer.canApply):undefined;
+ const previewOnly=available?.filter(offer=>displayOnly(offer,byId.get(offer.productVersionId))).length??0;
+ const applicable=available?available.length-previewOnly:undefined;
  const bookable=scenes?.filter(item=>item.availableActions.includes('REQUEST_SCENE')).length;
  const sourceIssues=catalog.offers.flatMap(row=>row.blockers);
  const sceneIssues=[...scene.blockers,...(bookable===0?scenes?.flatMap(item=>item.blockers??[])??[]:[])];
@@ -49,7 +53,7 @@ export function WorkbenchAdmission({offers,scenes,refreshVersion,locked,showRule
    {go(showProducts,'核对商品')}
   </State>
   <State title="主驾申请" ready={applicable===undefined?undefined:applicable>0} value={applicable===undefined?'待核实':'可申请 '+applicable+' 个'}
-   reason={applicable===undefined?'等待商品列表。':applicable?'按当前实车核对，提交时复核起租日。':catalog.ready?'核对实车占用、共享车源、履约方案和合作期限。':'先核对商品定价、版本与政策。'}>
+   reason={applicable===undefined?'等待商品列表。':previewOnly?previewOnly+' 个分档商品仅供预览，须先发布统一定价和关联商品。':applicable?'按当前实车核对，提交时复核起租日。':catalog.ready?'核对实车占用、共享车源、履约方案和合作期限。':'先核对商品定价、版本与政策。'}>
    {applicable?<GuidanceLink href="#luxury-maincar-requests">查看申请</GuidanceLink>:go(showProducts,'逐车核对')}
   </State>
   <State title="正式建单" ready={main.enabled&&main.ready} value={!main.enabled?'未开放':main.ready?'平台已就绪':'待核对'}

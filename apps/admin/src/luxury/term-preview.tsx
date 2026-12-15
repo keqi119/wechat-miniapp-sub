@@ -8,6 +8,11 @@ import './term-preview.css';
 
 const imported=import.meta.glob<string>('../../../luxury-miniprogram/src/assets/drive/*.jpg',{eager:true,query:'?url',import:'default'});
 const artwork=Object.fromEntries(Object.entries(imported).map(([path,url])=>[path.slice(path.lastIndexOf('/assets/')),url]));
+export function displayOnly(offer:Offer,source?:Product){
+ return !offer.termMonthlyFees&&(!!offer.publishedTerms?.length||offer.mileagePolicy?.monthlyAllowanceKm!=null||
+  source?.configurationVersion===3);
+}
+
 export function MiniProgramPreview({offer,source,rows,showDraft=false}:{
  offer?:Offer;source?:Product;rows?:DisplayTerm[];showDraft?:boolean;
 }){
@@ -31,7 +36,7 @@ export function MiniProgramPreview({offer,source,rows,showDraft=false}:{
  const years=car?models?.map(m=>m.modelYear).filter(Boolean).sort().join(' / '):
   offer&&(offer.yearMin===offer.yearMax?offer.yearMin:offer.yearMin+'–'+offer.yearMax);
  const scope=offer?.policyDraft?.sceneModelDefinitionIds;
- const legacy=!!offer&&!offer.termMonthlyFees&&(!!offer.publishedTerms?.length||offer.mileagePolicy?.monthlyAllowanceKm!=null);
+ const legacy=!!offer&&displayOnly(offer,source);
  const status=active?'已发布商品':showDraft?'草稿预览':'定价预览';
  const cover=page==='home';
  return <section className="lt-preview" aria-label="小程序商品预览">
@@ -63,7 +68,7 @@ export function MiniProgramPreview({offer,source,rows,showDraft=false}:{
    <h3>{offer?.title??title}{years?<small>{years} 款</small>:null}</h3>
    {!active?<p>仅用于核对，客户暂时看不到此版本。</p>:null}
    {!rates.length?<p className="luxury-workbench-warning">尚未读取本版金额，请核对定价来源。</p>:null}
-   {legacy&&<p>{rates.length>1?'各周期价格来自分别发布的历史商品。':'当前商品只发布了一个周期。'}请先统一三档定价，再关联新版主驾商品。申请开放情况以小程序为准。</p>}
+   {legacy&&<p>{rates.length>1?'各周期价格来自分别发布的历史商品。':'当前商品只发布了一个周期。'}如需开放三档申请，请统一定价、发布定价版本，再关联并发布新版主驾商品。</p>}
    {read.error||image&&broken===image?<div>封面读取失败。<button type="button" className="text-button" onClick={()=>{setBroken('');read.retry();}}>重试</button></div>:
      !album?'正在读取图册…':image&&design?<p>{showDraft&&album.draft?'图册草稿':album.published?'已发布图册':'内置图册'} · {credits[design.photos.cover.credit]}</p>:<p>请在商品图册核对封面。</p>}
    <dl>
@@ -72,7 +77,7 @@ export function MiniProgramPreview({offer,source,rows,showDraft=false}:{
     {offer&&<><dt>换用范围</dt><dd>{scope===undefined?'按原版本':scope.length?scope.length+' 个车型':'仅主驾'}</dd>
      <dt>车况标准</dt><dd>{offer.conditionStandard||'未填写'}</dd>
      <dt>使用限制</dt><dd>{offer.specialRestrictions||'无'}</dd></>}
-    {active&&<><dt>申请状态</dt><dd>{legacy?'待统一定价':offer.canApply?'可提交主驾申请':'暂未开放申请'}</dd></>}
+    {active&&<><dt>申请状态</dt><dd>{legacy?(offer.canApply||rates.length===3?'仅供预览':'暂不可申请'):offer.canApply?'可提交主驾申请':'暂未开放申请'}</dd></>}
    </dl>
    <p>切换周期可核对首月费用，预览不会提交申请或收款。</p>
   </div>
