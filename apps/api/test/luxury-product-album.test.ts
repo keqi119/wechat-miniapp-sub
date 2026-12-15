@@ -8,6 +8,18 @@ const mini=join(__dirname,'../../luxury-miniprogram/src');
 const editions=require(join(mini,'services/drive-stories.js'));
 const p={id:'f-2018',brand:'法拉利',name:'Portofino',modelYear:2018};
 const newer={...p,id:'f-2021',modelYear:2021};
+test('图册自定义顺序仅公开选中板块和关联图片，拒绝重复、未知板块',()=>{
+ const draft=albumPreset([p])!.content;
+ const content={...draft,walkNote:'只显示这段',sections:[draft.sections[0],{heading:'不可见',body:'隐藏的正文'}],
+   photos:{...draft.photos,detail:{fileId:'not-public-photo',credit:'PHOTO'},away:{fileId:'',credit:'AI'}},layout:['walk','opening']};
+ const result=publicEdition(albumContent(true).parse(content),[p],1);
+ assert.deepEqual(result.layout,content.layout);assert.equal(result.walkNote,'只显示这段');
+ assert.ok(!JSON.stringify(result).includes('隐藏的正文'));assert.ok(!JSON.stringify(result).includes('not-public-photo'));
+ assert.equal(result.away.photo,'');assert.deepEqual(result.features,[]);
+ for(const layout of [['walk','walk'],['wrong'],['away']])
+  assert.equal(albumContent(true).safeParse({...content,layout}).success,false);
+ assert.equal(albumContent(true).safeParse({...content,headline:'',layout:[]}).success,false);
+});
 test('album identity is independent of sort, vehicles and pricing but never crosses model definitions or years',()=>{
  assert.equal(albumKey([p,newer]),albumKey([newer,p]));
  assert.notEqual(albumKey([p]),albumKey([newer]));

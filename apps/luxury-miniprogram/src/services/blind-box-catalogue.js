@@ -1,3 +1,4 @@
+const {publishedDrawAlbum}=require('./product-album');
 const term=require('./draw-term');
 const {sceneTransport}=require('./maincar');
 const {sha256}=require('./blind-box-requests');
@@ -22,7 +23,7 @@ function unavailable(){
   return Object.assign(Error('该盲盒订阅版本暂不可查看。'),{code:'BLIND_BOX_NOT_FOUND'});
 }
 
-function packageView(row){
+function packageView(row,apiBase){
   check(row&&text(row.id)&&keys.includes(row.key)&&text(row.name)&&positive(row.version)&&
     [row.monthlyFen,row.depositFen,row.minimumRentFen,row.validityMonths,row.minimumMonths,
       row.minimumSegmentMonths,row.kilometersPerMonth,row.excessMileageFen].every(positive)&&
@@ -44,11 +45,12 @@ function packageView(row){
   if(pool)check(row.randomYearCount===row.models.reduce((n,m)=>n+m.years.length,0)&&
     Array.isArray(row.designatedModels)&&row.designatedModels.every(v=>v&&year(v.year)&&text(v.label)));
   const art=packageFeatures[row.key];
-  const editorial=row.models.some(model=>model.key===art.group&&model.years.includes(art.year))?art.feature:null;
+  const album=publishedDrawAlbum(row.album,apiBase);
+  const editorial=album?{city:album.city,photo:album.cover,credit:album.credits.cover}:row.models.some(model=>model.key===art.group&&model.years.includes(art.year))?art.feature:null;
   return {
     ...(flex?{flex,ruleVersionId:term.rule,tiers:term.months,firstText:money(row.monthlyFen+row.depositFen)}:{}),
     ...(pool?{randomYearCount:row.randomYearCount,designatedModels:row.designatedModels.map(v=>v.label+' '+v.year+' 款')}:{}),
-    editorial,id:row.id,key:row.key,name:row.name,version:row.version,
+    ...(album?{album}:{}),editorial,id:row.id,key:row.key,name:row.name,version:row.version,
     monthlyFeeText:money(row.monthlyFen),depositText:money(row.depositFen),minimumRentText:money(row.minimumRentFen),
     validityMonths:row.validityMonths,minimumMonths:row.minimumMonths,minimumSegmentMonths:row.minimumSegmentMonths,
     kilometersPerMonth:row.kilometersPerMonth,excessText:money(row.excessMileageFen),models,
@@ -63,7 +65,7 @@ function createBlindBoxCatalogueApi(config,request,platform){
   async function getBlindBoxPackages(){
     const raw=await transport.call('GET','/public/luxury/blind-box/packages',undefined,false);
     check(Array.isArray(raw?.items)&&raw.items.length<=keys.length);
-    const items=raw.items.map(packageView);
+    const items=raw.items.map(row=>packageView(row,config.apiBase));
     check(new Set(items.map(item=>item.key)).size===items.length&&new Set(items.map(item=>item.id)).size===items.length);
     return {items};
   }

@@ -11,6 +11,14 @@ const remote='/public/luxury/album-images/cmimage0001';
 const album={...preset,revision:2,headline:'弄堂里的晚风',credits:{cover:'AI',detail:'PHOTO',away:'AI'},detail:remote};
 const ready={ready:true,blockers:[]};
 const rule={documentId:'doc',version:1,contentHash:'f'.repeat(64)};
+test('按运营指定的顺序读图，隐藏图片与文案不进入当前故事',()=>{
+ const custom={...album,layout:['walk','opening'],features:[],detail:'',away:{photo:''},sections:[album.sections[0],{heading:'内部',body:'隐藏'}]};
+ const result=publishedAlbum(custom,[car],api);
+ assert.deepEqual(result.layout,custom.layout);
+ assert.equal(result.walk,custom.walk);assert.equal(result.detail,'');assert.ok(!result.away);
+ assert.equal(JSON.stringify(result).includes('隐藏'),false);
+ for(const layout of [['detail'],['away'],['walk','walk'],['missing']])assert.equal(publishedAlbum({...custom,layout},[car],api),null);
+});
 test('the customer sees Portofino in display copy and can still submit the original signed offer identity',()=>{
  const old={...car,name:'Portorfino'};
  const dto={...offer,title:'法拉利 Portorfino 2018款',models:[old],sceneModels:[old],sceneModelDefinitionIds:[old.id]};

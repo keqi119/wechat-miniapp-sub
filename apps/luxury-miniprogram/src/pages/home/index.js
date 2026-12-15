@@ -8,7 +8,7 @@ function articlePlates(slide){
  return {detail:slide?.feature?.detail||'',away:slide?.feature?.away?.photo||''};
 }
 Page({
- data:{hasRotation:false,hasExpiry:false,items:[],blindBoxItems:[],drawState:'loading',drawCopy,slides:[],current:0,totalText:'',loading:true,error:'',choices:[],top:64,active:null,plates:articlePlates(),anchor:'',broken:{}},
+ data:{defaultChapters:require('../../services/product-album').defaultChapters,hasRotation:false,hasExpiry:false,items:[],blindBoxItems:[],drawState:'loading',drawCopy,slides:[],current:0,totalText:'',loading:true,error:'',choices:[],top:64,active:null,plates:articlePlates(),anchor:'',broken:{}},
  onLoad(){
   let bottom=0,status=24;
   try{bottom=wx.getMenuButtonBoundingClientRect?.()?.bottom||0;}catch(_){}

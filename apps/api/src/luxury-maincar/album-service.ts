@@ -11,10 +11,12 @@ import type {AlbumContent} from './album';
 import type {MainCarSnapshot} from './policy';
 import {catalogSnapshot} from './views';
 
+import {checkDrawImageAccess} from '../luxury-blindbox/package-album';
+
 type Tx=Prisma.TransactionClient;
-type Scope=Awaited<ReturnType<typeof albumScope>>;
+type Scope=Awaited<ReturnType<typeof albumScope>>&{packageKey?:string};
 const missing=[404,'NOT_FOUND','商品图册不存在'] as const;
-const changed=[409,'ALBUM_CHANGED','车型或图册已更新，请刷新核对后再操作'] as const;
+const changed=[409,'ALBUM_CHANGED','商品或图册已更新，请刷新核对后再操作'] as const;
 const scopeSchema=z.string().regex(/^[a-f0-9]{64}$/);
 const command=z.strictObject({scopeKey:scopeSchema,idempotencyKey:key,expectedRevision:z.number().int().min(0).max(2147483646)});
 
@@ -29,15 +31,15 @@ export async function albumScope(tx:Tx,actor:ArchiveActor,versionId:string){
 }
 export async function readAlbum(tx:Tx,scope:Scope){
  const row=await tx.luxuryModelAlbum.findUnique({where:{id:scope.scopeKey}});
- return {scopeKey:scope.scopeKey,models:scope.models,revision:row?.revision??0,preset:albumPreset(scope.models),
+ return {scopeKey:scope.scopeKey,...(scope.packageKey?{packageKey:scope.packageKey}:{}),models:scope.models,revision:row?.revision??0,preset:albumPreset(scope.models),
   draft:row?.draft??null,published:row?.published??null,publishedAt:row?.publishedAt??null,publishedRevision:row?.publishedRevision??null};
 }
 async function checkPhotos(tx:Tx,scope:Scope,content:AlbumContent){
  if(slots.some(slot=>content.photos[slot].fileId==='PRESET'))
-  ensure(albumPreset(scope.models),400,'ALBUM_PRESET_UNAVAILABLE','该年款暂无默认图册，请上传图片');
+  ensure(albumPreset(scope.models),400,'ALBUM_PRESET_UNAVAILABLE','当前商品暂无默认图册，请上传图片');
  const ids=[...new Set(imageIds(content))];
  if(ids.length)ensure((await tx.luxuryAlbumImage.count({where:{scopeKey:scope.scopeKey,id:{in:ids}}}))===ids.length,
-  400,'ALBUM_IMAGE_SCOPE','图片不属于当前车型图册，请重新选择');
+  400,'ALBUM_IMAGE_SCOPE','图片不属于当前商品图册，请重新选择');
 }
 export async function changeAlbum(tx:Tx,actor:ArchiveActor,scope:Scope,action:'draft'|'publish'|'withdraw',raw:unknown){
  const input=action==='draft'?command.extend({content:albumContent(false)}).parse(raw):command.parse(raw);
@@ -63,7 +65,7 @@ export async function changeAlbum(tx:Tx,actor:ArchiveActor,scope:Scope,action:'d
    const insert=await tx.luxuryModelAlbum.createMany({data:[{id:scopeKey,modelIds,...data}],skipDuplicates:true});
    ensure(insert.count===1,...changed);
   }
-  await audit(tx,actor.id,event,'luxury-model-album',scopeKey,{modelIds,revision,contentHash:hash(content)});
+  await audit(tx,actor.id,event,scope.packageKey?'luxury-package-album':'luxury-model-album',scopeKey,{...(scope.packageKey?{packageKey:scope.packageKey}:{modelIds}),revision,contentHash:hash(content)});
   return {scopeKey,revision};
  });
 }
@@ -78,7 +80,7 @@ export async function uploadAlbumImage(tx:Tx,actor:ArchiveActor,scope:Scope,raw:
  const old=await tx.luxuryAlbumImage.findUnique({where,select});
  if(old)return old;
  const image=await tx.luxuryAlbumImage.upsert({where,create:{...info,scopeKey,createdBy:actor.id},update:{},select});
- await audit(tx,actor.id,'LUXURY_ALBUM_UPLOAD','luxury-model-album',scopeKey,{imageId:image.id});
+ await audit(tx,actor.id,'LUXURY_ALBUM_UPLOAD',scope.packageKey?'luxury-package-album':'luxury-model-album',scopeKey,{...(scope.packageKey?{packageKey:scope.packageKey}:{}),imageId:image.id});
  return image;
 }
 export async function readAlbumImage(tx:Tx,id:string,scope?:Scope){
@@ -88,7 +90,8 @@ export async function readAlbumImage(tx:Tx,id:string,scope?:Scope){
  if(scope){ensure(file.scopeKey===scope.scopeKey,...missing);return file}
  const row=await tx.luxuryModelAlbum.findUnique({where:{id:file.scopeKey}});
  const saved=albumContent(true).safeParse(row?.published);
- ensure(row?.publishedRevision&&saved.success&&imageIds(saved.data).includes(id),...missing);
+ ensure(row?.publishedRevision&&saved.success&&imageIds(saved.data,true).includes(id),...missing);
+ if(!row.modelIds.length){await checkDrawImageAccess(tx,row.id);return file;}
  // Only the latest published offer in a family can expose an uploaded album image.
  const candidates=await tx.mainCarOfferVersion.findMany({where:{status:'PUBLISHED',modelDefinitionIds:{hasEvery:row.modelIds}},
   select:{id:true,offerId:true,version:true,snapshot:true}});

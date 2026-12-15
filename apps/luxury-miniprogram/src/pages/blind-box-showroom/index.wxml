@@ -13,10 +13,10 @@
  <button wx:for="{{items}}" wx:key="id" class="package {{item.editorial ? 'illustrated' : ''}}" data-id="{{item.id}}" bindtap="open" aria-label="查看{{item.displayName}}，{{item.models.length}}个车型组，{{item.monthlyFeeText}}每月">
   <view wx:if="{{item.editorial}}" class="issue-photo">
    <image class="issue-car" src="{{item.editorial.photo}}" mode="aspectFill" binderror="coverFailed" data-id="{{item.id}}" data-src="{{item.editorial.photo}}" aria-hidden="true"/>
-   <view class="issue-credit">{{item.editorial.city}}　/　AI 生成</view>
+   <view class="issue-credit">{{item.editorial.city}}　/　{{item.editorial.credit || 'AI 生成'}}</view>
   </view>
   <view class="package-row">
-  <view><view class="model">{{item.displayName}}</view><view class="caption">{{item.models.length}} 个车型组 · {{item.monthlyFeeText}} / 月</view></view><text class="arrow">↗</text></view>
+  <view><view class="model">{{item.displayName}}</view><view wx:if="{{item.album}}" class="caption">{{item.album.headline}}</view><view class="caption">{{item.models.length}} 个车型组 · {{item.monthlyFeeText}} / 月</view></view><text class="arrow">↗</text></view>
  </button>
  <button wx:if="{{!loading && !error}}" class="guide" bindtap="openGuide"><text>抽卡用车指南</text><text class="arrow">↗</text></button>
  </view>

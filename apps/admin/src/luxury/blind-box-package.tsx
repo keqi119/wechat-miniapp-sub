@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useState,type FormEvent} from 'react';
+import {lazy,Suspense,useCallback,useEffect,useState,type FormEvent} from 'react';
 import {api,can,money,moneyToCents} from '../core';
 import {GuidanceLink} from '../guidance-link';
 import {ErrorNotice} from '../ui';
@@ -6,25 +6,36 @@ import {workbenchRuleHref} from '../luxury-product-workbench-model';
 import {reviewPool,type PoolEntry,drawFlexDocuments,drawFlexRule,blindBoxDocumentRoles,blindBoxDocuments,blindBoxPackagesPath,samePackageConfiguration,type PackageConfiguration,type PackageDetail,type PackageKey,type PackageWriteReadback} from './blind-box-model';
 import {ReadState,useQueue,useRead,type Action} from './workspace';
 import './blind-box-package.css';
+import {drawAlbumPath,photoSrc,credits,type AlbumState} from './product-album-model';
 import {PoolEditor} from './pool-editor';
 import type {PoolRow,PoolTarget} from './blind-box-model';
+const AlbumEditor=lazy(()=>import('./product-album').then(m=>({default:m.ProductAlbum})));
 const sections=[['pricing','定价与里程'],['supply','车池与指定换用'],['album','商品图册'],['rules','规则与文书'],['preview','预览与发布']] as const;
 type PackageTab=typeof sections[number][0];
 const art=import.meta.glob<string>('../../../luxury-miniprogram/src/assets/drive/*.jpg',{eager:true,query:'?url',import:'default'});
 const mystery=Object.entries(art).find(([path])=>path.endsWith('/mystery.jpg'))?.[1];
 
-function DrawPreview({detail,config,supply,flex,dirty,album}:{
- detail:PackageDetail;config:PackageConfiguration;supply:PoolRow[];flex:boolean;dirty:boolean;album:boolean;
+function DrawPreview({detail,config,supply,flex,dirty}:{
+ detail:PackageDetail;config:PackageConfiguration;supply:PoolRow[];flex:boolean;dirty:boolean;
 }){
+ const key=detail.key;
+ const load=useCallback(async(signal?:AbortSignal)=>{
+  const state=await api.request<AlbumState>(drawAlbumPath(key),{permission:'luxury.read',signal,cache:'no-store'});
+  if(state.packageKey!==key)throw Error('图册与套餐不匹配。');
+  return state;
+ },[key]);
+ const read=useRead(load),state=read.value,album=state?.published;
+ const image=state&&album?photoSrc(state,'cover',album.photos.cover,{},id=>api.drawAlbumImageUrl(key,id)):'';
  const monthly=config.monthlyFen>0&&config.monthlyFen<=Math.floor(2147483647/3)?config.monthlyFen:0;
  const scope=flex&&detail.pool?supply.filter(r=>r.random).map(r=>{
   const model=detail.pool?.choices.find(x=>x.modelId===r.modelId&&x.year===r.year);
   return model?model.brand+' '+model.name+' '+r.year+' 款':r.year+' 款 · 待核实';
  }):detail.launch.models.filter(x=>config.poolMappings.some(m=>m.reference===x.reference)).map(x=>x.brand+' '+x.label+' '+x.year+' 款');
  return <div className="lc-catalog-preview">
-  <figure>{mystery&&<img src={mystery} alt="抽卡订阅内置封面"/>}<figcaption>{config.name||detail.name}<small>{monthly?money(monthly)+' / 月':'待定价'}</small></figcaption></figure>
-  <div><h3>{album?'套餐图册 · 内置封面':dirty?'未保存预览':detail.selectedVersion?.status==='PUBLISHED'?'已发布套餐':'草稿预览'}</h3>
-   {album?<p>小程序抽卡入口共用此封面。套餐独立图册尚未启用，车辆档案实拍不会用于此处。</p>:<>
+  <figure>{image?<img src={image} alt="已发布套餐封面"/>:mystery&&<img src={mystery} alt="抽卡订阅内置封面"/>}<figcaption>{config.name||detail.name}<small>{monthly?money(monthly)+' / 月':'待定价'}</small></figcaption></figure>
+  <div><h3>{dirty?'未保存预览':detail.selectedVersion?.status==='PUBLISHED'?'已发布套餐':'草稿预览'}</h3>
+   {album?<p>{album.headline} · 已发布图册第 {state?.publishedRevision} 版 · {credits[album.photos.cover.credit]}</p>:
+    <p>{!state?read.error?'图册读取失败，暂以通用封面示意。':'正在核对图册…':state.draft?'图册仍是草稿，客户使用默认展示。':'未发布独立图册，使用默认展示。'}</p>}
     <div className="lc-grid"><table aria-label="套餐费用核对" style={{minWidth:260}}><tbody>
      <tr><th>每月订阅费</th><td>{monthly?money(monthly):'待核对'}</td></tr>
      <tr><th>履约保证金</th><td>{monthly?money(monthly*2):'待核对'}</td></tr>
@@ -34,7 +45,6 @@ function DrawPreview({detail,config,supply,flex,dirty,album}:{
     {flex&&<p>3 / 6 / 12 个月分别享有 90 / 180 / 360 天，首次交付起有效期分别为 12 / 12 / 15 个月。</p>}
     <p>本包可随机抽取 {scope.length} 条车型年款，允许付费指定 {flex&&detail.pool?supply.filter(r=>r.designated).length:config.designatedModelIds.length} 条。按实际库存安排交付，跨包指定另行核对。</p>
     <p>{scope.join('、')||'请核对车池范围。'}</p>
-   </>}
   </div>
  </div>;
 }
@@ -47,13 +57,14 @@ const detailsPath=(path:string,version?:string)=>version?path+'?'+new URLSearchP
 
 export function BlindBoxPackagePanel({center=false,packageKey,refreshVersion,write,onLockedChange,onUpdated,poolMode,onMode,onDirty}:Navigation&{packageKey:PackageKey;refreshVersion:number;write:boolean;onLockedChange:(locked:boolean)=>void;onUpdated:()=>void}){
  const [dirty,setDirty]=useState(false);
+ const [albumLocked,lockAlbum]=useState(false);
  useEffect(()=>{onDirty(dirty);return()=>onDirty(false);},[dirty,onDirty]);
  const [selectedId,setSelectedId]=useState('');
  const path=blindBoxPackagesPath+'/'+packageKey;
  const queue=useQueue(blindBoxPackagesPath,'',1,{intentScope:'package:'+packageKey});
  const load=useCallback((signal?:AbortSignal)=>api.request<PackageDetail>(detailsPath(path,selectedId),{permission:'luxury.read',signal}),[path,selectedId,queue.refreshVersion,refreshVersion]);
  const read=useRead(load),detail=read.value;
- useEffect(()=>{onLockedChange(queue.locked);return()=>onLockedChange(false);},[onLockedChange,queue.locked]);
+ useEffect(()=>{onLockedChange(queue.locked||albumLocked);return()=>onLockedChange(false);},[onLockedChange,queue.locked,albumLocked]);
  useEffect(()=>{if(queue.refreshVersion>0)onUpdated();},[onUpdated,queue.refreshVersion]);
  if(!detail)return <section className="luxury-workbench-card">{queue.notice}<ReadState {...read}/></section>;
  if(detail.key!==packageKey||selectedId&&detail.selectedVersion?.id!==selectedId)
@@ -77,18 +88,19 @@ export function BlindBoxPackagePanel({center=false,packageKey,refreshVersion,wri
   <header>
    <h2>{version?`${version.name} · 第 ${version.version} 版`:detail.name+' · 首发配置'}</h2>
    <div className="luxury-workbench-row-actions">
-    {version?<label>订阅包版本 <select value={version.id} disabled={queue.locked} onChange={event=>{if(!dirty||window.confirm('当前草稿尚未保存，确认切换版本？'))setSelectedId(event.target.value);}}>
+    {version?<label>订阅包版本 <select value={version.id} disabled={queue.locked||albumLocked} onChange={event=>{if(!dirty||window.confirm('当前草稿尚未保存，确认切换版本？'))setSelectedId(event.target.value);}}>
      {detail.versions.map(item=><option key={item.id} value={item.id}>第 {item.version} 版 · {statusNames[item.status]}</option>)}
     </select></label>:null}
-    {canCreate?<button className="button primary" disabled={queue.locked} onClick={createDraft}>{version?.status==='RETIRED'?'新建空白草稿':version?'追加新版草稿':'新建首版草稿'}</button>:null}
+    {canCreate?<button className="button primary" disabled={queue.locked||albumLocked} onClick={createDraft}>{version?.status==='RETIRED'?'新建空白草稿':version?'追加新版草稿':'新建首版草稿'}</button>:null}
    </div>
   </header>
   {inUse?<div className="luxury-workbench-row-actions">
    <span>当前仍有在用版本，请先核对订阅包版本。</span>
-   <button className="button" disabled={queue.locked} onClick={()=>setSelectedId(inUse.id)}>查看第 {inUse.version} 版 · {statusNames[inUse.status]}</button>
+   <button className="button" disabled={queue.locked||albumLocked} onClick={()=>setSelectedId(inUse.id)}>查看第 {inUse.version} 版 · {statusNames[inUse.status]}</button>
   </div>:null}
   {queue.notice}
-  {version?<PackageForm center={center} key={version.id+':'+version.revision} detail={detail} initial={version.configuration} disabled={!draft||!write||queue.locked}
+  {version?<PackageForm center={center} albumLocked={albumLocked} lockAlbum={lockAlbum}
+   albumWrite={write&&version.status!=='RETIRED'&&can(api.session?.user.permissions||[],'goods.write')} albumBlocked={queue.locked} key={version.id+':'+version.revision} detail={detail} initial={version.configuration} disabled={!draft||!write||queue.locked}
    poolMode={poolMode} onMode={onMode} onDirty={setDirty}
    onMove={(row,target,keepDesignated)=>run('移动车池年款',path+'/versions/'+encodeURIComponent(version.id)+'/pool-transfer',
     {revision:version.revision,modelId:row.modelId,targetVersionId:target.id,targetRevision:target.revision,keepDesignated},
@@ -102,7 +114,7 @@ export function BlindBoxPackagePanel({center=false,packageKey,refreshVersion,wri
  </section>;
 }
 
-function PackageForm({center=false,detail,initial,disabled,drafting,onArchives,onSave,onPublish,poolMode,onMode,onDirty,onMove}:Navigation&{onMove:Move;onArchives:(entries:PoolEntry[])=>Promise<void>;detail:PackageDetail;initial:PackageConfiguration;disabled:boolean;drafting:boolean;onSave:(config:PackageConfiguration)=>Promise<void>;onPublish:()=>Promise<void>}){
+function PackageForm({center=false,albumWrite,albumBlocked,albumLocked,lockAlbum,detail,initial,disabled,drafting,onArchives,onSave,onPublish,poolMode,onMode,onDirty,onMove}:Navigation&{albumWrite:boolean;albumBlocked:boolean;albumLocked:boolean;lockAlbum:(locked:boolean)=>void;onMove:Move;onArchives:(entries:PoolEntry[])=>Promise<void>;detail:PackageDetail;initial:PackageConfiguration;disabled:boolean;drafting:boolean;onSave:(config:PackageConfiguration)=>Promise<void>;onPublish:()=>Promise<void>}){
  const [tab,section]=useState<PackageTab>(poolMode?'supply':'pricing');
  const [configuration,setConfiguration]=useState(initial);
  const [monthly,setMonthly]=useState((initial.monthlyFen/100).toFixed(2));
@@ -142,11 +154,19 @@ function PackageForm({center=false,detail,initial,disabled,drafting,onArchives,o
  const showPool=!!pool&&(center?tab==='supply':poolMode);
  const activeRows=configuration.poolRows??pool?.rows??[];
  const choose=(key:PackageTab)=>{section(key);setConfirmPublish(false);};
+ const tabs=center&&<nav className="pa-tabs lt-tabs" aria-label="套餐详情">
+   {sections.map(([key,label])=><button type="button" key={key} aria-pressed={tab===key} disabled={albumLocked&&tab!==key} onClick={()=>choose(key)}>{label}</button>)}
+  </nav>;
+ if(center&&tab==='album')return <div className="lc-editor">
+  {tabs}
+  {dirty&&<p role="status">套餐修改已保留。保存图册不会提交套餐定价或车池。</p>}
+  <Suspense fallback={<p>正在读取套餐图册…</p>}>
+   <AlbumEditor key={detail.key} packageKey={detail.key} write={albumWrite} disabled={albumBlocked} guard={lockAlbum}/>
+  </Suspense>
+ </div>;
  return <form className={center?'lc-editor':undefined} onSubmit={save}>
-  {center&&<nav className="pa-tabs lt-tabs" aria-label="套餐详情">
-   {sections.map(([key,label])=><button type="button" key={key} aria-pressed={tab===key} onClick={()=>choose(key)}>{label}</button>)}
-  </nav>}
-  {center&&(tab==='album'||tab==='preview')&&<DrawPreview detail={detail} config={current} supply={activeRows} flex={flex} dirty={dirty} album={tab==='album'}/>}
+  {tabs}
+  {center&&tab==='preview'&&<DrawPreview detail={detail} config={current} supply={activeRows} flex={flex} dirty={dirty}/>}
   {!center&&pool&&<div className="luxury-workbench-row-actions" role="group" aria-label="套餐设置">
    <button type="button" className={'button'+(!showPool?' primary':'')} aria-pressed={!showPool} onClick={()=>onMode(false)}>套餐配置</button>
    <button type="button" className={'button'+(showPool?' primary':'')} aria-pressed={showPool} onClick={()=>onMode(true)}>车池管理 · {activeRows.length} 条年款</button>

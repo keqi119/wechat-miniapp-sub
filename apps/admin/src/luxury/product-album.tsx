@@ -1,6 +1,6 @@
-import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {Fragment,useEffect,useRef,useState,type ReactNode} from 'react';
 import {api,ApiError} from '../core';
-import {albumPath,credits,editPhoto,fromServer,isImage,photoSrc,publicationBlocker,sameContent,slotName,slots,
+import {albumPath,drawAlbumPath,type DrawKey,credits,partOrder,partTitle,visibleParts,visiblePhotos,type Part,editPhoto,fromServer,isImage,photoSrc,publicationBlocker,sameContent,slotName,
  type Album,type AlbumState,type Picture,type Slot} from './product-album-model';
 import './product-album.css';
 
@@ -14,7 +14,9 @@ function unsaved(){
  if(!memory.has(session))memory.set(session,new Map());
  return memory.get(session)!;
 }
-type Props={versionId:string;write:boolean;disabled:boolean;guard:(locked:boolean)=>void};
+type Props={write:boolean;disabled:boolean;guard:(locked:boolean)=>void}&(
+ {versionId:string;packageKey?:never}|{packageKey:DrawKey;versionId?:never}
+);
 type Action='draft'|'publish'|'withdraw';
 type Task=Action|'read'|Slot;
 const labels:Record<Action,string>={draft:'保存草稿',publish:'发布图册',withdraw:'撤回发布'};
@@ -28,6 +30,30 @@ function Field({title,value,change,max,rows,hint}:{title:string;value:string;cha
    <input {...props} onChange={e=>change(e.target.value)}/>}</label>;
 }
 
+function AlbumSequence({value,disabled,update}:{value:Album;disabled:boolean;update:(value:Album)=>void}){
+ const shown=visibleParts(value),hidden=partOrder.filter(key=>!shown.includes(key));
+ const change=(layout:Part[])=>update({...value,layout});
+ function move(index:number,delta:number){
+  const next=[...shown];
+  next.splice(index+delta,0,...next.splice(index,1));
+  change(next);
+ }
+ return <div className="pa-sequence">
+  <span>封面下方</span>
+  <ul aria-label="图文栏目顺序">
+   {shown.map((part,index)=><li key={part}>
+    <strong>{partTitle[part]}</strong>
+    <button type="button" aria-label={'上移'+partTitle[part]} disabled={disabled||!index} onClick={()=>move(index,-1)}>←</button>
+    <button type="button" aria-label={'下移'+partTitle[part]} disabled={disabled||index===shown.length-1} onClick={()=>move(index,1)}>→</button>
+    <button type="button" aria-label={'隐藏'+partTitle[part]} disabled={disabled} onClick={()=>change(shown.filter(p=>p!==part))}>隐藏</button>
+   </li>)}
+   {hidden.map(part=><li key={part} className="pa-hidden-part">
+    <strong>{partTitle[part]}</strong>
+    <button type="button" aria-label={'显示'+partTitle[part]} disabled={disabled} onClick={()=>change([...shown,part])}>显示</button>
+   </li>)}
+  </ul>
+ </div>;
+}
 function AlbumPreview({title,model,content,url,close}:{title:string;model:string;content:Album;url:(slot:Slot)=>string;close:()=>void}){
  const ref=useRef<HTMLDialogElement>(null);
  useEffect(()=>{const node=ref.current!;node.showModal();return()=>node.close();},[]);
@@ -37,15 +63,17 @@ function AlbumPreview({title,model,content,url,close}:{title:string;model:string
  return <dialog className="pa-proof" ref={ref} onCancel={close} aria-label={title}>
   <header><span>{title}</span><button type="button" onClick={close}>关闭</button></header>
   <div className="pa-scroll"><div className="pa-hero">{image('cover')}<div><small>{model}</small><strong>{content.headline}</strong></div></div>
-   {chapter(0)}{image('detail')}{chapter(1)}
-   <div className="pa-specs">{content.features.map((text,i)=><span key={i}>{text}</span>)}</div>
-   <section><small>散步灵感　/　{content.city}</small><h3>{content.walk}</h3><p>{content.walkNote}</p></section>
-   {image('away')}<section><small>下一站　/　{content.away.city}</small><h3>{content.away.walk}</h3><p>{content.away.caption}</p></section>
+   {visibleParts(content).map(part=><Fragment key={part}>
+    {part==='opening'?chapter(0):part==='detail'?<>{image('detail')}{chapter(1)}</>:
+     part==='features'?<div className="pa-specs">{content.features.map((text,i)=><span key={i}>{text}</span>)}</div>:
+     part==='walk'?<section><small>散步灵感　/　{content.city}</small><h3>{content.walk}</h3><p>{content.walkNote}</p></section>:
+     <>{image('away')}<section><small>下一站　/　{content.away.city}</small><h3>{content.away.walk}</h3><p>{content.away.caption}</p></section></>}
+   </Fragment>)}
   </div>
  </dialog>;
 }
-export function ProductAlbum({versionId,write,disabled,guard}:Props){
- const path=albumPath(versionId);
+export function ProductAlbum({versionId,packageKey,write,disabled,guard}:Props){
+ const path=packageKey?drawAlbumPath(packageKey):albumPath(versionId);
  const [state,setState]=useState<AlbumState>();
  const [content,setContent]=useState<Album>();
  const [busy,setBusy]=useState<Task|null>('read');
@@ -73,6 +101,9 @@ export function ProductAlbum({versionId,write,disabled,guard}:Props){
  async function read(signal:AbortSignal,notice=''){
   const next=await api.request<AlbumState>(path,{signal,permission:'luxury.read',cache:'no-store'});
   if(signal.aborted)return;
+  if(next.packageKey!==packageKey||!Array.isArray(next.models)||
+    (packageKey?(next.models.length||next.preset||!/^[a-f0-9]{64}$/.test(next.scopeKey)):!next.models.length))
+   throw Error('图册与当前商品不一致，请刷新后核对。');
   const local=unsaved()?.get(next.scopeKey);
   const resume=local&&write&&local.revision===next.revision;
   setState(next);setContent(resume?local.content:fromServer(next));setStale(false);
@@ -87,13 +118,13 @@ export function ProductAlbum({versionId,write,disabled,guard}:Props){
   return()=>{operation.current?.abort();};
  },[path]);
  if(!state||!content)return <div className="pa-notice" role={error?'alert':'status'}>
-  {error||'正在读取车型图册…'}
+  {error||'正在读取商品图册…'}
   {error?<button className="button" disabled={locked} onClick={()=>void execute('read',signal=>read(signal))}>重新读取</button>:null}
  </div>;
  const current=content,source=state;
- const model=source.models[0].brand+' '+source.models[0].name+' · '+source.models.map(m=>m.modelYear).sort().join(' / ')+' 款';
- const resolve=(album:Album,slot:Slot)=>photoSrc(source,slot,album.photos[slot],artwork,id=>api.productAlbumImageUrl(versionId,id));
- const blocker=publicationBlocker(current)||(slots.some(slot=>!resolve(current,slot)||broken.includes(resolve(current,slot)))?'请核对无法显示的图片':'');
+ const model=packageKey?(packageKey==='BUSINESS'?'顶奢商务':'性能超跑')+' · 套餐图册':source.models[0].brand+' '+source.models[0].name+' · '+source.models.map(m=>m.modelYear).sort().join(' / ')+' 款';
+ const resolve=(album:Album,slot:Slot)=>photoSrc(source,slot,album.photos[slot],artwork,id=>packageKey?api.drawAlbumImageUrl(packageKey,id):api.productAlbumImageUrl(versionId,id));
+ const blocker=publicationBlocker(current)||(visiblePhotos(current).some(slot=>!resolve(current,slot)||broken.includes(resolve(current,slot)))?'请核对无法显示的图片':'');
  const hasChanges=!sameContent(current,source.published);
  const protection=locked||stale||!write;
  function edit(next:Album){
@@ -133,7 +164,7 @@ export function ProductAlbum({versionId,write,disabled,guard}:Props){
  }
  async function action(kind:Action){
   if(protection||kind!=='draft'&&dirty)return;
-  if(kind==='publish'&&(!source.draft||blocker||!hasChanges||!window.confirm('将「'+model+'」已保存的图文发布至小程序？该车型年款的所有定价版本将共用此图册。')))return;
+  if(kind==='publish'&&(!source.draft||blocker||!hasChanges||!window.confirm('将「'+model+'」已保存的图文发布至小程序？'+(packageKey?'同一套餐各版本共用图册。已展示的套餐将同步更新，未上架的套餐保持下架。':'该车型年款的所有定价版本将共用此图册。'))))return;
   if(kind==='withdraw'&&(!source.published||!window.confirm('撤回「'+model+'」的图册？草稿会保留，小程序重新读取后将使用默认展示。')))return;
   const body={scopeKey:source.scopeKey,expectedRevision:source.revision,...(kind==='draft'?{content:current}:{})};
   const fingerprint=JSON.stringify([kind,body]);
@@ -143,7 +174,7 @@ export function ProductAlbum({versionId,write,disabled,guard}:Props){
    await api.request(path+'/'+kind,{signal,method:'POST',permission:'luxury.write',body:{...body,idempotencyKey}});
    if(signal.aborted)return;
    unsaved()?.delete(source.scopeKey);
-   try{await read(signal,kind==='draft'?'草稿已保存，尚未改变小程序展示。':kind==='publish'?'已发布，小程序重新读取商品后生效。':'已撤回发布，草稿已保留。');}
+   try{await read(signal,kind==='draft'?'草稿已保存，尚未改变小程序展示。':kind==='publish'?(packageKey?'图册已发布，套餐上架后可见。':'已发布，小程序重新读取商品后生效。'):'已撤回发布，草稿已保留。');}
    catch(e){if(!signal.aborted)setStale(true);throw e;}
   });
  }
@@ -192,17 +223,18 @@ export function ProductAlbum({versionId,write,disabled,guard}:Props){
       onClick={()=>void action('publish')}>{busy==='publish'?'发布中…':labels.publish}</button></>:null}
    </div>
   </div>
-  <div className="pa-guide"><span>同车型年款共用 · 仅更新商品展示 · JPG / PNG，每张 ≤ 5 MB</span>
+  <div className="pa-guide"><span>{packageKey?'同一套餐各版本共用':'同车型年款共用'} · 仅更新商品展示 · JPG / PNG，每张 ≤ 5 MB</span>
    <span role={error?'alert':'status'}>{error||(stale?'请刷新图册':message||blocker||(dirty||!source.draft?'先保存草稿，预览后发布。':'图片仅用于商品展示。'))}</span>
   </div>
+  <AlbumSequence value={current} disabled={protection} update={edit}/>
   <div className="pa-grid">
-   {panel('cover','01　首页封面',<>
+   {panel('cover',packageKey?'01　套餐封面':'01　首页封面',<>
     <Field title="封面短句" value={current.headline} max={32} change={headline=>edit({...current,headline})}/>
     <div className="pa-trio">{current.features.map((f,i)=><Field key={i} title={'亮点 '+(i+1)} value={f} max={16}
      change={value=>edit({...current,features:current.features.map((s,n)=>n===i?value:s)})}/>)}</div>
     {section(0)}
    </>)}
-   {panel('detail','02　车型特写',<>
+   {panel('detail',packageKey?'02　图文故事':'02　车型特写',<>
     {section(1)}
     <div className="pa-pair"><Field title="所在城市" value={current.city} max={28} change={city=>edit({...current,city})}/>
      <Field title="散步路线" value={current.walk} max={56} change={walk=>edit({...current,walk})}/></div>
