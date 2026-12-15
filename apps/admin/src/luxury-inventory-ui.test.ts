@@ -16,6 +16,7 @@ test('annual fleet narrows by model and opens real appointment details and an in
   const intent={...active,scenarioId:'intent-a',startAt:'2026-12-13T01:00:00.000Z',endAt:'2026-12-16T01:00:00.000Z',status:'DRAFT',title:'合成换用意向'};
   let submittedIntent:Record<string,unknown>|undefined;
   let bookingEnabled=true;
+  const windows:string[]=[];
   const vehicles=[{vehicleId:'vehicle-a',plateNumber:'合成牌A',title:'合成车甲',modelDefinitionId:'model-a',modelLabel:'合成车型甲',intervals:[
    {startAt:'2026-12-08T00:00:00Z',endAt:'2026-12-11T06:00:00Z',status:'BOOKED',scenarioId:'booking-a'},
    {startAt:'2026-12-12T00:00:00Z',endAt:'2027-01-01T00:00:00Z',status:'PROJECTED_FREE'},
@@ -39,7 +40,14 @@ test('annual fleet narrows by model and opens real appointment details and an in
     {orderId:'blind-order',custodyId:'test-custody',plateNumber:'合成牌D',title:'合成跑车',vin:'SYNTHETICVIN',state:'AWAITING_RECEIPT',risk:'DUE_SOON',
      issuedAt:'2026-12-08T00:00:00Z',noticeDueAt:'2026-12-08T12:00:00Z',deadlineAt:'2026-12-11T12:00:00Z',exchangeAt:'2026-12-11T10:00:00Z',receivedAt:null}]);
    if(path==='/api/admin/luxury/blind-box/orders/blind-order/custody')return route.fulfill({json:{items:[],confirmed:[]}});
-   if(path==='/api/admin/luxury/inventory')return route.fulfill({json:{year:Number(url.searchParams.get('year')),asOf:'2026-12-08T01:00:00Z',bookingEnabled,vehicles,pendingBookings:submittedIntent?[active,intent]:[active]}});
+   if(path==='/api/admin/luxury/inventory'){
+    windows.push(url.search);
+    const throughDate=url.searchParams.get('throughDate')||undefined;
+    const next={...active,scenarioId:'newyear',title:'次年预约',startAt:'2027-01-01T00:00:00Z',endAt:'2027-01-04T00:00:00Z'};
+    return route.fulfill({json:{year:Number(url.searchParams.get('year')),throughDate,asOf:'2026-12-08T01:00:00Z',bookingEnabled,
+     vehicles:throughDate?[{...vehicles[0],intervals:[...vehicles[0].intervals,{...next,status:'BOOKED'}]},vehicles[1]]:vehicles,
+     pendingBookings:throughDate?[active,intent,next]:submittedIntent?[active,intent]:[active]}});
+   }
    if(path==='/api/admin/luxury/scenarios/booking-a')return route.fulfill({json:{...active,id:'booking-a',orderId:'order-a',revision:1,reason:'CUSTOMER_SCENE',address:'合成联系地址',status:'DRAFT',sceneOfferVersionId:'mixed-offer',serviceEndAt:active.endAt,effectiveMainCarSnapshot:{models:[],sceneModelDefinitionIds:['model-a']}}});
    if(path==='/api/admin/luxury/maincar-offers/mixed-offer')return route.fulfill({json:{id:'mixed-offer',vehicleIds:['vehicle-a','vehicle-b'],modelDefinitionIds:['model-a','model-b']}});
    if(path==='/api/admin/luxury/maincar-offers')return list([{id:'target',offerId:'family',modelDefinitionIds:['model-a'],title:'合成车型甲',version:1,status:'PUBLISHED'}]);
@@ -115,5 +123,20 @@ test('annual fleet narrows by model and opens real appointment details and an in
   await page.getByRole('button',{name:'刷新',exact:true}).click();
   await expect(page.getByText('新场景预约尚未开放',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'登记预约意向',exact:true})).toHaveCount(0);
+  await page.goto('https://luxury-inventory.test/#luxury-inventory?modelId=model-a&startDate=2026-12-30&days=7');
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'2026-12-30 至 2027-01-05 · 逐车排期'})).toBeVisible();
+  await expect(page.getByLabel('查看日期',{exact:true})).toHaveValue('2026-12-30');
+  await expect(page.getByLabel('查看天数',{exact:true})).toHaveValue('7');
+  await expect(page.locator('thead th[data-chosen=true]')).toHaveCount(7);
+  await expect(page.getByRole('row',{name:/合成牌B/})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:/合成牌A .*2027-01-01 · 已预约/})).toBeVisible();
+  await expect(page.getByText('次年预约',{exact:true})).toBeVisible();
+  await expect(page.getByText('所选时段 1 笔 · 全年 2 笔')).toBeVisible();
+  assert.equal(windows.at(-1),'?year=2026&throughDate=2027-01-05');
+  await page.getByRole('button',{name:'查看整月',exact:true}).click();
+  await expect(page.getByText('本月 2 笔 · 全年 2 笔')).toBeVisible();
+  await expect(page.locator('.luxury-inventory-chip[aria-label*="2027-"]')).toHaveCount(0);
+  assert.equal(windows.at(-1),'?year=2026');
  }finally{await browser.close();}
 });

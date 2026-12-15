@@ -44,7 +44,8 @@ test('model scope separates date checks, missing links, explicit exclusions and 
    await expect(region.getByText('已人工排除',{exact:true})).toHaveAttribute('href','#luxury-inventory?record=car2&view=supply&versionId=price');
    await region.getByLabel('预计启用日期').fill('2090-01-01');
    await expect(region.getByText('符合条件 2 台')).toBeVisible();
-   await expect(region.getByText('有预约、占用或维修')).toHaveAttribute('href','#vehicles?record=car1&view=schedule');
+   await expect(region.getByText('有预约、占用或维修')).toHaveAttribute('href','#luxury-inventory?vehicleId=car1&startDate=2090-01-01&days=30');
+   await expect(region.getByRole('link',{name:'档期',exact:true}).first()).toHaveAttribute('href','#luxury-inventory?vehicleId=car0&startDate=2090-01-01&days=30');
    assert.ok(reads.every(x=>x.includes('offerVersionId=off')));
    await page.setViewportSize({width:390,height:844});
    const table=region.locator('.model-stock-table');
@@ -80,11 +81,12 @@ test('换用权益与连续档期分开显示，切换日期重查，拒绝错�
    await expect(scene.getByText('已登记 5 台')).toBeVisible();
    await expect(scene.getByText(/1,800/)).toBeVisible();
    await expect(scene.getByText('日价待核定')).toBeVisible();
-   await expect(scene.getByText(/海岸 GT/)).toHaveAttribute('href','#luxury-inventory?modelId=a');
+   await expect(scene.getByText(/海岸 GT/)).toHaveAttribute('href',/^#luxury-inventory\?modelId=a&startDate=\d{4}-\d{2}-\d{2}&days=3$/);
    await scene.getByLabel('连续天数').selectOption('7');
    await expect(scene.getByText('1 台可用')).toBeVisible();
    await scene.getByLabel('换用开始日期').fill('2090-01-01');
    await expect(scene.getByText('0 台可用')).toHaveCount(2);
+   await expect(scene.getByText(/海岸 GT/)).toHaveAttribute('href','#luxury-inventory?modelId=a&startDate=2090-01-01&days=7');
    await page.setViewportSize({width:390,height:844});
    assert.equal(await scene.evaluate(el=>el.scrollWidth>el.clientWidth+1),false);
    await scene.getByLabel('连续天数').selectOption('14');

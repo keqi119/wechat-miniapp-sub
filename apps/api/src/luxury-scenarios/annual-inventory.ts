@@ -9,6 +9,17 @@ export function annualInventoryRange(raw:unknown){
  const {year}=input.parse(raw);
  return {year,start:businessMidnight(year+'-01-01'),end:businessMidnight((year+1)+'-01-01')};
 }
+// A December lookup can include up to 29 days of January. Fetch them in
+// the same read transaction so an omitted January interval cannot look free.
+// Other users of annualInventoryRange (vehicle schedules) stay year-only.
+const stockInput=input.extend({throughDate:z.string().regex(/^\d{4}-01-(?:0[1-9]|1\d|2\d)$/).optional()})
+ .refine(({year,throughDate})=>!throughDate||throughDate.startsWith((year+1)+'-'),{path:['throughDate']});
+export function inventoryCalendarRange(raw:unknown){
+ const {year,throughDate}=stockInput.parse(raw);
+ const range=annualInventoryRange({year});
+ if(throughDate)range.end=new Date(+businessMidnight(throughDate)+86_400_000);
+ return {range,throughDate};
+}
 export type AnnualInventoryRange=ReturnType<typeof annualInventoryRange>;
 export type InventoryWindow={start:Date;end:Date};
 export type InventoryStatus='IN_USE'|'BOOKED'|'HELD'|'UNAVAILABLE'|'PROJECTED_FREE'|'UNKNOWN';

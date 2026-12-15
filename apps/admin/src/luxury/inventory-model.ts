@@ -13,7 +13,7 @@ type BlindBoxHold={
 export type BlindBoxDayStage=BlindBoxHold['stage']|'LOCKED';
 export type InventoryVehicle={vehicleId:string;plateNumber:string|null;title:string;modelDefinitionId:string|null;modelLabel?:string;intervals:InventoryInterval[];blindBoxHold?:BlindBoxHold};
 export type PendingInventoryBooking={scenarioId:string;startAt:string;endAt:string;title:string;status:string;modelDefinitionIds:string[]};
-export type LuxuryInventory={year:number;asOf:string;bookingEnabled?:boolean;vehicles:InventoryVehicle[];pendingBookings:PendingInventoryBooking[]};
+export type LuxuryInventory={year:number;throughDate?:string;asOf:string;bookingEnabled?:boolean;vehicles:InventoryVehicle[];pendingBookings:PendingInventoryBooking[]};
 
 const dayMilliseconds=86_400_000;
 const codes=new Set(inventoryStatuses.filter(status=>status!=='FREE'));
@@ -40,9 +40,26 @@ function validBlindBoxHold(value:unknown){
  return string(value.allocationId)&&string(value.orderId)&&value.expiresAt===null&&value.expiryReviewRequired===false;
 }
 
-export function parseLuxuryInventory(value:unknown,year:number):LuxuryInventory{
+function validStart(day:string){
+ const time=Date.parse(day+'T00:00:00Z');
+ return /^\d{4}-\d{2}-\d{2}$/.test(day)&&day>='2000-01-01'&&day<='9998-12-31'&&Number.isFinite(time)&&new Date(time).toISOString().slice(0,10)===day;
+}
+export function inventoryDates(startDate:string,days:number){
+ if(!validStart(startDate)||!Number.isInteger(days)||days<1||days>30)throw new Error('请核对起始日期和查看天数。');
+ const start=Date.parse(startDate+'T00:00:00Z');
+ return Array.from({length:days},(_,i)=>new Date(start+i*dayMilliseconds).toISOString().slice(0,10));
+}
+export function inventorySelection(params:URLSearchParams,today:ReturnType<typeof inventoryToday>){
+ const [startDate='',extra]=params.getAll('startDate');
+ if(extra!==undefined||!validStart(startDate))return {year:today.year,month:today.month,startDate:'',days:1};
+ const values=params.getAll('days');
+ const days=values.length===1&&/^(?:[1-9]|[12]\d|30)$/.test(values[0])?Number(values[0]):1;
+ return {year:Number(startDate.slice(0,4)),month:Number(startDate.slice(5,7)),startDate,days};
+}
+
+export function parseLuxuryInventory(value:unknown,year:number,throughDate?:string):LuxuryInventory{
  const invalid=()=>{throw Error('豪车库存响应与当前查询不一致，请刷新后核对。');};
- if(!record(value)||value.year!==year||!instant(value.asOf)||!Array.isArray(value.vehicles)||!Array.isArray(value.pendingBookings)||
+ if(!record(value)||value.year!==year||value.throughDate!==throughDate||!instant(value.asOf)||!Array.isArray(value.vehicles)||!Array.isArray(value.pendingBookings)||
   (value.bookingEnabled!==undefined&&typeof value.bookingEnabled!=='boolean'))return invalid();
  const cars=new Set<string>(),bookings=new Set<string>();
  for(const car of value.vehicles){

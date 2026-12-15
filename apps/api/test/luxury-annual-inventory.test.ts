@@ -105,7 +105,16 @@ test('staff inventory uses real fleet sources and preserves the customer queue e
   assetWorkOrder:{findMany:async()=>[]},
   vehicleOperationalRestriction:{findMany:async()=>[]},
  };
+ assert.throws(()=>annualInventoryRange({year:'2026',throughDate:'2027-01-01'}));
+ for(const throughDate of ['2027-01-00','2027-01-30','2026-12-31','2027-02-01','2028-01-01','2027-01-01T00:00:00Z',['2027-01-01']]){
+  await assert.rejects(readAnnualInventory(tx as any,{year:'2026',throughDate},local('2026-12-11')));
+ }
+ const across=await readAnnualInventory(tx as any,{year:'2026',throughDate:'2027-01-29'},local('2026-12-11'));
+ assert.equal(across.throughDate,'2027-01-29');
+ assert.equal((pendingWhere as any).startAt.lt.toISOString(),dayAt('2027-01-30'));
+ assert.ok(known(across.vehicles[0].intervals).some(x=>x.status==='HELD'&&x.endAt===dayAt('2027-01-30')));
  const result=await readAnnualInventory(tx as any,{year:'2026'},local('2026-12-11'));
+ assert.equal('throughDate' in result,false);
  assert.equal((vehicleWhere as any).virtualAcceptanceScopeId,null);
  assert.equal((pendingWhere as any).order.businessKind,'LUXURY_MAINCAR');
  assert.deepEqual({...result.vehicles[0],intervals:known(result.vehicles[0].intervals)},{vehicleId:'car',title:'车辆',modelDefinitionId:'model',modelLabel:'品牌 车型 2018款',plateNumber:'沪TEST02',intervals:[
