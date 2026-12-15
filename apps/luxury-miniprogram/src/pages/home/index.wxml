@@ -36,7 +36,7 @@
      </view>
     </swiper-item>
    </swiper>
-   <button wx:if="{{hasRotation}}" class="mast mast-action" bindtouchstart="touchStart" style="top:{{top - 40}}px" bindtap="openRotation">宁达汽车<text>轮换待办 ↗</text></button>
+   <button wx:if="{{hasRotation || hasExpiry}}" class="mast mast-action" bindtouchstart="touchStart" style="top:{{top - 40}}px" bindtap="openRotation">宁达汽车<text>{{hasRotation ? '轮换待办' : '到期提醒'}} ↗</text></button>
    <view wx:else class="mast" bindtouchstart="touchStart" style="top:{{top - 40}}px">宁达汽车<text>{{active.kind === 'draw' ? '抽卡订阅' : '主驾订阅'}}</text></view>
    <view class="folio" bindtouchstart="touchStart">
     <view wx:if="{{slides.length <= 8}}" class="pagination">

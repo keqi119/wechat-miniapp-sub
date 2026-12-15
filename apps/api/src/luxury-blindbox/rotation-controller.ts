@@ -7,6 +7,7 @@ import {prepareBlindBoxRotation} from './rotation-service';
 import {recoveryProof} from './designation-recovery';
 import {rotationAction,rotationProof} from './rotation-policy';
 import {initialId} from './initial-input';
+import {expiryInbox} from './expiry-service';
 import {customerRotationInbox,rotationQueue} from './rotation-queue';
 import {publishRotationNotice,receiveRotationNotice} from './rotation-notices';
 import {blindBoxKind} from './reservations';
@@ -44,7 +45,9 @@ export class LuxuryBlindBoxRotationController{
   return this.db.serial(async tx=>{
    const owner=await customerScope(tx,request);
    if(process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED!=='true')return {items:[]};
-   return customerRotationInbox(tx,owner,new Date());
+   const at=new Date();
+   const rotations=await customerRotationInbox(tx,owner,at);
+   return {...rotations,expiryItems:await expiryInbox(tx,owner,at)};
   });
  }
 

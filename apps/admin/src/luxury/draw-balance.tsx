@@ -9,7 +9,7 @@ type Time={state:keyof typeof labels;totalLeftMs:number;paidLeftMs:number;paidMo
  entitlementDays:number;subscriptionMonths:number;minimumShortfallMonths:number;expiredMs:number};
 type Usage={month:number;from:number;to:number;usedMs:number;verifiedKm:number;readingPending:boolean;drives:number;allowance:number};
 export type DrawLedger={ruleVersionId:'BLIND_BOX_FLEX_30D_V1';orderId:string;total:number;minimum:number;kilometers:number;balance:Time;
- expired:boolean;segments:{months:Usage[]}[]};
+ expiryNotices?:Reminder[];expired:boolean;segments:{months:Usage[]}[]};
 type Quote={kind?:'OUTBOUND'|'DESIGNATED'|'RECOVERY'|'ACTIVE'|'ROTATION'|'RESUME';until?:number;state:'PENDING'|'DUE'|'REVIEW'|'PAUSED'|'PREPAID'|'CLOSED'|'WAITING';sequence?:number;amountFen?:number;enabled?:boolean};
 const day=86_400_000;
 function duration(value:number){
@@ -32,6 +32,37 @@ function verify(v:DrawLedger){
     !Number.isSafeInteger(m.verifiedKm)||m.verifiedKm<0||!Number.isSafeInteger(m.from)||!Number.isSafeInteger(m.to)||
     m.from>m.to||m.usedMs!==Math.min(30*day,Math.max(0,b.usedMs-i*30*day))))return false;
  return true;
+}
+
+type Reminder={notificationId:string;title:string;content:string;sentAt:number;readAt:number|null;stage:7|30;totalLeftMs:number;paidLeftMs:number;expiresAt:number};
+function receiptsValid(v:DrawLedger){
+ const rows=v.expiryNotices,b=v.balance;
+ if(rows===undefined)return true;
+ return Array.isArray(rows)&&rows.length<=2&&rows.every((n,i)=>
+  n&&typeof n.notificationId==='string'&&/^[\w-]{1,128}$/.test(n.notificationId)&&
+  [7,30].includes(n.stage)&&b.firstAt&&n.expiresAt===b.expiresAt&&Number.isSafeInteger(n.sentAt)&&
+  n.sentAt>=b.firstAt&&n.sentAt<=b.asOf&&n.sentAt>=n.expiresAt-n.stage*day&&n.sentAt<n.expiresAt-(n.stage===7?0:7*day)&&
+  (!i||rows[0].stage<n.stage&&rows[0].notificationId!==n.notificationId)&&
+  (n.readAt===null||Number.isSafeInteger(n.readAt)&&n.readAt>=n.sentAt&&n.readAt<8e15)&&
+  Number.isSafeInteger(n.totalLeftMs)&&n.totalLeftMs>0&&n.totalLeftMs<=b.entitlementDays*day&&
+  Number.isSafeInteger(n.paidLeftMs)&&n.paidLeftMs>=0&&n.paidLeftMs<=Math.min(30*day,n.totalLeftMs)&&
+  typeof n.title==='string'&&n.title.trim()&&n.title.length<=60&&typeof n.content==='string'&&n.content.trim()&&n.content.length<=1800);
+}
+function ExpiryHistory({v}:{v:DrawLedger}){
+ if(!receiptsValid(v))return <p role="alert" className="draw-ledger-warning">到期提醒记录与本单不符，请刷新服务月核对。</p>;
+ if(!v.expiryNotices?.length)return null;
+ return <section className="draw-expiry-history" aria-label="到期提醒记录">
+  <h5>到期提醒记录</h5>
+  <p>下方是发送时的余额。客户标记已读仅表示查看，不代表接受结算。</p>
+  {v.expiryNotices.map(n=><details key={n.notificationId}>
+   <summary>
+    <span><strong>{n.title}</strong><small>站内发送　{stamp(n.sentAt)}</small></span>
+    <span>总剩余 {duration(n.totalLeftMs)}<small>其中已付可用 {duration(n.paidLeftMs)}</small></span>
+    <span className={!n.readAt?'draw-unread':''}>{n.readAt?'已读':'未读'}{n.readAt&&<small>{stamp(n.readAt)}</small>}</span>
+   </summary>
+   <p>{n.content}</p>
+  </details>)}
+ </section>;
 }
 
 function Next({orderId,sequence,b}:{orderId:string;sequence:number;b:{state:string;designatedDueAt?:number|null}}){
@@ -83,6 +114,7 @@ export function DrawBalance({v,reload}:{v:DrawLedger;reload:()=>void}){
     <span>{m.readingPending?'尚有读数待核对':'读数齐全'}</span>
    </li>)}
   </ol>}
+  <ExpiryHistory v={v}/>
   <p>累计使用 30 天为一个订阅月。换车不重置当月里程，恢复用车先接续已付余额。</p>
   <p className="draw-ledger-dates"><span>核对时间（北京时间）</span><span>{stamp(b.asOf)}</span></p>
  </div>;

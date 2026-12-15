@@ -59,6 +59,80 @@ test('service time distinguishes 50 days of rights from 20 paid, with a separate
   const r=drawLedger();edit(r);assert.throws(()=>model.calendar(r));
  }
 });
+function expiryLedger(){
+ const row=drawLedger(),day=86400000,due=row.expiresAt;
+ Object.assign(row.balance,{asOf:due-6*day,state:'PAUSED',earliestPauseAt:null,earliestResumeAt:row.balance.asOf+7*day,rotationAt:null,noticeBy:null});
+ row.segments[0].state='PAUSED';
+ row.expiryNotices=[7,30].map(stage=>({notificationId:'note-'+stage,stage,
+  title:stage===7?'抽卡订阅即将到期':'抽卡订阅有效期提醒',
+  content:'到期前可预约恢复用车。请核对剩余时长。',expiresAt:due,
+  totalLeftMs:50*day,paidLeftMs:20*day,sentAt:due-stage*day,readAt:stage===7?null:due-29*day}));
+ return row;
+}
+
+test('historical expiry messages are separate from current credit and only safe ordered notices are rendered',()=>{
+ const row=expiryLedger(),view=model.calendar(row);
+ assert.equal(view.reminders.length,2);
+ assert.equal(view.reminders[0].id,'note-7');
+ assert.equal(view.reminders[0].read,'');
+ assert.match(view.reminders[1].read,/2028\.01\.02/);
+ assert.match(view.reminders[1].sent,/2028\.01\.01/);
+ assert.equal(view.reminders[0].total,'50 天');
+ assert.equal(view.reminders[0].paid,'20 天');
+ assert.deepEqual(model.calendar(drawLedger()).reminders,[]);
+ const [a,b]=row.expiryNotices;
+ for(const patch of [[b,a],[a,a],[{...a,notificationId:'../unsafe'}],[{...a,customerId:'forbidden'}],
+  [{...a,expiresAt:a.expiresAt+1}],[{...a,stage:30}],[{...a,paidLeftMs:a.totalLeftMs+1}],[{...a,readAt:a.sentAt-1}],null]){
+  assert.throws(()=>model.calendar({...row,expiryNotices:patch}));
+ }
+ Object.assign(row.balance,{state:'EXPIRED',asOf:row.expiresAt,earliestResumeAt:null,expiredMs:50*86400000,
+  totalLeftMs:0,paidLeftMs:0,minimumShortfallMonths:1});
+ row.expired=true;row.segments[0].state='EXPIRED';
+ const end=model.calendar(row);
+ assert.equal(end.historyOnly,true);
+ assert.equal(view.historyOnly,false);
+ assert.equal(end.paidLeft,'0 天');assert.equal(end.reminders[0].paid,'20 天');
+});
+
+test('the notice is read only by explicit selection and preserves pending work during completion, retries and account changes',async()=>{
+ const {page,nav,service,count,change}=instance(),raw=expiryLedger();
+ service.getDrawServiceMonths=async()=>raw;
+ let calls=0,resolve;
+ service.readDrawExpiry=async(id,orderId)=>{calls++;assert.equal(orderId,'sub-01');assert.equal(id,'note-7');
+  return new Promise(done=>{resolve=done;});};
+ const event=id=>({currentTarget:{dataset:{id}}});
+ await page.onShow();assert.equal(calls,0);
+ page.setData({place:'未提交的交车地点'});
+ await page.markReminder(event('other'));await page.markReminder(event('note-30'));assert.equal(calls,0);
+ const first=page.markReminder(event('note-7'));await page.markReminder(event('note-7'));
+ assert.equal(calls,1);resolve(raw.balance.asOf);await first;
+ assert.ok(page.data.view.reminders[0].read);assert.equal(page.data.place,'未提交的交车地点');
+ await page.markReminder(event('note-7'));assert.equal(calls,1);
+ await page.reload();
+ service.readDrawExpiry=async()=>{throw Error('temporary');};
+ await page.markReminder(event('note-7'));
+ assert.equal(page.data.view.reminders[0].read,'');assert.ok(page.data.noticeError);
+ service.readDrawExpiry=()=>new Promise(done=>{resolve=done;});
+ const stale=page.markReminder(event('note-7'));change();resolve(raw.balance.asOf);await stale;
+ assert.equal(page.data.view,null);assert.deepEqual(nav,[]);assert.equal(count(),0);
+ const wxml=fs.readFileSync(path.join(root,'index.wxml'),'utf8');
+ assert.match(wxml,/bindtap="markReminder"/);assert.match(wxml,/标记已读/);
+});
+
+test('receipt rechecks notification, app transport, resource and order before showing read status',async()=>{
+ const calls=[],session={token:'test',customer:{id:'a'},expiresAt:'2099-01-01'};
+ let note={id:'note-7',resourceType:'luxury-draw-expiry',resourceId:'sub-01',readAt:'2028-01-25T12:00:00Z'};
+ const api=createBlindBoxAllocationApi({apiBase:'https://test.invalid',storageKey:'luxury'},
+   req=>{calls.push([req.method,req.url]);req.success({statusCode:200,data:note});},{getStorageSync:()=>session});
+ assert.equal(await api.readDrawExpiry('note-7','sub-01'),Date.parse(note.readAt));
+ assert.deepEqual(calls[0],['POST','https://test.invalid/api/customer/notifications/note-7/read']);
+ for(const args of [['../no','sub-01'],['note-7','../no']])await assert.rejects(async()=>api.readDrawExpiry(...args));
+ assert.equal(calls.length,1);
+ note.resourceId='other';await assert.rejects(async()=>api.readDrawExpiry('note-7','sub-01'));
+ session.token='';await assert.rejects(async()=>api.readDrawExpiry('note-7','sub-01'));
+ assert.equal(calls.length,2);
+});
+
 function instance(){
  let page,owner='owner',calls=0;
  const nav=[];

@@ -9,7 +9,8 @@ export function flexTerms(months:number){
   minimumMonths:3,daysPerMonth:30,payment:'MONTHLY_ADVANCE',pauseNoticeHours:72,minimumPauseDays:7} as const;
 }
 
-function anniversary(start:number,months:number){
+export function flexDeadline(start:number,subscriptionMonths:number){
+ const months=flexTerms(subscriptionMonths).validityMonths;
  const d=new Date(start+8*hour),dom=d.getUTCDate();
  d.setUTCMonth(d.getUTCMonth()+months+1,0);
  d.setUTCDate(Math.min(dom,d.getUTCDate()));
@@ -19,9 +20,8 @@ function anniversary(start:number,months:number){
 // Project an uninterrupted finish from a real delivery. Time without a car
 // cannot consume subscription credit or move the original expiry anniversary.
 export function drawUseEnd(months:number,prior:readonly {startAt:Date;endAt:Date|null}[],actual:Date){
- const terms=flexTerms(months);
  const start=+(prior[0]?.startAt??actual);
- const expires=anniversary(start,terms.validityMonths);
+ const expires=flexDeadline(start,months);
  let used=0,previous=0;
  for(const leg of prior){
   valid(leg.endAt&&+leg.startAt>=previous&&leg.endAt>leg.startAt&&leg.endAt<=actual);
@@ -72,7 +72,7 @@ export function flexBalance(months:number,events:readonly FlexEvent[],asOf:numbe
    valid(delivered===null&&elapsed<paid*period&&event.vin.trim()&&
     (resume===null?vin!==event.vin:t>=resume)&&(expires===null||t<expires));
    proof(event.proof);
-   if(first===null){first=t;expires=anniversary(t,terms.validityMonths);}
+   if(first===null){first=t;expires=flexDeadline(t,months);}
    if(resume!==null||activation===null){continuous=0;activation=t;}
    delivered=t;vin=event.vin;stopped=null;resume=null;
   }else if(event.kind==='RETURN'){

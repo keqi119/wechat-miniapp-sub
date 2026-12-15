@@ -51,7 +51,7 @@ function createBlindBoxAllocationApi(config, request, platform) {
     const result=await call('GET',base+'rotation-notices');
     check(Array.isArray(result?.items));
     const seen=new Set();
-    return result.items.map(row=>{
+    const items=result.items.map(row=>{
       const safe=id=>text(id)&&/^[\w-]{1,128}$/.test(id);
       check(safe(row?.id)&&safe(row.orderId)&&safe(row.allocationId)&&!seen.has(row.allocationId)&&revision(row.revision));
       seen.add(row.allocationId);
@@ -63,6 +63,18 @@ function createBlindBoxAllocationApi(config, request, platform) {
       return {id:row.id,orderId:row.orderId,allocationId:row.allocationId,revision:row.revision,
         location:row.location,exchangeText,deadlineText,action:ready?'免费抽取':'查看并签收'};
     });
+    const seenOrders=new Set();
+    try{
+      const pending=result.expiryItems===undefined?[]:result.expiryItems;
+      check(Array.isArray(pending));
+      const expiryItems=pending.map(row=>{
+        check(text(row?.orderId)&&/^[\w-]{1,128}$/.test(row.orderId)&&!seenOrders.has(row.orderId)&&
+          Number.isSafeInteger(row.expiresAt)&&row.expiresAt>0&&row.expiresAt<8e15);
+        seenOrders.add(row.orderId);
+        return {orderId:row.orderId,until:shanghai(row.expiresAt)};
+      });
+      return {items,expiryItems};
+    }catch{return {items,expiryItems:[],expiryError:true};}
   }
   async function list(orderId) {
     const result=await call('GET',base+'orders/'+pathId(orderId)+'/allocations');
@@ -145,6 +157,13 @@ function createBlindBoxAllocationApi(config, request, platform) {
     check(typeof id==='string' && /^[\w-]{1,128}$/.test(id));
     return call('GET',base+'orders/'+pathId(id)+'/segments');
   }
+  async function readDrawExpiry(id,orderId){
+    check([id,orderId].every(x=>typeof x==='string'&&/^[\w-]{1,128}$/.test(x)));
+    const row=await call('POST','/customer/notifications/'+pathId(id)+'/read',{});
+    check(row?.resourceType==='luxury-draw-expiry'&&row.resourceId===orderId&&row.id===id&&
+      typeof row.readAt==='string'&&Number.isSafeInteger(Date.parse(row.readAt)));
+    return Date.parse(row.readAt);
+  }
   async function drawAdvance(id,input){
     check(typeof id==='string' && /^[\w-]{1,128}$/.test(id));
     const path=base+'orders/'+pathId(id)+'/advance';
@@ -172,6 +191,6 @@ function createBlindBoxAllocationApi(config, request, platform) {
       (action==='WITHDRAW'||action==='REQUEST'&&Number.isSafeInteger(plannedAt)&&text(location)&&typeof scarce==='boolean'));
     return call('POST',path,{action,revision:r,sourceHash,idempotencyKey,...(action==='REQUEST'?{plannedAt,location,scarce}:{})});
   }
-  return {getDrawServiceMonths,drawResume,drawAdvance,drawPause:(id,p)=>period(id,p),drawStay:(id,p)=>period(id,p,true),designationOrders,designationRequest,getRotationNotices:inbox,getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
+  return {readDrawExpiry,getDrawServiceMonths,drawResume,drawAdvance,drawPause:(id,p)=>period(id,p),drawStay:(id,p)=>period(id,p,true),designationOrders,designationRequest,getDrawNotices:inbox,getRotationNotices:async()=>(await inbox()).items,getBlindBoxAllocations:list,blindBoxCandidates:candidates,blindBoxAllocationAction:action,blindBoxAllocationPending:pending};
 }
 module.exports={createBlindBoxAllocationApi};

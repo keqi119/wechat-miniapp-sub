@@ -22,6 +22,23 @@
         <view><text>已付可用</text><view>{{view.paidLeft}}</view></view>
       </view>
       <view class="clock-note">已付可用已包含在订阅剩余内。每累计使用 30 天计一个月。</view>
+      <view class="reminders" wx:if="{{view.reminders.length}}">
+        <view class="eyebrow" wx:if="{{view.historyOnly}}">历史提醒 · 金额与时长以结算记录为准</view>
+        <view class="reminder" wx:for="{{view.reminders}}" wx:key="id">
+          <button class="note-toggle" bindtap="toggleReminder" data-id="{{item.id}}" aria-expanded="{{openNotice===item.id}}">
+            <view><view>{{item.title}}</view><view class="note-date">{{item.sent}} 发送</view></view>
+            <view class="note-status {{item.read ? '' : 'unread'}}">{{item.read ? '已读' : '未读'}} <text>{{openNotice===item.id ? '−' : '＋'}}</text></view>
+          </button>
+          <view class="note-copy" wx:if="{{openNotice===item.id}}">
+            <text class="note-body">{{item.content}}</text>
+            <view class="note-end">
+              <text>{{item.read ? item.read+' 已读' : '标记已读仅记录查看时间'}}</text>
+              <button wx:if="{{!item.read}}" class="note-read" loading="{{marking===item.id}}" disabled="{{marking || busy}}" bindtap="markReminder" data-id="{{item.id}}">标记已读</button>
+            </view>
+            <view wx:if="{{noticeError}}" role="alert" class="trial">{{noticeError}}</view>
+          </view>
+        </view>
+      </view>
       <view wx:if="{{advanceError}}" class="trial">{{advanceError}}</view>
       <view wx:if="{{advance}}" class="renewal">
         <view wx:if="{{advance.label}}" class="renewal-stage">{{advance.label}}</view>

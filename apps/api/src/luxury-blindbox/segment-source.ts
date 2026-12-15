@@ -76,7 +76,11 @@ export async function segmentProof(tx:Tx,id:string,asOf:Date,customer?:Scope){
 
 export async function readSegmentLedger(tx:Tx,id:string,customer?:Scope){
  const at=new Date(),proof=await verifiedDrawUse(tx,id,at,customer);
- if(proof.signed.ruleVersionId===flexRule)return flexAccount(tx,proof,at,!!customer);
+ if(proof.signed.ruleVersionId===flexRule){
+  const base=await flexAccount(tx,proof,at,!!customer);
+  const {readExpiryNotices}=await import('./expiry-service');
+  return {...base,expiryNotices:await readExpiryNotices(tx,proof,base.balance)};
+ }
  const {ledger}=legacyProof(proof,at);
  return customer?{...ledger,segments:ledger.segments.map(({id,...row})=>row)}:{...ledger,orderId:id};
 }

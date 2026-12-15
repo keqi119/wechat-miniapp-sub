@@ -1,5 +1,12 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 随机抽卡的到期提醒与查看记录 1.4.37
+
+- `GET /api/customer/luxury/blind-box/orders/:id/segments` 和对应的 `/api/admin/...` 仅为累计 30 天计月的新签抽卡订单增加 `expiryNotices[]`。每行包含 `notificationId,stage,title,content,sentAt,readAt,expiresAt,totalLeftMs,paidLeftMs`，时间和时长均为毫秒，未读为 `readAt:null`。按发送时间降序，保留发送当时的余额。当前余额只读 `balance`。客户仅可查看本小程序本人的订单。运营仍需原有读取权限。
+- 订阅从首次实际交付日起算。距到期大于 7 天且不超过 30 天、距到期大于零且不超过 7 天是两个默认站内提醒窗口，分别记为 `stage=30` 和 `7`。错过第一窗口不补发两条。只处理已生效且仍有余额的订单。扫描遵循原抽卡交易开关，测试环境不启动定时器。发送前在原单下重新核对签约版本、使用凭据、余额及截止时间。通知、不可变来源和审计同一事务写入，每单每窗口至多一次。
+- `GET /api/customer/luxury/blind-box/rotation-notices` 附带可选 `expiryItems`。同一订单的未读提醒只返回一项 `orderId,expiresAt`，按到期先后排列。主驾封面和「用车」复用原请求，不在首页展示订单、金额或余额。查阅和标记已读与轮换签收分开。到期后不再显示待办，仍可在订单查看历史。
+- 沿用 `POST /api/customer/notifications/:id/read`。服务端核对所属客户、来源应用与订单，重复查看保留首次记录。客户端仅在主动标记后显示已读。已读不代表同意结算。此操作不产生账单、不冲抵保证金、不更改订阅或库存。
+
 ## 随机抽卡指定车直接交还与暂停 1.4.35
 
 仅适用 `BLIND_BOX_FLEX_30D_V1`。沿用订单、暂停、恢复、指定换车交接与返程配车接口。金额为整数分，`pauseAt`、`pausedAt`、`exchangeReturnedAt` 等时间字段为 Unix 毫秒。

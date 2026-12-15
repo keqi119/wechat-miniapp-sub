@@ -62,6 +62,16 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
   balance,segments:[{state:balance.state,delivered:first,reservedFrom:first-60_000,months}]};
 }
  function fixture(){
+  if(scenario==='expired'){
+   const row=drawLedger(),day=86400000,due=row.expiresAt;
+   Object.assign(row.balance,{asOf:due,state:'EXPIRED',totalLeftMs:0,paidLeftMs:0,expiredMs:50*day,minimumShortfallMonths:1,
+    earliestPauseAt:null,earliestResumeAt:null,rotationAt:null,noticeBy:null});
+   row.segments[0].state='EXPIRED';
+   const expiryNotices=[7,30].map(stage=>({notificationId:'note-'+stage,stage,
+    title:stage===7?'抽卡订阅即将到期':'抽卡订阅有效期提醒',content:'到期前可预约恢复用车。请核对剩余时长。',
+    expiresAt:due,totalLeftMs:50*day,paidLeftMs:20*day,sentAt:due-stage*day,readAt:stage===7?null:due-29*day}));
+   return {...row,expired:true,orderId:'demo',expiryNotices};
+  }
   if(scenario==='resume'){
    const row=drawLedger();
    Object.assign(row.balance,{asOf:at('2027-03-15'),state:'PAUSED',earliestPauseAt:null,earliestResumeAt:at('2027-03-19'),rotationAt:null,noticeBy:null});
@@ -133,7 +143,7 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
   assert.equal(reads,0);
   const opener=page.getByRole('button',{name:'核对服务月'});
   await opener.click();
-  for(const [key,label] of [['early','预计剩余 4 个月'],['review','交接之间存在空档'],['using','使用中'],['empty','尚未实际交车'],['flex','已付可用'],['exchange','指定车约定归还'],['excuse','指定车已收回'],['resume','待安排恢复'],['wrong','与当前订单不一致']]){
+  for(const [key,label] of [['early','预计剩余 4 个月'],['review','交接之间存在空档'],['using','使用中'],['empty','尚未实际交车'],['flex','已付可用'],['exchange','指定车约定归还'],['excuse','指定车已收回'],['resume','待安排恢复'],['expired','到期提醒记录'],['wrong','与当前订单不一致']]){
    scenario=key;
    if(key!=='early')await page.getByRole('button',{name:'刷新服务月'}).click();
    const panel=page.locator('.draw-ledger');
@@ -142,6 +152,17 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
     await expect(panel).toContainText('484 公里');
     await expect(panel).toContainText('2027-02-28');
    }else await expect(panel).not.toContainText('484 公里');
+   if(key==='expired'){
+    const history=panel.locator('.draw-expiry-history');
+    await expect(history).toContainText('2028-01-24');
+    await expect(history).toContainText('2028-01-02');
+    await expect(history).toContainText('未读');await expect(history).toContainText('已读');
+    await expect(history).toContainText('50 天');await expect(history).toContainText('20 天');
+    await expect(panel).toContainText('最低付费承诺待核对 1 个月');
+    await history.getByText('抽卡订阅即将到期').click();
+    await expect(history.getByText('到期前可预约恢复用车。请核对剩余时长。').first()).toBeVisible();
+    await expect(history.getByRole('button')).toHaveCount(0);
+   }
    if(key==='flex'){
     await expect(panel).toContainText('50 天');
     await expect(panel).toContainText('20 天');
@@ -219,7 +240,7 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
     await panel.screenshot({path:dir+'/'+key+'-'+width+'.png'});
    }
   }
-  assert.equal(reads,9);assert.deepEqual(errors,[]);
+  assert.equal(reads,10);assert.deepEqual(errors,[]);
   await page.getByRole('button',{name:'收起服务月'}).click();await expect(opener).toBeVisible();
    assert.equal(readsPause,0);
    const panel=page.locator('.draw-pause');

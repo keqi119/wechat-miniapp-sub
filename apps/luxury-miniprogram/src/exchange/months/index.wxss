@@ -82,3 +82,17 @@
 .select-mode button,.select-mode button[disabled]{background:transparent;min-height:44px;padding:0 0 4rpx;margin:0;border:0;border-radius:0;font:400 max(14px,29rpx)/44px system-ui,sans-serif;color:#b9bdc1}
 .select-mode button.chosen[disabled]{color:#efd7b0;border-bottom:3rpx solid #efd7b0}
 .select-mode button::after{border:0}
+
+.reminders{margin-top:36rpx;border-bottom:1rpx solid #37383b}
+.reminder{border-top:1rpx solid #37383b}
+.journal .note-toggle,.journal .note-read,.journal .note-read[disabled]{margin:0;padding:20rpx 0;min-height:44px;border:0;border-radius:0;text-align:left;background:transparent;color:#f7f5f1;font:400 max(16px,32rpx)/1.5 system-ui,sans-serif}
+.note-toggle::after,.note-read::after{border:none}
+.journal .note-toggle,.note-end{display:flex;align-items:center;justify-content:space-between;gap:12rpx;width:100%}
+.note-date,.note-end,.note-status{color:#b6babf;font:400 max(12px,24rpx)/1.65 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.note-status{display:flex;align-items:center;gap:14rpx;white-space:nowrap}
+.note-status text{font:300 20px/1 system-ui,sans-serif}
+.note-status.unread,.journal .note-read{color:#efd5ab}
+.note-body{display:block;white-space:pre-wrap}
+.note-copy{padding-bottom:24rpx;color:#dadbdd;font:400 max(14px,28rpx)/1.9 system-ui,sans-serif}
+.note-end{flex-wrap:wrap;margin-top:18rpx}
+.journal .note-read,.journal .note-read[disabled]{width:auto;padding:0 0 0 12rpx;font-size:max(14px,27rpx);white-space:nowrap}
