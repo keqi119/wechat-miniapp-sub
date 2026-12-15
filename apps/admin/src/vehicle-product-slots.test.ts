@@ -16,8 +16,10 @@ before(async()=>{
 });
 after(async()=>{await browser?.close();if(server)await new Promise<void>(r=>server.close(()=>r()));});
 function goods(n:number,vehicleId='car'){return{id:'good-'+n,vehicleId,productVersionId:'version-'+n,subscriptionPlanId:'plan-'+n,revision:1,status:'DRAFT',visible:true,recommended:false,sortOrder:n,vehicle:{id:vehicleId,title:'本地车辆 '+vehicleId},productVersion:{businessKind:'STANDARD_SUBSCRIPTION',id:'version-'+n,version:1,name:'订阅产品 '+n,status:'PUBLISHED'},plan:{id:'plan-'+n,months:12,monthlyFeeAmount:250000+n,mileagePerMonthKm:1500,excessMileagePriceAmount:150,conditions:'合成条件',benefits:['合成权益'],energyDescription:'自付'}};}
-async function setup(options:{total?:number;wrongVehicle?:boolean;unknownCreate?:boolean;mixed?:boolean;hash?:string}={}){
- const page=await browser.newPage({viewport:{width:1440,height:900}});page.setDefaultTimeout(6000);const requests:string[]=[],writes:{path:string;body:any}[]=[],errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));const rows=Array.from({length:options.total??21},(_,i)=>goods(i+1));if(options.mixed){rows[1].productVersion.businessKind='LUXURY_MAINCAR';rows[1].plan.months=3;rows[2].productVersion.businessKind='UNCLASSIFIED';}let dropped=false;
+async function setup(options:{total?:number;wrongVehicle?:boolean;unknownCreate?:boolean;mixed?:boolean;dual?:boolean;unmatched?:boolean;hash?:string}={}){
+ const page=await browser.newPage({viewport:{width:1440,height:900}});page.setDefaultTimeout(6000);const requests:string[]=[],writes:{path:string;body:any}[]=[],errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));const rows=Array.from({length:options.total??21},(_,i)=>goods(i+1));if(options.mixed){rows[1].productVersion.businessKind='LUXURY_MAINCAR';rows[1].plan.months=3;rows[2].productVersion.businessKind='UNCLASSIFIED';}if(options.dual)rows[2].productVersion.businessKind='LUXURY_MAINCAR';
+ const price={id:'version-2',productId:'family',businessKind:'LUXURY_MAINCAR',configurationVersion:3,version:1,status:'PUBLISHED',name:'合成定价',modelDefinitionIds:['model'],vehicleIds:['car'],months:3,monthlyFeeAmount:310003,termMonthlyFees:{3:310003,6:270002,12:230001},termDepositAmounts:{3:129999,6:120001,12:110009},mileagePerMonthKm:1500};
+ let dropped=false;
  await page.route('**/*',async route=>{const req=route.request(),u=new URL(req.url());assert.equal(u.origin,origin);if(!u.pathname.startsWith('/api/'))return route.continue();const path=u.pathname.slice(4);requests.push(path+u.search);let json:any,status=200;
   if(req.method()!=='GET'){const body=req.postDataJSON();writes.push({path,body});assert.ok(body.idempotencyKey);assert.equal(req.headers()['x-csrf-token'],'synthetic');if(path==='/admin/goods'){json={...goods(99),visible:body.visible,recommended:body.recommended,sortOrder:body.sortOrder,productVersionId:body.productVersionId,productVersion:{businessKind:'STANDARD_SUBSCRIPTION',id:body.productVersionId,version:1,name:'第101个产品',status:'PUBLISHED'},revision:1};if(!rows.some(r=>r.id===json.id))rows.push(json);if(options.unknownCreate&&!dropped){dropped=true;return route.abort('failed');}}else{const row=rows.find(r=>path.includes('/'+r.id))!;assert.equal(body.revision,row.revision);row.revision++;row.status=path.endsWith('/publish')?'PUBLISHED':path.endsWith('/withdraw')?'WITHDRAWN':row.status;json=row;}}
   else if(path==='/admin/goods'){assert.ok(u.searchParams.get('vehicleId'),'never fetch a global page and call it this vehicle');const id=u.searchParams.get('vehicleId'),p=Number(u.searchParams.get('page')),size=Number(u.searchParams.get('pageSize'));const source=id==='car'?rows:[];json={items:source.slice((p-1)*size,p*size).map(r=>options.wrongVehicle?{...r,vehicleId:'foreign'}:r),total:source.length,page:p,pageSize:size};}
@@ -25,7 +27,17 @@ async function setup(options:{total?:number;wrongVehicle?:boolean;unknownCreate?
   else if(/^\/admin\/vehicles\/[^/]+\/photos\/publication-photo$/.test(path))return route.fulfill({contentType:'image/png',body:publicationPhoto});
   else if(/^\/admin\/vehicles\/[^/]+\/photos$/.test(path))json=publicationGalleryFixture(path.split('/')[3],0);
   else if(/^\/admin\/vehicles\/[^/]+\/inspections$/.test(path))json={vehicleId:path.split('/')[3],items:[]};
-  else if(path==='/admin/luxury/maincar-offers')json={items:[{id:'maincar',offerId:'offer',version:1,status:'PUBLISHED',title:'合成豪车主驾',vehicleIds:['car'],modelDefinitionIds:['model'],category:'PERFORMANCE',yearMin:2018,yearMax:2020,conditionStandard:'已核定车况',specialRestrictions:'无',monthlyFeeAmount:2000000,canApply:false}],page:1,pageSize:100,total:1};
+  else if(path==='/admin/luxury/maincar-offers'){
+   const live={id:'maincar',offerId:'offer',productVersionId:'version-2',version:1,status:'PUBLISHED',title:'合成豪车主驾',vehicleIds:['car'],modelDefinitionIds:['model'],category:'PERFORMANCE',yearMin:2018,yearMax:2020,conditionStandard:'已核定车况',specialRestrictions:'无',monthlyFeeAmount:2000000,canApply:false};
+   const offers=options.dual?[{...live,productVersionId:'version-3',title:'另一份商品'}, {...live,id:'draft',version:2,status:'DRAFT',title:'所选三档草稿'}]:[live];
+   json={items:offers,page:1,pageSize:100,total:offers.length};
+  }
+  else if(/^\/admin\/luxury\/product-versions\/version-[23]\/album$/.test(path))json={};
+  else if(path==='/admin/products'&&(u.searchParams.get('businessKind')==='LUXURY_MAINCAR'||options.dual)){
+   const versions=options.unmatched?[]:[price];
+   if(options.dual)versions.push({...price,id:'version-3',monthlyFeeAmount:480000,termMonthlyFees:{3:480000,6:460000,12:450000}});
+   json={items:[{id:'family',versions}],page:1,pageSize:100,total:1};
+  }
   else if(path==='/admin/luxury/scene-offers')json={items:[{id:'maincar',title:'合成场景车型',monthlyFeeAmount:2000000,specialRestrictions:'无',leadTime:{days:3,unit:'WORKING_DAYS'},availableActions:[],blockers:[{code:'SCENE_RULE_REQUIRED',message:'场景规则待核定'}]}],page:1,pageSize:100,total:1};
   else if(path==='/admin/vehicles/car')json={id:'car',title:'本地车辆 car'};
   else if(path==='/admin/products'){const p=Number(u.searchParams.get('page'));json={items:p===1?Array.from({length:100},(_,i)=>({id:'product-'+i,versions:[]})):[{id:'product-101',versions:[{id:'version-101',businessKind:'STANDARD_SUBSCRIPTION',vehicleIds:['car'],modelDefinitionIds:[],version:1,name:'第101个产品',status:'PUBLISHED'},{id:'draft',version:2,name:'不应选择草稿',status:'DRAFT'}]}],total:101,page:p,pageSize:100};}
@@ -61,6 +73,49 @@ test('vehicle products split both lines and preview luxury maincar and scenes wi
  }finally{await f.page.close();}
 });
 
+test('luxury pricing uses all three exact fees and deposits and never previews another version on the same car',async()=>{
+ const f=await setup({total:3,mixed:true,dual:true,hash:'/#vehicles?record=car&view=listing&productLine=LUXURY_MAINCAR&g_productVersionId=version-2'});
+ try{
+  const card=f.page.getByRole('article',{name:'订阅产品 2',exact:true});
+  const table=card.getByRole('table',{name:'定价第 1 版月费与履约保证金'});
+  await expect(table.locator('tbody tr')).toHaveCount(3);
+  await expect(table).toContainText('3,100.03');await expect(table).toContainText('2,700.02');await expect(table).toContainText('2,300.01');
+  await expect(table).toContainText('1,200.01');
+  await expect(card).toContainText('每月里程');await expect(card).not.toContainText('季度共用里程');
+  const panel=f.page.locator('.vehicle-luxury-preview');
+  await expect(panel).toContainText('所选三档草稿');await expect(panel).not.toContainText('另一份商品');
+  await expect(panel).not.toContainText('分别发布的历史商品');
+  await expect(panel).not.toContainText('合成场景车型');
+  await panel.getByRole('button',{name:'订阅详情',exact:true}).click();
+  await panel.getByRole('button',{name:/^6 个月/}).click();
+  await expect(panel.locator('.lt-screen-plans dl')).toContainText('1,200.01');
+  await f.page.getByRole('article',{name:'订阅产品 3',exact:true}).getByRole('radio').check();
+  await expect(panel).toContainText('另一份商品');await expect(panel).not.toContainText('所选三档草稿');
+  await expect(panel).toContainText('合成场景车型');
+  assert.equal(f.writes.length,0);
+ }finally{await f.page.close();}
+});
+test('a missing named price cannot silently display the three-month compatibility projection',async()=>{
+ const f=await setup({total:3,mixed:true,dual:true,unmatched:true,hash:'/#vehicles?record=car&view=listing&productLine=LUXURY_MAINCAR&g_productVersionId=version-2'});
+ try{
+  const card=f.page.getByRole('article',{name:'订阅产品 2',exact:true});
+  await expect(card).toContainText('未能核对本版定价');await expect(card).not.toContainText('2,500.02');
+  await expect(f.page.locator('.vehicle-luxury-preview')).not.toContainText('另一份商品');
+  assert.equal(f.writes.length,0);
+ }finally{await f.page.close();}
+});
+test('a new luxury slot previews terms immediately when its version is chosen',async()=>{
+ const f=await setup({total:3,mixed:true,dual:true,hash:'/#vehicles?record=car&view=listing&productLine=LUXURY_MAINCAR'});
+ try{
+  await f.page.getByRole('button',{name:'新增产品卡槽',exact:true}).click();
+  const select=f.page.getByLabel('产品版本',{exact:true});
+  await select.selectOption('version-2');
+  const table=f.page.locator('form').getByRole('table',{name:'定价第 1 版月费与履约保证金'});
+  await expect(table.locator('tbody tr')).toHaveCount(3);await expect(table).toContainText('1,200.01');
+  await select.selectOption('version-3');await expect(table).toContainText('4,800.00');await expect(table).not.toContainText('2,300.01');
+  assert.equal(f.writes.length,0);
+ }finally{await f.page.close();}
+});
 test('a luxury workflow deep link opens the stock line for the current vehicle only',async()=>{
  const stock=await setup({total:3,mixed:true,hash:'/#vehicles?record=car&view=listing&productLine=LUXURY_MAINCAR&g_productVersionId=version-2'});
  try{

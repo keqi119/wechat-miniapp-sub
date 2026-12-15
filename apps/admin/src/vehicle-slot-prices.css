@@ -1,0 +1,30 @@
+.slot-price{min-width:0;max-width:100%;overflow-x:auto;margin:6px 0 10px;color:#1c314e;font-size:13px}
+.slot-price p{font-size:12px;line-height:1.6;color:#61738e;margin:0 0 7px}
+.slot-price table{border-collapse:collapse;width:100%;min-width:266px;table-layout:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+.slot-price table th,.slot-price table td{padding:7px 5px;border-bottom:1px solid #e2eaf5;line-height:1.4;text-align:right;font-size:inherit}
+.slot-price table th:first-child{padding-left:5px;text-align:left;font-weight:500}
+.slot-price thead th{background:#f5f8fc;color:#547093;font-size:12px;font-weight:400}
+.slot-price tbody td:first-of-type{font-weight:600;color:#164b98}
+.goods-form .slot-price{grid-column:1/-1}
+.vehicle-luxury-preview,.vehicle-luxury-preview>section{grid-template-columns:minmax(0,1fr);min-width:0}
+.vehicle-luxury-preview{container:slot-preview / inline-size}
+.vehicle-luxury-preview .lt-preview,.vehicle-luxury-preview .lt-mode{min-width:0}
+.vehicle-luxury-preview .lt-preview{gap:18px}
+.vehicle-luxury-preview .lt-mode button{padding-inline:10px}
+.vehicle-product-slot .slot-price{container:slot-table / inline-size}
+.vehicle-product-slot .slot-price table{min-width:100%}
+@container slot-preview (max-width:556px){
+ .vehicle-luxury-preview .lt-preview{grid-template-columns:minmax(0,1fr);position:relative;padding:47px 0 0;margin:0;max-width:none;width:100%;gap:10px}
+ .vehicle-luxury-preview .lt-preview .lt-screen{justify-self:center;width:min(100%,286px)}
+ .vehicle-luxury-preview .lt-preview .lt-mode{position:absolute;top:0;left:50%;transform:translateX(-50%);width:min(100%,286px);display:flex}
+ .vehicle-luxury-preview .lt-preview .lt-mode button{flex:1;padding-inline:5px}
+ .vehicle-luxury-preview .lt-preview .lt-caption{margin-top:4px}
+}
+@container slot-table (max-width:286px){
+ .vehicle-product-slot .slot-price table{font-size:12px}
+ .vehicle-product-slot .slot-price table td,.vehicle-product-slot .slot-price table th{padding-inline:2px}
+}
+@media(min-width:1001px) and (max-width:1300px){
+ .vehicle-listing-workspace .vehicle-listing-columns{grid-template-columns:minmax(168px,.8fr) minmax(268px,1fr) minmax(260px,1.05fr)}
+ .vehicle-listing-workspace .vehicle-listing-columns>[data-listing-column]{padding:8px}
+}
