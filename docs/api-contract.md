@@ -1411,6 +1411,17 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - 主驾后台列表与详情对已发布记录增加 `catalogState`，取值为 `VISIBLE`、`HIDDEN`、`HISTORY`。小程序目录不返回后台设置。先选择每组的最新发布版，按产品去重，再按展示设置筛选排序。推荐在前，组内按排序值升序，同值保留原顺序。主驾目录按筛选后的有效记录分页。商品下架后公开主驾详情返回 404，发起新申请时按原不可用错误返回 409。已受理申请仍可原键重放。
 - 上下架和推荐排序跨后续发布版本保留。不改定价版本开关、车辆供应资格、场景权益、已签快照及平台交易开关。
 
+## 主驾定价、商品发布与履约车辆（1.4.45 至 1.4.51）
+
+定价、客户商品和履约车辆分别按版本、商品和实车标识核对。新增或发布定价时保留各历史定价版本的启停状态。仅运营人员依权限明确办理停用或恢复。新申请通过当前展示商品引用的定价核验。停售、暂停定价或档期不足不会自动选择更早的定价。已签订阅按冻结来源履行。
+
+- `GET /admin/luxury/maincar-releases/:productVersionId` 核对草稿和车源，支持可选 `stockMode=SELECTED|MODEL`。缺省沿用原配置，未指定的老商品保留原关联清单。`POST` 同一路径提交 `revision`、`idempotencyKey`、`planHash` 和核对时的车源模式。服务端重新核对并在同一事务内发布定价、履约引用和商品。需豪车、产品、商品三项对应权限，按车型匹配还需车辆读取权限。不会打开已关闭的展示、共享或交易开关。
+- `GET /admin/luxury/maincar-stock/:productVersionId` 必填 `startDate=YYYY-MM-DD`，可选 `offerVersionId`、`page`、`pageSize`（最大 20）。按上海时区起始日核对首个 30 天窗口，返回车辆、关联情况、缺项及原因。读取时不创建方案、不锁车。
+- `GET /admin/vehicles/:id/schedule?year=YYYY` 返回单车年度档期、车辆修订号、当前占用和按权限可见的业务归属。年度库存入口保留 `GET /admin/luxury/inventory`。
+- `GET /admin/luxury/inventory/vehicles/:id/supply` 读取豪车供车排除状态。`POST` 同一路径提交 `revision`、`vehicleRevision`、`excluded`、`reason` 和 `idempotencyKey`。排除及恢复仅影响新的豪车履约资格。恢复时仍须核对车辆状态、共享授权、产品范围和档期。
+- `GET /admin/luxury/maincar-requests/:id/eligible-stock` 供有权限的管理员或运营在审核中读取按车型匹配的首车候选。返回申请标识、修订号、商品版本、意向日期及 `items`。每项含实车标识、名称、车牌、年款、车辆修订号、是否需绑定方案和 `stockHash`。须有车辆、商品和豪车读取权限。候选仅供后台核对，不进入小程序公开目录。
+- `POST /admin/luxury/maincar-requests/:id/confirm-first-vehicle` 共用字段为 `revision`、`idempotencyKey`、`vehicleId`、`vehicleRevision`。手选模式仍须提供 `subscriptionPlanId`，按车型模式须改传本次 `stockHash`。二者互斥。后者在豪车、商品写入和车辆读取权限下复核申请、定价、授权、实车及档期，必要时在事务内创建履约关联并锁车。版本或车源变化返回冲突，应重新核对。任何一步失败均回退。申请时冻结的价格、保证金、商品范围和历史签约数据保持不变。
+
 ## 豪车商品图册与申请文书（1.3.15）
 
 - `GET /admin/luxury/product-versions/:versionId/album` 按主驾定价版本定位车型，要求有效后台会话、豪车及产品的读取权限。返回 `scopeKey, models, revision, preset, draft, published, publishedRevision, publishedAt`。同一定义集合与年款共用一份图册。品牌、车型或年款的实质变更使用新范围。仅对同标识、品牌和年款的法拉利 Portorfino / Portofino 作同名纠错。车辆档案显示当前定义，旧订单与合同的名称和快照摘要保留。

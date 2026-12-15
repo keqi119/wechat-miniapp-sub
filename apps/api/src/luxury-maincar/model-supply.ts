@@ -1,5 +1,7 @@
 import type {Prisma} from '@prisma/client';
 import {z} from 'zod';
+import {canonicalHash} from '../customers/types';
+import type {MainCarSnapshot} from './policy';
 import type {StaffActor} from '../auth/staff.types';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {ensure} from '../common/errors';
@@ -78,7 +80,7 @@ async function inspectBatch(tx:Tx,cars:StockCar[],criteria:MainCarVehicleCriteri
  const ids=cars.map(row=>row.id);
  const [links,usage]=await Promise.all([
   tx.vehicleListing.findMany({where:{vehicleId:{in:ids},productVersion:{productId:price.productId}},
-   select:{vehicleId:true,productVersionId:true,visible:true,status:true,
+   orderBy:{id:'asc'},select:{id:true,revision:true,vehicleId:true,productVersionId:true,visible:true,status:true,
     subscriptionPlan:{select:{active:true}},productVersion:{select:{version:true,status:true}}}}),
   ids.length?readSceneOccupancy(tx,ids,window.startsAt,window.endsAt):[],
  ]);
@@ -86,13 +88,33 @@ async function inspectBatch(tx:Tx,cars:StockCar[],criteria:MainCarVehicleCriteri
  const items=[];
  for(const car of cars){
   const result=await inspectModelCar(tx,car,criteria,window,occupied.has(car.id),now);
-  const link=supplyLink(price,links.filter(row=>row.vehicleId===car.id));
+  const sources=links.filter(row=>row.vehicleId===car.id);
+  const link=supplyLink(price,sources);
+  const selectionHash=canonicalHash({id:car.id,vehicleRevision:car.revision,model:car.modelDefinitionId,
+   stockRevision:car.luxurySupply?.revision??0,sources,owner:result.ownerName,window:[+window.startsAt,+window.endsAt]});
   if(link==='STOPPED')result.blockers.push({code:'PLAN_STOPPED',message:'履约方案已停止或隐藏',target:'supply'});
   items.push({vehicleId:car.id,title:car.title,plateNumber:car.plateNumber,year:car.modelDefinition?.modelYear??null,
-   vehicleRevision:car.revision,shared:car.catalogPublished,excluded:car.luxurySupply?.excluded??false,
+   selectionHash,vehicleRevision:car.revision,shared:car.catalogPublished,excluded:car.luxurySupply?.excluded??false,
    associated:criteria.vehicleIds.includes(car.id),link,...result});
  }
  return items;
+}
+
+/** The published list documents release-time choices. MODEL is the only opt-in
+ * that can use a different approved car on a subsequent request. No write on read. */
+export async function readModelCandidates(tx:Tx,snapshot:MainCarSnapshot,startDay:string,vehicleId?:string){
+ ensure(snapshot.stockMode==='MODEL',409,'MAINCAR_MODEL_REQUIRED','该商品按原关联车辆履约');
+ const price=await tx.productVersion.findFirst({where:{id:snapshot.productVersionId,status:'PUBLISHED',businessKind:'LUXURY_MAINCAR'},
+  select:{id:true,productId:true,modelDefinitionIds:true,vehicleIds:true,version:true}});
+ if(!price)return [];
+ const ids=snapshot.modelDefinitionIds.filter(id=>price.modelDefinitionIds.includes(id));
+ const cars=await tx.vehicle.findMany({where:{virtualAcceptanceScopeId:null,...(vehicleId?{id:vehicleId}:{}),
+   modelDefinitionId:{in:ids},catalogPublished:true,status:'PUBLISHED',holdId:null,reservedOrderId:null,
+   luxurySupply:{isNot:{excluded:true}}},
+   orderBy:{id:'asc'},select:fields});
+ if(!cars.length)return [];
+ const entries=await inspectBatch(tx,cars,snapshot,price,supplyWindow(startDay),new Date());
+ return entries.filter(car=>!car.blockers.length&&car.link!=='DRAFT'&&car.link!=='STOPPED');
 }
 
 type MatchScope={modelDefinitionIds:string[];yearMin:number;yearMax:number;vehicleIds:string[];conditionLimits?:MainCarVehicleCriteria['conditionLimits']};
@@ -150,7 +172,7 @@ export async function reviewModelStock(tx:Tx,actor:StaffActor,productVersionId:s
  const criteria={models,yearMin:offer?.yearMin??1900,yearMax:offer?.yearMax??9999,vehicleIds:offer?.vehicleIds??[],
   conditionLimits:scope?.success?scope.data.conditionLimits:undefined};
  const window=supplyWindow(startDate);
- const items=await inspectBatch(tx,cars,criteria,price,window,now);
+ const items=(await inspectBatch(tx,cars,criteria,price,window,now)).map(({selectionHash,...item})=>item);
  return {page,pageSize,total,items,productVersionId:price.id,offerVersionId:offer?.id??null,offerStatus:offer?.status??null,
   startDate,throughDate:shanghaiDay(new Date(+window.endsAt-1))};
 }

@@ -5,6 +5,7 @@ import {albumScope,readAlbum,changeAlbum,uploadAlbumImage,readAlbumImage,publicA
 import {registerApplicationNotices} from './application-notices';
 import {registerMainCarR4Drafts} from './r4-registration';
 import {readLuxuryPlatformReadiness} from './platform-readiness';
+import {readRequestStock} from './matched-allocation';
 import {reviewModelStock} from './model-supply';
 import {previewMainCarRelease,releaseMainCar} from './release';
 import {readCatalogSettings,saveCatalogSetting,mainCarCatalogState} from './catalog-settings';
@@ -149,6 +150,10 @@ export class MainCarController{
  detail(@Param('id') id:string,@Req() req:any){return this.db.serial(async tx=>readMainCarRequest(tx,id,await customerScope(tx,req)));}
  @Get('admin/luxury/maincar-requests')
  queue(@Query() query:any,@Req() req:any){return this.db.serial(async tx=>{await staffActor(tx,req,false);return listMainCarRequests(tx,query);});}
+ @Get('admin/luxury/maincar-requests/:id/eligible-stock')
+ eligibleStock(@Param('id') id:string,@Req() req:unknown){
+  return this.db.serial(async tx=>readRequestStock(tx,await staffActor(tx,req,false),id));
+ }
  @Get('admin/luxury/maincar-requests/:id')
  adminDetail(@Param('id') id:string,@Req() req:any){return this.db.serial(async tx=>{await staffActor(tx,req,false);return readMainCarRequest(tx,id);});}
  @Post('customer/luxury/maincar-requests/:id/cancel')

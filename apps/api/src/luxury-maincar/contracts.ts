@@ -55,7 +55,7 @@ export async function buildMainCarContractSource(tx:any,application:any,plan:any
  assertMainCarRequestedMonths(application,plan.months);
  assertMainCarPrice(s,plan);assertMainCarProduct(s,plan.productSnapshot);
  const vehicle=await tx.vehicle.findUnique({where:{id:application.vehicleId},include:{conditionAssessment:true,modelDefinition:true}});
- assertMainCarVehicle(s,vehicle);
+ assertMainCarVehicle(s,vehicle,s.stockMode!=='MODEL');
  const lessor=plan.lessorSnapshot,template=await tx.legalDocument.findUnique({where:{id:lessor.templateId}});
  mainCarBody(template,frozenTemplate);
  ensure(template.type===mainCarTemplateFor(s),409,'MAINCAR_TEMPLATE_CHANGED','本单须使用匹配的主驾规则版本正文');

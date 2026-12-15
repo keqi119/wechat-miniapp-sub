@@ -106,6 +106,62 @@ test('自动匹配只绑定已授权合格实车，首次联合发布按确认�
   assert.equal(list.items.filter((item:any)=>item.id===result.id).length,1);
   assert.equal(list.items.some((item:any)=>item.id===live.id),false);
   assert.doesNotMatch(JSON.stringify(list),/vehicleIds|ownerId|plateNumber|stockMode/);
+  // The same offer can take a newly authorized car without changing its published
+  // vehicle list or monthly terms. Neither a read nor a failed allocation writes a plan.
+  await h.db.vehicle.updateMany({where:{id:{in:selected}},data:{catalogPublished:false}});
+  const publicOffer=()=>h.get(publicPath+result.id,customer);
+  assert.equal((await publicOffer()).canApply,false);
+  const later=await add();
+  const catalog=await publicOffer();
+  assert.equal(catalog.canApply,true);
+  assert.equal(catalog.snapshotHash,(row.snapshot as any).snapshotHash);
+  assert.equal(catalog.availableVehicleIds,undefined);
+  const staff=async()=>(await h.get(admin+'?status=PUBLISHED')).items.find((o:any)=>o.id===result.id);
+  assert.deepEqual((await staff()).availableVehicleIds,[later]);
+  const listings=()=>h.db.vehicleListing.count({where:{vehicleId:later}});
+  assert.equal(await listings(),0);
+  const requests='/customer/luxury/maincar-requests';
+  const ask=await h.post(requests,{...command(),offerVersionId:result.id,requestedStartDate:new Date(Date.now()+14*86400000).toISOString().slice(0,10),
+   billingPolicy:'MAINCAR_30D_PREPAID_V1',subscriptionMonths:6,offerSnapshotHash:catalog.snapshotHash,
+   consents:[{documentId:h.docs['luxury-application'].id,version:h.docs['luxury-application'].version}]},customer);
+  const ops='/admin/luxury/maincar-requests/'+ask.id;
+  const review=await h.post(ops+'/review',{...command(ask.revision),decision:'IN_REVIEW',note:'合成核验'});
+  const choices=()=>h.get(ops+'/eligible-stock');
+  assert.equal((await h.raw(ops+'/eligible-stock',undefined,h.finance)).status,403);
+  assert.equal(review.stockMode,'MODEL');
+  const candidates=await choices();
+  assert.equal(candidates.items.length,1);
+  const car=candidates.items[0];
+  assert.equal(car.vehicleId,later);
+  assert.equal(car.needsPlan,true);
+  assert.doesNotMatch(JSON.stringify(car),/customer|vin":|fileId|holdId|proof|insurancePolicy/i);
+  const confirm=ops+'/confirm-first-vehicle';
+  const input={...command(review.revision),vehicleId:later,vehicleRevision:car.vehicleRevision,stockHash:car.stockHash};
+  await h.reject(confirm,{...input,subscriptionPlanId:'forged'},h.maker,'VALIDATION');
+  await h.reject(confirm,{...input,stockHash:'0'.repeat(64)},h.maker,'REVISION_CONFLICT');
+  const auth='/admin/luxury/inventory/vehicles/'+later+'/supply';
+  const grant=await h.get(auth);
+  const hidden=await h.post(auth,{...command(grant.revision),vehicleRevision:grant.vehicleRevision,excluded:true,reason:'合成留车'});
+  assert.equal((await choices()).items.length,0);
+  await h.reject(confirm,input,h.maker,'REVISION_CONFLICT');
+  assert.equal(await listings(),0);
+  await h.post(auth,{...command(hidden.revision),vehicleRevision:grant.vehicleRevision,excluded:false,reason:'恢复授权'});
+  const latest=(await choices()).items[0];
+  assert.notEqual(latest.stockHash,car.stockHash);
+  await h.reject(confirm,input,h.maker,'REVISION_CONFLICT');
+  const choice={...input,...command(review.revision),stockHash:latest.stockHash};
+  const assigned=await h.post(confirm,choice);
+  assert.deepEqual(await h.post(confirm,choice),assigned);
+  assert.equal(await listings(),1);
+  const application=await h.db.application.findUniqueOrThrow({where:{id:assigned.applicationId}});
+  const hold=await h.db.vehicleHold.findUniqueOrThrow({where:{applicationId:application.id}});
+  assert.equal(hold.status,'HELD');assert.equal(hold.vehicleId,later);
+  assert.equal((application.mainCarSnapshot as any).vehicleIds.includes(later),false);
+  const quote=await h.get('/admin/applications/'+application.id+'/final-plan-defaults');
+  assert.equal(quote.source.productVersionId,next.id);
+  assert.equal(quote.values.monthlyFeeAmount,nextRates[6]);assert.equal(quote.values.depositAmount,termDepositAmounts[6]);
+  assert.equal((await publicOffer()).canApply,false);
+  assert.deepEqual(await h.db.mainCarOfferVersion.findUniqueOrThrow({where:{id:result.id}}),row);
   assert.equal(h.externalCalls+h.payment.providerCalls+h.esignCalls+h.realSmsSends,0);
  }finally{
   await h.close();

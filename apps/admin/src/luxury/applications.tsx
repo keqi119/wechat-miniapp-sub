@@ -2,6 +2,7 @@ import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
 import {RefreshCw} from 'lucide-react';
 import {api,can,money} from '../core';
 import {ErrorNotice} from '../ui';
+import {MatchedCar} from './matched-car';
 import {firstVehiclePayload} from '../luxury-command';
 import type {Goods} from '../goods-model';
 import {closeRecordLocation,listLocationState,openRecordLocation,processHref,processReturnTarget,recordLocation,rememberListPosition,rememberProcessPosition,restoreListPosition,returnToProcess,syncListLocation} from '../process-navigation';
@@ -143,7 +144,11 @@ function ApplicationDetails({request:r,href,locked,execute}:{request:MainRequest
   </section>}
  </>;
 }
-function ConfirmCar({request,locked,execute}:{request:MainRequest;locked:boolean;execute:Execute}){
+function ConfirmCar(props:{request:MainRequest;locked:boolean;execute:Execute}){
+ if(props.request.stockMode==='MODEL')return <MatchedCar key={props.request.id} {...props}/>;
+ return <SelectedCar {...props}/>;
+}
+function SelectedCar({request,locked,execute}:{request:MainRequest;locked:boolean;execute:Execute}){
  const offerId=request.offerSnapshot.offerVersionId;
  const read=useCallback(async()=>{
   const [offer,cars]=await Promise.all([api.request<Offer>(itemPath(offersPath,offerId),{permission:'luxury.read'}),directory<Car>('/admin/vehicles','vehicles.read')]);

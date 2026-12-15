@@ -17,6 +17,7 @@ import {requirePublicationReady} from '../vehicles/publish-readiness';
 import {draftInput,publishInput,offerQuery} from './types';
 import {buildMainCarSnapshot,assertMainCarSnapshot,sceneModelsFromIds} from './policy';
 import {eligibleMainCarStock} from './holds';
+import {availableModelChoices} from './matched-allocation';
 import {mainCarCatalogState,visibleMainCarVersions} from './catalog-settings';
 import {publishedTermMap} from './published-terms';
 import {catalogSnapshot,offerDto,MainCarOfferDto} from './views';
@@ -96,6 +97,11 @@ export async function offerAvailable(tx:any,row:any,startDay=shanghaiDay(new Dat
  if(await tx.mainCarOfferVersion.count({where:{offerId:row.offerId,version:{gt:row.version},status:'PUBLISHED'}}))return false;
  try{
   const snapshot=await checkOfferSources(tx,row,true);
+  if(snapshot.stockMode==='MODEL'){
+   const choices=await availableModelChoices(tx,snapshot,startDay);
+   availableVehicleIds?.push(...choices.map(car=>car.vehicleId));
+   return choices.length>0;
+  }
   for(const id of snapshot.vehicleIds){
    try{await eligibleMainCarStock(tx,snapshot,id,startDay,undefined,requestedMonths);if(!availableVehicleIds)return true;availableVehicleIds.push(id);}catch(error){if(!businessBlock(error))throw error;}
   }

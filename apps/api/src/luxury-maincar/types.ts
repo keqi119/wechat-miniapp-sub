@@ -25,7 +25,11 @@ export const submitInput=z.union([
  submission.extend({requestedMonths:z.number().int().min(1).max(12).optional(),billingPolicy:z.never().optional(),subscriptionMonths:z.never().optional(),offerSnapshotHash:z.never().optional()}).strict(),
  submission.extend({billingPolicy:z.literal('MAINCAR_30D_PREPAID_V1'),subscriptionMonths:z.union([z.literal(3),z.literal(6),z.literal(12)]),offerSnapshotHash:z.string().regex(/^[0-9a-f]{64}$/),requestedMonths:z.never().optional()}).strict()
 ]);
-export const confirmInput=commandInput.extend({vehicleId:id,vehicleRevision:revision,subscriptionPlanId:id}).strict();
+const selection=commandInput.extend({vehicleId:id,vehicleRevision:revision});
+export const confirmInput=z.union([
+ selection.extend({subscriptionPlanId:id}).strict(),
+ selection.extend({stockHash:z.string().regex(/^[0-9a-f]{64}$/)}).strict(),
+]);
 export const reviewInput=commandInput.extend({decision:z.enum(['IN_REVIEW','REJECTED']),note:text}).strict();
 export const cancelInput=commandInput.extend({reason:text}).strict();
 const page=z.object({page:z.coerce.number().int().min(1).max(1000000).default(1),pageSize:z.coerce.number().int().min(1).max(100).default(20)}).strict();
