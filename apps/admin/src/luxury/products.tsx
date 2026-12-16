@@ -65,7 +65,7 @@ function SourceWorkbench({center}:{center:boolean}){
   {blindBox?<BlindBoxLaunchReview center={center} onDirty={markDirty} refreshVersion={q.refreshVersion} write={rights.write} locked={locked} onLockedChange={setOfferLocked}/>:<LuxuryWorkbenchOverview center={center} dirty={dirty}
     inlinePricing={(id,inline)=><SourceVersionEditor onDirty={markDirty} key={id+':'+q.refreshVersion} id={id} execute={q.execute} locked={locked} inline={inline}/>}
     leaveEditor={leaveEditor} albumDisabled={q.locked||offerLocked} guardAlbum={setAlbumLocked} section={section} recordId={editRecordId} refreshVersion={q.refreshVersion} locked={locked} canDraft={canDraft} canOffer={rights.write} onPricingRecord={selectSource} executePricing={q.execute}
-   savedProductId={q.completedAction?.source&&!q.completedAction.sourcePublication&&!q.completedAction.versionChange?q.completedResultId:undefined}
+   savedProductId={q.completedAction?.source&&!q.completedAction.sourcePublication&&!q.completedAction.versionChange?(q.completedAction.reviewProductId??q.completedResultId):undefined} savedReviewVersion={q.completedAction?.reviewProductId?q.completedResultId:undefined}
    pricing={canDraft?editRecordId?<SourceVersionEditor onDirty={markDirty} key={editRecordId+':'+q.refreshVersion} id={editRecordId} execute={q.execute} locked={locked}/>:<SourceEditor onDirty={markDirty} key={q.refreshVersion} execute={q.execute} locked={locked}/>:<p>当前账号的权限仅支持查阅所授权的豪车产品资料。</p>}
    offers={(selection,opened)=><Products embedded {...selection} onCommitted={id=>{q.refresh();if(id)opened(id);}} onLockedChange={setOfferLocked}/>}/>}
  </section>;

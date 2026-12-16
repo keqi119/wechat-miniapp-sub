@@ -1,4 +1,4 @@
-import {lazy,Suspense,useState,type ReactNode} from 'react';
+import {lazy,Suspense,useEffect,useState,type ReactNode} from 'react';
 import './luxury/product-album.css';
 import {money} from './core';
 import {ReleaseReview} from './luxury/maincar-release';
@@ -266,6 +266,13 @@ export function ProductPublishingSteps({desk,tab,setTab,preferred,comparison,onC
  const combined=!!desk&&offersKnown&&!desk.dirty&&canDraft&&canOffer&&source.id===product.latest.id&&!!source.termMonthlyFees&&
   !!source.termDepositAmounts&&!!(canPublishPrice||readyPrice)&&(!!drafts.length||(!live.length&&!!previousOffers.length));
  const reviewOnly=!combined&&(!offersKnown||!!desk?.dirty||!canOffer||!readyPrice||drafts.length!==1);
+ const saveReview=!!desk?.dirty&&editable&&canOffer&&offersKnown&&!!latestFamily.size&&!!quote?.valid;
+ useEffect(()=>{
+  if(desk?.reviewSaved&&combined&&!locked){
+   setConfirmRelease(true);
+   desk.reviewed?.();
+  }
+ },[desk?.reviewSaved,combined,locked]);
  return <section className={'luxury-workbench-operation luxury-publishing-detail'+(desk?' lc-desk':'')} aria-label="选中产品的办理步骤">
   <header><div><h2>{source.name}</h2>{desk&&<p>{current.offer?'线上商品第 '+current.offer.version+' 版 · ':''}{current.label}　{source.id===product.latest.id?'最新定价':'历史定价'}第 {source.version} 版 · {phase}</p>}<p>{desk?(source.mileagePerMonthKm==null?'里程待核定':source.mileagePerMonthKm+' 公里／月'):<>{legacy&&start?.from?money(start.monthlyFeeAmount)+' 起／月 · 分档发布':sourcePrice(source)}{legacy&&start?.from?'':sourceDailyPrice(source)} · {source.mileagePerMonthKm==null?'里程待核定':source.mileagePerMonthKm+' 公里／月'}</>}</p></div>
    <button type="button" className="text-button lt-back-list" onClick={backToList}>返回车型列表</button>
@@ -337,7 +344,7 @@ export function ProductPublishingSteps({desk,tab,setTab,preferred,comparison,onC
     <div className="luxury-workbench-row-actions"><GuidanceLink href="#luxury-inventory">打开豪车库存</GuidanceLink><button className="text-button" disabled={locked} onClick={openCalendar}>核对平台排期日历</button></div>
    </WorkflowStep>}
   </ol>}
-  {confirmRelease&&combined&&<ReleaseReview source={source} locked={locked} close={()=>setConfirmRelease(false)} execute={executePricing}/>}
+  {confirmRelease&&combined&&<ReleaseReview source={source} offers={[...product.drafts,...product.published,...product.hidden??[]]} models={quote?.models} locked={locked} close={()=>setConfirmRelease(false)} execute={executePricing}/>}
   {desk&&canPublishPrice&&tab==='preview'&&!desk.dirty&&<div className="lc-confirm">
    <p>{combined?'仅在需要分开配置履约车辆时，单独启用定价。':'定价尚未启用。发布定价后，可继续关联履约车源及商品。原有版本的启用状态保持不变。'}</p>
    {!confirmPrice?<button type="button" className="button" disabled={locked} onClick={()=>setConfirmPrice(true)}>发布此定价版本</button>:<>
@@ -345,10 +352,12 @@ export function ProductPublishingSteps({desk,tab,setTab,preferred,comparison,onC
     <button type="button" className="button primary" disabled={locked} onClick={publishPrice}>确认发布定价</button></>}
    </div>}
   {desk&&<footer className="lc-bar">
-   <span role="status">{desk.dirty?(quote?.message?'请核对定价与里程':'有未保存的修改'):phase+' · 第 '+source.version+' 版'}</span>
+   <span role="status">{!desk.dirty?phase+' · 第 '+source.version+' 版':(quote?.message&&tab==='pricing'&&quote.invalidAmount?'请核对三档定价和保证金。':quote?.message)||(
+    saveReview?'发布新版会先保存草稿，确认后才上线。':!offersKnown?'正在读取商品，请稍后核对。':!latestFamily.size?'请先保存定价，再配置主驾商品。':'有未保存的修改，请先保存草稿。')}</span>
    <button type="submit" className="button" form={pricingForm} disabled={locked||!editable||!desk.dirty||!quote?.valid} onClick={()=>{if(tab!=='pricing'&&(document.getElementById(pricingForm) as HTMLFormElement|null)?.matches(':invalid'))setTab('pricing');}}>保存草稿</button>
    <button type="button" className="button" disabled={locked} onClick={()=>setTab('preview')}>客户端预览</button>
-   <button type="button" className="button primary" disabled={locked||reviewOnly} onClick={()=>{if(tab!=='preview')setTab('preview');else if(combined)setConfirmRelease(true);else openOffers({...target,selectedId:drafts[0].id});}}>发布新版</button>
+   {saveReview?<button type="submit" className="button primary" form={pricingForm} data-save-review="true" disabled={locked}>发布新版</button>:
+    <button type="button" className="button primary" disabled={locked||reviewOnly} onClick={()=>{if(tab!=='preview')setTab('preview');else if(combined)setConfirmRelease(true);else openOffers({...target,selectedId:drafts[0].id});}}>发布新版</button>}
   </footer>}
  </section>;
 }

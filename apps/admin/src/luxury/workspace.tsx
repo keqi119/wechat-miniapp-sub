@@ -31,7 +31,26 @@ export function useRead<T>(load:(signal?:AbortSignal)=>Promise<T>){
  useEffect(()=>{const controller=new AbortController();set(undefined);load(controller.signal).then(value=>{if(!controller.signal.aborted)set({load,value});},error=>{if(!controller.signal.aborted)set({load,error});});return()=>controller.abort();},[load,attempt]);
  return {...(state?.load===load?state:{}),retry:()=>retry(n=>n+1)};
 }
-export type Action={path:string;body:Record<string,unknown>;label:string;readPath:string;source?:boolean;release?:{productId:string;versionId:string;vehicleIds:string[];stockMode?:'MODEL'|'SELECTED'};updatePricingDraftId?:string;fixedRead?:boolean;relatedReads?:string[];versionChange?:{productId:string;versionId:string;status:'SUSPENDED'|'PUBLISHED'};sourcePublication?:{productId:string;versionId:string};offerVoidId?:string;packageWrite?:PackageWriteReadback};
+export type Action={path:string;body:Record<string,unknown>;label:string;readPath:string;source?:boolean;release?:{productId:string;versionId:string;vehicleIds:string[];stockMode?:'MODEL'|'SELECTED'};updatePricingDraftId?:string;reviewProductId?:string;fixedRead?:boolean;relatedReads?:string[];versionChange?:{productId:string;versionId:string;status:'SUSPENDED'|'PUBLISHED'};sourcePublication?:{productId:string;versionId:string};offerVoidId?:string;packageWrite?:PackageWriteReadback};
+type PriceDraftRecord={id:string;versions?:Array<Record<string,unknown>&{
+ id:string;version:number;revision:number;modelDefinitionIds?:string[];termMonthlyFees?:Record<string,number>;termDepositAmounts?:Record<string,number>;
+}>};
+function checkSavedPricing(record:PriceDraftRecord,action:Action,resultId:string|undefined){
+ const reviewing=!!action.reviewProductId;
+ const expected=reviewing?resultId:action.updatePricingDraftId;
+ const row=record?.versions?.find(v=>v.id===expected);
+ const input=action.body,ids=input.modelDefinitionIds as string[]|undefined;
+ if(!expected||!row||record.id!==(action.reviewProductId??resultId)||row.status!=='DRAFT'||row.businessKind!=='LUXURY_MAINCAR'||
+   !Number.isSafeInteger(row.revision)||!!action.updatePricingDraftId&&(expected!==action.updatePricingDraftId||row.revision<=Number(input.revision))||
+   reviewing&&(!Number.isSafeInteger(row.version)||record.versions!.some(v=>v.version>row.version))||
+   !['3','6','12'].every(n=>row.termMonthlyFees?.[n]===(input.termMonthlyFees as Record<string,number>)[n]&&
+     row.termDepositAmounts?.[n]===(input.termDepositAmounts as Record<string,number>)[n]))
+  throw Error('当前定价草稿与保存内容不一致，请核对本版的月费和保证金。');
+ if(!ids?.length||row.modelDefinitionIds?.length!==ids.length||ids[0]!==row.modelDefinitionIds[0]||
+   !ids.every(id=>row.modelDefinitionIds!.includes(id)))throw Error('定价适用年款与保存内容不一致，请重新读取。');
+ if(['name','energyDescription','conditions','mileagePerMonthKm','excessMileagePriceAmount','scarceVehicle'].some(k=>row[k]!==input[k]))
+  throw Error('定价条款与保存内容不一致，请重新读取。');
+}
 export type Execute=(action:Action)=>Promise<void>;
 // A resource can reject an operation while the authenticated session remains valid.
 class PermissionDenial extends Error {
@@ -73,7 +92,7 @@ export function useQueue<T>(path:string,status:string,page:number,settings?:{fin
   scopedReadback.current=controller;
   const publication=action.sourcePublication;
   const recordId=action.offerVoidId||(!action.fixedRead?intent.resultId:undefined);
-  const target=action.versionChange?itemPath('/admin/products',action.versionChange.productId):publication?itemPath('/admin/products',publication.productId):recordId?itemPath(action.readPath,recordId):action.readPath;
+  const target=action.reviewProductId?itemPath('/admin/products',action.reviewProductId):action.versionChange?itemPath('/admin/products',action.versionChange.productId):publication?itemPath('/admin/products',publication.productId):recordId?itemPath(action.readPath,recordId):action.readPath;
   try{
    await Promise.all([target,...action.relatedReads||[]].filter(url=>!orderId||url!==path).map(async url=>{
     const result=await api.request(url,{permission:action.source?'products.read':permission+'.read',signal:controller?.signal});
@@ -92,14 +111,8 @@ export function useQueue<T>(path:string,status:string,page:number,settings?:{fin
      }
     }
     if(action.packageWrite&&url===target)verifyPackageWrite(result,action.packageWrite);
-    if(action.updatePricingDraftId&&url===target){
-     const record=result as {id:string;versions:{id:string;revision:number;termMonthlyFees?:Record<string,number>;termDepositAmounts?:Record<string,number>}[]};
-     const version=record.versions?.find(v=>v.id===action.updatePricingDraftId);
-     if(!version||record.id!==intent.resultId||version.revision<=Number(action.body.revision)||
-      !['3','6','12'].every(n=>version.termMonthlyFees?.[n]===(action.body.termMonthlyFees as Record<string,number>)[n]&&
-        version.termDepositAmounts?.[n]===(action.body.termDepositAmounts as Record<string,number>)[n]))
-       throw Error('当前定价草稿与保存内容不一致，请核对本版的月费和保证金。');
-    }
+    if((action.reviewProductId||action.updatePricingDraftId)&&url===target)
+     checkSavedPricing(result as PriceDraftRecord,action,intent.resultId);
     if(action.versionChange&&url===target){
      const change=action.versionChange;
      const record=result as {id:string;versions:{id:string;revision:number;status:string;businessKind:string}[]};
@@ -140,7 +153,7 @@ export function useQueue<T>(path:string,status:string,page:number,settings?:{fin
   const post:Parameters<LuxuryCommand['execute']>[2]=async(url,options)=>{
    try{
     const result=await api.request<{id?:string;productId?:string}>(url,{...options,...(current.source&&current.updatePricingDraftId?{method:'PATCH' as const}:{}),permission:current.source?'products.write':permission+'.write'});
-    if(pendingIntentCurrent(intent))intent.resultId=current.source&&!current.release?result?.productId:result?.id;
+    if(pendingIntentCurrent(intent))intent.resultId=current.source&&!current.release&&!current.reviewProductId?result?.productId:result?.id;
     return result;
    }catch(error){
     // A denied replay says nothing about whether the earlier timed-out POST committed.

@@ -9,14 +9,16 @@ import {GuidanceLink} from '../guidance-link';
 import {documentGroupHref} from './document-library';
 import {mainCarR4Documents, workbenchRuleState, type WorkbenchDocument} from '../luxury-product-workbench-model';
 import {mainCarTerms, type DisplayTerm} from './term-pricing';
-import type {Offer} from './models';
+import type {Offer,Model} from './models';
 import './workbench-detail.css';
 
-export type DraftPrice={rows:DisplayTerm[];valid:boolean;message?:string};
+export type DraftPrice={rows:DisplayTerm[];valid:boolean;message?:string;invalidAmount?:boolean;models?:Model[]};
 export type DeskEditor={formId:string;expectedVersion:string;onQuote:(quote:DraftPrice)=>void};
 export type Desk={
  inlinePricing?:(id:string,editor:DeskEditor)=>ReactNode;
  dirty:boolean;
+ reviewSaved?:boolean;
+ reviewed?:()=>void;
  documents?:WorkbenchDocument[];
 };
 
