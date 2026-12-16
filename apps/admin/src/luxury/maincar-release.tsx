@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {api,money} from '../core';
 import {ErrorNotice} from '../ui';
+import type {Model,Offer} from './models';
 import type {PricingVersion} from '../luxury-product-publishing';
 import {mainCarTerms,validTermFees,type TermMonthlyFees} from './term-pricing';
 import {useRead,type Execute} from './workspace';
@@ -18,7 +19,25 @@ type Plan={
  blockers:Blocker[];vehicles:{id:string;title?:string;plateNumber?:string;action:keyof typeof actions;blockers:Blocker[]}[];
 };
 
-export function ReleaseReview({source,locked,close,execute}:{
+function ReleaseYears({source,offers,baseId,models}:{source:PricingVersion;offers:Offer[];baseId:string;models?:Model[]}){
+ const base=offers.find(o=>o.id===baseId);
+ const label=(ids:string[])=>{
+  const years=ids.map(id=>models?.find(m=>m.id===id)?.modelYear);
+  if(!years.length||years.some(year=>!year))return '';
+  return years.sort((a,b)=>a!-b!).join('、')+' 款';
+ };
+ const years=base?.yearMin&&base.yearMax?(base.yearMin===base.yearMax?base.yearMin:base.yearMin+'–'+base.yearMax)+' 款':'';
+ const offerLabel=base&&(label(base.modelDefinitionIds)||years);
+ const extra=base&&source.modelDefinitionIds.some(id=>!base.modelDefinitionIds.includes(id));
+ return <div className="lc-release-note">
+  <div>定价适用年款　{label(source.modelDefinitionIds)||'请在定价与里程核对'}</div>
+  <div>商品承诺年款　{offerLabel||'请在履约与换用核对'}</div>
+  {extra&&<strong>新增年款未纳入本次商品。若也要对客展示，请先在「履约与换用」调整商品年款。</strong>}
+ </div>;
+}
+
+export function ReleaseReview({source,locked,close,execute,offers,models}:{
+ offers:Offer[];models?:Model[];
  source:PricingVersion;locked:boolean;close:()=>void;execute:Execute;
 }){
  const [stockMode,changeMode]=useState<StockMode>();
@@ -60,6 +79,7 @@ export function ReleaseReview({source,locked,close,execute}:{
      <span>{plan.append?'沿用第 '+plan.baseVersion+' 版商品'+(plan.baseStatus==='DRAFT'?'草稿':'')+'配置并追加新版':'发布第 '+plan.baseVersion+' 版商品草稿'}</span>
      <strong data-visible={plan.visible}>{plan.visible?'发布后对客展示':'保留下架状态'}</strong>
     </div>
+    <ReleaseYears source={source} models={models} offers={offers} baseId={plan.baseId}/>
     <table aria-label="本次发布价格"><thead><tr><th>周期</th><th>月费</th><th>履约保证金</th><th>首月合计</th></tr></thead>
      <tbody>{mainCarTerms.map(n=><tr key={n}><td>{n} 个月</td><td>{money(plan.termMonthlyFees[n])}</td>
       <td>{money(plan.termDepositAmounts[n])}</td><td>{money(plan.termMonthlyFees[n]+plan.termDepositAmounts[n])}</td></tr>)}</tbody>
