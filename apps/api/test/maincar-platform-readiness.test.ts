@@ -13,6 +13,7 @@ test('global readiness reports each unconfigured sales gate separately without a
  assert.ok(view.scenarioTransactions.blockers.some(b=>b.code==='SCENE_TRANSACTIONS_DISABLED'));
  assert.equal(view.scope,'GLOBAL_CONFIGURATION');
  assert.equal(view.orderVerificationRequired,true);
+ assert.deepEqual(view.documentDraftGroups,{maincar:true,notice:true});
  assert.equal(view.existingFulfillmentAffected,false);
  const enabled=await readLuxuryPlatformReadiness(tx,{maincarEnabled:true,sceneEnabled:true});
  assert.equal(enabled.maincarTransactions.ready,false,'rollout alone never replaces approved source documents');

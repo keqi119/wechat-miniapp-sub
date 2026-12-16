@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useState} from 'react';
-import {api,can,money} from '../core';
-import {Command} from '../domain-ui';
+import {api,money} from '../core';
+import {documentGroupHref} from './document-library';
 import {GuidanceLink} from '../guidance-link';
 import {ReadState,useRead} from './workspace';
 import {BlindBoxPackagePanel} from './blind-box-package';
@@ -103,18 +103,13 @@ export function BlindBoxLaunchReview({center=false,refreshVersion,write,locked,o
     </table></div>
    </details>)}
    <div className="luxury-workbench-row-actions"><GuidanceLink href="#model-definitions">核对车型档案</GuidanceLink>
-    {write&&can(api.session?.user.permissions??[],'legal-documents.write')?<Command label="登记 R5 文书" submitLabel="登记九份文书草稿"
-     path={blindBoxPackagesPath+'/r5/document-drafts'} permission="legal-documents.write" after={onUpdated} disabled={locked}
-     note="登记 B01 至 B08 及 N01 申请须知，复用内容相同的版本。请在合同模板与协议中逐份核对后启用。"
-     successReceipt="R5 文书已登记。" nextStep={<GuidanceLink href="#legal-documents?productType=LUXURY_SUBSCRIPTION">核对并启用 R5 文书</GuidanceLink>}/>:null}
+    <GuidanceLink href={documentGroupHref('draw')}>在合同中心核对抽卡 R5</GuidanceLink>
    </div>
-   {write&&can(api.session?.user.permissions??[],'legal-documents.write')&&<details className="luxury-workbench-guide">
-    <summary>历史合同与文书</summary><p>旧版文书用于历史业务核对，新建套餐使用 R5 文书。</p>
-    <Command label="登记 R4 文书" submitLabel="登记八份文书草稿"
-     path={blindBoxPackagesPath+'/r4/document-drafts'} permission="legal-documents.write" after={onUpdated} disabled={locked}
-     note="按审定正文登记随机抽卡订阅文书。已登记的版本可直接复用。"
-     successReceipt="R4 文书已登记。" nextStep={<GuidanceLink href="#legal-documents">查看模板并启用</GuidanceLink>}/>
-   </details>}
+   <details className="luxury-workbench-guide">
+    <summary>历史合同与文书</summary>
+    <p>旧版文书用于历史业务核对，新建套餐使用 R5 文书。</p>
+    <GuidanceLink href={documentGroupHref('history')}>在合同中心核对历史抽卡 R4</GuidanceLink>
+   </details>
   </section>
   {!selected&&<BlindBoxInitialQueue refreshVersion={refreshVersion} write={write} onLockedChange={onLockedChange}/>}
  </section>;

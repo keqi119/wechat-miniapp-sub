@@ -1,6 +1,7 @@
 import {lazy,Suspense,useCallback,useEffect,useState,type FormEvent} from 'react';
 import {api,can,money,moneyToCents} from '../core';
 import {GuidanceLink} from '../guidance-link';
+import {documentGroupHref} from './document-library';
 import {ErrorNotice} from '../ui';
 import {workbenchRuleHref} from '../luxury-product-workbench-model';
 import {reviewPool,type PoolEntry,drawFlexDocuments,drawFlexRule,blindBoxDocumentRoles,blindBoxDocuments,blindBoxPackagesPath,samePackageConfiguration,type PackageConfiguration,type PackageDetail,type PackageKey,type PackageWriteReadback} from './blind-box-model';
@@ -251,6 +252,7 @@ function PackageForm({center=false,ledger,albumWrite,albumBlocked,albumLocked,lo
   </>)}
   {(center?tab==='rules':!showPool)&&<details open={center||undefined} className="luxury-workbench-guide">
    <summary>签署文书 · 已选 {Object.keys(configuration.documents).length}／{blindBoxDocumentRoles.length} 项</summary>
+   {center&&<p><GuidanceLink href={documentGroupHref(flex?'draw':'history')}>{flex?'在合同中心核对抽卡 R5':'在合同中心核对历史抽卡 R4'}</GuidanceLink></p>}
    <fieldset disabled={disabled} className="luxury-package-fields">
     {drafting&&available.length>0?<button className="button" type="button" onClick={()=>{
      const documents={...configuration.documents};
