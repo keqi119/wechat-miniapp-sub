@@ -8,13 +8,13 @@ let browser:Browser,output:{fileName:string;code?:string;source?:string;isEntry?
 const version={id:'v1',productId:'p1',version:1,revision:1,name:'合成主驾产品',status:'PUBLISHED',businessKind:'LUXURY_MAINCAR',configurationVersion:1,publishedBy:'reviewer',publishedAt:'2026-11-26',monthlyFeeAmount:2450000,excessMileagePriceAmount:725,energyDescription:'能源费用据实自理',conditions:'合成适用条件',vehicleIds:[],modelDefinitionIds:['m1'],scarceVehicle:undefined as boolean|undefined};
 const offer={id:'o1',offerId:'offer1',version:1,revision:1,title:'合成主驾商品',status:'DRAFT',description:'合成资料',category:'BUSINESS',yearMin:2026,yearMax:2026,conditionStandard:'合成车况',productVersionId:'v1',modelDefinitionIds:['m1'],vehicleIds:['c1'],policyDraft:{conditionLimits:{allowFireDamage:false,allowFloodDamage:false,allowStructuralDamage:false},specialRestrictions:'无',sceneModelDefinitionIds:[] as string[]}};
 before(async()=>{
- const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {api} from '/src/core';import {ProductCatalog} from '/src/luxury/product-catalog';import {LuxuryProductWorkbench} from '/src/luxury/products';import '/src/style.css';import '/src/domain-ui.css';import '/src/ninda-brand.css';api.setSession({user:{id:'staff',username:'synthetic',role:'OPERATIONS',permissions:['*']},csrfToken:'mock'});const key=location.hash.slice(1).split('?')[0];createRoot(document.getElementById('root')).render(<main style={{padding:20}}>{key.endsWith('-catalog')?<ProductCatalog draw={key==='luxury-draw-catalog'}/>:<LuxuryProductWorkbench center={location.hash.includes('center=1')}/>}</main>);`;
+ const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {api} from '/src/core';import {LuxuryDocumentLibrary} from '/src/luxury/document-library';import {ProductCatalog} from '/src/luxury/product-catalog';import {LuxuryProductWorkbench} from '/src/luxury/products';import '/src/style.css';import '/src/domain-ui.css';import '/src/ninda-brand.css';api.setSession({user:{id:'staff',username:'synthetic',role:'OPERATIONS',permissions:sessionStorage.getItem('mock-read-only')?['luxury.read','legal-documents.read']:['*']},csrfToken:'mock'});const key=location.hash.slice(1).split('?')[0];createRoot(document.getElementById('root')).render(<main style={{padding:20}}>{key==='legal-documents'?<LuxuryDocumentLibrary productType='LUXURY_SUBSCRIPTION' writable refresh={()=>{}}/>:key.endsWith('-catalog')?<ProductCatalog draw={key==='luxury-draw-catalog'}/>:<LuxuryProductWorkbench center={location.hash.includes('center=1')}/>}</main>);`;
  const result=await build({configFile:false,root:fileURLToPath(new URL('..',import.meta.url)),logLevel:'silent',define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api')},plugins:[{name:'luxury-framework-test',resolveId:id=>id==='virtual:framework.tsx'?id:undefined,load:id=>id==='virtual:framework.tsx'?entry:undefined}],build:{write:false,minify:false,rolldownOptions:{input:'virtual:framework.tsx'}}});
  output=((Array.isArray(result)?result[0]:result) as {output:typeof output}).output;
  browser=await chromium.launch({headless:true}).catch((error:Error)=>{if(!error.message.includes("Executable doesn't exist"))throw error;return chromium.launch({channel:'chrome',headless:true});});
 });
 after(async()=>{await browser?.close();});
-async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record<string,unknown>[];published?:boolean;failAfterPost?:boolean},options:{release?:{calls:any[];reads:number;mode:string};catalogState?:any;catalogCalls?:any[];versionChanges?:any[];wrongPricingRead?:boolean;pool?:any;album?:any;documents?:any[];failOnce?:string;offers?:typeof offer[];failDocuments?:boolean;failOffers?:boolean;versions?:typeof version[];pricingProducts?:{id:string;versions:typeof version[]}[];pricePosts?:unknown[];pricingDraftPosts?:Record<string,unknown>[];failPriceReadback?:boolean;offerPosts?:unknown[];scenes?:unknown[];packageWrites?:any[];packageHistory?:any[];r4Writes?:unknown[];readiness?:unknown}={}){
+async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record<string,unknown>[];published?:boolean;failAfterPost?:boolean},options:{release?:{calls:any[];reads:number;mode:string};catalogState?:any;catalogCalls?:any[];versionChanges?:any[];wrongPricingRead?:boolean;pool?:any;album?:any;documents?:any[];failOnce?:string;offers?:typeof offer[];failDocuments?:boolean;failOffers?:boolean;versions?:typeof version[];pricingProducts?:{id:string;versions:typeof version[]}[];pricePosts?:unknown[];pricingDraftPosts?:Record<string,unknown>[];failPriceReadback?:boolean;offerPosts?:unknown[];scenes?:unknown[];packageWrites?:any[];packageHistory?:any[];r4Writes?:unknown[];docPosts?:{path:string;keys:string[]}[];readiness?:unknown}={}){
  const page=await browser.newPage();page.setDefaultTimeout(5000);
  const saved:unknown[]=[],failures=new Set(options.failOnce?[options.failOnce]:[]);
  const packageBase='/api/admin/luxury/blind-box/packages';
@@ -84,6 +84,9 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
    newOffer={...offer,...body,id:'o2',version:2,revision:1};
    return route.fulfill({json:newOffer});
   }
+  if(options.docPosts&&req.method()==='POST'){
+   options.docPosts.push({path:url.pathname,keys:Object.keys(req.postDataJSON())});return route.fulfill({json:{items:[]}});
+  }
   if(options.r4Writes&&req.method()==='POST'&&url.pathname==='/api/admin/luxury/maincar/r4/document-drafts'){
    options.r4Writes.push(req.postDataJSON());return route.fulfill({json:{items:options.documents}});
   }
@@ -118,6 +121,7 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
   const asset=output.find(row=>'/'+row.fileName===url.pathname);if(asset)return route.fulfill({contentType:asset.code?'text/javascript':asset.fileName.endsWith('.jpg')?'image/jpeg':'text/css',body:asset.code||Buffer.from(asset.source||'')});
   const list=(items:unknown[])=>route.fulfill({json:{items,total:items.length,page:1,pageSize:Number(url.searchParams.get('pageSize')||20)}});
   if(url.pathname==='/api/admin/luxury/maincar-readiness')return route.fulfill({json:options.readiness??{
+   documentDraftGroups:{maincar:true,notice:true},
    scope:'GLOBAL_CONFIGURATION',orderVerificationRequired:true,existingFulfillmentAffected:false,
    catalog:{ready:false,publishedVersions:0,usableVersions:0,blockers:[{code:'MAINCAR_OFFER_REQUIRED',message:'缺少已发布商品'}],offers:[]},
    maincarTransactions:{ready:false,enabled:false,blockers:[{code:'MAINCAR_TRANSACTIONS_DISABLED',message:'主驾新交易尚未开放'}]},
@@ -381,6 +385,8 @@ test('center detail keeps inline changes through five tabs, compares with live a
   await nav.getByText('规则与文书').click();
   await expect(page.getByRole('table',{name:'文书引用与生效版本'})).toContainText('合成里程');
   await expect(page.getByRole('table',{name:'文书引用与生效版本'})).toContainText('版本有变化');
+  await expect(page.getByRole('link',{name:'在合同中心核对主驾 R4'})).toHaveAttribute('href',/view=maincar-drafts/);
+  await expect(page.getByRole('link',{name:'在合同中心核对申请文书'})).toHaveAttribute('href',/view=notice-drafts/);
   await page.getByRole('button',{name:'客户端预览',exact:true}).click();
   await expect(page.getByRole('table',{name:'线上与本次定价'})).toContainText('2,578.01');
   await expect(page.getByRole('table',{name:'线上与本次定价'})).toContainText('2,700.02');
@@ -449,6 +455,7 @@ test('center package detail keeps draw rules and independent designation options
   await page.getByLabel('月费（元）',{exact:true}).fill('2866.23');
   await nav.getByText('车池与指定换用').click();await expect(page.getByRole('table',{name:'车池车型及库存'})).toContainText('Urus');
   await nav.getByText('规则与文书').click();await expect(page.getByText(/签署文书 · 已选/)).toBeVisible();
+  await expect(page.getByRole('link',{name:'在合同中心核对抽卡 R5'})).toHaveAttribute('href',/view=draw-drafts/);
   await nav.getByText('预览与发布').click();await expect(page.getByText('¥2,866.23',{exact:true}).first()).toBeVisible();
   await expect(page.getByRole('button',{name:'发布新版',exact:true})).toBeDisabled();
   await page.screenshot({path:'.artifacts/center/draw-review.png'});
@@ -603,6 +610,16 @@ test('maincar R4 registration only sends an idempotent draft command and never a
  const documents=['ELECTRONIC_LUXURY_MAINCAR_SEGMENTED_V3','ELECTRONIC_LUXURY_SEGMENTED_SCENE_V3','usage-policy-luxury-maincar-monthly-v3','luxury-scene-policy-v3','luxury-maincar-segment-r4','luxury-maincar-confirmation-r4'].map((type,i)=>({id:'doc'+i,type,title:'合成文书'+i,code:'M0'+(i+1),version:1,status:'DRAFT',content:'草稿'}));
  const page=await fixture(undefined,undefined,{documents,r4Writes});
  try{
+  await expect(page.getByRole('button',{name:'登记主驾 R4 文书'})).toHaveCount(0);
+  await expect(page.getByRole('link',{name:'在合同中心核对申请文书'})).toHaveAttribute('href',/#legal-documents\?productType=LUXURY_SUBSCRIPTION&view=notice-drafts/);
+  const dest=page.getByRole('link',{name:'在合同中心核对主驾 R4'});
+  await expect(dest).toHaveAttribute('href',/#legal-documents\?productType=LUXURY_SUBSCRIPTION&view=maincar-drafts/);
+  assert.equal(r4Writes.length,0);
+  const target=await dest.getAttribute('href');
+  await page.goto('https://luxury-framework.test/'+target);
+  await page.reload();
+  await expect(page.getByRole('dialog',{name:'豪车配套文书'})).toBeVisible();
+  await expect(page.getByRole('link',{name:/M06/})).toHaveAttribute('href',/#legal-documents\?productType=LUXURY_SUBSCRIPTION&record=doc5/);
   await page.getByRole('button',{name:'登记主驾 R4 文书'}).click();
   await page.getByRole('button',{name:'登记六份文书草稿'}).click();
   await expect(page.getByRole('status').filter({hasText:'已登记主驾文书'})).toBeVisible();
@@ -610,6 +627,73 @@ test('maincar R4 registration only sends an idempotent draft command and never a
   assert.deepEqual(Object.keys(r4Writes[0] as object),['idempotencyKey']);
   await expect(page.getByRole('link',{name:/M06/})).toHaveAttribute('href',/#legal-documents\?productType=LUXURY_SUBSCRIPTION&record=doc5/);
  }finally{await page.close();}
+});
+
+test('document library on a display-only server hides absent draft routes and unsupported counts',async()=>{
+ const docPosts:{path:string;keys:string[]}[]=[];
+ const page=await fixture('#legal-documents?productType=LUXURY_SUBSCRIPTION&view=maincar-drafts',undefined,{docPosts,readiness:{scope:'GLOBAL_CONFIGURATION'}});
+ try{
+  const group=page.getByRole('dialog',{name:'豪车配套文书'});
+  for(const section of ['主驾 R4','申请与授权']){
+   await group.getByRole('button',{name:section,exact:true}).click();
+   await expect(group).toContainText('当前服务尚未接入这组文书');
+   await expect(group.getByRole('button',{name:/^登记/})).toHaveCount(0);
+   await expect(group).not.toContainText('未登记');
+   await expect(group).not.toContainText('已启用 0');
+  }
+  await group.getByRole('button',{name:'抽卡 R5',exact:true}).click();
+  await expect(group.getByRole('button',{name:'登记 R5 文书'})).toBeVisible();
+  assert.equal(docPosts.length,0);
+ }finally{await page.close();}
+});
+
+test('document library separates draft from active sources, groups, restricted access and broken reads',async()=>{
+ const documents=[{id:'live-b',version:2,type:'ELECTRONIC_LUXURY_BLIND_BOX_SUBSCRIPTION_R5',
+  title:'灵活订阅合同',status:'PUBLISHED',confirmedBy:'a',confirmedAt:'2026-12-16'},
+  {id:'draft-b',version:5,type:'ELECTRONIC_LUXURY_BLIND_BOX_SUBSCRIPTION_R5',title:'新草稿',status:'DRAFT'},
+  {id:'old-b',version:3,type:'ELECTRONIC_LUXURY_BLIND_BOX_SUBSCRIPTION_V1',title:'历史抽卡',status:'PUBLISHED',confirmedBy:'a',confirmedAt:'2026-12-10'}];
+ const head='#legal-documents?productType=LUXURY_SUBSCRIPTION&view=draw-drafts';
+ const origin='#luxury-draw-workbench?package=PERFORMANCE';
+ const docPosts:{path:string;keys:string[]}[]=[];
+ const page=await fixture(head+'&returnTo='+encodeURIComponent(origin),undefined,{documents,docPosts});
+ try{
+  const group=page.getByRole('dialog',{name:'豪车配套文书'});
+  const ledger=group.getByRole('table',{name:'抽卡 R5文书版本'});
+  await expect(ledger.getByRole('row')).toHaveCount(10);
+  await expect(ledger).toContainText('N01');await expect(ledger).not.toContainText('第 3 版');
+  await expect(ledger.getByRole('link',{name:'第 2 版'})).toHaveAttribute('href',/record=live-b&returnTo=/);
+  await expect(ledger.getByRole('link',{name:'第 5 版'})).toHaveAttribute('href',/record=draft-b&returnTo=/);
+  for(const width of [1440,768,390,320]){
+   await page.setViewportSize({width,height:844});
+   assert.ok(await ledger.evaluate(node=>node.scrollWidth<=node.clientWidth+1&&node.getBoundingClientRect().right<=innerWidth+1));
+  }
+  for(const [label,trigger,confirm,path,count] of [
+    ['抽卡 R5','登记 R5 文书','登记九份文书草稿','/api/admin/luxury/blind-box/packages/r5/document-drafts',10],
+    ['历史抽卡 R4','登记历史 R4 文书','登记八份文书草稿','/api/admin/luxury/blind-box/packages/r4/document-drafts',9],
+    ['申请与授权','登记申请文书','登记两份草稿','/api/admin/luxury/application-notices/drafts',3],
+  ] as const){
+   await group.getByRole('button',{name:label,exact:true}).click();
+   await expect(group.getByRole('row')).toHaveCount(count);
+   const n=docPosts.length;
+   await group.getByRole('button',{name:trigger,exact:true}).click();
+   assert.equal(docPosts.length,n);
+   await group.getByRole('button',{name:confirm,exact:true}).click();
+   await expect(group.getByRole('status').filter({hasText:'已登记'})).toBeVisible();
+   await expect(group.getByRole('row')).toHaveCount(count);
+   assert.equal(docPosts.length,n+1);assert.deepEqual(docPosts[n],{path,keys:['idempotencyKey']});
+  }
+  await group.getByRole('button',{name:/返回产品工作台/}).click();
+  await expect(page).toHaveURL('https://luxury-framework.test/'+origin);
+  await page.evaluate(()=>sessionStorage.setItem('mock-read-only','1'));
+  await page.goto('https://luxury-framework.test/'+head);await page.reload();
+  await expect(ledger).toBeVisible();
+  await expect(group.getByRole('button',{name:/登记/})).toHaveCount(0);
+  await page.keyboard.press('Escape');await expect(group).toHaveCount(0);
+  assert.equal(docPosts.length,3);
+ }finally{await page.close();}
+ const failed=await fixture(head,undefined,{failDocuments:true});
+ try{await expect(failed.getByRole('button',{name:'登记 R5 文书'})).toBeDisabled();}
+ finally{await failed.close();}
 });
 
 test('maincar daily upgrade appends a scoped draft with paired policies, preserving the original release',async()=>{
@@ -782,7 +866,8 @@ test('blind-box operator saves an explicit year mapping as a versioned draft and
  const packageWrites:any[]=[];
  const page=await fixture('#luxury-product-workbench?line=blind-box',undefined,{packageWrites});try{
   await page.getByRole('button',{name:'配置性能超跑'}).click();
-  await expect(page.getByRole('button',{name:'登记 R5 文书'})).toBeVisible();
+  await expect(page.getByRole('link',{name:'在合同中心核对抽卡 R5'})).toHaveAttribute('href',/#legal-documents\?productType=LUXURY_SUBSCRIPTION&view=draw-drafts/);
+  await expect(page.getByRole('button',{name:'登记 R5 文书'})).toHaveCount(0);
   await page.getByRole('button',{name:'新建首版草稿'}).click();
   await expect(page.getByText('R5 · 按月预付',{exact:true})).toBeVisible();
   assert.equal(packageWrites[0].ruleVersionId,'BLIND_BOX_FLEX_30D_V1');
@@ -1209,9 +1294,9 @@ test('workbench shows current pool and prices first, keeps historical document s
   await expect(page.getByRole('button',{name:'登记 R4 文书'})).not.toBeVisible();
   await table.getByRole('button',{name:'配置性能超跑'}).click();
   await expect(page.getByRole('button',{name:'新建首版草稿'})).toBeVisible();
-  await expect(page.getByRole('button',{name:'登记 R5 文书'})).toBeVisible();
-  await page.getByText('历史合同与文书',{exact:true}).click();
-  await expect(page.getByRole('button',{name:'登记 R4 文书'})).toBeVisible();
+  await expect(page.getByRole('link',{name:'在合同中心核对抽卡 R5'})).toHaveAttribute('href',/#legal-documents\?productType=LUXURY_SUBSCRIPTION&view=draw-drafts/);
+  await expect(page.getByRole('button',{name:'登记 R5 文书'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'登记 R4 文书'})).toHaveCount(0);
   await expect(page.getByRole('button',{name:'返回套餐列表',exact:true})).toBeVisible();
   assert.ok(await table.evaluate(el=>el.scrollWidth<=el.parentElement!.clientWidth+2));
  }finally{await page.close();}

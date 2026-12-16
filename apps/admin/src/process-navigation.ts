@@ -3,8 +3,8 @@ import {baasListFilterKeys,baasFilterQuery,type BaasFilters} from './baas-list-f
 import {priceSources,priceTypes} from './residual-model.ts';
 import {isLegalDocumentProductType} from './legal-document-product-type.ts';
 const sampleFilters=[['sampleSource',priceSources],['samplePriceType',priceTypes]] as const;
-const routes=new Set(['luxury-product-workbench','luxury-product-warehouse','product-unclassified','luxury-maincar-offers','luxury-maincar-requests','order-renewals','overdue-bills','collection-cases','work-order-costs','asset-work-orders','vehicle-maintenance','residual-forecasts','vehicle-valuations','residual-observations','residual-imports','residual-curves','license-plates','depreciation-policies','baas-contracts','asset-cost-plans','asset-costs','orders','applications','customers','customer-risk','vehicles','model-definitions','plans','partners','partner-rules','partner-settlements','products','product-warehouse','goods','luxury-inventory','mileage-packs','swap-addon-products','insurance','insurance-renewals','coverage-requirements','offline-archives','partner-archives','contract-center','contracts','bills','payments','refunds','deposits','handover-tasks','handovers','usage-periods','return-settlements','mileages','services','entitlements','benefit-definitions','notifications','users','audit-logs','legal-documents','order-changes','vehicle-changes','esign-approvals','payment-verifications','technical-acceptances','swap-credit-purchases','enterprise-seals','seal-authorities','signature-policies']);
-const fields=new Set(['record','view','versionId','orderId','keyword','status','page','returnTo','reconciliationRequired','sourceChannel','productType',...vehicleLedgerFilterKeys,...baasListFilterKeys,...sampleFilters.map(([key])=>key),'vehicleId','group',...['cooperationOwnerId','modelDefinitionId','productId','productVersionId','brand','modelYear','plateNumber','vin','months','monthlyFeeMin','monthlyFeeMax','visible'].map(key=>'g_'+key)]);
+const routes=new Set(['luxury-draw-workbench','luxury-product-workbench','luxury-product-warehouse','product-unclassified','luxury-maincar-offers','luxury-maincar-requests','order-renewals','overdue-bills','collection-cases','work-order-costs','asset-work-orders','vehicle-maintenance','residual-forecasts','vehicle-valuations','residual-observations','residual-imports','residual-curves','license-plates','depreciation-policies','baas-contracts','asset-cost-plans','asset-costs','orders','applications','customers','customer-risk','vehicles','model-definitions','plans','partners','partner-rules','partner-settlements','products','product-warehouse','goods','luxury-inventory','mileage-packs','swap-addon-products','insurance','insurance-renewals','coverage-requirements','offline-archives','partner-archives','contract-center','contracts','bills','payments','refunds','deposits','handover-tasks','handovers','usage-periods','return-settlements','mileages','services','entitlements','benefit-definitions','notifications','users','audit-logs','legal-documents','order-changes','vehicle-changes','esign-approvals','payment-verifications','technical-acceptances','swap-credit-purchases','enterprise-seals','seal-authorities','signature-policies']);
+const fields=new Set(['package','record','view','versionId','orderId','keyword','status','page','returnTo','reconciliationRequired','sourceChannel','productType',...vehicleLedgerFilterKeys,...baasListFilterKeys,...sampleFilters.map(([key])=>key),'vehicleId','group',...['cooperationOwnerId','modelDefinitionId','productId','productVersionId','brand','modelYear','plateNumber','vin','months','monthlyFeeMin','monthlyFeeMax','visible'].map(key=>'g_'+key)]);
 const businessPanels=new Set(['segments','monthly','schedule','bookings','exceptions','quarterly','renewal','swap','usage','entitlements','compensation']);
 const childPanels=new Set(['bookings','exceptions','compensation']);
 const validRecordId=(id:string)=>/^[A-Za-z0-9_-]{1,128}$/.test(id);
@@ -13,6 +13,8 @@ function route(hash:string){
  const [name,query='']=hash.slice(1).split('?');if(!routes.has(name))return null;
  const params=new URLSearchParams(query);
  if([...params.keys()].some(key=>!fields.has(key)&&!['businessPanel','businessChild','productLine','offerVersionId','step','line'].includes(key))||[...params.keys()].some(key=>params.getAll(key).length!==1))return null;
+ if(params.has('package')&&(name!=='luxury-draw-workbench'||!['PERFORMANCE','BUSINESS'].includes(params.get('package')!)))return null;
+ if(name==='luxury-draw-workbench'&&[...params.keys()].some(k=>k!=='package'))return null;
  if(params.has('line')&&(name!=='luxury-product-workbench'||params.get('line')!=='blind-box'||params.size!==1))return null;
  if(params.has('step')){
   const view=params.get('view'),step=params.get('step');
@@ -31,7 +33,8 @@ function route(hash:string){
  return{name,params};
 }
 function stringify(value:NonNullable<ReturnType<typeof route>>){const query=value.params.toString();return '#'+value.name+(query?'?'+query:'');}
-const canReturnTo=(value:NonNullable<ReturnType<typeof route>>)=>value.params.has('record')||value.params.get('line')==='blind-box';
+const canReturnTo=(value:NonNullable<ReturnType<typeof route>>)=>value.params.has('record')||value.params.get('line')==='blind-box'||
+ value.name==='luxury-draw-workbench'||value.name==='luxury-product-workbench'&&!value.params.size;
 export function readOrderBusinessLocation<T extends string>(hash:string,orderId:string,allowed:readonly T[]){
  const current=route(hash);
  if(current?.name!=='orders'||current.params.get('record')!==orderId)return;
@@ -56,6 +59,7 @@ export function processReturnTarget(hash:string):string|null{
 export function processHref(target:string,origin:string):string{
  const dest=route(target),current=route(origin),source=current?.params.has('businessPanel')?current:route(processReturnTarget(origin)||origin);
  if(!dest||!source||!canReturnTo(source)||dest.params.has('line'))return target;
+ if(!source.params.has('record')&&!source.params.has('line')&&dest.name!=='legal-documents')return target;
  source.params.delete('returnTo');dest.params.delete('returnTo');
  if(dest.name===source.name&&dest.params.get('record')===source.params.get('record'))return stringify(dest);
  dest.params.set('returnTo',stringify(source));return stringify(dest);

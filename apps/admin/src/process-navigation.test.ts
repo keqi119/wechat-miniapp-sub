@@ -2,6 +2,22 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {processHref,processReturnTarget,recordLocation,listLocation,listLocationState,updateListLocation} from './process-navigation.ts';
 
+test('contract center returns to the selected luxury package without accepting arbitrary targets',()=>{
+ const target='#legal-documents?productType=LUXURY_SUBSCRIPTION&view=draw-drafts';
+ for(const origin of ['#luxury-product-workbench','#luxury-draw-workbench',
+  '#luxury-draw-workbench?package=PERFORMANCE','#luxury-draw-workbench?package=BUSINESS',
+  '#luxury-product-workbench?record=prod&view=rules&versionId=v2']){
+  const href=processHref(target,origin);
+  assert.equal(processReturnTarget(href),origin);
+  assert.equal(processReturnTarget(processHref('#legal-documents?productType=LUXURY_SUBSCRIPTION&record=b1',href)),origin);
+ }
+ for(const origin of ['#luxury-draw-workbench?package=unknown','#luxury-product-workbench?package=PERFORMANCE',
+  '#luxury-draw-workbench?package=PERFORMANCE&package=BUSINESS','#luxury-draw-workbench?package=BUSINESS&record=wrong',
+  '#luxury-draw-workbench?package=PERFORMANCE&returnTo=external','https://invalid.example/#luxury-draw-workbench']){
+  assert.equal(processReturnTarget(target+'&returnTo='+encodeURIComponent(origin)),null);
+ }
+});
+
 test('product editing preserves an exact version target and validates its identifier in related deep links',()=>{
  const origin='#product-warehouse?record=product-a&view=details&status=DRAFT&page=3';
  const target=processHref('#products?record=product-a&view=edit&versionId=version-2',origin);
