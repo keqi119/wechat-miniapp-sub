@@ -1,5 +1,18 @@
 #luxury-product-steps,#draw-package-panel{min-width:0}
 .lc-desk>header p{overflow-wrap:anywhere}
+.lc-desk>header h2,.lc-good-id strong,.lc-good-name{overflow-wrap:anywhere}
+.lc-desk .lc-identity,.lc-good-id,.lc-good-id>div{display:flex;align-items:baseline;gap:2px 12px;flex-wrap:wrap}
+.lc-desk .lc-identity span+span{border-left:1px solid #cad4e0;padding-left:12px}
+.lc-good-id{align-items:center;flex:1 1 100%;min-width:0;font-size:13px;gap:6px 16px}
+.lc-good-id>div{min-width:0}
+.lc-good-id span,.lc-governance{color:#546b86;font-size:13px}
+.lc-good-id strong{color:#172f4b;font-size:14px;font-weight:600}
+.lc-good-id button{flex-shrink:0}
+@media(max-width:560px){
+ .lc-desk .lc-identity{gap:2px 10px}
+ .lc-desk .lc-identity span+span{padding-left:0;border-left:0}
+ .lc-good-id>div{flex:1 1 100%}
+}
 .lc-desk>header>div{flex:1 1 310px}
 .lc-versions .lc-row>span{flex:1 1 224px}
 .lc-grid th,.lc-grid td{max-width:none!important;white-space:normal;overflow:visible}

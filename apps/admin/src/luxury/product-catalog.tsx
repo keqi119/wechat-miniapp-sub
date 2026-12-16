@@ -28,7 +28,7 @@ async function liveMain(signal?:AbortSignal){
 }
 function CatalogFilter({count,unit,unknown=false,filter,setFilter,query,setQuery}:{count:number;unit:string;unknown?:boolean;filter:string;setFilter:(s:string)=>void;query:string;setQuery:(s:string)=>void}){
  return <div className="lt-filters">
-  <label className="luxury-publishing-search"><input type="search" aria-label="搜索商品" placeholder="搜索商品名称" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+  <label className="luxury-publishing-search"><input type="search" aria-label="搜索商品" placeholder={unit==='款'?'搜索车型或对客商品名':'搜索套餐名称'} value={query} onChange={e=>setQuery(e.target.value)}/></label>
   <select aria-label="商品状态" value={filter} onChange={e=>setFilter(e.target.value)}>
    <option value="all">全部状态</option><option value="online">已上架</option><option value="review">上架但暂不可申请</option><option value="offline">未上架</option>
   </select>
@@ -58,7 +58,7 @@ function MainCatalog({refresh}:{refresh:number}){
    const row=listing(show,'catalog');
    const source=released.find(o=>o.id===setting?.versionId);
    const label=(row.offer??source)?.models?.[0];
-   const title=label?[label.brand,label.name].join(' '):product.latest.name;
+   const title=label?[label.brand,label.name].join(' '):'内部定价方案 · '+product.latest.name;
    const listed=visible?!!published.length:undefined;
    const ready=published.some(o=>o.canApply&&!!o.termMonthlyFees);
    return {show,row,title,listed,ready,setting,source};
@@ -67,7 +67,7 @@ function MainCatalog({refresh}:{refresh:number}){
  },[refresh]));
  if(!data.value)return <ReadState {...data}/>;
  const {items,known}=data.value;
- const results=items.filter(i=>filters.match(i.title,i.listed,i.ready));
+ const results=items.filter(i=>filters.match([i.title,(i.row.offer??i.source)?.title].filter(Boolean).join(' '),i.listed,i.ready));
  return <>
   <CatalogFilter {...filters} count={items.filter(i=>i.listed).length} unknown={!known} unit="款"/>
   {!known&&<p className="luxury-workbench-warning" role="status">小程序展示目录与产品记录未能核对，请刷新后再核实上架状态。</p>}
@@ -79,7 +79,8 @@ function MainCatalog({refresh}:{refresh:number}){
     const target='#luxury-product-workbench?'+new URLSearchParams({record:show.id,view:'details'});
     const offer=row.offer??source,years=offer&&(offer.yearMin===offer.yearMax?offer.yearMin:offer.yearMin+'–'+offer.yearMax);
     return <tr key={show.id}><th scope="row"><a className="lt-title" href={target}>{title}</a>
-     <small>{offer?years+' 款 · '+(listed?row.origin:'商品第 '+offer.version+' 版'):show.drafts.length?'有草稿':'无展示版本'}</small></th>
+     <small>{offer?years+' 款 · '+(listed?row.origin:'商品第 '+offer.version+' 版'):show.drafts.length?'有草稿':'无展示版本'}</small>
+     {offer&&<small className="lc-good-name">对客商品名 · {offer.title}</small>}</th>
      {mainCarTerms.map(n=>{const term=listed&&row.terms.find(t=>t.months===n);
       return <td className="lt-figure" key={n}>{term?<><strong>{money(term.monthlyFeeAmount)}</strong><small>{money(term.depositAmount)}</small></>:'—'}</td>;})}
      <td>{offer?<a href={inventoryLink(offer.modelDefinitionIds)}>{availability(show)}</a>:listed===false?'未上架':'待读取'}</td>

@@ -109,18 +109,22 @@ export function VersionLedger({product,source,locked,dirty,canDraft,offersKnown,
   <tbody>{(all?product.versions:rows.filter((v,i)=>!compact||i<3||usage.has(v.id)||v.id===source.id)).map(v=>{
    const terms=termsFor(v);
    const inUse=usage.has(v.id);
+   const relatedDrafts=product.drafts.filter(d=>d.productVersionId===v.id);
    const toggle=v.status==='PUBLISHED'?'停用':'恢复';
    return <tr key={v.id} aria-current={v.id===source.id?'true':undefined}>
     <th scope="row"><button className="text-button" type="button" disabled={locked} onClick={()=>select(v.id,'pricing')}>{label(v)}</button></th>
     <td>{terms.length?terms.map(t=><span className="lc-amount" key={t.months}>{t.months} 个月 · {money(t.monthlyFeeAmount)}</span>):'待核对'}</td>
     <td>{stateName[v.status]||'待核实'}</td>
-    <td>{!offersKnown?'待读取':inUse?'线上'+(periods(v)?' · '+periods(v)+' 个月':'商品引用'):product.drafts.some(d=>d.productVersionId===v.id)?'商品草稿':'未被线上引用'}</td>
+    <td>{!offersKnown?'待读取':<>
+     {inUse?<div>线上{periods(v)?' · '+periods(v)+' 个月':'商品引用'}</div>:!relatedDrafts.length?'未被线上引用':null}
+     {relatedDrafts.map(d=><div key={d.id}>商品草稿第 {d.version} 版</div>)}
+    </>}</td>
     <td>{canDraft&&actionable(v)?<button type="button" className="text-button" aria-label={toggle+label(v)} disabled={blocked||!Number.isSafeInteger(v.revision)} onClick={()=>{pick(v);explain('');}}>{toggle}</button>:v.status==='DRAFT'?'待发布':'只读'}</td>
    </tr>;
   })}</tbody></table></div>
   {(rows.length<product.versions.length||rows.length>5)&&<button type="button" className="text-button" aria-expanded={all} onClick={()=>expand(!all)}>{all?'收起历史版本':'查看全部 '+product.versions.length+' 版'}</button>}
   {target&&<div className="lc-confirm" role="group" aria-label={action+label(target)}>
-   <strong>{target.name} · {label(target)}</strong>
+   <strong>内部定价方案 · {target.name} · 定价{label(target)}</strong>
    <p>{suspend?(live?(periods(target)?periods(target)+' 个月档':'本版')+'正在被线上商品引用，停用将影响相应价格和申请资格。':'停用会暂停关联的履约方案。'):'恢复后将重新检查关联方案，只恢复符合条件的已上架方案。'}其他定价版本及已签约快照保持不变。</p>
    <div className="lc-row"><label>操作原因<input aria-label="操作原因" disabled={locked} value={reason} onChange={e=>explain(e.target.value)} maxLength={200} placeholder="请填写原因，供后续核对"/></label>
     <button type="button" className="button" disabled={locked} onClick={()=>pick(undefined)}>取消</button>
