@@ -1,3 +1,4 @@
+import {readDrawClosure,finalizeDrawOrder} from '../luxury-blindbox/maturity-closure';
 import {readMaturity,changeMaturity,maturityFile} from '../luxury-blindbox/maturity-service';
 import {readCustomerClaims,proposeCustomerClaim,commandCustomerClaim,claimEvidenceFile} from './customer-claims';
 import {readRecoveries,proposeRecovery,reviewAndCompleteRecovery} from './recovery';
@@ -32,6 +33,14 @@ export class LuxurySubscriptionFinanceController{
  @Get('admin/luxury/blind-box/orders/:orderId/maturity')
  maturityRead(@Param('orderId')id:string,@Req()req:any){
   return this.db.serial(async tx=>readMaturity(tx,id,{staff:await staff(tx,req)}));
+ }
+ @Get('admin/luxury/blind-box/orders/:orderId/maturity/closure')
+ readDrawClosure(@Param('orderId')id:string,@Req()req:any){
+  return this.db.serial(async tx=>readDrawClosure(tx,id,await staff(tx,req)));
+ }
+ @Post('admin/luxury/blind-box/orders/:orderId/maturity/closure')
+ closeDrawOrder(@Param('orderId')id:string,@Req()req:any,@Body()body:unknown){
+  return this.db.serial(async tx=>finalizeDrawOrder(tx,id,await staff(tx,req,true),body));
  }
  @Get('admin/luxury/blind-box/orders/:orderId/maturity/files/:fileId')
  async maturityEvidence(@Param('orderId')id:string,@Param('fileId')fileId:string,@Req()req:any,@Res()res:any){
