@@ -55,7 +55,7 @@ export async function poolInventory(tx:Tx,key:Key,c:Config,sources:Sources,at:Da
 export async function packageOverview(tx:Tx){
  const [models,versions]=await Promise.all([
   tx.modelDefinition.findMany({where:{modelYear:{not:null}},select:{id:true,brand:true,name:true,modelYear:true}}),
-  tx.luxuryBlindBoxPackageVersion.findMany({where:{status:{in:['DRAFT','PUBLISHED']}},orderBy:{version:'desc'},
+  tx.luxuryBlindBoxPackageVersion.findMany({where:{status:{in:['DRAFT','PUBLISHED','SUSPENDED']}},orderBy:{version:'desc'},
    select:{packageKey:true,configuration:true,version:true,status:true}}),
  ]);
  const templates=allTemplates(models),options=new Map(archiveChoices(models).map(m=>[m.modelId,m]));

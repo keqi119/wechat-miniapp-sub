@@ -6,6 +6,7 @@ import {productVersionInclude} from '../products/types';
 import {isCurrentPublishedLuxuryPricingVersion} from '../products/model-pricing';
 import {requireMainCarProductSnapshot} from '../luxury-maincar/product-source';
 import {supplyLink} from '../luxury-maincar/stock-link';
+import {drawSalesVersions} from '../luxury-blindbox/sales-version';
 import {readPublishedBlindBoxPackage} from '../luxury-blindbox/package-service';
 import {readSceneOccupancy} from '../luxury-scenarios/inventory';
 import {readLuxuryAgreementSnapshot} from '../partners/simple-agreements';
@@ -35,7 +36,7 @@ export async function readSharedModels(tx:Tx,car:Identity):Promise<Source[]>{
   tx.vehicleListing.findMany({where:{vehicleId:car.id,productVersion:{businessKind:'LUXURY_MAINCAR'}},orderBy:{id:'asc'},
    select:{id:true,revision:true,productVersionId:true,visible:true,status:true,subscriptionPlan:{select:{active:true}},
     productVersion:{select:{productId:true,version:true,status:true}}}}),
-  tx.luxuryBlindBoxPackageVersion.findMany({where:{status:'PUBLISHED'},select:{id:true},orderBy:{id:'asc'}}),
+  drawSalesVersions(tx),
  ]);
  const result:Source[]=[],seen=new Set<string>();
  for(const price of prices){

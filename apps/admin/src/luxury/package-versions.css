@@ -1,0 +1,27 @@
+.draw-versions.lc-versions{margin:14px 0 8px;border:1px solid #e0e8f2;border-radius:6px}
+.draw-versions .lc-row{display:flex;align-items:baseline;gap:4px 16px;flex-wrap:wrap;margin:0 0 10px}
+.draw-versions .lc-row h3{font-size:14px;margin:0}
+.draw-versions .lc-row span{font-size:12px;color:#536982}
+.draw-versions-scroll{overflow:auto;max-width:100%}
+.draw-versions-scroll table{width:100%;min-width:600px;text-align:left;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.draw-versions-scroll th,.draw-versions-scroll td{padding:7px 10px;white-space:nowrap;font-size:13px;border-bottom:1px solid #edf1f6;text-align:left}
+.draw-versions-scroll thead th{color:#546a85;background:#f5f8fb;font-weight:500}
+.draw-versions-scroll tr.selected{background:#f0f6ff}
+.draw-versions-scroll tr.selected th button{color:#183c63;opacity:1;cursor:default;font-weight:600}
+.draw-versions-scroll td:last-child,.draw-versions-scroll th:last-child{text-align:right}
+.draw-version-confirm,.draw-version-confirm label{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.draw-version-confirm label{flex:1 1 250px}
+.draw-version-confirm input{flex:1 1 160px;min-width:0;max-width:100%;min-height:32px;border:1px solid #bdcad9;background:white;border-radius:5px;padding:4px 8px}
+@media(max-width:700px){
+ .draw-versions-scroll table,.draw-versions-scroll tbody{display:block;min-width:0}
+ .draw-versions-scroll thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .draw-versions-scroll tbody tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:center;border-bottom:1px solid #dee7f2;padding:4px 6px 8px;gap:1px 4px}
+ .draw-versions-scroll tbody tr>*{border:0;padding:0;white-space:normal;overflow-wrap:anywhere;font-size:12px}
+ .draw-versions-scroll tbody :is(th,td) button{min-height:36px}
+ .draw-versions-scroll td:nth-child(2),.draw-versions-scroll td:nth-child(3),.draw-versions-scroll td:nth-child(5){grid-row:2;color:#536982}
+ .draw-versions-scroll td:nth-child(5){text-align:right}
+ .draw-versions-scroll td:last-child button{min-width:44px;text-align:right}
+ .draw-versions .lc-confirm{padding:10px;margin-bottom:0}
+ .draw-version-confirm{justify-content:flex-end}
+ .lc-editor:has(.draw-versions .lc-confirm)>.lc-bar{position:static}
+}

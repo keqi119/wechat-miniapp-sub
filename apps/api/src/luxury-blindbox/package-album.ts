@@ -7,6 +7,7 @@ import type {ArchiveActor} from '../offline-documents/schemas';
 import {albumContent,publicEdition,slots} from '../luxury-maincar/album';
 import {requireListedPackage} from '../luxury-maincar/catalog-settings';
 import {blindBoxPackageKey,type BlindBoxPackageKey} from './package-policy';
+import {latestDrawPublication} from './sales-version';
 import {readPublishedBlindBoxPackage} from './package-service';
 
 type Tx=Prisma.TransactionClient;
@@ -37,8 +38,8 @@ export async function checkDrawImageAccess(tx:Tx,scopeKey:string){
  const key=blindBoxPackageKey.options.find(value=>drawKey(value)===scopeKey);
  const missing=[404,'NOT_FOUND','商品图册不存在'] as const;
  ensure(key&&process.env.LUXURY_BLIND_BOX_CATALOG_ENABLED==='true',...missing);
- const row=await tx.luxuryBlindBoxPackageVersion.findFirst({where:{packageKey:key,status:'PUBLISHED'},select:{id:true}});
- ensure(row,...missing);
+ const row=await latestDrawPublication(tx,key);
+ ensure(row?.status==='PUBLISHED',...missing);
  try{
   await requireListedPackage(tx,key);
   await readPublishedBlindBoxPackage(tx,row.id);

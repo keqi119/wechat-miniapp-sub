@@ -28,8 +28,8 @@ async function vehicleMembership(tx:Prisma.TransactionClient,car:Car){
  const [offers,packages]=await Promise.all([
   tx.mainCarOfferVersion.findMany({where:{status:'PUBLISHED'},orderBy:[{offerId:'asc'},{version:'desc'}],
    select:{id:true,offerId:true,version:true,vehicleIds:true,snapshot:true,productVersion:{select:{status:true}}}}),
-  tx.luxuryBlindBoxPackageVersion.findMany({where:{status:'PUBLISHED'},orderBy:[{packageKey:'asc'},{version:'desc'}],
-   select:{packageKey:true,version:true,snapshot:true,snapshotHash:true}}),
+  tx.luxuryBlindBoxPackageVersion.findMany({where:{publishedAt:{not:null}},orderBy:[{packageKey:'asc'},{version:'desc'}],
+   select:{packageKey:true,version:true,status:true,snapshot:true,snapshotHash:true}}),
  ]);
  let scene=false,main=false,modelScope=false,unverified=false;
  const seen=new Set<string>();
@@ -51,6 +51,7 @@ async function vehicleMembership(tx:Prisma.TransactionClient,car:Car){
  for(const row of packages){
   if(keys.has(row.packageKey))continue;
   keys.add(row.packageKey);
+  if(row.status!=='PUBLISHED')continue;
   try{
    const snap=parseBlindBoxPackageSnapshot(row.snapshot);
    if(snap.packageKey!==row.packageKey||snap.version!==row.version||snap.snapshotHash!==row.snapshotHash){unverified=true;continue;}

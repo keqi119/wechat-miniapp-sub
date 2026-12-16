@@ -12,7 +12,7 @@ import {DisplaySettings,displayOrder,loadSettings} from './catalog-settings';
 import './term-workbench.css';
 
 type CustomerVersion={id:string;version:number;name:string;monthlyFen:number};
-type DrawPackage={key:PackageKey;name?:string;draft:CustomerVersion|null;published:CustomerVersion|null};
+type DrawPackage={key:PackageKey;name?:string;draft:CustomerVersion|null;published:CustomerVersion|null;suspended?:CustomerVersion|null};
 type DrawItem=CustomerVersion&{key:PackageKey;depositFen:number;randomYearCount:number;canApply:boolean;models:{label:string;years:number[]}[]};
 const headers={'X-Miniapp-AppId':'wxc7275031f0e23983'};
 async function liveMain(signal?:AbortSignal){
@@ -107,7 +107,7 @@ function DrawCatalog({refresh}:{refresh:number}){
   const keys=new Map(packages.items.map(row=>[row.key,row]));
   const items=[...keys.values()].map(pkg=>{
    const live=visible?.items.find(o=>o.key===pkg.key&&o.id===pkg.published?.id);
-   const title=live?.name||pkg.published?.name||pkg.draft?.name||pkg.name||(pkg.key==='BUSINESS'?'顶奢商务':'性能超跑');
+   const title=live?.name||pkg.published?.name||pkg.suspended?.name||pkg.draft?.name||pkg.name||(pkg.key==='BUSINESS'?'顶奢商务':'性能超跑');
    const listed=visible?!!live:undefined;
    const state=settings?.get(pkg.key);
    return {pkg,live,title,listed,setting:state&&state.versionId===pkg.published?.id?state:undefined};
@@ -124,12 +124,14 @@ function DrawCatalog({refresh}:{refresh:number}){
    <thead><tr><th>套餐名称</th><th>线上月费 / 保证金</th><th>随机范围</th><th>客户可见性</th><th>操作</th></tr></thead>
    <tbody>{results.map(({pkg,live,title,listed,setting})=>{
     const link='#luxury-draw-workbench?package='+pkg.key;
-    return <tr key={pkg.key}><th scope="row">{title}<small>{live?'线上第 '+live.version+' 版':pkg.published?'第 '+pkg.published.version+' 版已发布':pkg.draft?'第 '+pkg.draft.version+' 版草稿':'未配置'}</small></th>
+    return <tr key={pkg.key}><th scope="row">{title}<small>{live?'线上第 '+live.version+' 版':pkg.published?'第 '+pkg.published.version+' 版已发布':
+      pkg.suspended?'第 '+pkg.suspended.version+' 版已停用':pkg.draft?'第 '+pkg.draft.version+' 版草稿':'未配置'}</small></th>
      <td>{live?<><strong>{money(live.monthlyFen)}</strong><small>{money(live.depositFen)}</small></>:'—'}</td>
      <td>{live?live.models.length+' 款 · '+live.randomYearCount+' 条年款':'—'}</td>
      <td>{listed==null?'待核实':listed?'已上架':setting?.visible===false?'人工下架':'未上架'}
       {setting&&<small>{setting.recommended?'推荐 · ':''}排序 {setting.sortOrder}</small>}
-      <small>{live?live.canApply?'可申请':'申请未开放':pkg.published?setting?.visible===false?'可手动上架':'核对展示设置':'暂无发布版本'}</small></td>
+      <small>{live?live.canApply?'可申请':'申请未开放':pkg.published?setting?.visible===false?'可手动上架':'核对展示设置':
+       pkg.suspended?'可在套餐版本中恢复':'暂无发布版本'}</small></td>
      <td><div className="lt-shortcuts">
       <DisplaySettings setting={setting} title={title} reload={data.retry}/>
       <a href={link}>管理套餐</a>

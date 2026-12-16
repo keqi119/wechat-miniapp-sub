@@ -6,6 +6,7 @@ import {ensure} from '../common/errors';
 import {luxuryAppId} from '../business-scope/policy';
 import {resolveMiniappAppId} from '../integrations/miniapp-config';
 import {blindBoxPackageKey,type BlindBoxPackageSnapshot} from './package-policy';
+import {drawSalesVersions} from './sales-version';
 import {publishedDrawAlbum} from './package-album';
 import {readPublishedBlindBoxPackage} from './package-service';
 
@@ -31,9 +32,7 @@ export class LuxuryBlindBoxCatalogController{
   ensure(resolveMiniappAppId(request)===luxuryAppId,404,'NOT_FOUND','商品不存在');
   if(process.env.LUXURY_BLIND_BOX_CATALOG_ENABLED!=='true')return {items:[]};
   return this.db.serial(async tx=>{
-   const rows=await tx.luxuryBlindBoxPackageVersion.findMany({
-    where:{packageKey:{in:blindBoxPackageKey.options},status:'PUBLISHED'},select:{id:true,packageKey:true},
-   });
+   const rows=await drawSalesVersions(tx);
    const items=[];
    const ordered=arrangeCatalog(blindBoxPackageKey.options,key=>key,await settingsFor(tx,'DRAW'));
    for(const key of ordered){

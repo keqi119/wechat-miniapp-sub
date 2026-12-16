@@ -79,8 +79,10 @@ test('membership uses the current model powertrain and never implies that a publ
  const result=await read();assert.equal(result.membership?.electric,false);assert.equal(result.membership?.mainPlan,true);
  assert.equal(result.membership?.main,false);car.modelDefinition.powertrainType='RANGE_EXTENDED';
  assert.equal((await read()).membership?.electric,true);
- rows.luxuryBlindBoxPackageVersion.push({packageKey:'BUSINESS',version:2,snapshot:{name:'unverified'}});
+ rows.luxuryBlindBoxPackageVersion.push({packageKey:'BUSINESS',version:2,status:'PUBLISHED',snapshot:{name:'unverified'}});
  const incomplete=await read();assert.equal(incomplete.membership?.unverified,true);assert.deepEqual(incomplete.membership?.pools,[]);
+ rows.luxuryBlindBoxPackageVersion.unshift({packageKey:'BUSINESS',version:3,status:'SUSPENDED'});
+ const paused=await read();assert.equal(paused.membership?.unverified,false);assert.deepEqual(paused.membership?.pools,[]);
  staff.role='SUPPORT';
  const view=await readVehicleSchedule(tx,{...admin,role:'SUPPORT'},car.id,{year:'2026'},now);
  assert.equal(view.shared,null);assert.equal(view.membership,null);

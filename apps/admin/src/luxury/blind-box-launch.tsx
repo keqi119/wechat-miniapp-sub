@@ -10,10 +10,11 @@ import {blindBoxPackagesPath,type PackageKey} from './blind-box-model';
 type LaunchPackage={
  key:PackageKey;name:string;status:'REVIEW_REQUIRED';monthlyFen:number;depositFen:number;minimumRentFen:number;
  minimumMonths:number;minimumSegmentMonths:number;validityMonths:number;kilometersPerMonth:number;excessMileageFen:number;
- edition?:number;editionState?:'DRAFT'|'PUBLISHED';
+ edition?:number;editionState?:'DRAFT'|'PUBLISHED'|'SUSPENDED';
  models:{random?:boolean;designated?:boolean;linked?:boolean;reference:number;brand:string;label:string;year:number;scarce:boolean;candidateModelIds:string[]}[];
 };
-type LivePackage={key:PackageKey;draft:{version:number}|null;published:{version:number;monthlyFen:number}|null};
+type LivePackage={key:PackageKey;draft:{version:number}|null;suspended?:{version:number}|null;
+ published:{version:number;monthlyFen:number;depositFen:number;minimumRentFen:number;kilometersPerMonth:number}|null};
 
 export function BlindBoxLaunchReview({center=false,refreshVersion,write,locked,onLockedChange,onDirty}:{center?:boolean;onDirty?:(value:boolean)=>void;refreshVersion:number;write:boolean;locked:boolean;onLockedChange:(locked:boolean)=>void}){
  const packageFromHash=()=>{
@@ -63,14 +64,15 @@ export function BlindBoxLaunchReview({center=false,refreshVersion,write,locked,o
      const live=versions.value?.items.find(row=>row.key===pkg.key);
      const missing=pkg.models.filter(m=>!m.candidateModelIds.length).length;
      return <tr key={pkg.key} className={pkg.key===selected?'is-selected':undefined}>
-      <th scope="row">{center?<button className="text-button" disabled={locked} onClick={()=>open(pkg.key,false)}>{pkg.name}</button>:pkg.name}<small>{pkg.edition?'第 '+pkg.edition+' 版'+(pkg.editionState==='DRAFT'?'草稿':'已发布'):'初始模板'}</small>
-       {live?.published&&pkg.edition!==live.published.version&&<small>已发布第 {live.published.version} 版 · {money(live.published.monthlyFen)}/月</small>}
+      <th scope="row">{center?<button className="text-button" disabled={locked} onClick={()=>open(pkg.key,false)}>{pkg.name}</button>:pkg.name}<small>{pkg.edition?'第 '+pkg.edition+' 版'+(pkg.editionState==='DRAFT'?'草稿':pkg.editionState==='SUSPENDED'?'已停用':'已发布'):'初始模板'}</small>
+       {live?.published&&pkg.edition!==live.published.version&&<small>{center?'价格取自第 ':'已发布第 '}{live.published.version} 版{!center&&' · '+money(live.published.monthlyFen)+'/月'}</small>}
+       {live?.suspended&&pkg.edition!==live.suspended.version&&<small>商品引用第 {live.suspended.version} 版 · 已停用</small>}
        {!versions.value&&<small>版本状态待核对</small>}
       </th>
-      <td><strong>{money(center&&live?.published?live.published.monthlyFen:pkg.monthlyFen)}</strong><small>{center&&live?.published&&pkg.edition!==live.published.version?'线上保证金待核对':money(pkg.depositFen)}</small></td>
-      <td>{pkg.minimumMonths} 个月<small>{money(pkg.minimumRentFen)}</small></td>
-      <td>{pkg.kilometersPerMonth} 公里<small>超出 {money(pkg.excessMileageFen)}/公里</small></td>
-      <td>{pkg.models.length} 条年款<small className={missing?'lt-unlisted':undefined}>{missing?missing+' 条待匹配':
+      <td><strong>{money(center&&live?.published?live.published.monthlyFen:pkg.monthlyFen)}</strong><small>{money(center&&live?.published?live.published.depositFen:pkg.depositFen)}</small></td>
+      <td>{pkg.minimumMonths} 个月<small>{money(center&&live?.published?live.published.minimumRentFen:pkg.minimumRentFen)}</small></td>
+      <td>{center&&live?.published?live.published.kilometersPerMonth:pkg.kilometersPerMonth} 公里<small>超出 {money(pkg.excessMileageFen)}/公里</small></td>
+      <td>{center&&pkg.editionState==='DRAFT'&&<small>草稿车池</small>}{pkg.models.length} 条年款<small className={missing?'lt-unlisted':undefined}>{missing?missing+' 条待匹配':
        pkg.models.every(m=>m.random!==undefined)?'随机 '+pkg.models.filter(m=>m.random).length+' · 指定 '+pkg.models.filter(m=>m.designated).length:'待配置车池'}</small></td>
       <td><div className="lt-shortcuts">{center?<button className="text-button" type="button" disabled={locked} onClick={()=>open(pkg.key,false)}>管理</button>:<>
        <button className="text-button" type="button" aria-label={(selected===pkg.key&&!poolMode?'收起':write?'配置':'查看')+pkg.name}

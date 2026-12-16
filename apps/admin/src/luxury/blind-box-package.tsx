@@ -7,6 +7,7 @@ import {reviewPool,type PoolEntry,drawFlexDocuments,drawFlexRule,blindBoxDocumen
 import {ReadState,useQueue,useRead,type Action} from './workspace';
 import './blind-box-package.css';
 import {drawAlbumPath,photoSrc,credits,type AlbumState} from './product-album-model';
+import {PackageVersions} from './package-versions';
 import {PoolEditor} from './pool-editor';
 import type {PoolRow,PoolTarget} from './blind-box-model';
 const AlbumEditor=lazy(()=>import('./product-album').then(m=>({default:m.ProductAlbum})));
@@ -33,7 +34,7 @@ function DrawPreview({detail,config,supply,flex,dirty}:{
  }):detail.launch.models.filter(x=>config.poolMappings.some(m=>m.reference===x.reference)).map(x=>x.brand+' '+x.label+' '+x.year+' 款');
  return <div className="lc-catalog-preview">
   <figure>{image?<img src={image} alt="已发布套餐封面"/>:mystery&&<img src={mystery} alt="抽卡订阅内置封面"/>}<figcaption>{config.name||detail.name}<small>{monthly?money(monthly)+' / 月':'待定价'}</small></figcaption></figure>
-  <div><h3>{dirty?'未保存预览':detail.selectedVersion?.status==='PUBLISHED'?'已发布套餐':'草稿预览'}</h3>
+  <div><h3>{dirty?'未保存预览':detail.selectedVersion?.status==='PUBLISHED'?'已发布套餐':detail.selectedVersion?.status==='SUSPENDED'?'已停用套餐':detail.selectedVersion?.status==='RETIRED'?'历史套餐':'草稿预览'}</h3>
    {album?<p>{album.headline} · 已发布图册第 {state?.publishedRevision} 版 · {credits[album.photos.cover.credit]}</p>:
     <p>{!state?read.error?'图册读取失败，暂以通用封面示意。':'正在核对图册…':state.draft?'图册仍是草稿，客户使用默认展示。':'未发布独立图册，使用默认展示。'}</p>}
     <div className="lc-grid"><table aria-label="套餐费用核对" style={{minWidth:260}}><tbody>
@@ -52,7 +53,7 @@ function DrawPreview({detail,config,supply,flex,dirty}:{
 type Navigation={center?:boolean;poolMode:boolean;onMode:(enabled:boolean)=>void;onDirty:(dirty:boolean)=>void};
 type Move=(row:PoolRow,target:PoolTarget,keep:boolean)=>Promise<void>;
 
-const statusNames={DRAFT:'草稿',PUBLISHED:'已发布',RETIRED:'历史版本'};
+const statusNames={DRAFT:'草稿',PUBLISHED:'已发布',SUSPENDED:'已停用',RETIRED:'历史版本'};
 const detailsPath=(path:string,version?:string)=>version?path+'?'+new URLSearchParams({versionId:version}):path;
 
 export function BlindBoxPackagePanel({center=false,packageKey,refreshVersion,write,onLockedChange,onUpdated,poolMode,onMode,onDirty}:Navigation&{packageKey:PackageKey;refreshVersion:number;write:boolean;onLockedChange:(locked:boolean)=>void;onUpdated:()=>void}){
@@ -73,7 +74,7 @@ export function BlindBoxPackagePanel({center=false,packageKey,refreshVersion,wri
  const draft=version?.status==='DRAFT'&&version.id===latest?.id;
  const inUse=version?.status==='RETIRED'&&version.id===latest?.id
   ?detail.versions.find(item=>item.status==='PUBLISHED'||item.status==='DRAFT'):undefined;
- const canCreate=write&&!inUse&&(!version||version.id===latest?.id&&(version.status==='PUBLISHED'||version.status==='RETIRED'));
+ const canCreate=write&&!inUse&&(!version||version.id===latest?.id&&(version.status==='PUBLISHED'||version.status==='SUSPENDED'||version.status==='RETIRED'));
  const nextVersion=(latest?.version??0)+1;
  function run(label:string,route:string,body:Action['body'],expected:PackageWriteReadback){
   return queue.execute({label,path:route,body,readPath:detailsPath(path,expected.id),fixedRead:true,packageWrite:expected});
@@ -99,7 +100,15 @@ export function BlindBoxPackagePanel({center=false,packageKey,refreshVersion,wri
    <button className="button" disabled={queue.locked||albumLocked} onClick={()=>setSelectedId(inUse.id)}>查看第 {inUse.version} 版 · {statusNames[inUse.status]}</button>
   </div>:null}
   {queue.notice}
-  {version?<PackageForm center={center} albumLocked={albumLocked} lockAlbum={lockAlbum}
+  {version?<PackageForm center={center}
+   ledger={<PackageVersions detail={detail} write={write&&can(api.session?.user.permissions||[],'goods.write')}
+    locked={queue.locked||albumLocked||dirty} select={setSelectedId} toggle={(row,head,reason)=>{
+     const stop=row.status==='PUBLISHED';
+     void run((stop?'停用':'恢复')+'套餐第 '+row.version+' 版',path+'/versions/'+encodeURIComponent(row.id)+(stop?'/suspend':'/resume'),
+      {revision:row.revision,salesVersionId:head,confirmed:true,reason},
+      {key:packageKey,id:row.id,version:row.version,revision:row.revision+1,salesVersionId:head,
+       snapshotHash:row.snapshotHash!,status:stop?'SUSPENDED':'PUBLISHED'});
+    }}/>} albumLocked={albumLocked} lockAlbum={lockAlbum}
    albumWrite={write&&version.status!=='RETIRED'&&can(api.session?.user.permissions||[],'goods.write')} albumBlocked={queue.locked} key={version.id+':'+version.revision} detail={detail} initial={version.configuration} disabled={!draft||!write||queue.locked}
    poolMode={poolMode} onMode={onMode} onDirty={setDirty}
    onMove={(row,target,keepDesignated)=>run('移动车池年款',path+'/versions/'+encodeURIComponent(version.id)+'/pool-transfer',
@@ -114,7 +123,7 @@ export function BlindBoxPackagePanel({center=false,packageKey,refreshVersion,wri
  </section>;
 }
 
-function PackageForm({center=false,albumWrite,albumBlocked,albumLocked,lockAlbum,detail,initial,disabled,drafting,onArchives,onSave,onPublish,poolMode,onMode,onDirty,onMove}:Navigation&{albumWrite:boolean;albumBlocked:boolean;albumLocked:boolean;lockAlbum:(locked:boolean)=>void;onMove:Move;onArchives:(entries:PoolEntry[])=>Promise<void>;detail:PackageDetail;initial:PackageConfiguration;disabled:boolean;drafting:boolean;onSave:(config:PackageConfiguration)=>Promise<void>;onPublish:()=>Promise<void>}){
+function PackageForm({center=false,ledger,albumWrite,albumBlocked,albumLocked,lockAlbum,detail,initial,disabled,drafting,onArchives,onSave,onPublish,poolMode,onMode,onDirty,onMove}:Navigation&{ledger:React.ReactNode;albumWrite:boolean;albumBlocked:boolean;albumLocked:boolean;lockAlbum:(locked:boolean)=>void;onMove:Move;onArchives:(entries:PoolEntry[])=>Promise<void>;detail:PackageDetail;initial:PackageConfiguration;disabled:boolean;drafting:boolean;onSave:(config:PackageConfiguration)=>Promise<void>;onPublish:()=>Promise<void>}){
  const [tab,section]=useState<PackageTab>(poolMode?'supply':'pricing');
  const [configuration,setConfiguration]=useState(initial);
  const [monthly,setMonthly]=useState((initial.monthlyFen/100).toFixed(2));
@@ -181,6 +190,7 @@ function PackageForm({center=false,albumWrite,albumBlocked,albumLocked,lockAlbum
   </fieldset>
   <p>保证金 {monthlyFen?money(monthlyFen*2):'待核对'} · 最低 3 个月租金 {monthlyFen?money(monthlyFen*3):'待核对'}</p>
   </>}
+  {(center?tab==='pricing':!showPool)&&ledger}
   {center&&tab==='pricing'&&flex&&<p>按累计用车 30 天计一个订阅月。暂停保留已付时长及同月剩余里程。每次启用满 30 天后可自主暂停，须提前 72 小时申请并经同意、实际交车。最短暂停 7 天。换车不重置当次连续用车时长。</p>}
   {center&&tab==='pricing'&&<p>单车连续使用满 720 小时须轮换。正常轮换免费，留用须经确认，按 999 元／日折至分钟。主动指定另收 999 元／日及 800 元／次服务费。</p>}
   {(!center||tab==='supply')&&(!pool||showPool)&&canComplete&&archiveRows.length>0&&<section className="luxury-workbench-guide" aria-label="车池档案核对">
@@ -280,7 +290,7 @@ function PackageForm({center=false,albumWrite,albumBlocked,albumLocked,lockAlbum
    <button className="button primary" type="button" disabled={!canPublish} onClick={()=>{section('preview');setConfirmPublish(true);}}>发布新版</button>
   </div>}
   {canPublish&&confirmPublish&&<div className="luxury-workbench-attention">
-   <p>确认启用本版价格、车池、指定范围及文书。已签订阅按签约版本履行。</p>
+   <p>确认将本版价格、车池、指定范围及文书用于当前商品。其他版本保留原启用状态，已签合同不变。</p>
    <div className="luxury-workbench-row-actions"><button className="button" type="button" onClick={()=>setConfirmPublish(false)}>取消</button>
     <button className="button primary" type="button" onClick={()=>void onPublish()}>确认发布此版</button></div>
   </div>}

@@ -1,3 +1,4 @@
+import {requireDrawSalesVersion} from './sales-version';
 import {requireListedPackage} from '../luxury-maincar/catalog-settings';
 import type {LuxuryBlindBoxRequest,Prisma} from '@prisma/client';
 import type {StaffActor} from '../auth/staff.types';
@@ -105,6 +106,7 @@ export async function submitInitialBlindBoxRequest(tx:InitialTx,{customerId,appI
   ensure(!await tx.luxuryBlindBoxRequest.count({where:{...owner,status:{in:openBlindBoxInitialStatuses}}}),
    409,'ACTIVE_APPLICATION','已有进行中的盲盒订阅申请');
   const pack=await blindBoxReservationStore(tx).readPublishedPackage(input.poolVersionId);
+  await requireDrawSalesVersion(tx,pack.packageKey,input.poolVersionId);
   await requireListedPackage(tx,pack.packageKey);
   ensure(pack.snapshotHash===input.packageHash,409,'BLIND_BOX_PACKAGE_CHANGED','盲盒包版本已更新，请重新核对');
   const segmentMonths=requestedTerm(pack.ruleVersionId,input);
