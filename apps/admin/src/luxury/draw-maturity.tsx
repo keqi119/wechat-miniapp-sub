@@ -5,6 +5,7 @@ import {ErrorNotice} from '../ui';
 import {useRead} from './workspace';
 import {settlementRight} from './scene-models';
 import {assertMaturity,captions,causes,timeUsed,type Step,type Sheet,type Figures,type Cause} from './draw-maturity-model';
+import {DrawClosure} from './draw-closure';
 import './draw-maturity.css';
 
 const stamp=(t:number)=>new Date(t+28800000).toISOString().slice(0,19).replace('T',' ');
@@ -13,7 +14,7 @@ type Input={action:Step;revision:number;sourceHash:string;idempotencyKey:string;
 function cents(v:string){try{return moneyToCents(v);}catch{return -1;}}
 function Receipt({a,p}:{a:Figures;p:NonNullable<Sheet['posting']>}){
  const [label,amount]:[string,number]=p.unpaidFen?['待补订阅费',p.unpaidFen]:a.balanceDueFen?['补差已结清',a.balanceDueFen]:
-  p.refundPendingFen?['待退保证金',p.refundPendingFen]:a.refundFen?['保证金已退回',p.returnedFen]:['本次应付余额',0];
+  p.refundPendingFen?['待退保证金',p.refundPendingFen]:a.refundFen?['本次保证金已退回',p.returnedFen]:['本次应付余额',0];
  return <aside>
   <span>{label}</span><strong>{money(amount)}</strong>
   {a.refundFen>0?<><span>本次应退 {money(a.refundFen)}</span><span>其中已退 {money(p.returnedFen)}</span>
@@ -33,7 +34,7 @@ function Breakdown({a,exclude,posting}:{a:Figures;exclude:number;posting?:Sheet[
     ['原差额',a.outstandingFen],['本次免计',exclude],['核对后应补',due]])}
   </section>
   <section><h5>履约保证金</h5>
-   {lines([['实收',a.depositReceivedFen],['此前已冲抵',a.priorAppliedFen],['此前已退回',a.priorReturnedFen],['其他待退及预留',a.priorReservedFen],
+   {lines([['实收',a.depositReceivedFen],['此前已冲抵',a.priorAppliedFen],['此前已退回',a.priorReturnedFen],[posting?'入账前已预留':'其他待退及预留',a.priorReservedFen],
     [posting?'入账前可用':'可用',a.availableFen],[posting?'本次已冲抵':'拟用于补差',applied]])}
   </section>
   {posting?<Receipt a={a} p={posting}/>:<aside><span>{due>applied?'扣除冲抵后待补':'拟退保证金'}</span>
@@ -42,7 +43,7 @@ function Breakdown({a,exclude,posting}:{a:Figures;exclude:number;posting?:Sheet[
   </aside>}
  </div>;
 }
-function Statement({s,path,refresh}:{s:Sheet;path:string;refresh:()=>void}){
+function Statement({s,path,refresh,onClosed}:{s:Sheet;path:string;refresh:()=>void;onClosed?:()=>void}){
  const a=s.amounts,permissions=api.session?.user.permissions??[];
  const canDo=(x:Step)=>s.actions.includes(x)&&settlementRight(api.session?.user,true);
  const propose=canDo('PROPOSE')&&can(permissions,'files.write'),review=canDo('REVIEW'),execute=canDo('EXECUTE');
@@ -124,6 +125,8 @@ function Statement({s,path,refresh}:{s:Sheet;path:string;refresh:()=>void}){
     <button className="button primary" type="button" disabled={!confirm||frozen} onClick={()=>send('EXECUTE')}>确认入账</button>
    </div>:s.state==='ACCEPTED'&&<p>客户已确认明细，等待财务核对入账。</p>}
   </>}
+  {s.posting&&<DrawClosure orderId={s.orderId} path={path+'/closure'} refresh={refresh}
+   cashPending={!!(s.posting.unpaidFen||s.posting.refundPendingFen)} onClosed={onClosed}/>}
   {canDo('WITHDRAW')&&<details><summary>撤回本次明细</summary>
    <label>撤回原因<input value={withdraw} maxLength={800} disabled={frozen} onChange={e=>explain(e.target.value)}/></label>
    <button className="button" type="button" disabled={!withdraw.trim()||frozen} onClick={()=>send('WITHDRAW')}>确认撤回</button>
@@ -132,19 +135,19 @@ function Statement({s,path,refresh}:{s:Sheet;path:string;refresh:()=>void}){
   {pending&&<button type="button" className="button" disabled={loading} onClick={()=>send(pending.action)}>重试原操作</button>}
  </>;
 }
-function ReadSheet({id,revision}:{id:string;revision:number}){
+function ReadSheet({id,revision,onClosed}:{id:string;revision:number;onClosed?:()=>void}){
  const path='/admin/luxury/blind-box/orders/'+encodeURIComponent(id)+'/maturity';
  const read=useRead(useCallback(async(signal?:AbortSignal)=>assertMaturity(await api.request<Sheet>(path,
   {signal,permission:'luxury-settlements.read'}),id),[path,id,revision]));
  if(read.error)return read.error instanceof ApiError&&['DRAW_MATURITY_VERSION','BLIND_BOX_R4_CONTRACT_REQUIRED'].includes(read.error.code)?
   <p>本单暂无已生效的灵活抽卡合同。旧版合同请按原约定结算。</p>:<ErrorNotice error={read.error} retry={read.retry}/>;
- return read.value?<Statement key={read.value.revision+'-'+read.value.sourceHash} s={read.value} path={path} refresh={read.retry}/>:<p role="status">正在核对本单用车与收付款记录…</p>;
+ return read.value?<Statement key={read.value.revision+'-'+read.value.sourceHash} s={read.value} path={path} refresh={read.retry} onClosed={onClosed}/>:<p role="status">正在核对本单用车与收付款记录…</p>;
 }
-export function DrawMaturity({orderId,refreshKey=0}:{orderId:string;refreshKey?:number}){
+export function DrawMaturity({orderId,refreshKey=0,onClosed}:{orderId:string;refreshKey?:number;onClosed?:()=>void}){
  const [open,toggle]=useState(false);
  if(!settlementRight(api.session?.user,false))return null;
  return <div className="draw-maturity">
   <button type="button" className="button" aria-expanded={open} onClick={()=>toggle(!open)}>{open?'收起到期结算':'核对到期结算'}</button>
-  {open&&<ReadSheet key={orderId} id={orderId} revision={refreshKey}/>}
+  {open&&<ReadSheet key={orderId} id={orderId} revision={refreshKey} onClosed={onClosed}/>}
  </div>;
 }

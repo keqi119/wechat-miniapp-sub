@@ -1,5 +1,11 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 新版抽卡订单人工结清 1.4.60
+
+- 后台 `GET /admin/luxury/blind-box/orders/:orderId/maturity/closure` 沿用到期核对的会话、财务读取权限和角色范围，仅限已入账的新版抽卡订单。返回 `orderId`、订单 `revision`、结清依据 `sourceHash`、`status`、`blockers` 和 `canFinalize`。状态分别为待处理 `WAITING`、可核对 `READY` 和已结清 `COMPLETED`。本次结算单仍为 `EXECUTED`。客户原查询不增加此操作。
+- 收车记录、签约快照、订阅时长、原结算凭据和其他业务必须通过复核。应付未清、在途收款、历史预留、未完成退款、未核销保证金、待核对的原车留用与轮换、换车及服务事项均阻止结清。仅核对凭据，不因期限届满、入账、退款或支付回调自动完成。
+- 只有开启抽卡交易且有结算写权限的财务或管理员可 `POST` 同一路径。仅接受 `{revision,sourceHash,confirmed:true,idempotencyKey}`。同一事务锁定订单，重新核对全单后从 `SETTLING` 转为 `COMPLETED`，记录最终收车信息、结束权益并审计。保留原账单、退款记录和客户同意记录。相同请求幂等回放，不同内容复用键拒绝。修订号、结清依据变化分别返回 `REVISION_CONFLICT`、`DRAW_CLOSURE_CHANGED`，未入账或仍有未结事项分别返回 `DRAW_CLOSURE_UNPOSTED`、`DRAW_CLOSURE_PENDING`。
+
 ## 抽卡套餐逐版启停 1.4.59
 
 - 发布新版将该版设为套餐的当前商品引用。已启用的旧版本继续启用，已停用的旧版本继续停用。旧版 `RETIRED` 仅供查档。保留一个套餐一份草稿和套餐内版本号唯一的限制。既有上架、推荐、排序和交易开关独立保留。

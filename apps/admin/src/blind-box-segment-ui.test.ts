@@ -32,7 +32,8 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
   cause:'SUPPLIER',firstAt,expiresAt,receivedAt:firstAt+40*day,amounts,
   note:'已核实供车中断，按确认记录免计部分费用。',customerNote:''};
 }
- let received=false;
+ let received=false,refunded=false;
+ const closures:Record<string,unknown>[]=[];
  const maturityCommands:any[]=[];
  let scenario='early',reads=0;
  const errors:string[]=[];
@@ -125,13 +126,22 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
    if(p==='/api/admin/luxury/blind-box/orders/demo/segments'&&req.method()==='GET'){
     reads++;return route.fulfill({json:fixture()});
    }
+   if(p==='/api/admin/luxury/blind-box/orders/demo/maturity/closure'){
+    if(req.method()==='POST'){
+     closures.push(req.postDataJSON());
+     if(closures.length===1)return route.abort();
+    }
+    const completed=closures.length>1;
+    return route.fulfill({json:{orderId:'demo',revision:completed?14:13,sourceHash:(completed?'a':refunded?'b':'c').repeat(64),
+     status:completed?'COMPLETED':refunded?'READY':'WAITING',blockers:refunded?[]:['REFUND_PENDING'],canFinalize:refunded&&!completed}});
+   }
    if(p==='/api/admin/luxury/blind-box/orders/demo/maturity'){
     if(req.method()==='POST')maturityCommands.push(req.postDataJSON());
     const v=sampleMaturity();
     if(received){
      const applied=maturityCommands.some(r=>r.action==='EXECUTE');
      const posting={confirmedAt:v.expiresAt,postedAt:v.expiresAt+60000,appliedFen:v.amounts.depositUseFen,
-      unpaidFen:0,chargeBillId:null,returnedFen:20000,refundPendingFen:104998,refundDueAt:v.expiresAt+10*86400000};
+      unpaidFen:0,chargeBillId:null,returnedFen:refunded?124998:20000,refundPendingFen:refunded?0:104998,refundDueAt:v.expiresAt+10*86400000};
      return route.fulfill({json:{...v,orderId:'demo',blockers:[],supplyReview:true,noticeCount:2,sourceHash:(applied?'e':'d').repeat(64),
       state:applied?'EXECUTED':'ACCEPTED',revision:applied?4:3,actions:applied?[]:['EXECUTE'],
       evidence:[{id:'proof',size:234}],...(applied?{posting}:{})}});
@@ -231,6 +241,27 @@ test('抽卡服务月从实际交车起算，整月与提前还车分列，无�
      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
      await sheet.screenshot({path:dir+'/posted-'+width+'.png'});
     }
+    await expect(sheet).toContainText('退款尚未全部到账');
+    const finish=sheet.getByRole('button',{name:'确认结清订单'});
+    await expect(finish).toHaveCount(0);
+    refunded=true;
+    await sheet.getByRole('button',{name:'刷新结算'}).click();
+    await expect(sheet).toContainText('本次保证金已退回');await expect(sheet).toContainText('入账前已预留');
+    await expect(sheet).not.toContainText('其他待退及预留');
+    await expect(finish).toBeDisabled();
+    await sheet.getByRole('checkbox').check();
+    await expect(finish).toBeEnabled();
+    for(const width of [1440,768,390,320]){
+     await page.setViewportSize({width,height:844});
+     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+     await sheet.screenshot({path:dir+'/closure-'+width+'.png'});
+    }
+    await finish.click();
+    await sheet.getByRole('button',{name:'重试原结清请求'}).click();
+    assert.equal(closures.length,2);assert.deepEqual(closures[1],closures[0]);
+    assert.deepEqual(Object.keys(closures[1]).sort(),['confirmed','idempotencyKey','revision','sourceHash']);
+    assert.equal(closures[1].revision,13);assert.equal(closures[1].confirmed,true);assert.equal(closures[1].sourceHash,'b'.repeat(64));
+    await expect(sheet).toContainText('订单已结清');await expect(finish).toHaveCount(0);
     await sheet.getByRole('button',{name:'收起到期结算'}).click();
    }
    if(key==='flex'){

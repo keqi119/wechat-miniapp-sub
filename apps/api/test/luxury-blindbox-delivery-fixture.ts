@@ -760,6 +760,7 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
      sourceId:randomUUID(),paymentId:held.id,sourceKind:'TEST_RESERVE',sourceKey:key,sourceHash:key,debtKey:key,source:facts,amount:1,
      factAt:new Date(),amountConfirmedAt:new Date(),triggerAt:new Date(),workingDays:7,policyVersion:plan.blindBoxPackageSnapshot.ruleVersionId}});
    }
+   await h.reject(office+'/closure',undefined,h.finance,'DRAW_CLOSURE_UNPOSTED');
    const start=await request(),price=plan.blindBoxPackageSnapshot.monthlyFen;
    assert.equal(start.state,'OPEN');
    assert.equal(start.amounts.chargeFen,price*2);assert.equal(start.amounts.expiredMs,(plan.months-1)*30*day);
@@ -823,6 +824,13 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    assert.deepEqual(await h.post(office,execute,h.finance),posted);
    await h.reject(office,{...execute,idempotencyKey:randomUUID()},h.finance,'REVISION_CONFLICT');
    assert.equal(posted.state,'EXECUTED');assert.deepEqual(posted.actions,[]);
+   const closure=office+'/closure';
+   const closeState=()=>h.get(closure,h.finance);
+   const closeBody=(s:any)=>({revision:s.revision,sourceHash:s.sourceHash,confirmed:true,idempotencyKey:randomUUID()});
+   const waiting=await closeState();
+   assert.equal(waiting.status,'WAITING');assert.equal(waiting.canFinalize,false);
+   assert.ok(waiting.blockers.includes(pending?'UNPAID':'REFUND_PENDING'));
+   await h.reject(closure,closeBody(waiting),h.finance,'DRAW_CLOSURE_PENDING');
    const legacy=await h.get(person,customer);
    assert.equal(legacy.state,'EXECUTED');assert.equal('posting' in legacy,false);
    const rich=person+'?posting=1';
@@ -879,6 +887,13 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
     const last=await h.get(rich,customer);
     assert.equal(last.posting.unpaidFen,0);assert.equal(last.posting.appliedFen,charge-1);
     assert.equal(last.amounts.balanceDueFen,1);
+    // The earlier reserve is outside the maturity ticket, but still owed to this customer.
+    const stillWaiting=await closeState();
+    assert.ok(stillWaiting.blockers.includes('REFUND_PENDING'));
+    assert.ok(stillWaiting.blockers.includes('CASH_REVIEW'));
+    assert.equal(stillWaiting.blockers.includes('UNPAID'),false);
+    await h.reject(closure,closeBody(stillWaiting),h.finance,'DRAW_CLOSURE_PENDING');
+    assert.equal((await h.db.order.findUniqueOrThrow({where:{id:order.id}})).status,'SETTLING');
     assert.equal(await h.db.luxuryPointsJournal.count({where:{customerId:customer.id}}),1);
     assert.equal(h.esignCalls+h.externalCalls,0);
     return;
@@ -910,6 +925,8 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    const {BillingService}=await import('../src/billing/billing');
    const cash=new BillingService(h.db,h.payment,()=>new Date());
    assert.equal((await h.get(rich,customer)).posting.returnedFen,0);
+   const inFlight=await closeState();
+   assert.equal(inFlight.status,'WAITING');assert.ok(inFlight.blockers.includes('REFUND_PENDING'));
    assert.equal((await userCalendar()).balance.state,'EXPIRED');
    const event={status:'SUCCEEDED' as const,providerRefundId:'test-'+randomUUID(),paymentId:payment.id,
     amount:attempt.amount,totalAmount:payment.amount,merchantId:payment.merchantId!,succeededAt:new Date().toISOString()};
@@ -925,6 +942,33 @@ export async function runR4Delivery(h:JourneyHarness,ctx:TestContext,order:any,c
    assert.equal((await h.get(desk,h.finance)).items.find((item:any)=>item.id===payable[0].id).remainingAmount,0);
    assert.equal(await h.db.luxuryPointsJournal.count({where:{customerId:customer.id}}),1);
    await assert.rejects(refundObligationGuard(h.db,payment,1,payable[0].id));
+   const ready=await closeState();
+   assert.equal(ready.status,'READY',JSON.stringify(ready.blockers));assert.equal(ready.canFinalize,true);
+   assert.equal((await h.db.order.findUniqueOrThrow({where:{id:order.id}})).status,'SETTLING');
+   assert.doesNotMatch(JSON.stringify(ready),/paymentId|customerId|contractId|appId|settlementId|reviewedBy|ownerId|createdBy/);
+   const finish=closeBody(ready);
+   assert.equal((await closeState()).sourceHash,finish.sourceHash);
+   assert.deepEqual(ready.blockers,[]);
+   await h.reject(closure,finish,h.maker,'FORBIDDEN');
+   await h.reject(closure,{...finish,confirmed:false},h.finance);
+   await h.reject(closure,{...finish,returnedFen:1},h.finance);
+   await h.reject(closure,{...finish,revision:ready.revision-1},h.finance,'REVISION_CONFLICT');
+   await h.reject(closure,{...finish,sourceHash:inFlight.sourceHash},h.finance,'DRAW_CLOSURE_CHANGED');
+   const [complete,replay]=await Promise.all([h.post(closure,finish,h.finance),h.post(closure,finish,h.finance)]);
+   assert.deepEqual(replay,complete);
+   assert.equal(complete.status,'COMPLETED');assert.equal(complete.canFinalize,false);
+   assert.deepEqual(await h.post(closure,finish,h.finance),complete);
+   await h.reject(closure,{...finish,idempotencyKey:randomUUID()},h.finance,'REVISION_CONFLICT');
+   assert.deepEqual(await closeState(),complete);
+   const afterClose=await h.db.order.findUniqueOrThrow({where:{id:order.id}});
+   assert.equal(afterClose.status,'COMPLETED');assert.equal(afterClose.revision,ready.revision+1);
+   const expiredPack=await h.db.usageAccount.findUniqueOrThrow({where:{orderId:order.id}});
+   assert.equal(expiredPack.packStatus,'EXPIRED');assert.ok(expiredPack.returnedOn);assert.ok(expiredPack.returnReadingKm);
+   await h.reject(closure,{...finish,sourceHash:inFlight.sourceHash},h.finance,'IDEMPOTENCY_CONFLICT');
+   assert.equal((await userCalendar()).balance.state,'EXPIRED');
+   assert.deepEqual(await h.get(rich,customer),settled);
+   assert.equal(await h.db.depositEntry.count({where:{orderId:order.id,refundId:attempt.id}}),1);
+   assert.equal(await h.db.luxuryDrawMaturityEvent.count({where:{orderId:order.id}}),7);
    assert.equal(h.esignCalls+h.externalCalls,0);
    return;
   }

@@ -47,7 +47,9 @@ test('expiry alone cannot prove a return or customer liability',()=>{
 test('finance grants apply only to the exact new read and command routes',()=>{
  const path='/admin/luxury/blind-box/orders/o/maturity';
  for(const method of ['GET','HEAD','POST'])assert.equal(luxuryFinanceRoute(path,method),true);
- for(const other of [path+'/more',path.replace('maturity','segments'),path+'-override',path.replace('admin','customer')])
+ for(const method of ['GET','HEAD','POST'])assert.equal(luxuryFinanceRoute(path+'/closure',method),true);
+ assert.equal(luxuryFinanceRoute(path+'/closure','DELETE'),false);
+ for(const other of [path+'/closure/again',path+'/closure-extra',path+'/more',path.replace('maturity','segments'),path+'-override',path.replace('admin','customer')])
   assert.equal(luxuryFinanceRoute(other,'POST'),false);
  assert.equal(luxuryFinanceRoute(path,'DELETE'),false);
 });

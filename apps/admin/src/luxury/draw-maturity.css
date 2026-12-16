@@ -30,6 +30,15 @@
 .draw-maturity details>summary{cursor:pointer;color:#516b83}
 .draw-maturity details label{margin:12px 0}
 .draw-maturity .button{width:max-content;max-width:100%;white-space:normal}
+.draw-maturity .dm-closure{display:flex;flex-wrap:wrap;gap:6px 18px;padding:12px 14px;border-radius:6px;color:#764a07;background:#fff8eb}
+.draw-maturity .dm-closure.done{background:#eef8f5;color:#155d50}
+.draw-maturity .dm-finalize{border-top:1px solid #dbe4ef;padding-top:14px}
+.draw-maturity .dm-finalize label{cursor:pointer}
+@media(max-width:620px){
+ .draw-maturity .dm-finalize label{display:grid;grid-template-columns:auto 1fr;gap:6px;align-items:start}
+ .draw-maturity .dm-finalize input{margin:4px 0 0}
+ .draw-maturity .dm-finalize .button{width:100%;min-height:40px}
+}
 .draw-maturity .dm-command input{vertical-align:middle;accent-color:#1668a8}
 @media(max-width:1000px){.dm-columns{grid-template-columns:1fr 1fr}.dm-columns aside{grid-column:1/-1;padding:14px 16px}}
 @media(max-width:620px){.draw-maturity .dm-meta{display:grid}.dm-columns{grid-template-columns:1fr}.dm-facts{display:grid;gap:5px}.dm-facts b{float:right}.dm-review a{margin-left:0}}
