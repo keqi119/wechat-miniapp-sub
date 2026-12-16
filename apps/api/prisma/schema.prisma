@@ -2412,6 +2412,9 @@ model VehicleHold {
  @@index([blindBoxReservationId,status],map:"VehicleHold_blind_box_reservation_status_idx")
 }
 
+// Only a draft is unique per package. PUBLISHED and SUSPENDED are independent per-version
+// states. RETIRED rows are immutable history. The latest publication controls the catalog.
+// PostgreSQL enforces the draft index and status constraints in the migrations.
 model LuxuryBlindBoxPackageVersion {
  requests LuxuryBlindBoxRequest[]
  id String @id @default(cuid())

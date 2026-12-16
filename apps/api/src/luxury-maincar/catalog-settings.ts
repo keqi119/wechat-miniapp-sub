@@ -5,6 +5,7 @@ import {requireCurrentStaff} from '../auth/staff-session';
 import {ensure} from '../common/errors';
 import {audit} from '../common/data';
 import {archiveCommand} from '../offline-documents/command';
+import {drawSalesVersions} from '../luxury-blindbox/sales-version';
 import {commandInput} from './types';
 
 type Tx=Prisma.TransactionClient;
@@ -42,9 +43,7 @@ export function arrangeCatalog<T>(items:readonly T[],key:(item:T)=>string,settin
 
 async function currentSubjects(tx:Tx,line:Line){
  if(line==='DRAW'){
-  const rows=await tx.luxuryBlindBoxPackageVersion.findMany({
-   where:{status:'PUBLISHED'},orderBy:{version:'desc'},distinct:['packageKey'],select:{id:true,packageKey:true},
-  });
+  const rows=await drawSalesVersions(tx);
   return rows.map(row=>({subjectId:row.packageKey,versionId:row.id}));
  }
  const rows=await tx.mainCarOfferVersion.findMany({

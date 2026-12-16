@@ -33,5 +33,9 @@ test('package list and draft routes reject expired or unauthorized staff before 
  const finance=fixture('FINANCE');
  await assert.rejects(finance.controller.list(finance.request),isError('FORBIDDEN'));
  await assert.rejects(finance.controller.create('PERFORMANCE',{idempotencyKey:'test-draft-request',revision:0,baseVersionId:null},finance.request),isError('FORBIDDEN'));
+ for(const op of ['suspend','resume'] as const){
+  await assert.rejects(expired.controller[op]('BUSINESS','pv',{},expired.request),isError('SESSION_EXPIRED'));
+  await assert.rejects(finance.controller[op]('BUSINESS','pv',{},finance.request),isError('FORBIDDEN'));
+ }
  assert.equal(finance.packageReads(),0);
 });

@@ -12,6 +12,7 @@ import {managedPool,managedConfig,transferPoolEntry} from './managed-pool';
 import {configuredIds,oppositeKey,poolInventory,verifyPoolDraft} from './pool-workspace';
 import {releaseByType} from './draw-release';
 import {flexRule} from './flex-policy';
+import {latestDrawPublication} from './sales-version';
 import {currentDrawNotice} from './draw-notice';
 import {blindBoxTemplateTypes} from './package-documents';
 import {
@@ -66,13 +67,15 @@ function versionDto(row:LuxuryBlindBoxPackageVersion){
 
 export async function listBlindBoxPackages(tx:Tx){
  const active=await tx.luxuryBlindBoxPackageVersion.findMany({
-  where:{packageKey:{in:blindBoxLaunchPackages().map(row=>row.key)},status:{in:['DRAFT','PUBLISHED']}},orderBy:{version:'desc'},
+  where:{packageKey:{in:blindBoxLaunchPackages().map(row=>row.key)},status:{in:['DRAFT','PUBLISHED','SUSPENDED']}},orderBy:{version:'desc'},
  });
  return {items:blindBoxLaunchPackages().map(launch=>{
   const items=active.filter(row=>row.packageKey===launch.key);
   const draft=summary(items.find(row=>row.status==='DRAFT')??null);
-  const published=summary(items.find(row=>row.status==='PUBLISHED')??null);
-  return {key:launch.key,name:published?.name??draft?.name??launch.name,launch,draft,published};
+  const head=items.find(row=>row.status!=='DRAFT');
+  const published=head?.status==='PUBLISHED'?summary(head):null;
+  const suspended=head?.status==='SUSPENDED'?summary(head):null;
+  return {key:launch.key,name:published?.name??draft?.name??suspended?.name??launch.name,launch,draft,published,suspended};
  })};
 }
 
@@ -133,6 +136,7 @@ export async function readBlindBoxPackage(tx:Tx,actor:StaffActor,packageKey:Blin
   };
  });
  return {
+  salesVersionId:rows.find(row=>row.publishedAt!==null)?.id??null,
   key:packageKey,name:config.name,launch,...(pool?{pool}:{}),selectedVersion,versions:rows.map(row=>summary(row)!),
   modelOptions:blindBoxPoolOptions(packageKey,sources),designatedOptions:blindBoxDesignatedOptions(sources),stockCoverage,
   documentOptions:Object.fromEntries(blindBoxDocumentRoles.map(role=>[role,sources.documents.flatMap(doc=>{
@@ -163,18 +167,18 @@ export async function createBlindBoxPackageDraft(tx:Tx,actor:StaffActor,packageK
  return archiveCommand(tx,actor,`blind-box-package:${packageKey}`,'CREATE_DRAFT',input,async()=>{
   const previous=await latest(tx,packageKey);
   ensure(input.baseVersionId===(previous?.id??null)&&input.revision===(previous?.revision??0)&&
-   (!previous||previous.status==='PUBLISHED'||previous.status==='RETIRED'),409,'REVISION_CONFLICT','请刷新并从最新版本办理');
+   (!previous||['PUBLISHED','SUSPENDED','RETIRED'].includes(previous.status)),409,'REVISION_CONFLICT','请刷新并从最新版本办理');
   if(previous?.status==='RETIRED'){
    const live=await tx.luxuryBlindBoxPackageVersion.findFirst({where:{packageKey,status:{in:['DRAFT','PUBLISHED']}}});
    ensure(!live,409,'REVISION_CONFLICT','请先核对尚在使用的订阅包版本');
   }
-  const source=input.configuration??(previous?.status==='PUBLISHED'?recordedConfiguration(previous):defaultBlindBoxPackageConfiguration(packageKey));
+  const before=previous&&previous.status!=='RETIRED'?recordedConfiguration(previous):undefined;
+  const source=input.configuration??before??defaultBlindBoxPackageConfiguration(packageKey);
   ensure(!input.ruleVersionId||!input.configuration||input.configuration.ruleVersionId===input.ruleVersionId,400,'DRAW_EDITION','请核对订阅包规则版本');
   const configuration=input.ruleVersionId===flexRule&&source.ruleVersionId!==flexRule
    ?{...source,ruleVersionId:flexRule,documents:{}}:source;
   assertBlindBoxDraftReferences(packageKey,configuration);
-  if(configuration.poolRows||previous?.status==='PUBLISHED'){
-   const before=previous?.status==='PUBLISHED'?recordedConfiguration(previous):undefined;
+  if(configuration.poolRows||before){
    verifyPoolDraft(configuration,configuration.poolRows?(await readSources(tx,configuration)).models:[],before);
   }
   const row=await tx.luxuryBlindBoxPackageVersion.create({
@@ -312,9 +316,7 @@ export async function publishBlindBoxPackage(tx:Tx,actor:StaffActor,packageKey:B
   const now=new Date();
   const {snapshot,blockers}=buildBlindBoxPackagePublication(packageKey,row.version,config,await readSources(tx,config),now);
   if(!snapshot)throw new HttpException({error:{code:'BLIND_BOX_PACKAGE_PUBLISH_BLOCKED',message:'请先处理盲盒包的发布阻断项',blockers}},409);
-  await tx.luxuryBlindBoxPackageVersion.updateMany({
-   where:{packageKey,status:'PUBLISHED'},data:{status:'RETIRED',retiredAt:now,revision:{increment:1}},
-  });
+  // Publishing moves only the customer-facing selection. Previous versions keep their explicit status.
   const saved=await tx.luxuryBlindBoxPackageVersion.update({
    where:{id:row.id,revision:input.revision,status:'DRAFT'},
    data:{snapshot,snapshotHash:snapshot.snapshotHash,status:'PUBLISHED',revision:{increment:1},publishedBy:actor.id,publishedAt:now},
@@ -324,12 +326,47 @@ export async function publishBlindBoxPackage(tx:Tx,actor:StaffActor,packageKey:B
  }) as Promise<ReturnType<typeof versionDto>>;
 }
 
-// New orders must resolve an active published version; existing orders use their frozen snapshot.
+const availabilityCommand=command.extend({
+ reason:z.string().trim().min(1).max(300).refine(v=>!v.includes('\0')),
+ salesVersionId:sourceId,confirmed:z.literal(true),
+});
+
+export async function setPackageAvailability(tx:Tx,actor:StaffActor,packageKey:BlindBoxPackageKey,
+ versionId:string,action:'SUSPEND'|'RESUME',raw:unknown){
+ await requireCurrentStaff(tx,actor,'luxury',true);
+ await requireCurrentStaff(tx,actor,'goods',true);
+ const input=availabilityCommand.parse(raw);
+ await lockPackage(tx,packageKey);
+ return archiveCommand(tx,actor,`blind-box-package:${packageKey}:${versionId}`,action,input,async()=>{
+  const head=await latestDrawPublication(tx,packageKey);
+  const row=await tx.luxuryBlindBoxPackageVersion.findFirst({where:{id:versionId,packageKey}});
+  const resume=action==='RESUME';
+  ensure(head&&head.id===input.salesVersionId&&row&&row.revision===input.revision&&row.status===(resume?'SUSPENDED':'PUBLISHED'),
+   409,'REVISION_CONFLICT','套餐的启用状态或对客版本已变化，请刷新核对');
+  if(resume)await verifiedPublication(tx,row);
+  const status=resume?'PUBLISHED':'SUSPENDED';
+  const saved=await tx.luxuryBlindBoxPackageVersion.update({
+   where:{id:row.id,revision:input.revision,status:row.status},data:{status,revision:{increment:1}},
+  });
+  await audit(tx,actor.id,action,'luxury-blind-box-packages',row.id,{
+   packageKey,version:row.version,revision:saved.revision,previousStatus:row.status,status,
+   salesVersionId:head.id,snapshotHash:row.snapshotHash,reason:input.reason,
+  });
+  return versionDto(saved);
+ }) as Promise<ReturnType<typeof versionDto>>;
+}
+
+// Validate an exact enabled source without implicitly replacing it with a newer one.
 export async function readPublishedBlindBoxPackage(tx:Tx,versionId:string){
  const row=await tx.luxuryBlindBoxPackageVersion.findFirst({
   where:{id:versionId,status:'PUBLISHED',publishedAt:{lte:new Date()},publishedBy:{not:null}},
  });
  ensure(row,409,'BLIND_BOX_PACKAGE_UNAVAILABLE','该盲盒包版本暂不可预订');
+ return verifiedPublication(tx,row);
+}
+
+async function verifiedPublication(tx:Tx,row:LuxuryBlindBoxPackageVersion){
+ ensure(row.publishedAt&&row.publishedAt<=new Date()&&row.publishedBy&&!row.retiredAt,409,'BLIND_BOX_PACKAGE_UNAVAILABLE');
  const snapshot=parseBlindBoxPackageSnapshot(row.snapshot);
  ensure(row.snapshotHash===snapshot.snapshotHash&&row.packageKey===snapshot.packageKey&&row.version===snapshot.version,
   409,'BLIND_BOX_PACKAGE_SOURCE_INVALID','盲盒包版本与冻结来源不一致');

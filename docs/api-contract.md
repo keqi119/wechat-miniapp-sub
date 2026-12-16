@@ -1,5 +1,12 @@
 # 独立平台 API 契约：客户资料、独立实名与 v2.3 合作
 
+## 抽卡套餐逐版启停 1.4.59
+
+- 发布新版将该版设为套餐的当前商品引用。已启用的旧版本继续启用，已停用的旧版本继续停用。旧版 `RETIRED` 仅供查档。保留一个套餐一份草稿和套餐内版本号唯一的限制。既有上架、推荐、排序和交易开关独立保留。
+- `GET /admin/luxury/blind-box/packages` 的每项以 `published` 或 `suspended` 表示当前商品引用，另列 `draft`。详情增加 `salesVersionId`，无发布记录为 null。版本记录含 `id,version,status,revision,monthlyFen,kilometersPerMonth,snapshotHash`。列表与文书不借版补价。明确选中的已启用旧版本可供原流程核对，已签合同始终沿用签约快照。
+- `POST /admin/luxury/blind-box/packages/:key/versions/:versionId/suspend` 和 `.../resume` 限具有豪车和商品写权限的员工。请求含目标版 `revision`、当前商品引用 `salesVersionId`、非空 `reason`（去除两端空格后 1 至 300 字符）、`confirmed:true` 及 `idempotencyKey`。同套餐内串行校验，事务内按指定版本修改状态和修订号并留痕，原配置与快照不变。恢复前重新核对已发布快照及文书。返回该版本记录，操作后按版本重读。当前引用变化、目标修订号或状态不符返回 409，幂等键同键异载拒绝。草稿和已归档版本无此操作。
+- 客户目录、新申请、展示设置、商品图册和新车源匹配均先确定套餐最近发布记录，再判断其启用状态。停用当前版本时原商品停止对客展示与新申请，禁止自动降版。恢复后仍按原设置和资格检查。移除单一已发布版约束的迁移仅更新数据库约束和索引，不改存量版本、上下架、申请、合同或账单。
+
 ## 新版抽卡到期入账 1.4.57
 
 - 已复核且客户确认、来源未变化时，具有结算写权限的财务或管理员可在 `POST /admin/luxury/blind-box/orders/:orderId/maturity` 执行 `EXECUTE`。仅收 `action`、`confirmed: true`、`revision`、`sourceHash`、`idempotencyKey`。校验交易开关、版本、原订单、角色、复核人员、原始凭据和已确认的收车、账务数据。禁止客户端指定金额、扣款或退款来源。

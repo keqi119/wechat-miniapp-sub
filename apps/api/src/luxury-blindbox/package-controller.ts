@@ -4,7 +4,7 @@ import {Db} from '../common/db';
 import {staffActor} from '../luxury-maincar/controller';
 import {blindBoxPackageKey} from './package-policy';
 import {registerBlindBoxR4Drafts,registerDrawFlexDrafts} from './r4-registration';
-import {transferPoolModel,completePoolArchives,createBlindBoxPackageDraft,editBlindBoxPackageDraft,listBlindBoxPackages,publishBlindBoxPackage,readBlindBoxPackage} from './package-service';
+import {setPackageAvailability,transferPoolModel,completePoolArchives,createBlindBoxPackageDraft,editBlindBoxPackageDraft,listBlindBoxPackages,publishBlindBoxPackage,readBlindBoxPackage} from './package-service';
 
 @Controller('admin/luxury/blind-box/packages')
 export class LuxuryBlindBoxPackageController{
@@ -56,6 +56,16 @@ export class LuxuryBlindBoxPackageController{
  @Post(':key/versions/:versionId/publish')
  publish(@Param('key') key:string,@Param('versionId') versionId:string,@Body() body:unknown,@Req() request:unknown){
   return this.mutate(async tx=>publishBlindBoxPackage(tx,await staffActor(tx,request,true),blindBoxPackageKey.parse(key),versionId,body));
+ }
+
+ @Post(':key/versions/:versionId/suspend')
+ suspend(@Param('key') key:string,@Param('versionId') versionId:string,@Body() body:unknown,@Req() request:unknown){
+  return this.mutate(async tx=>setPackageAvailability(tx,await staffActor(tx,request,true),blindBoxPackageKey.parse(key),versionId,'SUSPEND',body));
+ }
+
+ @Post(':key/versions/:versionId/resume')
+ resume(@Param('key') key:string,@Param('versionId') versionId:string,@Body() body:unknown,@Req() request:unknown){
+  return this.mutate(async tx=>setPackageAvailability(tx,await staffActor(tx,request,true),blindBoxPackageKey.parse(key),versionId,'RESUME',body));
  }
 
  private async mutate<T>(operation:(tx:Prisma.TransactionClient)=>Promise<T>){
