@@ -70,11 +70,13 @@ export function ReleaseReview({source,locked,close,execute,offers,models}:{
    relatedReads:['/admin/products/'+encodeURIComponent(plan.productId)]});
  }
  return <dialog className="lc-release" ref={ref} aria-label="确认发布新版" onCancel={e=>{e.preventDefault();close();}}>
-  <header><h2>确认发布新版</h2><span>第 {source.version} 版定价</span></header>
+  <header><h2>确认发布新版</h2><span>定价第 {source.version} 版</span></header>
   <div className="lc-release-main">
    {error?<><ErrorNotice error={error}/><button className="button" onClick={retry}>重新核对</button></>:!plan?
     <p role="status">正在核对定价、商品和实车…</p>:<>
-    <h3>{plan.title}</h3>
+    <div className="lc-governance">对客商品名</div>
+    <h3 className="lc-good-name">{plan.title}</h3>
+    <div className="lc-good-name lc-governance">内部定价方案 · {source.name}</div>
     <div className="lc-release-impact">
      <span>{plan.append?'沿用第 '+plan.baseVersion+' 版商品'+(plan.baseStatus==='DRAFT'?'草稿':'')+'配置并追加新版':'发布第 '+plan.baseVersion+' 版商品草稿'}</span>
      <strong data-visible={plan.visible}>{plan.visible?'发布后对客展示':'保留下架状态'}</strong>

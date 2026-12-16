@@ -122,7 +122,7 @@ test('authorized publishing needs no independent attestation and enforces curren
 test('new scoped product draft inherits its published price and activated policies',async()=>{
  const {page,posts}=await fixture(true);
  try{
-  const sourceSelect=page.getByRole('combobox',{name:'已发布来源产品',exact:true});
+  const sourceSelect=page.getByRole('combobox',{name:'关联定价方案',exact:true});
   await expect(sourceSelect).toHaveValue('v1');
   await expect(sourceSelect.locator('option[value="v2"]')).toHaveCount(0);
   await expect(sourceSelect.locator('option[value="v0"]')).toHaveCount(0);
@@ -134,7 +134,7 @@ test('new scoped product draft inherits its published price and activated polici
   await expect(page.getByLabel('最高年款',{exact:true})).toHaveValue('2026');
   await expect(page.getByRole('combobox',{name:'月度里程政策',exact:true})).toHaveValue('monthly');
   await expect(page.getByRole('combobox',{name:'场景服务政策',exact:true})).toHaveValue('scene');
-  await page.getByLabel('商品名称',{exact:true}).fill('合成待审新商品');
+  await page.getByLabel('对客商品名',{exact:true}).fill('合成待审新商品');
   await page.getByLabel('商品说明',{exact:true}).fill('合成对客说明');
   await page.getByLabel('分类',{exact:true}).selectOption('BUSINESS');
   await page.getByRole('checkbox',{name:'合成实车甲',exact:true}).check();
@@ -149,6 +149,12 @@ test('new scoped product draft inherits its published price and activated polici
   await page.getByRole('checkbox',{name:/场景品牌 备用车型 2025款/}).check();
   await page.getByRole('button',{name:'保存商品草稿',exact:true}).click();
   await expect(page.getByRole('heading',{name:'合成待审新商品 · 第 1 版',exact:true})).toBeVisible();
+  const info=page.locator('article').filter({has:page.getByRole('heading',{name:'合成待审新商品 · 第 1 版',exact:true})});
+  await expect(info).toContainText('对客商品名');
+  await expect(info).toContainText('内部定价方案');
+  await expect(info).toContainText('定价第 3 版');
+  await expect(info).not.toContainText('2026–2026');
+  assert.equal(posts[0].body.title,'合成待审新商品');
   assert.equal(posts.length,1);
   assert.equal(posts[0].body.productVersionId,'v1');
   assert.deepEqual(posts[0].body.vehicleIds,['c1']);
@@ -175,7 +181,7 @@ test('voids the selected draft after confirmation, and retains a read-only histo
   await confirm.getByRole('button',{name:'确认作废',exact:true}).click();
   await expect(page.getByText('操作已保存并回读。')).toBeVisible();
   await expect(page.getByText('当前状态下暂无主驾商品。')).toBeVisible();
-  await expect(page.getByText('商务 · 2026–2026 款 · 已作废',{exact:true})).toBeVisible();
+  await expect(page.getByText('商务 · 2026 款 · 已作废',{exact:true})).toBeVisible();
   assert.equal(posts.length,1);
   assert.equal(posts[0].path,'/api/admin/luxury/maincar-offers/o1/void');
   assert.equal(posts[0].body.revision,4);

@@ -125,6 +125,11 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
   if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:output.filter(row=>row.fileName.endsWith('.css')).map(row=>'<link rel="stylesheet" href="/'+row.fileName+'">').join('')+'<div id="root"></div><script type="module" src="/'+output.find(row=>row.isEntry)!.fileName+'"></script>'});
   const asset=output.find(row=>'/'+row.fileName===url.pathname);if(asset)return route.fulfill({contentType:asset.code?'text/javascript':asset.fileName.endsWith('.jpg')?'image/jpeg':'text/css',body:asset.code||Buffer.from(asset.source||'')});
   const list=(items:unknown[])=>route.fulfill({json:{items,total:items.length,page:1,pageSize:Number(url.searchParams.get('pageSize')||20)}});
+  if(options.yearChoice&&url.pathname.startsWith('/api/admin/luxury/maincar-stock/')){
+   const startDate=url.searchParams.get('startDate');
+   return route.fulfill({json:{items:[],page:1,pageSize:20,total:0,startDate,throughDate:startDate,associated:0,eligible:0,
+    productVersionId:url.pathname.split('/').pop(),offerVersionId:url.searchParams.get('offerVersionId')}});
+  }
   if(url.pathname==='/api/admin/luxury/maincar-readiness')return route.fulfill({json:options.readiness??{
    documentDraftGroups:{maincar:true,notice:true},
    scope:'GLOBAL_CONFIGURATION',orderVerificationRequired:true,existingFulfillmentAffected:false,
@@ -199,7 +204,8 @@ test('center workbench labels a manually hidden item and keeps its published sou
   await grid.getByRole('button',{name:'管理',exact:true}).click();
   await expect(page.getByRole('link',{name:'前往商品列表'})).toBeVisible();
   await page.getByRole('button',{name:'履约与换用',exact:true}).first().click();
-  await expect(page.getByRole('button',{name:/核对 合成主驾商品/})).toBeVisible();
+  await expect(page.getByRole('group',{name:'已下架商品第 1 版'})).toContainText('合成主驾商品');
+  await expect(page.getByRole('button',{name:'核对商品',exact:true})).toBeVisible();
  }finally{await page.close();}
 });
 
@@ -367,6 +373,45 @@ test('center combined release previews side effects, blocks excluded VINs and ve
 const yearPrices={...version,configurationVersion:3,months:3,mileagePerMonthKm:1800,scarceVehicle:false,
  termMonthlyFees:{3:310003,6:270002,12:230001},termDepositAmounts:{3:199900,6:188800,12:177700}};
 const pricingRoute='#luxury-product-workbench?center=1&record=p1&view=details&versionId=v1';
+test('maincar identity separates the model, pricing name and the two goods versions',async()=>{
+ const prices={...yearPrices,version:6,name:'城市出行内部方案'};
+ const previous={...yearPrices,id:'v0',version:5,status:'SUSPENDED'};
+ const models=[{id:'m1',brand:'合成品牌',name:'合成车型',modelYear:2018}];
+ const draft={...offer,title:'周末旅行',version:4,models,yearMin:2018,yearMax:2018};
+ const online={...draft,id:'o0',productVersionId:'v0',title:'城市漫游',version:3,status:'PUBLISHED',canApply:false};
+ const page=await fixture(pricingRoute,undefined,{yearChoice:'append',versions:[prices,previous],offers:[draft,online]});
+ try{
+  const head=page.locator('.lc-desk>header');
+  await expect(head.getByRole('heading',{name:'合成品牌 合成车型 · 2018 款',exact:true})).toBeVisible();
+  for(const label of ['定价第 6 版','线上商品第 3 版','商品草稿第 4 版'])await expect(head).toContainText(label);
+  await expect(head).not.toContainText('城市出行内部方案');
+  const field=page.getByRole('textbox',{name:'内部定价方案名',exact:true});
+  await expect(field).toHaveValue(prices.name);
+  await field.fill('内部试算');
+  await expect(head).not.toContainText('内部试算');
+  await field.fill(prices.name);
+  await page.getByRole('button',{name:'履约与换用',exact:true}).first().click();
+  const panel=page.getByRole('group',{name:'商品草稿第 4 版',exact:true});
+  await expect(panel).toContainText('对客商品名');
+  await expect(panel).toContainText(draft.title);
+  await expect(panel).not.toContainText(online.title);
+  await expect(panel.getByRole('button',{name:'办理草稿',exact:true})).toBeVisible();
+  await expect(head.getByRole('heading')).toHaveText('合成品牌 合成车型 · 2018 款');
+  await page.getByLabel('定价版本',{exact:true}).selectOption('v0');
+  await expect(head).toContainText('定价第 5 版');
+  await expect(head).not.toContainText('商品草稿第 4 版');
+  await expect(head).toContainText('线上商品第 3 版');
+ }finally{await page.close();}
+});
+test('maincar identity never presents an unverified internal label as the vehicle or a public good',async()=>{
+ const page=await fixture(pricingRoute,undefined,{versions:[{...version,name:'内部用代码'}],offers:[]});
+ try{
+  const heading=page.locator('.lc-desk>header h2');
+  await expect(heading).not.toHaveText('内部用代码');
+  await expect(page.locator('.lc-desk>header')).not.toContainText('线上商品第');
+  await expect(page.locator('.lc-desk')).toContainText('内部定价方案');
+ }finally{await page.close();}
+});
 test('year selection returns to the actual saved fields without losing unrelated edits',async()=>{
  const pricingDraftPosts:any[]=[];
  const page=await fixture(pricingRoute,undefined,{yearChoice:'append',versions:[{...yearPrices}],offers:[offer],pricingDraftPosts});
@@ -624,6 +669,11 @@ test('center gathers five fulfilment vehicles under one model, keeps current pri
   await expect(catalog.getByRole('table')).not.toContainText('3,000.03');
   await expect(catalog.getByRole('table')).toContainText('5 / 5');
   await expect(catalog.getByText('上架 1 款',{exact:true})).toBeVisible();
+  const search=catalog.getByLabel('搜索商品',{exact:true});
+  await search.fill('合成主驾商品');await expect(catalog.getByRole('table')).toContainText('对客商品名');
+  await expect(catalog.getByRole('table')).toContainText('合成主驾商品');
+  await search.fill('合成主驾产品');await expect(catalog.getByRole('table').locator('tbody tr th')).toHaveCount(0);
+  await search.fill('试验车型');
   await catalog.screenshot({path:'.artifacts/center/main-goods.png'});
  }finally{await catalog.close();}
 });
@@ -1055,8 +1105,8 @@ test('publishing the selected new pricing version stays in context and continues
   await expect(page.getByRole('button',{name:'新建本版商品草稿',exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'从 合成主驾商品 追加新版',exact:true}).click();
   await expect(page.getByRole('heading',{name:'追加主驾商品版本',exact:true})).toBeVisible();
-  await expect(page.getByLabel('已发布来源产品',{exact:true})).toHaveValue('v2');
-  await expect(page.getByLabel('已发布来源产品',{exact:true})).toBeDisabled();
+  await expect(page.getByLabel('关联定价方案',{exact:true})).toHaveValue('v2');
+  await expect(page.getByLabel('关联定价方案',{exact:true})).toBeDisabled();
   await page.getByRole('button',{name:'保存商品草稿',exact:true}).click();
   await expect(page).toHaveURL(/view=offer&versionId=v2&offerVersionId=o2/);
   assert.equal(offerPosts.length,1);

@@ -105,7 +105,7 @@ export function SourceEditor({execute,locked,prior,onDirty,inline}:{inline?:Desk
  }
  return <form id={inline?.formId} className="panel luxury-admin-form lt-pricing-editor" onChangeCapture={capture} onSubmit={save}>{!inline&&<h2>{updateDraft?'编辑定价草稿':prior?'新建三档定价版本':'新增车型定价'}</h2>}<p>客户选择 3、6 或 12 个月，按所选档逐月预付。首次交付起 12 个月有效，最低付费 3 个月。每月 30 天，暂停后保留剩余时长。</p>
  {!inline&&prior&&<p>{updateDraft?'正在编辑第 '+previous.version+' 版草稿。':'新版本参考原定价与条款。'}保存草稿不会更改在售商品或已签订单。</p>}
- {error?<ErrorNotice error={error}/>:null}{!sources.value?<ReadState {...sources}/>:<fieldset disabled={locked}><Inputs name="name" label="产品名称" value={previous?.name}/>
+ {error?<ErrorNotice error={error}/>:null}{!sources.value?<ReadState {...sources}/>:<fieldset disabled={locked}><Inputs name="name" label="内部定价方案名" value={previous?.name}/>
  <label>适用车型与年款<select aria-label="适用车型与年款" required disabled={!!fixedModel} value={chosenModel?.id||''} onChange={e=>{setModel(e.target.value);setOtherYears([]);}}><option value="">请选择车型</option>{sources.value.models.map(m=><option key={m.id} value={m.id}>{modelLabel(m)}</option>)}</select></label>
  {competing?<p>此车型已有定价。<a href={'#luxury-product-workbench?'+new URLSearchParams({record:competing.productId,view:'new-version'})}>打开原定价产品追加版本</a></p>:null}
  {siblings.length>0?<fieldset><legend>同时适用的年款</legend>{siblings.map(m=><label key={m.id}><input type="checkbox" checked={otherYears.includes(m.id)} onChange={e=>setOtherYears(e.target.checked?[...otherYears,m.id]:otherYears.filter(id=>id!==m.id))}/>{m.modelYear} 款</label>)}<small>只调整定价适用年款。对客商品的承诺年款及实车范围请在「履约与换用」核对。</small></fieldset>:null}
@@ -262,12 +262,13 @@ function OfferDraftForm({prior,execute,locked,productId,sourceVersionId,data,upg
   }catch(e){setError(e);}
  }
  return <form className="panel luxury-admin-form" onSubmit={save}><h2>{prior?'追加主驾商品版本':'新建主驾商品草稿'}</h2>{error?<ErrorNotice error={error}/>:null}
- <fieldset disabled={locked}><label>已发布来源产品<select aria-label="已发布来源产品" required disabled={!!sourceVersionId} value={source?.id||''} onChange={e=>selectSource(e.target.value)}><option value="">选择明确产品版本</option>{options.map(v=><option key={v.id} value={v.id}>{v.name} · 第 {v.version} 版 · {termPriceText(v.termMonthlyFees)||money(v.monthlyFeeAmount)+"/月"}</option>)}</select></label>
+ <fieldset disabled={locked}><label>关联定价方案<select aria-label="关联定价方案" required disabled={!!sourceVersionId} value={source?.id||''} onChange={e=>selectSource(e.target.value)}><option value="">选择已启用的定价版本</option>{options.map(v=><option key={v.id} value={v.id}>{v.name} · 定价第 {v.version} 版 · {termPriceText(v.termMonthlyFees)||money(v.monthlyFeeAmount)+"/月"}</option>)}</select></label>
  {!source&&<p>{inScope.some(version=>version.status==='PUBLISHED'&&(!version.luxuryPricingModelId||typeof version.scarceVehicle!=='boolean'))?'请在原定价产品核对具体车型，追加并发布已确认预约分类的版本。':'请选择该车型已启用的定价版本。'} <a href={productWarehouseHref('LUXURY',productId)}>核对定价版本</a></p>}
  {source&&<p>月费 {termPriceText(source.termMonthlyFees)||money(source.monthlyFeeAmount)} · 每月包含 {source.mileagePerMonthKm??'待核对'} 公里 · 超里程 {money(source.excessMileagePriceAmount)}/公里</p>}
- <Inputs name="title" label="商品名称" value={prior?.title}/><Inputs name="description" label="商品说明" long max={2000} value={prior?.description}/>
+ <p className="lc-governance">对客商品名用于订阅详情。小程序封面使用车型档案中的品牌和车型。</p>
+  <Inputs name="title" label="对客商品名" value={prior?.title}/><Inputs name="description" label="商品说明" long max={2000} value={prior?.description}/>
  <label>分类<select aria-label="分类" name="category" defaultValue={prior?.category||''} required><option value="">请选择分类</option><option value="PERFORMANCE">性能</option><option value="BUSINESS">商务</option></select></label>
- <fieldset><legend>来源产品适用车型与年款</legend>{models.map(m=><label key={m.id}><input type="checkbox" disabled={fixed&&models.length===1} checked={modelIds.includes(m.id)} onChange={e=>toggleModel(m,e.target.checked)}/>{modelLabel(m)}</label>)}{source&&!models.length&&<p>请在<a href="#model-definitions">车型资料</a>核对来源范围及登记年款。</p>}</fieldset>
+ <fieldset><legend>定价允许的车型与年款</legend>{models.map(m=><label key={m.id}><input type="checkbox" disabled={fixed&&models.length===1} checked={modelIds.includes(m.id)} onChange={e=>toggleModel(m,e.target.checked)}/>{modelLabel(m)}</label>)}{source&&!models.length&&<p>请在<a href="#model-definitions">车型资料</a>核对来源范围及登记年款。</p>}</fieldset>
  <label>最低年款<input required readOnly={fixed} type="number" min={1900} max={2100} value={fixed?(chosen.length?Math.min(...chosen.map(m=>m.modelYear!)):''):yearMin} onChange={event=>setYearMin(event.target.value)}/></label><label>最高年款<input required readOnly={fixed} type="number" min={1900} max={2100} value={fixed?(chosen.length?Math.max(...chosen.map(m=>m.modelYear!)):''):yearMax} onChange={event=>setYearMax(event.target.value)}/></label>
  <StockChecks cars={allowedCars} selected={cars} onChange={setCars}/><Inputs name="condition" label="车况承诺" value={prior?.conditionStandard}/>
  {unavailableCars.length>0&&<div role="alert"><p>以下原选车辆已不在本版适用范围。请核对车型，或移除后再保存。</p><ul>{unavailableCars.map(id=>{
