@@ -8,7 +8,7 @@ import {productApplies,validatePublishedVersion,versionSnapshot,validateListingS
 import {createGoodsInput,updateGoodsInput,goodsCommandInput,goodsListInput,goodsPresentationInput} from './types';
 import {goodsAppPreview} from './presentation';
 import {buildInspectionSnapshots,readInspectionSnapshots} from '../vehicle-inspections/service';
-import {requirePublicationReady} from '../vehicles/publish-readiness';
+import {requirePublicationReady,type PublicationReview} from '../vehicles/publish-readiness';
 import {publicBasicCondition} from '../vehicles/basic-condition-snapshot';
 import {catalogAppDisplay} from '../catalog/app-display';
 
@@ -66,15 +66,19 @@ export class GoodsService {
    return{listingId:id,listingRevision:input.revision+1,vehicleId:row.vehicleId,vehicleRevision:input.vehicleRevision+1,materials:fields};
   });
  }
- async create(tx:any,actor:ProductActor,raw:unknown){const input=createGoodsInput.parse(raw);return command(tx,actor,'NEW','CREATE',input,async()=>{
+ async create(tx:any,actor:ProductActor,raw:unknown,review?:PublicationReview){const input=createGoodsInput.parse(raw);return command(tx,actor,'NEW','CREATE',input,async()=>{
   ensure(!await tx.vehicleListing.findUnique({where:{vehicleId_productVersionId:{vehicleId:input.vehicleId,productVersionId:input.productVersionId}}}),409,'GOODS_ALREADY_EXISTS','该车辆与产品版本已有商品，请使用原商品');
   const[vehicle,version]=await Promise.all([tx.vehicle.findUnique({where:{id:input.vehicleId}}),tx.productVersion.findUnique({where:{id:input.productVersionId},include:productVersionInclude})]);
   ensure(vehicle,404,'NOT_FOUND','车辆不存在');ensure(version?.status==='PUBLISHED',409,'PRODUCT_UNAVAILABLE','请先发布产品仓库版本');
   ensure(!vehicle.virtualAcceptanceScopeId,409,'VIRTUAL_PUBLICATION_FORBIDDEN','虚拟验收资产不得建立普通商品');
   ensure(productApplies(version,vehicle),409,'PRODUCT_SCOPE_MISMATCH','车辆不在产品适用范围');validatePublishedVersion(version);const snapshot=versionSnapshot(version);
   const plan=await tx.subscriptionPlan.create({data:{vehicleId:vehicle.id,productVersionId:version.id,...planProjection(snapshot),active:false}});
-  const row=await tx.vehicleListing.create({data:{vehicleId:vehicle.id,productVersionId:version.id,subscriptionPlanId:plan.id,revision:0,status:'DRAFT',source:'EXPLICIT',visible:input.visible,recommended:input.recommended,sortOrder:input.sortOrder,productSourceHash:canonicalHash(snapshot),snapshot,createdBy:actor.id},include});
-  await audit(tx,actor.id,'CREATE_GOODS','goods',row.id,{vehicleId:vehicle.id,productVersionId:version.id,subscriptionPlanId:plan.id});return appGoodsView(tx,row);
+  // A combined release has just read all three relations in this transaction.
+  // Preserve the full receipt without joining them again for every VIN.
+  const combined=review&&version.businessKind==='LUXURY_MAINCAR';
+  const row=await tx.vehicleListing.create({data:{vehicleId:vehicle.id,productVersionId:version.id,subscriptionPlanId:plan.id,revision:0,status:'DRAFT',source:'EXPLICIT',visible:input.visible,recommended:input.recommended,sortOrder:input.sortOrder,productSourceHash:canonicalHash(snapshot),snapshot,createdBy:actor.id},...(combined?{}:{include})});
+  await audit(tx,actor.id,'CREATE_GOODS','goods',row.id,{vehicleId:vehicle.id,productVersionId:version.id,subscriptionPlanId:plan.id});
+  return appGoodsView(tx,combined?{...row,vehicle,productVersion:version,subscriptionPlan:plan}:row);
  });}
  async update(tx:any,actor:ProductActor,id:string,raw:unknown){const input=updateGoodsInput.parse(raw);return command(tx,actor,id,'UPDATE',input,async()=>{
   const initial=await read(tx,id);await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id=${initial.vehicleId} FOR UPDATE`;await tx.$queryRaw`SELECT id FROM "VehicleListing" WHERE id=${id} FOR UPDATE`;
@@ -84,13 +88,23 @@ export class GoodsService {
   if(input.inspectionSelections!==undefined)data.inspectionSnapshots=await buildInspectionSnapshots(tx,row.vehicleId,input.inspectionSelections);
   await change(tx,id,input.revision,row.status,data);const{inspectionSnapshots,...display}=data;await audit(tx,actor.id,'UPDATE_GOODS','goods',id,{revision:input.revision+1,...display,...(inspectionSnapshots?{inspectionSelections:input.inspectionSelections,inspectionHash:canonicalHash(inspectionSnapshots)}:{})});return appGoodsView(tx,await read(tx,id));
  });}
- async publish(tx:any,actor:ProductActor,id:string,raw:unknown){const input=goodsCommandInput.parse(raw);return command(tx,actor,id,'PUBLISH',input,async()=>{
-  const initial=await read(tx,id);await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id=${initial.vehicleId} FOR UPDATE`;await tx.$queryRaw`SELECT id FROM "VehicleListing" WHERE id=${id} FOR UPDATE`;
+ async publish(tx:any,actor:ProductActor,id:string,raw:unknown,review?:PublicationReview){const input=goodsCommandInput.parse(raw);return command(tx,actor,id,'PUBLISH',input,async()=>{
+  const initial=review?await tx.vehicleListing.findUnique({where:{id},select:{vehicleId:true}}):await read(tx,id);
+  ensure(initial,404,'NOT_FOUND','商品不存在');
+  await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id=${initial.vehicleId} FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM "VehicleListing" WHERE id=${id} FOR UPDATE`;
   const row=await read(tx,id);ensure(row.vehicleId===initial.vehicleId,409,'REVISION_CONFLICT','产品方案车辆归属已变化');ensure(['DRAFT','WITHDRAWN'].includes(row.status),409,'GOODS_STATE','产品方案当前不能上架');ensure(!row.vehicle.reservedOrderId&&!row.vehicle.holdId&&!['RESERVED','IN_USE'].includes(row.vehicle.status),409,'VEHICLE_RESERVED','车辆已被订单占用');validateListingSource(row,row.productVersion,row.vehicle,row.subscriptionPlan);
-  const publication=row.vehicle.catalogPublished===true&&row.visible===true?await requirePublicationReady(tx,row.vehicleId,id):null;
+  const publication=row.vehicle.catalogPublished===true&&row.visible===true?await requirePublicationReady(tx,row.vehicleId,id,undefined,review):null;
   await change(tx,id,input.revision,row.status,{status:'PUBLISHED',publishedBy:actor.id,publishedAt:new Date(),...(publication?{basicConditionSnapshot:publication.basicConditionSnapshot}:{})});
   const plan=await tx.subscriptionPlan.updateMany({where:{id:row.subscriptionPlanId,vehicleId:row.vehicleId,productVersionId:row.productVersionId},data:{active:true}});ensure(plan.count===1,409,'GOODS_SOURCE_MISMATCH','商品套餐关联已变化');
-  await audit(tx,actor.id,'PUBLISH_GOODS','goods',id,{revision:input.revision+1,productSourceHash:row.productSourceHash,...(publication?{basicConditionSnapshot:publication.basicConditionSnapshot}:{})});return appGoodsView(tx,await read(tx,id));
+  await audit(tx,actor.id,'PUBLISH_GOODS','goods',id,{revision:input.revision+1,productSourceHash:row.productSourceHash,...(publication?{basicConditionSnapshot:publication.basicConditionSnapshot}:{})});
+  if(review&&row.productVersion.businessKind==='LUXURY_MAINCAR'){
+   const saved=await tx.vehicleListing.findUnique({where:{id},include:{subscriptionPlan:true}});
+   ensure(saved?.vehicleId===row.vehicleId&&saved.productVersionId===row.productVersionId&&saved.subscriptionPlanId===row.subscriptionPlanId,
+    409,'GOODS_SOURCE_MISMATCH','商品套餐关联已变化');
+   return appGoodsView(tx,{...saved,vehicle:row.vehicle,productVersion:row.productVersion});
+  }
+  return appGoodsView(tx,await read(tx,id));
  });}
  async withdraw(tx:any,actor:ProductActor,id:string,raw:unknown){const input=goodsCommandInput.parse(raw);return command(tx,actor,id,'WITHDRAW',input,async()=>{
   const row=await read(tx,id);ensure(row.status==='PUBLISHED',409,'GOODS_STATE','仅已上架产品方案可下架');

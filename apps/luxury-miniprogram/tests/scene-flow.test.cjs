@@ -207,6 +207,9 @@ test('R4 场景报价按各版独立展示保险及说明，确认不暗示签�
  const q={...acceptedQuote,id:'Q2',commercialHash:'d'.repeat(64),status:'PUBLISHED',expiresAt:'2099-12-10T00:00:00Z',r4Disclosure:{...insurance,insuranceDetails:'改期保险'}};
  const row={...s,documentRelease:'R4',acceptedQuote,quote:q,availableActions:['CONFIRM']};
  const view=quote=>sceneView({...row,quote},'S','O','customer');
+ const monthly=quote=>sceneView({...row,documentRelease:'R7',quote},'S','O','customer');
+ assert.ok(monthly(q).canConfirm);
+ assert.equal(monthly({...q,r4Disclosure:undefined}).canConfirm,false);
  const result=view(q);
  assert.deepEqual(result.quoteCards.map(c=>c.disclosure.rows.map(r=>r.value)),[['保险','保单编号','说明编号'],['改期保险','保单编号','说明编号']]);
  assert.equal(result.quote.durationText,'3 天（72 小时）');

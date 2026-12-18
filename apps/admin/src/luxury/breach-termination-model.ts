@@ -1,3 +1,4 @@
+import {requiresMainCarDisclosure} from './r4-disclosure.ts';
 import {businessInstant} from '../electronic-exit-model.ts';
 export const trafficStatuses=[
  {value:'UNRESOLVED_ATTRIBUTABLE',label:'无正当理由仍未处理'},
@@ -6,7 +7,7 @@ export const trafficStatuses=[
 type Values=Record<string,any>;
 function roadFacts(source:Values,v:Values,notices:Values[]){
  if(!['TRAFFIC_NEGLECT','EXCESS_SPEED'].includes(v.category))return {};
- if(source.documentRelease!=='R4')throw Error('当前合同版本不适用这项违约事实');
+ if(!requiresMainCarDisclosure(source.documentRelease))throw Error('当前合同版本不适用这项违约事实');
  const ground=Date.parse(businessInstant(v.groundOccurredAt)),effect=Date.parse(businessInstant(v.effectAt));
  if(ground>effect||notices.some(n=>[n.arrivedAt,n.promptArrivedAt].some(t=>Date.parse(t)<ground||Date.parse(t)>effect))||v.cureMode==='DEMAND'&&Date.parse(businessInstant(v.cureArrivedAt))<ground)
   throw Error('催告及解除通知须在违约事实发生后送达，解除通知与提醒不得晚于生效时间');

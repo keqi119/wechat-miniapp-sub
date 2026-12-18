@@ -1,3 +1,4 @@
+import {hasMainCarBundle} from './document-edition';
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {assertMainCarSnapshot,sceneScopeForDocument} from './policy';
@@ -47,8 +48,8 @@ export function mainCarDocumentTerms(plan:any){
   ]}]:[]),
   {title:'约定主驾车与服务',rows:[
    {label:'主驾车型',value:s.models.map(model=>model.brand+' '+model.name).join('、')},{label:'年款范围',value:s.yearMin+'—'+s.yearMax},{label:'车况标准',value:s.conditionStandard},{label:'特殊限制',value:s.specialRestrictions},
-   ...(s.billingPolicy?[]:isSegmentedMainCar(s)?[{label:'合同有效期',value:'合同生效起12个月，所有用车须在有效期内结束'},{label:'最低付费承诺',value:'3个月'},{label:'可使用总时长',value:s.months+'个完整服务月'},{label:'首次启用',value:plan.months+'个完整服务月；本段月租须交付前付清'},{label:'锁定主驾月费',value:(s.monthlyFeeAmount/100).toFixed(2)+'元'},{label:'保证金',value:(s.depositAmount/100).toFixed(2)+(s.documentRelease==='R4'?'元（暂停不退）':'元（两个锁定主驾月费；暂停不退）')},{label:'每月里程',value:s.mileagePolicy.monthlyAllowanceKm+'公里；当月清零，不结转；跨车合计'},{label:'退补款时限',value:'结算确认后7个工作日；无争议余额先退'}]:[{label:'订阅期限',value:'3个月'},{label:'每月订阅费',value:(s.monthlyFeeAmount/100).toFixed(2)+'元'},{label:'固定押金',value:'60000.00元'},{label:'季度里程',value:'4500公里，按月核验，按季度结算'}]),
-   ...(s.documentRelease==='R4'?[{label:'首车真实年款',value:plan.mainCarContractSource.vehicle.modelYear+'款'},{label:'首车号牌',value:plan.mainCarContractSource.vehicle.plateNumber||'未登记'}]:[]),
+   ...(s.billingPolicy?[]:isSegmentedMainCar(s)?[{label:'合同有效期',value:'合同生效起12个月，所有用车须在有效期内结束'},{label:'最低付费承诺',value:'3个月'},{label:'可使用总时长',value:s.months+'个完整服务月'},{label:'首次启用',value:plan.months+'个完整服务月；本段月租须交付前付清'},{label:'锁定主驾月费',value:(s.monthlyFeeAmount/100).toFixed(2)+'元'},{label:'保证金',value:(s.depositAmount/100).toFixed(2)+(hasMainCarBundle(s.documentRelease)?'元（暂停不退）':'元（两个锁定主驾月费；暂停不退）')},{label:'每月里程',value:s.mileagePolicy.monthlyAllowanceKm+'公里；当月清零，不结转；跨车合计'},{label:'退补款时限',value:'结算确认后7个工作日；无争议余额先退'}]:[{label:'订阅期限',value:'3个月'},{label:'每月订阅费',value:(s.monthlyFeeAmount/100).toFixed(2)+'元'},{label:'固定押金',value:'60000.00元'},{label:'季度里程',value:'4500公里，按月核验，按季度结算'}]),
+   ...(hasMainCarBundle(s.documentRelease)?[{label:'首车真实年款',value:plan.mainCarContractSource.vehicle.modelYear+'款'},{label:'首车号牌',value:plan.mainCarContractSource.vehicle.plateNumber||'未登记'}]:[]),
    {label:'实际首车 VIN',value:plan.mainCarContractSource.vehicle.vin},{label:'约定交付日',value:plan.startDate.slice(0,10)},{label:'交付安排',value:plan.commercialTerms.handoverArrangement},{label:'车辆标识',value:plan.commercialTerms.vehicleIdentification},{label:'客户地址',value:plan.commercialTerms.customerAddress},
    {label:'充换电约定',value:plan.energyDescription},{label:'适用条件',value:plan.conditions},...plan.productSnapshot.benefits.map((b:any)=>({label:b.name,value:[b.description,b.conditions,b.kind==='COUNT'?String(b.totalQuantity)+b.unit:''].filter(Boolean).join('；')}))]},
   {title:'本单批准的场景规则',rows:[

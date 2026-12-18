@@ -19,7 +19,7 @@ export function fullyReturnedReceipt(payment:any){
 
 export function billFundsReady(bill:any){
  if(bill.credits?.length||bill.adjustments?.length||bill.depositApplications?.length||bill.segmentReductions?.length){
-  try{const balance=balanceFromBill(bill);return bill.status==='PAID'&&balance.payableAmount===0&&balance.cashRefundDueAmount===0&&bill.paidAmount===balance.netCashAppliedAmount&&bill.payments.every((p:any)=>!receiptState(p).pending);}
+  try{const balance=balanceFromBill(bill);return bill.status==='PAID'&&!balance.depositReturnedAmount&&balance.payableAmount===0&&balance.cashRefundDueAmount===0&&bill.paidAmount===balance.netCashAppliedAmount&&bill.payments.every((p:any)=>!receiptState(p).pending);}
   catch(e){if(!(e instanceof HttpException))throw e;return false;}
  }
  if(bill.status!=='PAID'||bill.paidAmount!==bill.amount)return false;

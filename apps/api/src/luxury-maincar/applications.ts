@@ -1,4 +1,3 @@
-import {earliestSegmentDay} from '../luxury-subscription/rules';
 import {ensure} from '../common/errors';
 import {audit,hash} from '../common/data';
 import {archiveCommand} from '../offline-documents/command';
@@ -36,8 +35,9 @@ export async function submitMainCarRequest(tx:any,scope:CustomerBusinessScope,ra
   const snapshot=input.billingPolicy?freezeMonthlyApplication(base,input.subscriptionMonths,input.offerSnapshotHash):base;
   const segmented=isSegmentedMainCar(snapshot),months=input.subscriptionMonths??input.requestedMonths;
   ensure(segmented?Number.isInteger(months)&&months!>=1&&months!<=snapshot.months:input.requestedMonths===undefined||input.requestedMonths===3,400,'MAINCAR_SEGMENT_MONTHS_REQUIRED','请选择本次启用的完整服务月数');
-  if(segmented)ensure(input.requestedStartDate>=earliestSegmentDay(new Date(),snapshot.segmentedPolicy?.scarceVehicle===true),400,'SEGMENT_NOTICE','请按已核定车型提前量预约');
-  ensure(await offerAvailable(tx,offer,input.requestedStartDate,input.billingPolicy?1:months,true),409,'MAINCAR_OFFER_UNAVAILABLE','当前缺少可申请的主驾车源');
+  // Initial requests only. The server rechecks the entire delivery window here
+  // and again with the selected VIN locked. No caller-provided exemption flag.
+  ensure(await offerAvailable(tx,offer,input.requestedStartDate,input.billingPolicy?1:months,true),409,'MAINCAR_OFFER_UNAVAILABLE','所选日期暂无符合条件的可用档期或交付安排，请选择其他日期。');
   ensure(!await tx.mainCarRequest.count({where:{customerId,status:{in:activeRequestStates}}}),409,'ACTIVE_APPLICATION','已有进行中的主驾申请');
   await noActiveApplication(tx,customerId);
   await requireCurrentConsents(tx,customerId,['terms','privacy']);

@@ -11,7 +11,10 @@ import {productVersionInclude} from '../src/products/types';
 import {appId,mainCarCustomer,mainCarSources} from './maincar-request-fixture';
 import {command,JourneyHarness} from './seven-module-journey-fixtures';
 
-test('主驾三档月费从产品入库、商品发布到客户申请、首车锁定和报价保持一致',
+import {randomUUID} from 'node:crypto';
+import {shanghaiDay} from '../src/usage/rules';
+import {sceneInsurance} from './luxury-scenario-fixture';
+for(const scarceVehicle of [true,false])test((scarceVehicle?'稀缺':'普通')+'车型首次用车按合格档期免提前量，三档月费、首车锁定和报价保持一致',
  {skip:process.env.NODE_ENV!=='test'},async()=>{
  const h=new JourneyHarness();
  const saved={
@@ -26,6 +29,7 @@ test('主驾三档月费从产品入库、商品发布到客户申请、首车�
   // JourneyHarness checks the dedicated loopback test database before any writes.
   await h.start();
   const {vehicle,offer}=await mainCarSources(h);
+  await sceneInsurance(h,vehicle.id);
   const previous=await h.db.productVersion.findUniqueOrThrow({where:{id:offer.productVersionId}});
   const productPath='/admin/products/'+previous.productId;
   const family=await h.get(productPath);
@@ -34,7 +38,7 @@ test('主驾三档月费从产品入库、商品发布到客户申请、首车�
    businessKind:'LUXURY_MAINCAR',configurationVersion:3,months:3,minimumTermMonths:3,
    name:'GT 月付测试',monthlyFeeAmount:rates[3],mileagePerMonthKm:1500,excessMileagePriceAmount:1500,
    energyDescription:'能源自付',conditions:'合成主驾测试',vehicleIds:[],modelDefinitionIds:offer.modelDefinitionIds,
-   scarceVehicle:true,items:[{kind:'BASE_SUBSCRIPTION'}],
+   scarceVehicle,items:[{kind:'BASE_SUBSCRIPTION'}],
   };
   const versions=productPath+'/versions';
   for(const termMonthlyFees of [{3:rates[3],6:rates[6]},{...rates,6:rates[3]},{...rates,3:rates[3]+1}]){
@@ -73,28 +77,79 @@ test('主驾三档月费从产品入库、商品发布到客户申请、首车�
   assert.deepEqual(catalog.termMonthlyFees,rates);
   assert.deepEqual(catalog.termDepositAmounts,termDepositAmounts);
   assert.equal(catalog.availableVehicleIds,undefined);
-  const adminRows=(await h.get(admin+'?status=PUBLISHED')).items;
-  assert.deepEqual(adminRows.find((x:any)=>x.id===live.id).availableVehicleIds,[vehicle.id]);
+  assert.equal(catalog.applicationCheck,undefined);
+  const adminRows=(await h.get(admin+'?status=PUBLISHED&modelDefinitionId='+encodeURIComponent(offer.modelDefinitionIds[0]))).items;
+  const staffRow=adminRows.find((x:any)=>x.id===live.id);
+  assert.deepEqual(staffRow.availableVehicleIds,[vehicle.id]);
+  const expectedCheck={asOfDate:shanghaiDay(new Date()),noticeVersion:h.docs['luxury-application'].version,
+   transactionsEnabled:false,billingPolicy:monthlyBillingPolicy,sourceReady:true};
+  assert.deepEqual(staffRow.applicationCheck,expectedCheck);
+  const publicRows=await h.get('/public/luxury/maincar-offers?modelDefinitionId='+encodeURIComponent(offer.modelDefinitionIds[0]),customer);
+  assert.equal(publicRows.items.find((x:any)=>x.id===live.id).applicationCheck,undefined);
+  assert.ok(!JSON.stringify(publicRows).includes('transactionsEnabled'));
   const original=assertMainCarSnapshot((await h.db.mainCarOfferVersion.findUniqueOrThrow({where:{id:live.id}})).snapshot);
   assert.equal(original.snapshotHash,catalog.snapshotHash);
   assert.equal(original.productHash,canonicalHash(product));
 
   const requests='/customer/luxury/maincar-requests';
-  const common={offerVersionId:live.id,requestedStartDate:new Date(Date.now()+14*86400000).toISOString().slice(0,10),
+  const day=(offset:number)=>shanghaiDay(new Date(Date.now()+offset*86400000));
+  const common={offerVersionId:live.id,requestedStartDate:day(1),
    consents:[{documentId:h.docs['luxury-application'].id,version:h.docs['luxury-application'].version}]};
   const monthly={...common,billingPolicy:monthlyBillingPolicy,offerSnapshotHash:catalog.snapshotHash};
   await h.reject(requests,{...command(),...common,requestedMonths:1},customer,'MAINCAR_SUBSCRIPTION_TERM_REQUIRED');
   await h.reject(requests,{...command(),...monthly,subscriptionMonths:4},customer,'VALIDATION');
   await h.reject(requests,{...command(),...monthly,subscriptionMonths:12,monthlyFeeAmount:1},customer,'VALIDATION');
   await h.reject(requests,{...command(),...monthly,subscriptionMonths:6,offerSnapshotHash:'0'.repeat(64)},customer,'MAINCAR_SOURCE_CHANGED');
+  await h.reject(requests,{...command(),...monthly,subscriptionMonths:3,requestedStartDate:day(-1)},customer,'INVALID_START_DATE');
+  await h.reject(requests,{...command(),...monthly,subscriptionMonths:3,firstUse:true},customer,'VALIDATION');
+  const firstUse=(when:string,snapshot=catalog.snapshotHash)=>'/public/luxury/maincar-offers/'+live.id+
+   '/first-use-availability?requestedStartDate='+when+'&offerSnapshotHash='+snapshot;
+  const check=async(offset:number,available:boolean)=>{
+   const result=await h.get(firstUse(day(offset)),customer);
+   assert.deepEqual(result,{offerVersionId:live.id,offerSnapshotHash:catalog.snapshotHash,requestedStartDate:day(offset),available});
+  };
+  assert.equal(catalog.firstUseDateCheck,true);
+  await check(0,true);
+  await check(1,true);
+  await h.reject(firstUse(day(-1)),undefined,customer,'INVALID_START_DATE');
+  await h.reject(firstUse('2027-02-30'),undefined,customer,'VALIDATION');
+  await h.reject(firstUse(day(1),'0'.repeat(64)),undefined,customer,'MAINCAR_SOURCE_CHANGED');
+  await h.reject(firstUse(day(1))+'&skipInsurance=true',undefined,customer,'VALIDATION');
+  await h.reject(firstUse(day(1)),undefined,h.maker);
+  const periodBlock=async(offset=16)=>{
+   const entry=await h.db.assetWorkOrder.create({data:{vehicleId:vehicle.id,workOrderNo:'INITIAL-'+randomUUID(),kind:'MAINTENANCE',
+    occurredAt:new Date(),scheduledAt:new Date(Date.now()+offset*86400000),title:'合成保养',description:'首月中途保养',costConfirmationRequired:false,
+    noCostReason:'本地合成',createdBy:h.maker.id,updatedBy:h.maker.id}});
+   return async()=>{await h.db.assetWorkOrder.delete({where:{id:entry.id}});};
+  };
+  const blocked=await periodBlock();
+  await check(0,false);
+  await check(1,false);
+  const detail=await h.get('/public/luxury/maincar-offers/'+live.id,customer);
+  assert.equal(detail.canApply,false);
+  assert.equal(detail.firstUseDateCheck,true);
+  const staffDay=await h.get(admin+'/'+live.id);
+  assert.equal(staffDay.canApply,false);
+  assert.deepEqual(staffDay.applicationCheck,expectedCheck,'a blocked day does not imply a disabled product or missing notice');
+  // A successful date lookup neither reserves the car nor authorizes a later submission.
+  assert.equal(await h.db.vehicleHold.count({where:{vehicleId:vehicle.id,status:'HELD'}}),0);
+  await h.reject(requests,{...command(),...monthly,subscriptionMonths:3},customer,'MAINCAR_OFFER_UNAVAILABLE');
+  await blocked();
+  const todayOnly=await periodBlock(0);
+  await check(0,false);
+  await check(1,true);
+  await todayOnly();
+  await check(0,true);
   assert.equal(await h.db.mainCarRequest.count({where:{customerId:customer.id}}),0);
 
   for(const months of [3,6,12] as const){
-   const input={...command(),...monthly,subscriptionMonths:months};
+   const input={...command(),...monthly,subscriptionMonths:months,requestedStartDate:day(months===3?0:1)};
    const receipt=await h.post(requests,input,customer);
    assert.deepEqual(await h.post(requests,input,customer),receipt);
    const row=await h.db.mainCarRequest.findUniqueOrThrow({where:{id:receipt.id}});
    const frozen=assertMainCarSnapshot(row.offerSnapshot);
+   assert.equal(row.requestedStartDate,input.requestedStartDate);
+   assert.equal(await h.db.vehicleHold.count({where:{vehicleId:vehicle.id,status:'HELD'}}),0);
    assert.equal(row.requestedMonths,months);
    assert.equal(frozen.months,months);
    assert.equal(frozen.billingPolicy,monthlyBillingPolicy);
@@ -112,6 +167,11 @@ test('主驾三档月费从产品入库、商品发布到客户申请、首车�
    await h.reject(requests,{...input,subscriptionMonths:6},customer,'IDEMPOTENCY_CONFLICT');
    const ops='/admin/luxury/maincar-requests/'+row.id;
    const review=await h.post(ops+'/review',{...command(row.revision),decision:'IN_REVIEW',note:'合成核验'});
+   const conflict=await periodBlock();
+   await h.reject(ops+'/confirm-first-vehicle',{...command(review.revision),vehicleId:vehicle.id,
+    vehicleRevision:vehicle.revision,subscriptionPlanId:plan.id},h.maker,'VEHICLE_UNAVAILABLE');
+   assert.equal(await h.db.vehicleHold.count({where:{vehicleId:vehicle.id,status:'HELD'}}),0);
+   await conflict();
    const assigned=await h.post(ops+'/confirm-first-vehicle',{...command(review.revision),vehicleId:vehicle.id,
     vehicleRevision:vehicle.revision,subscriptionPlanId:plan.id});
    const application=await h.db.application.findUniqueOrThrow({where:{id:assigned.applicationId}});

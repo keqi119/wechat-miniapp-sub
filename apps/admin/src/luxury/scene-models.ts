@@ -1,3 +1,4 @@
+import {requiresMainCarDisclosure} from './r4-disclosure.ts';
 import {can} from '../core.ts';
 import {mainCarRights} from './models.ts';
 import {readR4Disclosure} from './r4-disclosure.ts';
@@ -92,7 +93,7 @@ export function buildSceneQuote(v:Record<string,string>,revision:number,serviceE
  if(!v.sceneVehicleId||(restore&&(!v.returnVehicleId||v.sceneVehicleId===v.returnVehicleId)))throw Error('请分别选择所需实车');
  if(!v.distanceEvidenceId||!/^\d+$/.test(v.distanceMeters)||!Number.isSafeInteger(Number(v.distanceMeters))||!['INSIDE_OUTER_RING','OUTSIDE_OUTER_RING'].includes(v.region))throw Error('请核定区域、整数米数及运距原件');
  return {revision,startAt,endAt,expiresAt,sceneVehicleId:v.sceneVehicleId,...(restore?{returnVehicleId:v.returnVehicleId}:{}),distanceMeters:Number(v.distanceMeters),distanceEvidenceId:v.distanceEvidenceId,region:v.region,
-  ...(reason==='CUSTOMER_SCENE'&&documentRelease==='R4'?{r4Disclosure:readR4Disclosure(v)}:{})};
+  ...(reason==='CUSTOMER_SCENE'&&requiresMainCarDisclosure(documentRelease)?{r4Disclosure:readR4Disclosure(v)}:{})};
 }
 export type Row=Record<string,any>;
 export type Hold={id:string;vehicleId:string;role:string;exclusive:boolean;awaitingRelease:boolean;expiresAt?:string;status:string};

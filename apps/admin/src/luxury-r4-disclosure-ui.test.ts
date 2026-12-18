@@ -25,7 +25,7 @@ before(async()=>{
 });
 after(async()=>{await browser?.close();});
 const disclosure={insuranceDetails:'保险详情',insuranceReference:'披露编号',explanationReference:'接收编号'};
-async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid'|'rotation'|'designation'|'viewDesignation'|'transfer'|'recovery'|'pausedReturn'|'retention'|'missingOwner'){
+async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'fixed'|'invalid'|'rotation'|'designation'|'viewDesignation'|'transfer'|'recovery'|'pausedReturn'|'retention'|'missingOwner'){
  const page=await browser.newPage(),writes:any[]=[],errors:string[]=[];
  page.setDefaultTimeout(6000);page.on('pageerror',e=>errors.push(e.message));
  const origin='https://disclosure.test',hash='a'.repeat(64);
@@ -39,6 +39,7 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
   const asset=output.find(v=>'/'+v.fileName===path);
   if(asset)return route.fulfill({contentType:asset.code?'text/javascript':'text/css',body:asset.code||asset.source});
   const monthly={schema:'LUXURY_MAINCAR_SEGMENTED_V1',billingPolicy:'MAINCAR_30D_PREPAID_V1',firstMonthRentFen:prepaid==='invalid'?undefined:3000000,monthlyFeeAmount:3000000,months:6,minimumSegmentMonths:0,minimumTermMonths:3,depositKind:'TWO_MONTHS',depositAmount:6000000,termMonthlyFees:{3:3600000,6:3000000,12:2900000},monthlyTermsText:'本单按签约时确认的补充约定办理。'};
+  if(prepaid==='fixed')Object.assign(monthly,{documentRelease:'R4',depositKind:'FIXED',depositAmount:3912356,termDepositAmounts:{3:7900023,6:3912356,12:1234488}});
   if(path.includes('/admin/luxury/maincar-requests')){
    const row={id:'new',revision:1,requestedMonths:6,status:'SUBMITTED',customerId:'c',requestedStartDate:'2031-01-01',orderReadiness:{ready:false,blockers:[]},
     offerSnapshot:{...monthly,title:'测试主驾商品',models:[],mileagePolicy:{monthlyAllowanceKm:1500}}};
@@ -47,7 +48,7 @@ async function fixture(plan=false,box=false,prepaid?:'requests'|'quote'|'invalid
   if(path.endsWith('/final-plan-defaults'))return route.fulfill({json:{
    applicationId:'a',revision:1,contractMode:'ELECTRONIC',source:{productId:'p',productVersionId:'pv',version:1,name:'主驾测试',hash},
    luxuryPackage:prepaid?{...monthly,requestedMonths:6}:{schema:'LUXURY_MAINCAR_SEGMENTED_V1',documentRelease:'R4',monthlyFeeAmount:3000000,months:3,minimumTermMonths:3,requestedMonths:1,depositKind:'TWO_MONTHS',depositAmount:6000000},
-   values:{monthlyFeeAmount:3000000,months:prepaid?6:1,depositKind:'TWO_MONTHS',depositAmount:6000000,mileagePerMonthKm:1500,excessMileagePriceAmount:1500,energyDescription:'自费',conditions:'已核定',benefits:[],productSourceHash:hash,
+   values:{monthlyFeeAmount:3000000,months:prepaid?6:1,depositKind:monthly.depositKind,depositAmount:monthly.depositAmount,mileagePerMonthKm:1500,excessMileagePriceAmount:1500,energyDescription:'自费',conditions:'已核定',benefits:[],productSourceHash:hash,
     commercialTerms:{vehicleIdentification:'测试实车',customerAddress:'测试地址',handoverArrangement:'现场联系人',mainCarR4:{...disclosure,platformContact:'测试平台联系人',collectionChannel:'约定渠道'}}},missingFields:[],
   }});
   if(path.endsWith('/booking'))return route.fulfill({json:booking});
@@ -184,6 +185,33 @@ test('monthly proposal submits the contract length while first rent stays read-o
   const body=await page.evaluate(()=>(window as any).plan);
   assert.equal(body.months,6);assert.equal(body.monthlyFeeAmount,3000000);assert.equal(body.depositAmount,6000000);
   assert.equal('mainCarR4' in body.commercialTerms,false);assert.equal('firstMonthRentFen' in body,false);
+  assert.deepEqual(errors,[]);
+ }finally{await page.close();}
+});
+test('electronic main-car form keeps the selected fixed deposit through an operator refresh and proposal',async()=>{
+ const {page,errors}=await fixture(true,false,'fixed');try{
+  await expect(page.getByLabel('按月预付规则')).toContainText('39,123.56');
+  await expect(page.getByText('履约保证金按申请时所选周期锁定，暂停期间保留。')).toBeVisible();
+  await expect(page.getByLabel('按月预付规则')).toContainText(/首期合计.*69,123\.56/);
+  await expect(page.getByLabel('信用核验规则版本')).toHaveCount(1);
+  await expect(page.getByLabel('押金规则版本')).toHaveCount(0);
+  const deposit=page.getByLabel('履约保证金（元）');
+  await expect(deposit).toHaveValue('39123.56');await expect(deposit).not.toBeEditable();
+  const labels=await page.locator('.form-grid .field label').allTextContents();
+  const fee=labels.findIndex(v=>v.includes('每月订阅费'));
+  assert.ok(fee>=0);assert.match(labels[fee+1],/履约保证金/);
+  await expect(page.getByText(/两个锁定主驾月费/)).toHaveCount(0);
+  await page.getByLabel(/约定退款主体/).fill('测试退款主体');
+  await page.getByLabel(/计划交付日期/).fill('2031-01-01');
+  await Promise.all([
+   page.waitForResponse(r=>r.url().endsWith('/final-plan-defaults')),
+   page.getByRole('button',{name:/重新读取产品/}).click(),
+  ]);
+  await expect(deposit).toHaveValue('39123.56');
+  await page.getByRole('button',{name:'生成待审方案'}).click();
+  const body=await page.evaluate(()=>(window as any).plan);
+  assert.equal(body.months,6);assert.equal(body.monthlyFeeAmount,3000000);assert.equal(body.depositAmount,3912356);
+  assert.equal(body.commercialTerms.mainCarR4.refundPayer,'测试退款主体');assert.equal('agreedFeeComponents' in body,false);
   assert.deepEqual(errors,[]);
  }finally{await page.close();}
 });

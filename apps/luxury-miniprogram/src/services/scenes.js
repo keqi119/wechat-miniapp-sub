@@ -1,5 +1,5 @@
 const {accountFingerprint}=require('../utils/account-fingerprint');
-const {quoteDisclosure,publicTerms}=require('../utils/quote-disclosure');
+const {quoteDisclosure,publicTerms,requiresMainCarDisclosure}=require('../utils/quote-disclosure');
 const {sceneTransport}=require('./maincar');
 const {catalogCoverUrl}=require('./luxury-media');
 const {caseView,financeView,recoveryView}=require('./compensation');
@@ -72,7 +72,7 @@ function quoteView(q,required){
  check(['INSIDE_OUTER_RING','OUTSIDE_OUTER_RING'].includes(q.region)&&rev(q.distanceMeters)&&q.price?.returnDisposition===q.returnDisposition&&q.vehicles.some(v=>v.role==='OUTBOUND')&&q.vehicles.every(v=>id(v.vin)&&id(v.vehicleId)&&Number.isInteger(v.modelYear)));
  const daily=dailyRentBreakdown(q.price);
  const rateRows=daily.sceneDailyRent?[{label:'场景车临租日价',value:daily.sceneDailyRent},{label:'主驾日抵扣',value:daily.mainDailyCredit}]:[];
- const disclosure=quoteDisclosure(q.r4Disclosure,required||q.documentRelease==='R4');
+ const disclosure=quoteDisclosure(q.r4Disclosure,required||requiresMainCarDisclosure(q.documentRelease));
  return {...q,...(disclosure?{r4Disclosure:publicTerms(disclosure)}:{}),disclosure,startText:when(q.startAt),endText:when(q.endAt),expiresText:when(q.expiresAt),arrangement:arrangements[q.returnDisposition],regionText:q.region==='INSIDE_OUTER_RING'?'外环内':'外环外',
  durationText:quoteDuration(q.startAt,q.endAt),totalText:money(q.price.totalFen),
  fees:[...rateRows,...Object.entries({serviceFeeFen:'服务费',dailyUpgradeFen:rateRows.length?'每日补差':'每日升级差额',upgradeFen:rateRows.length?'补差费用合计':'升级费合计',transportFen:'运输费',totalFen:'整次合计'}).map(([k,label])=>({label,value:money(q.price[k])}))]};
@@ -88,7 +88,7 @@ function sceneView(s,expected,order,customerId){
  if(terminated){
   check(id(s.fulfillmentCaseId)&&id(proof?.terminationId)&&id(proof.factId)&&hash(proof.factHash)&&Number.isSafeInteger(proof.effectiveAt)&&Date.parse(s.effectiveReturnAt)===proof.effectiveAt);
  }else check(!proof);
- const required=s.documentRelease==='R4';
+ const required=requiresMainCarDisclosure(s.documentRelease);
  const q=quoteView(s.quote,required),accepted=quoteView(s.acceptedQuote,required),r=s.returnQuote;
  if([q,accepted].some(v=>v?.returnDisposition==='END_SEGMENT'))check(segmented);if(segmented)check(![s.returnDisposition,disposition,q?.returnDisposition,accepted?.returnDisposition].includes('END_SUBSCRIPTION'));
  const quoteCards=[];
@@ -113,7 +113,7 @@ function quoteCommand(s,action){
  const q=action==='CONFIRM_RETURN'?s.returnQuote:s.quote;
  check(q?.status==='PUBLISHED'&&id(q.id)&&hash(q.commercialHash)&&(action==='CONFIRM_RETURN'||Date.parse(q.expiresAt)>Date.now()),'报价已变化或过期，请重新读取。');
  if(action==='CONFIRM'){
-  const disclosure=quoteDisclosure(q.r4Disclosure,s.documentRelease==='R4'||q.documentRelease==='R4');
+  const disclosure=quoteDisclosure(q.r4Disclosure,requiresMainCarDisclosure(s.documentRelease)||requiresMainCarDisclosure(q.documentRelease));
   if(disclosure?.blocker)throw Error(disclosure.blocker);
  }
  return {revision:s.revision,quoteId:q.id,commercialHash:q.commercialHash};

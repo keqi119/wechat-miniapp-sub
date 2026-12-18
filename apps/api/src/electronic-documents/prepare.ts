@@ -1,3 +1,4 @@
+import {hasMainCarBundle} from '../luxury-maincar/document-edition';
 import {scenarioPreparation} from '../luxury-scenarios/contracts';
 import {mainCarOrder,currentMainCarSource,mainCarDocumentTerms} from '../luxury-maincar/electronic-source';
 import {isSegmentedMainCar} from '../luxury-maincar/segmented-policy';
@@ -26,7 +27,9 @@ import {electronicDocumentKinds,ElectronicDocumentKind,SigningContext,SigningPar
 import {requiredSignerRoles} from './policy';
 import {createElectronicTask,assertNoUnclosedSigning} from './repository';
 import {requireElectronicCustomerIdentity,resolveSigningParties} from './identities';
-import {approvedElectronicBody,buildElectronicPrintModel,electronicTemplateType,ElectronicPrintInput,ElectronicSection,renderElectronicDocument} from './print';
+import {approvedElectronicBody,buildElectronicPrintModel,electronicTemplateType,ElectronicPrintInput,ElectronicSection,privateLayout,renderElectronicDocument} from './print';
+import {withLuxuryPrint,type PrintAttempt} from './luxury-print';
+import {renderPrivateLayout} from './private-renderer';
 import {mainCarForm} from '../luxury-maincar/r4-form';
 import type {ArchiveParty} from '../offline-documents/parties';
 import {freezeV31Preparation,resolveV31RenderSnapshot,assertV31PreparationSourcesCurrent} from '../contract-terms/preparation';
@@ -139,7 +142,7 @@ export async function resolveElectronicPreparation(tx:any,kind:ElectronicDocumen
  const termValid=isSegmentedMainCar(order)?Number.isInteger(b.months)&&b.months>=1&&b.months<=b.mainCarSnapshot.months&&b.productSnapshot?.configurationVersion===3&&b.productSnapshot?.minimumTermMonths===3:b.months===b.productSnapshot?.months&&b.productSnapshot?.minimumTermMonths!=null&&validTermMonths(b.months,b.productSnapshot?.minimumTermMonths);
  ensure(termValid&&Number.isInteger(b.mileagePerMonthKm)&&b.mileagePerMonthKm>=0&&b.startDate&&b.firstDueDate&&b.commercialTerms?.customerAddress,409,'ELECTRONIC_BUSINESS_CHANGED','订阅期限、里程或逐单联系资料不完整');
  const main=mainCarOrder(order),mainCarSource=main?await currentMainCarSource(tx,order):undefined;
- return{kind,archiveKind:'RENTAL',subjectType:'ORDER',subjectId:order.id,orderId:order.id,customerId:order.customerId,ownerId:owner.id,revision:order.revision,contract,businessHash:b.commercialHash,parties:[{role:'CUSTOMER',partyId:order.customerId,name:order.customer.name,subjectType:'INDIVIDUAL'},{role:'OWNER',partyId:owner.id,name:owner.name,subjectType:owner.subjectType,creditCode:owner.creditCode},platform],context:{kind,...(main?{signaturePolicy:'MANUAL_ONLY' as const}:{}),orderId:order.id,platformSubjectId:platform.partyId,cooperationVersionId:lessor.agreementVersionId,vehicleIds:[order.vehicleId]},scope:{...(mainCarSource?{mainCarSource}:{}),...(main&&b.mainCarSnapshot.documentRelease==='R4'?{mainCarR4Form:await mainCarForm(tx,order)}:{}),vehicleId:order.vehicleId,vehicleFacts:[{id:order.vehicleId,plateNumber:order.vehicle.plateNumber,vin:order.vehicle.vin}],lessorHash:canonicalHash(lessor)},...(main?mainCarDocumentTerms(b):{sections:subscriptionSections(b,order.vehicle)}),variables:main&&b.mainCarSnapshot.documentRelease==='R4'?{contractDepositFen:String(b.mainCarSnapshot.depositAmount)}:{},templateId:lessor.templateId,templateHash:lessor.templateHash};
+ return{kind,archiveKind:'RENTAL',subjectType:'ORDER',subjectId:order.id,orderId:order.id,customerId:order.customerId,ownerId:owner.id,revision:order.revision,contract,businessHash:b.commercialHash,parties:[{role:'CUSTOMER',partyId:order.customerId,name:order.customer.name,subjectType:'INDIVIDUAL'},{role:'OWNER',partyId:owner.id,name:owner.name,subjectType:owner.subjectType,creditCode:owner.creditCode},platform],context:{kind,...(main?{signaturePolicy:'MANUAL_ONLY' as const}:{}),orderId:order.id,platformSubjectId:platform.partyId,cooperationVersionId:lessor.agreementVersionId,vehicleIds:[order.vehicleId]},scope:{...(mainCarSource?{mainCarSource}:{}),...(main&&hasMainCarBundle(b.mainCarSnapshot.documentRelease)?{mainCarR4Form:await mainCarForm(tx,order)}:{}),vehicleId:order.vehicleId,vehicleFacts:[{id:order.vehicleId,plateNumber:order.vehicle.plateNumber,vin:order.vehicle.vin}],lessorHash:canonicalHash(lessor)},...(main?mainCarDocumentTerms(b):{sections:subscriptionSections(b,order.vehicle)}),variables:main&&hasMainCarBundle(b.mainCarSnapshot.documentRelease)?{contractDepositFen:String(b.mainCarSnapshot.depositAmount)}:{},templateId:lessor.templateId,templateHash:lessor.templateHash};
 }
 async function privatePrintParties(tx:any,parties:ArchiveParty[]):Promise<ArchiveParty[]>{
  const result:ArchiveParty[]=[];
@@ -151,12 +154,23 @@ async function privatePrintParties(tx:any,parties:ArchiveParty[]):Promise<Archiv
  }return result;
 }
 export type ElectronicPreparationOptions={resolveContext?:typeof resolveElectronicPreparation;resolveParties?:typeof resolveSigningParties;printParties?:typeof privatePrintParties;fontPath?:string};
+// The requester supplies only the normal preparation command. A detached
+// render can be used solely by this in-process transaction coordinator.
+export async function prepareForSigning(db:Db,raw:unknown,actorId:string,writer:ContractPdfArtifactWriterService,options:ElectronicPreparationOptions={}){
+ return withLuxuryPrint(step=>db.serial(tx=>prepareAttempt(tx,raw,actorId,writer,options,step)),
+  layout=>renderPrivateLayout(layout,options.fontPath));
+}
+
 export async function prepareElectronicDocument(tx:any,raw:unknown,actorId:string,writer:ContractPdfArtifactWriterService,options:ElectronicPreparationOptions={}){
+ return prepareAttempt(tx,raw,actorId,writer,options);
+}
+async function prepareAttempt(tx:any,raw:unknown,actorId:string,writer:ContractPdfArtifactWriterService,options:ElectronicPreparationOptions,step?:PrintAttempt){
  const input=inputSchema.parse(raw),staff=await tx.adminUser.findUnique({where:{id:actorId}});ensure(staff?.active&&['ADMIN','OPERATIONS'].includes(staff.role),403,'FORBIDDEN','仅当前管理员或运营可准备电子协议');
  const lock=`electronic-prepare:${input.kind}:${input.resourceId}`;await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lock}))`;
  return archiveCommand(tx,{id:actorId,role:staff.role},input.resourceId,'ELECTRONIC_PREPARE',input,async()=>{
   const source=await(options.resolveContext??resolveElectronicPreparation)(tx,input.kind,input.resourceId);ensure(source.kind===input.kind&&source.revision===input.revision,409,'REVISION_CONFLICT','业务版本已变化，请刷新后准备');
   await assertNoUnclosedSigning(tx,source.subjectType,source.subjectId);
+  ensure(!step?.archiveId||!source.scope.simpleCooperation,409,'ELECTRONIC_RENDER_SOURCE_CHANGED','签署来源已变化');
   if(source.scope.simpleCooperation)return prepareSimpleCooperationDocument(tx,source,input,actorId,writer,options);
   const mainCarSource=source.scope.mainCarSource;
   const sceneAgreement=source.scope.sceneAgreement;
@@ -167,6 +181,7 @@ export async function prepareElectronicDocument(tx:any,raw:unknown,actorId:strin
   const designationDoc=source.scope.designationDocument;
   if(allocationDoc||designationDoc||retention)await requireCurrentStaff(tx,{id:actorId,role:staff.role,authVersion:staff.authVersion},'electronic-documents',true);
   const dedicatedSource=mainCarSource||sceneAgreement||blindBox||retention||allocationDoc||designationDoc;
+  ensure(!step?.archiveId||dedicatedSource,409,'ELECTRONIC_RENDER_SOURCE_CHANGED','签署来源已变化');
   const v31Sources=dedicatedSource?null:source.sealGrantId?(await tx.electronicSealGrant.findUniqueOrThrow({where:{id:source.sealGrantId}})).sourceSnapshot:await freezeV31Preparation(tx,{kind:input.kind==='COOPERATION_GRANT'?'COOPERATION':input.kind,resourceId:input.resourceId,revision:['PRE_DELIVERY_CANCELLATION','EARLY_TERMINATION'].includes(input.kind)?source.scope.confirmedRevision:['VEHICLE_SWAP','RENEWAL'].includes(input.kind)?source.scope.quoteRevision:input.revision,businessHash:source.businessHash});
   const old=source.sealGrantId?await tx.electronicSigningTask.findUnique({where:{sealGrantId:source.sealGrantId},include:{parties:true}}):source.cooperationVersionId?await tx.electronicSigningTask.findUnique({where:{cooperationVersionId:source.cooperationVersionId},include:{parties:true}}):source.contract?.electronicTask;
   ensure(!old||!['WITHDRAWN','DECLINED','EXPIRED','RETIRED'].includes(old.status)||!old.parties.some((p:any)=>p.attemptedAt)||old.stopStatus==='PROVIDER_CLOSED',409,'ELECTRONIC_STOP_REVIEW_REQUIRED','原版本已有外部签署请求，须先核验关闭与法律状态');
@@ -195,11 +210,11 @@ export async function prepareElectronicDocument(tx:any,raw:unknown,actorId:strin
   approvedElectronicBody(template,input.kind,mainCarSource?.template,sceneAgreement?.template,blindBox?.template,!!retention);
   ensure(!source.templateHash||source.templateHash===hash(template.content),409,'ELECTRONIC_TEMPLATE_CHANGED','冻结的已审定正文已变化');
   let archive=await tx.documentArchive.findUnique({where:{subjectType_subjectId_kind:{subjectType:source.subjectType,subjectId:source.subjectId,kind:source.archiveKind}}});
-  if(!archive)archive=await tx.documentArchive.create({data:{kind:source.archiveKind,subjectType:source.subjectType,subjectId:source.subjectId,...(source.subjectType==='ORDER_CHANGE_QUOTE'?{quoteId:source.subjectId}:{}),ownerId:source.ownerId,orderId:source.orderId,createdBy:actorId}});
+  if(!archive)archive=await tx.documentArchive.create({data:{...(step?.archiveId?{id:step.archiveId}:{}),kind:source.archiveKind,subjectType:source.subjectType,subjectId:source.subjectId,...(source.subjectType==='ORDER_CHANGE_QUOTE'?{quoteId:source.subjectId}:{}),ownerId:source.ownerId,orderId:source.orderId,createdBy:actorId}});
   ensure(archive.ownerId===source.ownerId&&archive.orderId===(source.orderId??null),409,'ELECTRONIC_REFERENCE_MISMATCH','文件档案归属不匹配');
   const latest=await tx.archiveVersion.findFirst({where:{archiveId:archive.id},orderBy:{version:'desc'}}),number=`ND${input.kind.startsWith('COOPERATION')?'C':'S'}-${archive.id}-${(latest?.version||0)+1}`;
   if(v31Sources?.snapshot.virtualAcceptance)source.context.signaturePolicy='MANUAL_ONLY';
-  if(process.env.OWNER_AUTHORIZATION_SCOPE_VERSION==='3'&&!source.context.signaturePolicy){source.context.autoSigningPolicyVersion=3;source.context.authorityCreatedBefore=new Date().toISOString();}
+  if(process.env.OWNER_AUTHORIZATION_SCOPE_VERSION==='3'&&!source.context.signaturePolicy){source.context.autoSigningPolicyVersion=3;source.context.authorityCreatedBefore=dedicatedSource&&step?step.authorityCreatedBefore:new Date().toISOString();}
   const scope={...source.scope,electronicContext:source.context,templateHash:hash(template.content),...(v31Sources?{v31Sources}:{})};
   const version=await tx.archiveVersion.create({data:{archiveId:archive.id,version:(latest?.version||0)+1,executionMode:'ELECTRONIC',templateId:template.id,templateVersion:template.version,businessSnapshotHash:source.businessHash,partiesSnapshot:JSON.parse(JSON.stringify(source.parties)),requiredSigners:requiredSignerRoles(input.kind),scopeSnapshot:scope,contractNumber:number,createdBy:actorId}});
   const parties=await(options.resolveParties??resolveSigningParties)(tx,version.id),printParties=await(options.printParties??privatePrintParties)(tx,source.parties);
@@ -215,7 +230,20 @@ export async function prepareElectronicDocument(tx:any,raw:unknown,actorId:strin
   const print:ElectronicPrintInput={mainCarR4Form:source.scope.mainCarR4Form,otherMainCarScene:source.scope.otherMainCarScene,retention:!!retention,sceneTemplate:sceneAgreement?.template,mainCarTemplate:mainCarSource?.template,blindBoxPrintFacts:blindBox?.printFacts,blindBoxTemplate:blindBox?.template,blindBoxBaseAttachments:blindBox?.baseAttachments,kind:input.kind,number,version:version.version,businessHash:source.businessHash,template,parties:printParties,sections:source.sections,variables:source.variables,usageAppendix:source.usageAppendix,v31Snapshot,...(virtual?{virtualAcceptance:{schema:'NINDA_VIRTUAL_ACCEPTANCE_V1' as const,scopeId:virtual.id,configurationHash:virtual.configurationHash,customerId:virtual.customerId,ownerId:virtual.ownerId,platformId:virtual.platformId,templateHash:hash(template.content),noticeHash:virtual.noticeHash,wrapperHash:virtual.wrapperHash}}:{})};
   if(designationDoc)print.designationFacts=designationDoc.source;
   if(allocationDoc)print.allocationFacts=allocationDoc.facts;
-  const model=buildElectronicPrintModel(print),rendered=await renderElectronicDocument(print,options.fontPath),file=await writer.persistPdf(rendered.buffer,{customerId:source.customerId??null,name:`${template.title}-${number}.pdf`,purpose:'electronic-source'},tx);
+  const model=buildElectronicPrintModel(print);
+  const detached=dedicatedSource&&step;
+  if(detached)ensure(!model.virtualAcceptance&&!model.structuredNodes&&!model.signatureNotes&&!print.v31Snapshot,409,'ELECTRONIC_RENDER_SOURCE_CHANGED','签署文书类型不符');
+  const rendered=detached?detached.take({
+   archiveId:archive.id,layout:privateLayout(model),
+   facts:{
+    actorId,role:staff.role,authVersion:staff.authVersion,input,parties,scope,
+    source:{kind:source.kind,archiveKind:source.archiveKind,subjectType:source.subjectType,subjectId:source.subjectId,
+     ownerId:source.ownerId,orderId:source.orderId,customerId:source.customerId,contractId:source.contract?.id,
+     revision:source.revision,businessHash:source.businessHash,parties:source.parties},
+    templateId:template.id,templateVersion:template.version,templateType:template.type,printParties,
+   },
+  }):await renderElectronicDocument(print,options.fontPath);
+  const file=await writer.persistPdf(rendered.buffer,{customerId:source.customerId??null,name:`${template.title}-${number}.pdf`,purpose:'electronic-source'},tx);
   const bodyHash=canonicalHash(model.body);
   await tx.archiveVersion.update({where:{id:version.id},data:{sourceFileId:file.id,scopeSnapshot:{...scope,bodyHash,electronicDocument:{title:template.title,positions:rendered.positions,pageCount:rendered.pageCount}}}});
   // Full rendered text contains private identity/contact data. Only the protected PDF stores it.
@@ -231,5 +259,5 @@ export async function prepareElectronicDocument(tx:any,raw:unknown,actorId:strin
 export class ElectronicPreparationService{
  constructor(private db:Db,private writer:ContractPdfArtifactWriterService){}
  prepareSubscription(orderId:string,revision:number,actorId:string,idempotencyKey:string){return this.prepare({kind:'SUBSCRIPTION',resourceId:orderId,revision,idempotencyKey},actorId);}
- prepare(raw:unknown,actorId:string){return this.db.serial(tx=>prepareElectronicDocument(tx,raw,actorId,this.writer));}
+ prepare(raw:unknown,actorId:string){return prepareForSigning(this.db,raw,actorId,this.writer);}
 }

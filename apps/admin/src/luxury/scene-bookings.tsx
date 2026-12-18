@@ -1,3 +1,4 @@
+import {requiresMainCarDisclosure} from './r4-disclosure.ts';
 import {GuidanceLink,resourceHref} from '../guidance-link';
 import {r4InsuranceFields,savedR4Text} from './r4-disclosure';
 import {SceneEarlyFinance} from './scene-early-finance';
@@ -125,7 +126,7 @@ function QuoteForm({s,work,preferredSceneVehicleId}:{s:Row;work:Work;preferredSc
  const returning=carOptions(cars.value.filter(c=>mainIds.has(c.modelDefinitionId)));
  const picked=scene.some(option=>option.value===preferredSceneVehicleId)?preferredSceneVehicleId:undefined;
  if(!scene.length)return <p role="status">当前没有可分配的场景实车。车辆实际释放后可重新核对档期并报价。</p>;
- const r4=s.documentRelease==='R4'&&s.reason==='CUSTOMER_SCENE';
+ const r4=requiresMainCarDisclosure(s.documentRelease)&&s.reason==='CUSTOMER_SCENE';
  // Switching vehicles must not carry insurance facts from another vehicle into this quote.
  const disclosureKey=(key:string,id:string)=>key+'@'+id;
  return <Form key={s.id+':'+s.revision} title="发布完整报价" locked={work.locked} fields={v=>{

@@ -45,7 +45,7 @@ export async function loadOrderProcessFacts(tx:any,order:any,actor:any,now=new D
  const settlementViews=await Promise.all(settlements.map((s:any)=>readReturnView(tx,s,true)));
  const termination=order.contractMode==='ELECTRONIC'?await terminationReadiness(tx,order):await terminationReady(tx,order);
  const fundsVisible=allowed(actor.role,'bills',false),archivesVisible=['ADMIN','OPERATIONS'].includes(actor.role);
- const publishedViews=fundsVisible?(order.bills?.every((b:any)=>b.publication)?order.bills:await withBillPublication(tx,bills,now)):[];
+ const publishedViews=fundsVisible?(order.bills?.every((b:any)=>b.publication)?order.bills:await withBillPublication(tx,bills.map((b:any)=>({...b,...displayBalance(b)})),now)):[];
  const publicationById=new Map(publishedViews.map((b:any)=>[b.id,b.publication]));
  const billRows=fundsVisible?bills.map((b:any)=>{
   const payments=b.payments.map((p:any)=>{const cash=receiptState(p);return{id:p.id,billId:b.id,orderId:id,status:p.status,amount:p.amount,reconciliationRequired:p.reconciliationRequired,netReceivedAmount:p.status==='SUCCEEDED'&&cash.valid?cash.retained:0,refundedAmount:cash.returned,succeededAt:p.succeededAt,refunds:p.refunds.map((r:any)=>({id:r.id,paymentId:p.id,orderId:id,status:r.status,amount:r.amount,requestedBy:r.requestedBy,approvedBy:r.approvedBy,succeededAt:r.succeededAt}))};});

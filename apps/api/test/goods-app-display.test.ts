@@ -15,6 +15,7 @@ function fixture(){
  const joined=()=>({...listing,vehicle,productVersion:version,subscriptionPlan:plan});
  const publicVehicle=()=>({...vehicle,plans:[{...plan,listing,productVersion:version}]});
  const tx:any={$queryRaw:async()=>[],
+  electronicFileQuarantine:{count:async()=>0},luxuryPackageVersion:{findMany:async()=>[]},
   adminUser:{findUnique:async()=>({...actor,active})},vehicleListing:{findMany:async()=>[joined()],count:async()=>1,findUnique:async()=>joined(),updateMany:async({where,data}:any)=>{if(where.id!==listing.id||where.revision!==listing.revision||where.status!==listing.status)return{count:0};const {revision,...values}=data;Object.assign(listing,values);listing.revision+=revision.increment;return{count:1};}},
   vehicle:{findUnique:async()=>({...vehicle,modelDefinition:{id:'model',name:'车型'}}),findMany:async({distinct}:any)=>distinct?[{brand:vehicle.brand}]:vehicle.status==='PUBLISHED'?[publicVehicle()]:[],count:async()=>vehicle.status==='PUBLISHED'?1:0,findFirst:async()=>vehicle.status==='PUBLISHED'?publicVehicle():null},
   subscriptionPlan:{updateMany:async({data}:any)=>{Object.assign(plan,data);return{count:1};}},

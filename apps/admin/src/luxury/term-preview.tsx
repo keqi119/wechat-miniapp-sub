@@ -1,4 +1,5 @@
 import {useCallback,useState} from 'react';
+import {applicationStatus} from './application-status';
 import {api,money} from '../core';
 import type {Offer,Product} from './models';
 import {useRead} from './workspace';
@@ -38,6 +39,7 @@ export function MiniProgramPreview({offer,source,rows,showDraft=false}:{
   offer&&(offer.yearMin===offer.yearMax?offer.yearMin:offer.yearMin+'–'+offer.yearMax);
  const scope=offer?.policyDraft?.sceneModelDefinitionIds;
  const legacy=!!offer&&displayOnly(offer,source);
+ const intake=active?applicationStatus(offer,legacy,source?.status==='SUSPENDED'||source?.status==='RETIRED'):undefined;
  const status=active?'已发布商品':showDraft?'草稿预览':'定价预览';
  const cover=page==='home';
  return <section className="lt-preview" aria-label="小程序商品预览">
@@ -78,7 +80,7 @@ export function MiniProgramPreview({offer,source,rows,showDraft=false}:{
     {offer&&<><dt>换用范围</dt><dd>{scope===undefined?'按原版本':scope.length?scope.length+' 个车型':'仅主驾'}</dd>
      <dt>车况标准</dt><dd>{offer.conditionStandard||'未填写'}</dd>
      <dt>使用限制</dt><dd>{offer.specialRestrictions||'无'}</dd></>}
-    {active&&<><dt>申请状态</dt><dd>{legacy?(offer.canApply||rates.length===3?'仅供预览':'暂不可申请'):offer.canApply?'可提交主驾申请':'暂未开放申请'}</dd></>}
+    {intake&&<><dt>申请状态</dt><dd>{intake.ready?'可提交主驾申请':intake.label+' · '+intake.detail}</dd></>}
    </dl>
    <p>切换周期可核对首月费用，预览不会提交申请或收款。</p>
   </div>

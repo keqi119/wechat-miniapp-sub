@@ -1,4 +1,5 @@
 import {useCallback,type ReactNode} from 'react';
+import {applicationStatus,availableProductCount} from './application-status';
 import {api} from '../core';
 import {GuidanceLink} from '../guidance-link';
 import {useRead} from './workspace';
@@ -40,9 +41,16 @@ export function WorkbenchAdmission({offers,products,scenes,refreshVersion,locked
  const {catalog,maincarTransactions:main,scenarioTransactions:scene}=read.value;
  const readyVersions=new Set(catalog.offers.filter(item=>item.ready).map(item=>item.id));
  const byId=new Map(products?.map(source=>[source.id,source]));
- const available=products?offers?.filter(offer=>readyVersions.has(offer.id)&&offer.canApply):undefined;
- const previewOnly=available?.filter(offer=>displayOnly(offer,byId.get(offer.productVersionId))).length??0;
- const applicable=available?available.length-previewOnly:undefined;
+ const entries=products?offers?.flatMap(o=>{
+  const price=byId.get(o.productVersionId);
+  if(!price||o.status!=='PUBLISHED'||o.catalogState&&o.catalogState!=='VISIBLE')return [];
+  const preview=displayOnly(o,price);
+  const state=applicationStatus(o,preview,price.status==='SUSPENDED'||price.status==='RETIRED');
+  return [{productId:price.productId,preview,detail:state.detail,ready:readyVersions.has(o.id)&&state.ready}];
+ }):undefined;
+ const previewOnly=new Set(entries?.filter(row=>row.preview).map(row=>row.productId)).size;
+ const applicable=entries?availableProductCount(entries):undefined;
+ const attention=[...new Set(entries?.filter(row=>!row.ready&&!row.preview).map(row=>row.detail))].join('、');
  const bookable=scenes?.filter(item=>item.availableActions.includes('REQUEST_SCENE')).length;
  const sourceIssues=catalog.offers.flatMap(row=>row.blockers);
  const sceneIssues=[...scene.blockers,...(bookable===0?scenes?.flatMap(item=>item.blockers??[])??[]:[])];
@@ -53,8 +61,8 @@ export function WorkbenchAdmission({offers,products,scenes,refreshVersion,locked
    {go(showProducts,'核对商品')}
   </State>
   <State title="主驾申请" ready={applicable===undefined?undefined:applicable>0} value={applicable===undefined?'待核实':'可申请 '+applicable+' 个'}
-   reason={applicable===undefined?'等待商品列表。':previewOnly?previewOnly+' 个分档商品仅供预览，须先发布统一定价和关联商品。':applicable?'按当前实车核对，提交时复核起租日。':catalog.ready?'核对实车占用、共享车源、履约方案和合作期限。':'先核对商品定价、版本与政策。'}>
-   {applicable?<GuidanceLink href="#luxury-maincar-requests">查看申请</GuidanceLink>:go(showProducts,'逐车核对')}
+   reason={applicable===undefined?'等待商品列表。':previewOnly?previewOnly+' 个分档商品仅供预览，须先发布统一定价和关联商品。':attention|| (applicable?'按今日起租核对，提交时复核所选日期。':'请到商品列表逐款核对申请条件。')}>
+   {applicable?<GuidanceLink href="#luxury-maincar-requests">查看申请</GuidanceLink>:<GuidanceLink href="#luxury-maincar-catalog">核对商品申请</GuidanceLink>}
   </State>
   <State title="正式建单" ready={main.enabled&&main.ready} value={!main.enabled?'未开放':main.ready?'平台已就绪':'待核对'}
    reason={reasons(main.blockers)||'仍须核对首车、风控、报价及签约主体。'}>

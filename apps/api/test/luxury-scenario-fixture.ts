@@ -6,11 +6,16 @@ import {command,type JourneyHarness,type Login} from './seven-module-journey-fix
 import {isCurrentLuxuryCommercialPolicy} from '../src/luxury-maincar/segmented-policy';
 
 const DAY=86400000;
-export async function sceneSources(h:JourneyHarness,mainOwnerId?:string,segmented=false,commercialV2=false,targetModelId?:string,signedOrderId?:string){
+export async function sceneSources(h:JourneyHarness,mainOwnerId?:string,segmented=false,commercialV2=false,targetModelId?:string,signedOrderId?:string,sceneMonthlyFeeAmount?:number){
  const extra=Object.create(h);Object.defineProperty(extra,'prefix',{value:randomUUID()});
- const {offer,vehicle,plan}=await mainCarSources(extra,targetModelId,!!signedOrderId);
- await h.db.modelDefinition.update({where:{id:vehicle.modelDefinitionId!},data:{name:'GT Touring'}});
- await h.db.vehicle.update({where:{id:vehicle.id},data:{model:'GT Touring',title:'本地测试 GT Touring'}});
+ const target=targetModelId?await h.db.modelDefinition.findUniqueOrThrow({where:{id:targetModelId}}):null;
+ if(target&&sceneMonthlyFeeAmount&&target.modelYear===null)throw new Error('合成场景定价须绑定已确认的车型年款');
+ const pricing=target&&target.modelYear!==null&&sceneMonthlyFeeAmount?{title:target.brand+' '+target.name,modelYear:target.modelYear,monthlyFeeAmount:sceneMonthlyFeeAmount}:undefined;
+ const {offer,vehicle,plan}=await mainCarSources(extra,targetModelId,!!signedOrderId,pricing);
+ if(!target){
+  await h.db.modelDefinition.update({where:{id:vehicle.modelDefinitionId!},data:{name:'GT Touring'}});
+  await h.db.vehicle.update({where:{id:vehicle.id},data:{model:'GT Touring',title:'本地测试 GT Touring'}});
+ }
  if(mainOwnerId&&signedOrderId){
   const task=await h.db.electronicSigningTask.findFirstOrThrow({where:{orderId:signedOrderId,kind:'SUBSCRIPTION'}});
   const owner=await h.db.ownerESignAccount.findUniqueOrThrow({where:{ownerId:mainOwnerId}});
@@ -60,13 +65,15 @@ export async function alternateMainCar(h:JourneyHarness,main:any,ownerId:string,
  await sceneInsurance(h,vehicle.id);
  return vehicle;
 }
-export async function confirmedSceneFixture(h:JourneyHarness,order:any,customer:Login,mainVehicle:any,options:{reason:'PROVIDER_REPLACEMENT'|'CUSTOMER_SCENE';disposition:'RESTORE_MAINCAR'|'END_SUBSCRIPTION'|'END_SEGMENT';alternateReturn?:boolean;nearServiceEnd?:boolean;sceneDays?:number;signedScene?:boolean}){
+export async function confirmedSceneFixture(h:JourneyHarness,order:any,customer:Login,mainVehicle:any,options:{reason:'PROVIDER_REPLACEMENT'|'CUSTOMER_SCENE';disposition:'RESTORE_MAINCAR'|'END_SUBSCRIPTION'|'END_SEGMENT';alternateReturn?:boolean;nearServiceEnd?:boolean;sceneDays?:number;signedScene?:boolean;sceneMonthlyFeeAmount?:number}){
  const old=process.env.LUXURY_SCENE_TRANSACTIONS_ENABLED;
  try{
   process.env.LUXURY_SCENE_TRANSACTIONS_ENABLED='true';
-  const {draft,vehicle:sceneVehicle}=await sceneSources(h,order.finalPlanSnapshot.mainCarContractSource.ownerId,order.finalPlanSnapshot.mainCarSnapshot.schema==='LUXURY_MAINCAR_SEGMENTED_V1',isCurrentLuxuryCommercialPolicy(order),order.finalPlanSnapshot.mainCarSnapshot.sceneModelDefinitionIds?.[0],options.signedScene?order.id:undefined);
+  const {draft,vehicle:sceneVehicle}=await sceneSources(h,order.finalPlanSnapshot.mainCarContractSource.ownerId,order.finalPlanSnapshot.mainCarSnapshot.schema==='LUXURY_MAINCAR_SEGMENTED_V1',isCurrentLuxuryCommercialPolicy(order),order.finalPlanSnapshot.mainCarSnapshot.sceneModelDefinitionIds?.[0],options.signedScene?order.id:undefined,options.sceneMonthlyFeeAmount);
   await sceneInsurance(h,sceneVehicle.id);
-  const stage=await (order.finalPlanSnapshot.mainCarSnapshot.schema==='LUXURY_MAINCAR_SEGMENTED_V1'?h.db.luxuryServiceSegment:h.db.orderServiceStage).findFirstOrThrow({where:{orderId:order.id,status:'ACTIVE'}});
+  const active={where:{orderId:order.id,status:'ACTIVE' as const},select:{endDate:true}};
+  const stage=order.finalPlanSnapshot.mainCarSnapshot.schema==='LUXURY_MAINCAR_SEGMENTED_V1'
+   ?await h.db.luxuryServiceSegment.findFirstOrThrow(active):await h.db.orderServiceStage.findFirstOrThrow(active);
   const serviceEnd=new Date(stage.endDate.toISOString().slice(0,10)+'T00:00:00+08:00').getTime();
   const replacement=options.reason==='PROVIDER_REPLACEMENT',endSubscription=['END_SUBSCRIPTION','END_SEGMENT'].includes(options.disposition);
   const startAt=new Date(endSubscription?serviceEnd-3*DAY:options.nearServiceEnd?serviceEnd-5*DAY:Date.now()+(replacement?60000:10*DAY));
@@ -79,7 +86,7 @@ export async function confirmedSceneFixture(h:JourneyHarness,order:any,customer:
   }else created=await h.post('/customer/luxury/scenarios',request,customer);
   const proof=await h.proof(h.maker);
   const returnVehicle=options.alternateReturn?await alternateMainCar(h,mainVehicle,order.finalPlanSnapshot.mainCarContractSource.ownerId):mainVehicle;
-  const quoted=await h.post('/admin/luxury/scenarios/'+created.id+'/quote',{...command(created.revision),...(order.finalPlanSnapshot.mainCarSnapshot.documentRelease==='R4'&&!replacement?{r4Disclosure:{insuranceDetails:'合成场景保险',insuranceReference:'保险凭证-S',explanationReference:'合成说明记录-S'}}:{}),sceneVehicleId:sceneVehicle.id,...(endSubscription?{}:{returnVehicleId:returnVehicle.id}),region:'INSIDE_OUTER_RING',distanceMeters:0,distanceEvidenceId:proof.id,expiresAt:new Date(Date.now()+DAY).toISOString()});
+  const quoted=await h.post('/admin/luxury/scenarios/'+created.id+'/quote',{...command(created.revision),...(['R4','R7'].includes(order.finalPlanSnapshot.mainCarSnapshot.documentRelease)&&!replacement?{r4Disclosure:{insuranceDetails:'合成场景保险',insuranceReference:'保险凭证-S',explanationReference:'合成说明记录-S'}}:{}),sceneVehicleId:sceneVehicle.id,...(endSubscription?{}:{returnVehicleId:returnVehicle.id}),region:'INSIDE_OUTER_RING',distanceMeters:0,distanceEvidenceId:proof.id,expiresAt:new Date(Date.now()+DAY).toISOString()});
   const booking=await h.post('/customer/luxury/scenarios/'+created.id+'/confirm',{...command(quoted.revision),quoteId:quoted.quote.id,commercialHash:quoted.quote.commercialHash},customer);
   return {booking,sceneVehicle,mainVehicle,returnVehicle,stage,startAt,endAt};
  }finally{if(old===undefined)delete process.env.LUXURY_SCENE_TRANSACTIONS_ENABLED;else process.env.LUXURY_SCENE_TRANSACTIONS_ENABLED=old;}

@@ -21,7 +21,7 @@
     <view class="detail-price-band">
       <view class="maincar-price-status">
         <view class="detail-price-line"><text class="detail-amount">{{selectedTerm ? selectedTerm.monthlyFeeText : entry.monthlyFeeText}}</text><text class="detail-unit">/ 月</text></view>
-        <view class="maincar-availability {{entry.canApply && (!entry.segmented || entry.monthlyApplication) ? 'maincar-available' : ''}}">{{previewOnly ? '方案预览' : entry.canApply ? '可申请' : '暂未开放申请'}}</view>
+        <view class="maincar-availability {{entry.canApply && (!entry.segmented || entry.monthlyApplication) ? 'maincar-available' : ''}}">{{previewOnly ? '方案预览' : entry.canApply ? '可申请' : entry.firstUseDateCheck ? '可查档期' : '暂未开放申请'}}</view>
       </view>
       <block wx:if="{{selectedTerm}}">
         <view class="term-heading"><text>选择订阅周期</text><text>{{selectedTerm.months * 30}} 天 · 按月预付</text></view>
@@ -47,7 +47,8 @@
     </view>
     <view class="detail-body">
       <view wx:if="{{!entry.canApply || entry.orderReadiness.blockers.length}}" class="detail-notice">
-        <view wx:for="{{entry.applicationReadiness.blockers}}" wx:key="code">{{item.message}}</view>
+        <view wx:if="{{entry.firstUseDateCheck && !entry.canApply}}">今天起租暂无合适档期，可查询其他起租日期。</view>
+        <block wx:else><view wx:for="{{entry.applicationReadiness.blockers}}" wx:key="code">{{item.message}}</view></block>
         <block wx:if="{{entry.canApply}}">
           <view wx:for="{{entry.orderReadiness.blockers}}" wx:key="code">{{item.message}}</view>
         </block>
@@ -83,7 +84,9 @@
           <view class="detail-subhead">订阅周期与暂停</view>
           <view class="detail-copy">可选 3、6 或 12 个月，每月 30 天。首付一个月订阅费，之后按月预付。首次交车起 12 个月内可分次使用，到期剩余时长作废，累计付费不足 3 个月须补足。</view>
           <view class="detail-copy">平台同意并实际收车后暂停计时，履约保证金保留。恢复时先用完已付时长。同一订阅月的主驾和换用里程合计，未用里程不跨月。</view>
-          <view class="detail-copy">{{entry.segmentedPolicy.scarceVehicle ? '本车型至少提前7个自然日预约' : '普通车型至少提前3个工作日预约'}}，确认有车后预约成立。</view>
+          <view class="detail-subhead">首次启用与后续预约</view>
+          <view class="detail-copy">首次启用时，所选车型在用车期间有合格档期且能安排交付，可选今天或以后的日期，无需提前预约数日。</view>
+          <view class="detail-copy">暂停后恢复或再次启用、申请场景换用，{{entry.segmentedPolicy.scarceVehicle ? '本款稀缺车型须至少提前7个自然日申请' : '普通车型须至少提前3个工作日申请'}}。预约以确认为准。</view>
         </block>
         <block wx:if="{{entry.currentCommercial}}">
           <view class="detail-subhead">主驾恢复</view>
@@ -97,7 +100,7 @@
       </view>
     </view>
     <view class="detail-action-bar">
-      <button class="detail-action" disabled="{{loading || (!entry.canApply && !previewOnly)}}" bindtap="apply">{{previewOnly ? '预览主驾申请' : entry.canApply ? '申请此主驾' : '当前未开放申请'}}</button>
+      <button class="detail-action" disabled="{{loading || (!entry.canApply && !entry.firstUseDateCheck && !previewOnly)}}" bindtap="apply">{{previewOnly ? '预览主驾申请' : entry.canApply ? '申请此主驾' : entry.firstUseDateCheck ? '查询起租档期' : '当前未开放申请'}}</button>
     </view>
   </block>
 </view>

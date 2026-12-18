@@ -8,6 +8,8 @@
 .lc-good-id span,.lc-governance{color:#546b86;font-size:13px}
 .lc-good-id strong{color:#172f4b;font-size:14px;font-weight:600}
 .lc-good-id button{flex-shrink:0}
+.luxury-admin .luxury-source-gaps[data-stock-ready]{border-color:#c6e4d6;background:#f3fbf7}
+.luxury-admin .luxury-source-gaps[data-stock-ready] li>span{color:#177452}
 @media(max-width:560px){
  .lc-desk .lc-identity{gap:2px 10px}
  .lc-desk .lc-identity span+span{padding-left:0;border-left:0}

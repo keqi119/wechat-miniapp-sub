@@ -8,9 +8,9 @@ test('isolated goods HTTP/database lifecycle preserves one plan, rejects concurr
  const h=new JourneyHarness();
  try{
   await h.start();
-  const model=await h.db.modelDefinition.create({data:{brand:'合成商品',name:'商品-'+h.prefix}});
+  const model=await h.db.modelDefinition.create({data:{brand:'合成商品',name:'商品-'+h.prefix,powertrainType:'PURE_ELECTRIC'}});
   const vehicle=await h.post('/admin/vehicles',{modelDefinitionId:model.id,brand:'合成商品',model:'测试',title:'显式商品-'+h.prefix,vin:'L'+randomUUID().replaceAll('-','').slice(0,16).toUpperCase(),year:2026,city:'上海',mileageKm:100,description:'仅本地合成',conditionDisclosure:'仅本地合成',mediaFileIds:[],...command()});
-  const product=await h.post('/admin/products',{...command(),name:'商品产品-'+h.prefix,months:12,monthlyFeeAmount:198000,mileagePerMonthKm:1500,excessMileagePriceAmount:150,energyDescription:'充换电自付',conditions:'仅本地合成',vehicleIds:[vehicle.id],modelDefinitionIds:[],items:[{kind:'BASE_SUBSCRIPTION'}]});
+  const product=await h.post('/admin/products',{...command(),name:'商品产品-'+h.prefix,months:12,minimumTermMonths:3,monthlyFeeAmount:198000,mileagePerMonthKm:1500,excessMileagePriceAmount:150,energyDescription:'充换电自付',conditions:'仅本地合成',vehicleIds:[vehicle.id],modelDefinitionIds:[],items:[{kind:'BASE_SUBSCRIPTION'}]});
   await h.post(`/admin/products/${product.productId}/publish`,{...command(product.revision),versionId:product.id});
   assert.equal(await h.db.subscriptionPlan.count({where:{productVersionId:product.id}}),0);
   const draft={vehicleId:vehicle.id,productVersionId:product.id,visible:true,recommended:false,sortOrder:5,...command()};

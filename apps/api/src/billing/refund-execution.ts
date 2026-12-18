@@ -54,6 +54,13 @@ export async function refundObligationGuard(tx:any,payment:any,amount:number,obl
  if(o.sourceKind==='SEGMENT_REDUCTION'){
   const reduction=await tx.luxurySegmentBillReduction.findUnique({where:{id:o.sourceId},include:{segment:true}});
   ensure(reduction?.billId===bill.id&&reduction.orderId===bill.orderId&&reduction.customerId===o.customerId&&reduction.sourceHash===o.source.reductionHash&&reduction.sourceHash===canonicalHash(reduction.source)&&['CANCELLED','RETURNED'].includes(reduction.segment.status)&&o.source.paymentId===payment.id,409,'REFUND_OBLIGATION_SOURCE');
+  if(reduction.reason==='MONTHLY_EXIT'){
+   const {verifiedExitReduction}=await import('../luxury-subscription/monthly-exit-value');
+   const id=reduction.source.refs?.settlementId;
+   const row=id&&await tx.luxurySubscriptionSettlement.findUnique({where:{id}});
+   ensure(bill.order.businessKind==='LUXURY_MAINCAR'&&bill.type==='SUBSCRIPTION'&&o.source.billId===bill.id&&
+    verifiedExitReduction(row,reduction,payment),409,'REFUND_OBLIGATION_SOURCE');
+  }
  }
  if(o.sourceKind==='SUBSCRIPTION_DEPOSIT'){
   const settlement=await tx.luxurySubscriptionSettlement.findUnique({where:{id:o.sourceId}});

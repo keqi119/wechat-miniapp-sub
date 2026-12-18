@@ -3,9 +3,24 @@ import {balanceFromBill,billBalanceInclude} from './bill-balance';
 export function displayBalance(b:any){
  try{
   const balance=balanceFromBill(b);
-  return {...balance,balanceReview:false,balanceCanPay:b.status==='PENDING'&&balance.payableAmount>0&&b.paidAmount===balance.netCashAppliedAmount&&b.payments.every((p:any)=>p.refunds.every((r:any)=>!['PENDING_APPROVAL','PROCESSING'].includes(r.status)))};
+  const returned=balance.depositReturnedAmount??0;
+  // Historical callbacks recorded a net-zero receipt as PENDING. Keep the raw ledger intact.
+  const settled=returned>0&&balance.payableAmount===0&&balance.cashRefundDueAmount===0&&
+   (b.status==='PAID'||b.status==='PENDING'&&b.paidAmount===balance.netCashAppliedAmount);
+  const release=settled?{status:'PAID',depositReturnText:returned===b.amount?'保证金已退还':'保证金已部分退还'}:{};
+  return {...balance,...release,balanceReview:false,balanceCanPay:b.status==='PENDING'&&balance.payableAmount>0&&b.paidAmount===balance.netCashAppliedAmount&&b.payments.every((p:any)=>p.refunds.every((r:any)=>!['PENDING_APPROVAL','PROCESSING'].includes(r.status)))};
  }
  catch(e){if(!(e instanceof HttpException))throw e;return {payableAmount:null,balanceReview:true};}
+}
+/** Only historical terminal refunds can have a stale PENDING flag. Resolve them
+ * before counting or paginating, without repairing signed/archived data on read. */
+export async function billStatusFilter(tx:any,status:'PAID'|'PENDING'){
+ const candidates=await tx.bill.findMany({where:{status:'PENDING',type:{in:['DEPOSIT','DEPOSIT_ADJUSTMENT']},
+  payments:{some:{refunds:{some:{status:'SUCCEEDED',obligation:{is:{sourceKind:'SUBSCRIPTION_DEPOSIT'}}}}}}},
+  include:billBalanceInclude});
+ const ids=candidates.filter((b:any)=>'depositReturnText' in displayBalance(b)).map((b:any)=>b.id);
+ if(!ids.length)return {status};
+ return status==='PENDING'?{status,id:{notIn:ids}}:{OR:[{status},{status:'PENDING' as const,id:{in:ids}}]};
 }
 export async function withBillBalances(tx:any,bills:any[]){
  if(!bills.length)return [];

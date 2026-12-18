@@ -24,10 +24,16 @@ before(async()=>{
 });
 after(async()=>{await browser?.close();});
 
-async function fixture(scoped=false,{readOnly=false,status='DRAFT',delayVoidReadback=false}={}){
+async function fixture(scoped=false,{tiered=false,readOnly=false,status='DRAFT',delayVoidReadback=false}={}){
  const page=await browser.newPage(),posts:{path:string;body:Record<string,unknown>}[]=[];
  page.setDefaultTimeout(4000);
  let checks:Check={offerVersionId:draft.id,revision:draft.revision,latest:true,canPublish:true,independentReviewer:false,sourceBlockers:[],vehicles:cars.map(({id})=>({id,blockers:[]}))};
+ const price={...source,revision:7,termMonthlyFees:{3:3000000,6:2900000,12:2800000},termDepositAmounts:{3:6000000,6:5800000,12:5600000}};
+ const plan={productId:'p1',productVersionId:'v1',priceVersion:3,priceStatus:'PUBLISHED',revision:price.revision,
+  baseId:'o1',baseVersion:2,baseRevision:draft.revision,baseStatus:'DRAFT',title:draft.title,visible:true,append:false,
+  stockMode:'SELECTED',skipped:[],termMonthlyFees:price.termMonthlyFees,termDepositAmounts:price.termDepositAmounts,
+  vehicles:cars.map(c=>({...c,action:'CREATE',blockers:[] as {code:string;message:string}[]})),blockers:[],
+  sceneModels:[],allowedModels:null,documents:['合成规则'],conditionStandard:draft.conditionStandard,canPublish:true,planHash:'e'.repeat(64)};
  let current={...draft,status};
  let publishCheckReads=0;
  let deferVoid=delayVoidReadback;
@@ -39,6 +45,10 @@ async function fixture(scoped=false,{readOnly=false,status='DRAFT',delayVoidRead
   const asset=output.find(row=>'/'+row.fileName===path);if(asset)return route.fulfill({contentType:asset.code?'text/javascript':'text/css',body:asset.code||asset.source||''});
   if(req.method()==='POST'){
    const body=req.postDataJSON();posts.push({path,body});
+   if(tiered&&path==='/api/admin/luxury/maincar-releases/v1'){
+    current={...current,status:'PUBLISHED',revision:5};
+    return route.fulfill({json:{id:current.id,productId:'p1',productVersionId:'v1',version:2,stockMode:'SELECTED',stockCount:2,planHash:plan.planHash}});
+   }
    if(path==='/api/admin/luxury/maincar-offers'){
     current={...draft,...body,id:'o1',revision:0,version:1};
     checks={...checks,revision:0,independentReviewer:false};
@@ -61,18 +71,82 @@ async function fixture(scoped=false,{readOnly=false,status='DRAFT',delayVoidRead
    publishCheckReads++;
    return route.fulfill({json:checks});
   }
-  if(path==='/api/admin/products')return list([{id:'p1',currentPricingVersionId:'v1',luxuryPricingModelId:'m1',versions:[source,{...source,id:'v0',version:2}]},{id:'p2',versions:[{...source,id:'v2',productId:'p2',name:'其他车型定价'}]}]);
+  if(tiered&&path==='/api/admin/luxury/maincar-releases/v1'){
+   assert.equal(url.searchParams.get('stockMode'),'SELECTED');
+   return route.fulfill({json:plan});
+  }
+  if(tiered&&path==='/api/admin/products/p1')return route.fulfill({json:{id:'p1',versions:[price]}});
+  if(path==='/api/admin/products')return list([{id:'p1',currentPricingVersionId:'v1',luxuryPricingModelId:'m1',versions:[tiered?price:source,{...source,id:'v0',version:2}]},{id:'p2',versions:[{...source,id:'v2',productId:'p2',name:'其他车型定价'}]}]);
   if(path==='/api/admin/model-definitions')return list([model,sceneModel]);
   if(path==='/api/admin/vehicles')return list(cars);
   if(path==='/api/admin/legal-documents')return list(documents);
   throw Error('Unexpected test request '+path);
  });
  await page.goto('https://luxury-offer-workflow.test/'+(scoped?'#scoped':readOnly?'#read-only':''));
- return {page,posts,patchChecks,publishCheckReads:()=>publishCheckReads,finishVoid:()=>{
+ return {page,posts,plan,patchChecks,publishCheckReads:()=>publishCheckReads,finishVoid:()=>{
   deferVoid=false;
   current={...current,revision:5,status:'VOIDED'};
  }};
 }
+
+test('selected release binds the reviewed draft and cars without per-car listing writes, then rereads the offer',async()=>{
+ const {page,posts,patchChecks,plan}=await fixture(false,{tiered:true});
+ try{
+  patchChecks({vehicles:cars.map(({id})=>({id,blockers:[{code:'PLAN_UNAVAILABLE',message:'旧版逐车上架'}]}))});
+  await page.getByRole('button',{name:'核对版本',exact:true}).click();
+  const publish=page.getByRole('button',{name:'发布主驾商品',exact:true});
+  await expect(publish).toBeEnabled();
+  await expect(page.getByText('旧版逐车上架')).toHaveCount(0);
+  await expect(page.getByText('发布时自动关联',{exact:true})).toHaveCount(2);
+  await expect(page.getByRole('link',{name:'核对履约方案'})).toHaveCount(0);
+  await publish.click();
+  const modal=page.getByRole('dialog',{name:'确认发布新版'});
+  await expect(modal).toContainText('仅使用已勾选的 2 台实车');
+  await expect(modal.getByRole('combobox')).toHaveCount(0);
+  await expect(modal.getByRole('button',{name:'确认发布新版'})).toBeEnabled();
+  await modal.getByRole('button',{name:'取消'}).click();
+  assert.equal(posts.length,0);
+  plan.baseId='other';
+  await publish.click();
+  await expect(modal).toContainText('草稿或履约车辆已变化');
+  await expect(modal.getByRole('button',{name:'确认发布新版'})).toBeDisabled();
+  await modal.getByRole('button',{name:'取消'}).click();
+  assert.equal(posts.length,0);
+  plan.baseId='o1';
+  await publish.click();
+  await modal.getByRole('button',{name:'确认发布新版'}).click();
+  await expect(page.getByText('定价、履约车辆和主驾商品已发布并核对。')).toBeVisible();
+  await expect(page.getByRole('region',{name:'当前商品核对'})).toBeVisible();
+  assert.equal(posts.length,1);
+  assert.equal(posts[0].path,'/api/admin/luxury/maincar-releases/v1');
+  assert.deepEqual(Object.keys(posts[0].body).sort(),['idempotencyKey','planHash','revision','stockMode']);
+  assert.equal(posts[0].body.stockMode,'SELECTED');
+  assert.equal(posts[0].body.planHash,plan.planHash);
+  assert.equal(posts[0].body.revision,plan.revision);
+ }finally{await page.close();}
+});
+test('selected release blocks another draft, changed vehicle sets and unresolved stock without legacy fallback',async()=>{
+ const {page,posts,plan}=await fixture(false,{tiered:true});
+ try{
+  const vehicles=plan.vehicles;
+  const open=page.getByRole('button',{name:'核对版本',exact:true});
+  for(const patch of [{baseId:'wrong'},{baseRevision:888},{stockMode:'MODEL'},{vehicles:[vehicles[0],vehicles[0]]},{vehicles:[vehicles[1]]}]){
+   const initial={...plan};Object.assign(plan,patch);
+   await open.click();
+   await expect(page.getByText(/草稿或履约车辆已变化/)).toBeVisible();
+   await expect(page.getByRole('button',{name:'发布主驾商品',exact:true})).toBeDisabled();
+   await page.getByRole('button',{name:'关闭当前面板'}).click();
+   Object.assign(plan,initial);
+  }
+  plan.canPublish=false;
+  plan.vehicles[0].blockers.push({code:'INSURANCE',message:'保险未覆盖所选日期'});
+  await open.click();
+  await expect(page.getByRole('link',{name:'核对保险'})).toHaveAttribute('href',/#vehicles.*record=c1.*view=insurance/);
+  await expect(page.getByText('保险未覆盖所选日期')).toBeVisible();
+  await expect(page.getByRole('button',{name:'发布主驾商品',exact:true})).toBeDisabled();
+  assert.equal(posts.length,0);
+ }finally{await page.close();}
+});
 
 test('authorized publishing needs no independent attestation and enforces current permissions, version and blockers',async()=>{
  const {page,posts,patchChecks}=await fixture();
@@ -128,7 +202,7 @@ test('new scoped product draft inherits its published price and activated polici
   await expect(sourceSelect.locator('option[value="v0"]')).toHaveCount(0);
   await expect(page.getByRole('checkbox',{name:'合成品牌 合成车型 2026款'})).toBeChecked();
   await expect(page.getByRole('checkbox',{name:'合成品牌 合成车型 2026款'})).toBeDisabled();
-  await expect(page.getByText('预约分类随定价 · 稀缺车型，至少提前 7 个自然日',{exact:true})).toBeVisible();
+  await expect(page.getByText('首次启用时，所选车型在起租日及履约期间有合格档期且可安排交付，可选今天或之后的日期。预约分类随定价 · 稀缺车型，恢复或换用至少提前 7 个自然日',{exact:true})).toBeVisible();
   await expect(page.getByRole('checkbox',{name:/稀缺车型/})).toHaveCount(0);
   await expect(page.getByLabel('最低年款',{exact:true})).toHaveValue('2026');
   await expect(page.getByLabel('最高年款',{exact:true})).toHaveValue('2026');

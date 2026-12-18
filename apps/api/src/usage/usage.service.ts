@@ -3,7 +3,7 @@ import {isMonthlyMainCar,monthlyBillingPolicy} from '../luxury-subscription/mont
 import {isQuarterPolicy} from './policy';
 import {isDrawRule} from '../luxury-blindbox/draw-release';
 import {flexRule} from '../luxury-blindbox/flex-policy';
-import {segmentedMonthlyVersion,readSegmentPeriodAllowance} from './segmented';
+import {segmentedMonthlyVersion,readSegmentMeter} from './segmented';
 import {resolveAddonQuote} from '../addon-products/catalog';
 import {requireAddonCustomer} from '../addon-products/customer';
 import {requireCurrentConsents} from '../auth/consents';
@@ -48,10 +48,11 @@ function periodDue(period:any,at:Date){
 export function periodView(period:any,now:Date,orderStatus:string,financial=false,operational=false,pricing?:UsagePricing){
  const draw=drawUsageBoundary(period);
  const pause=draw?.pause;
+ const month=pricing?.monthlyMileageRule&&period.status==='SETTLED'?period.pricingSnapshot?.monthlyMileage:null;
  const missing=needsDrawClock(period)||isDrawRule(pricing?.policyVersion)&&!draw;
  const due=!missing&&periodDue(period,now),boundary=monthlyBoundary(period),active=!missing&&['ACTIVE','SETTLING'].includes(orderStatus);
  const fields=['id','orderId','sequence','serviceStageId','stageSequence','revision','startReadingKm','endReadingKm','usedKm','baseUsedKm','packUsedKm','excessKm','excessAmount','billId','readingId','reviewNote','settledAt','createdAt'] as const;
- return {...(boundary?{effectiveEndAt:new Date(boundary.end).toISOString()}:{}),...Object.fromEntries(fields.map(k=>[k,period[k]])) as Record<(typeof fields)[number],any>,...(pricing?usagePricingView(pricing):{}),...(pricing&&isQuarterlyPricing(pricing)?{isReadingOnly:true,settlementActionLabel:'冻结本月读数，季度统一结算'}:{}),startDate:day(period.startDate),endDate:day(period.endDate),effectiveEndDate:pause?shanghaiDay(new Date(pause.returnedAt)):day(period.effectiveEndDate),
+ return {...(month?{subscriptionMonth:month.subscriptionMonth,usedBeforeKm:month.usedBeforeKm,remainingMonthKm:month.remainingMonthKm}:{}),...(boundary?{effectiveEndAt:new Date(boundary.end).toISOString()}:{}),...Object.fromEntries(fields.map(k=>[k,period[k]])) as Record<(typeof fields)[number],any>,...(pricing?usagePricingView(pricing):{}),...(pricing&&isQuarterlyPricing(pricing)?{isReadingOnly:true,settlementActionLabel:'冻结本月读数，季度统一结算'}:{}),startDate:day(period.startDate),endDate:day(period.endDate),effectiveEndDate:pause?shanghaiDay(new Date(pause.returnedAt)):day(period.effectiveEndDate),
   ...(pause?{approvedDrawPause:true,contractBaseAllowanceKm:pricing?.baseAllowanceKm,baseAllowanceKm:pause.allowance}:{}),
   status:period.status==='OPEN'&&due?'AWAITING_READING':period.status,canSubmit:!(boundary&&boundary.start===boundary.end)&&['OPEN','AWAITING_READING'].includes(period.status)&&due&&active,canSettle:financial&&!missing&&!draw?.limited&&period.status==='READY'&&due&&active,canRequestEvidence:operational&&active&&!pause&&['READY','REVIEW_PENDING'].includes(period.status)};
 }
@@ -169,14 +170,19 @@ export class UsageService {
     ensure(!await tx.mileagePurchase.count({where:{accountId:account.id,status:'REFUND_PENDING'}}),409,'PACK_REFUND_PENDING','里程包退款待核实，额度已冻结，请先核对渠道退款结果');
     await voidUnpaidQuotes(tx,account.id,account.returnedOn?undefined:p.sequence);
     const quarterly=isQuarterlyPricing(pricing);if(quarterly)ensure(!await tx.mileagePurchase.count({where:{accountId:account.id,status:{notIn:['VOID','REFUNDED']}}}),409,'QUARTERLY_PACK_UNSUPPORTED','季度用量不能使用月度里程包');
-    const allowance=drawAllowance??await readSegmentPeriodAllowance(tx,p,pricing),used=segmented?segmented.used:p.endReadingKm!-start!,base=quarterly?0:Math.min(allowance,used);let rest=quarterly?0:used-base,packUsed=0;
+    const {allowanceKm:allowance,opening}=drawAllowance===undefined?await readSegmentMeter(tx,p,pricing):{allowanceKm:drawAllowance,opening:undefined};
+    const used=segmented?segmented.used:p.endReadingKm!-start!,base=quarterly?0:Math.min(allowance,used);let rest=quarterly?0:used-base,packUsed=0;
     const packs=quarterly||pricing.policyVersion===segmentedMonthlyVersion||isDrawRule(pricing.policyVersion)?[]:(await tx.mileagePurchase.findMany({where:{accountId:account.id,status:'ACTIVE',remainingKm:{gt:0},applicableFromSequence:{lte:p.sequence}},orderBy:[{paidAt:'asc'},{id:'asc'}]})).filter(pack=>packApplicableToPeriod(pack,p));
     for(const pack of packs){const take=Math.min(rest,pack.remainingKm);if(!take)continue;await tx.mileagePurchase.update({where:{id:pack.id},data:{remainingKm:{decrement:take}}});await tx.mileageLedger.create({data:{accountId:account.id,packId:pack.id,periodId:id,type:'CONSUME',deltaKm:-take,sourceKey:`period:${id}:pack:${pack.id}`}});rest-=take;packUsed+=take;}
+    // One subscription month may span multiple physical returns. Never bill prior excess again.
+    const monthlyMileage=opening?{...opening,remainingMonthKm:allowance-base}:null;
     const amount=usageExcessAmount(rest,pricing.excessPriceAmount);let billId:string|null=null;
-    if(amount){const bill=await tx.bill.create({data:{orderId:p.orderId,customerId:account.customerId,type:'MILEAGE_EXCESS',luxurySegmentId:p.luxurySegmentId,sequence:p.sequence,amount,dueDate:new Date(shanghaiDay(this.clock())),description:`第${p.sequence}订阅月：已核验${used}公里，基础${base}公里，加购${packUsed}公里，超额${rest}公里×${pricing.excessPriceAmount}分`,createdBy:actorId,evidenceFileIds:segmented?segmented.evidence:(await tx.mileage.findUniqueOrThrow({where:{id:p.readingId!}})).fileIds}});billId=bill.id;}
-    const settled=await tx.usagePeriod.update({where:{id},data:{status:'SETTLED',revision:{increment:1},startReadingKm:start,usedKm:used,baseUsedKm:base,packUsedKm:packUsed,excessKm:rest,excessAmount:amount,billId,settlementKey:input.idempotencyKey,settledAt:this.clock()}});
+    if(amount){const bill=await tx.bill.create({data:{orderId:p.orderId,customerId:account.customerId,type:'MILEAGE_EXCESS',luxurySegmentId:p.luxurySegmentId,sequence:p.sequence,amount,dueDate:new Date(shanghaiDay(this.clock())),description:monthlyMileage?
+     `第${monthlyMileage.subscriptionMonth}订阅月累计${monthlyMileage.usedBeforeKm+used}公里，本段新增超额${rest}公里×${pricing.excessPriceAmount}分`:
+     `第${p.sequence}订阅月：已核验${used}公里，基础${base}公里，加购${packUsed}公里，超额${rest}公里×${pricing.excessPriceAmount}分`,createdBy:actorId,evidenceFileIds:segmented?segmented.evidence:(await tx.mileage.findUniqueOrThrow({where:{id:p.readingId!}})).fileIds}});billId=bill.id;}
+    const settled=await tx.usagePeriod.update({where:{id},data:{...(monthlyMileage?{pricingSnapshot:{...p.pricingSnapshot as object,monthlyMileage}}:{}),status:'SETTLED',revision:{increment:1},startReadingKm:start,usedKm:used,baseUsedKm:base,packUsedKm:packUsed,excessKm:rest,excessAmount:amount,billId,settlementKey:input.idempotencyKey,settledAt:this.clock()}});
     if(!segmented&&p.account.order.status==='ACTIVE'){ensure(p.endReadingKm!==null,409,'MILEAGE_REGRESSION','月界读数缺失');const vehicle=await tx.vehicle.findUniqueOrThrow({where:{id:p.account.order.vehicleId}});ensure(vehicle.reservedOrderId===p.orderId&&vehicle.status==='IN_USE',409,'VEHICLE_OWNERSHIP','车辆已不属于当前订单');if(p.endReadingKm>vehicle.mileageKm)await tx.vehicle.update({where:{id:vehicle.id},data:{mileageKm:p.endReadingKm}});if(p.endReadingKm>p.account.order.confirmedMileageKm)await tx.order.update({where:{id:p.orderId},data:{confirmedMileageKm:p.endReadingKm}});}
-    await audit(tx,actorId,'SETTLE_USAGE_PERIOD','usage-periods',id,{usedKm:used,baseUsedKm:base,packUsedKm:packUsed,excessKm:rest,amount,billId,...(quarterly?{settlementScope:'QUARTER',evidenceFileIds:segmented?segmented.evidence:p.readingId?(await tx.mileage.findUniqueOrThrow({where:{id:p.readingId}})).fileIds:[]}:{}),...(gap?{noVehicleSource:gap}:{})});
+    await audit(tx,actorId,'SETTLE_USAGE_PERIOD','usage-periods',id,{...(monthlyMileage?{monthlyMileage}:{}),usedKm:used,baseUsedKm:base,packUsedKm:packUsed,excessKm:rest,amount,billId,...(quarterly?{settlementScope:'QUARTER',evidenceFileIds:segmented?segmented.evidence:p.readingId?(await tx.mileage.findUniqueOrThrow({where:{id:p.readingId}})).fileIds:[]}:{}),...(gap?{noVehicleSource:gap}:{})});
     if(quarterly)await settleQuarterIfReady(tx,p.account.order,account,pricing,this.clock(),actorId,input.idempotencyKey);
     await expireMonthlyPeriodPacks(tx,account,id);await expireRemainingPacks(tx,account);return periodView(settled,this.clock(),p.account.order.status,true,false,pricing);
   });}

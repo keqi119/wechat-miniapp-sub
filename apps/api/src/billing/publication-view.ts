@@ -21,6 +21,10 @@ const messages:Record<string,string>={
 
 /** Allowlisted, read-only administrative explanation. Never disclose internal exception details. */
 export async function billPublicationView(tx:any,bill:any,now=new Date(),enabled=process.env.BILL_AUTO_PUBLISH_ENABLED==='true'):Promise<BillPublication>{
+ if(bill.status==='PAID'&&bill.depositReturnText&&bill.depositReturnedAmount>0){
+  const mode=isAutomaticBill(bill.type)?'AUTOMATIC':'MANUAL';
+  return {mode,scheduledDate:null,state:'PUBLISHED',message:`${bill.depositReturnText}，已退 ¥${(bill.depositReturnedAmount/100).toFixed(2)}，无需再次支付。`,blockers:[]};
+ }
  if(!isAutomaticBill(bill.type))return{mode:'MANUAL',scheduledDate:null,state:'MANUAL',message:'按费用或权益对应流程办理。',blockers:[]};
  const scheduledDate=billAutoPublishOn(bill.dueDate),base={mode:'AUTOMATIC' as const,scheduledDate};
  if(['PENDING','PAID'].includes(bill.status))return{...base,state:'PUBLISHED',message:bill.status==='PAID'?'已支付':'已发布，等待客户支付。',blockers:[]};

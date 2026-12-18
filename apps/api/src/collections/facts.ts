@@ -1,3 +1,4 @@
+import {depositReturnProof,returnedDepositForBill} from '../billing/deposit-returns';
 import {appliedDepositForBill} from '../billing/deposit-applications';
 import {projectBillBalance} from '../billing/bill-balance';
 import {refundReceiptIdentity} from '../billing/refund-proof';
@@ -80,6 +81,11 @@ export function collectionBillFact(bill:CollectionBillSource,order:CollectionOrd
      if(refundAmountValid&&['PENDING_APPROVAL','PROCESSING','SUCCEEDED'].includes(refund.status))reserved+=BigInt(refund.amount);
      const r:any=refund;
      const proof=r.frozenProof??('succeededAt' in r?{identity:refundReceiptIdentity(r),conflict:!!r.duplicateReceipt}:undefined);
+     if(proof&&!r.frozenProof&&r.status==='SUCCEEDED'){
+      try{const release=depositReturnProof(bill,payment,r);if(release)proof.depositReturn=release;}
+      catch{proof.invalidDepositReturn=true;}
+     }
+     if(proof?.invalidDepositReturn)add('MONEY_INVALID');
      if(proof?.conflict)add('RECONCILIATION_REQUIRED');
      if(proof&&r.status==='SUCCEEDED'&&!proof.identity)add('RECEIPT_UNVERIFIED');
      const refundChannelId=nullableText(refund.providerRefundId);if(refundChannelId){if(refundChannelIds.has(refundChannelId))add('DUPLICATE_FACT');refundChannelIds.add(refundChannelId);}
@@ -97,7 +103,10 @@ export function collectionBillFact(bill:CollectionBillSource,order:CollectionOrd
  const credits=relief(bill.credits),adjustments=relief(bill.adjustments),hasRelief=!!(credits.length||adjustments.length);
  const hasSegmentFacts=bill.depositApplications!==undefined||bill.segmentReductions!==undefined;
  const depositApplications=ledgerSnapshot(bill.depositApplications,'deposit'),segmentReductions=ledgerSnapshot(bill.segmentReductions,'reduction');
- const hasSegmentRelief=!!(depositApplications?.length||segmentReductions?.length);
+ let depositReturnedAmount=0;
+ try{depositReturnedAmount=returnedDepositForBill({type:bill.type,payments:paymentSnapshots},true);}
+ catch{add('MONEY_INVALID');}
+ const hasSegmentRelief=!!(depositApplications?.length||segmentReductions?.length||depositReturnedAmount);
  let depositApplied=0,segmentReduction=0;
  if(hasSegmentFacts){
   if(!depositApplications||!segmentReductions)add('FACTS_INCOMPLETE');
@@ -111,7 +120,7 @@ export function collectionBillFact(bill:CollectionBillSource,order:CollectionOrd
  if(hasRelief||hasSegmentRelief){
   try{const sum=(rows:Relief[])=>rows.reduce((n,r)=>{if(!money(r.amount)||!r.amount||!identifier(r.lineId)||!identifier(r.id))throw Error();const released=(r.releases??[]).reduce((s,v)=>{if(!identifier(v.id)||v.creditId!==r.id||!identifier(v.lineId)||!money(v.amount)||!v.amount)throw Error();return s+v.amount;},0);
    if(released>r.amount||r.direction!==undefined&&![1,-1].includes(r.direction))throw Error();return n+(r.direction??1)*(r.amount-released);},0);
-   payable=projectBillBalance({grossAmount:bill.amount,netCashAppliedAmount:Number(retained),creditAmount:sum(credits),serviceReductionAmount:sum(adjustments)+segmentReduction,depositAppliedAmount:depositApplied}).payableAmount;
+   payable=projectBillBalance({grossAmount:bill.amount,netCashAppliedAmount:Number(retained),creditAmount:sum(credits),serviceReductionAmount:sum(adjustments)+segmentReduction,depositAppliedAmount:depositApplied,depositReturnedAmount}).payableAmount;
   }catch{add('MONEY_INVALID');}
  }
  if(amountsValid){
@@ -122,9 +131,10 @@ export function collectionBillFact(bill:CollectionBillSource,order:CollectionOrd
   else if(['DRAFT','REVIEWED'].includes(bill.status)&&(bill.paidAmount!==0||retained!==0n))add('RECEIPT_MISMATCH');
  }
  if(bill.exitFreeze)ensure(bill.type==='SUBSCRIPTION'&&bill.exitFreeze.exitFactId&&/^[a-f0-9]{64}$/.test(bill.exitFreeze.exitFactHash)&&Number.isSafeInteger(bill.exitFreeze.periodStartAt)&&Number.isSafeInteger(bill.exitFreeze.requestedAt)&&bill.exitFreeze.periodStartAt>=bill.exitFreeze.requestedAt,409,'COLLECTION_HISTORY_INVALID');
- const overdueDays=bill.status==='PENDING'&&!bill.exitFreeze?Math.max(0,(asOf-parseDay(dueDate))/DAY_MS):0,issues=[...blockers].sort() as CollectionBlocker[],outstandingAmount=issues.length?null:bill.status==='PENDING'?payable:0,confirmedOverdueAmount=outstandingAmount===null?null:overdueDays>0?outstandingAmount:0;
+ const closedDeposit=depositReturnedAmount>0&&payable===0&&bill.status==='PENDING';
+ const overdueDays=bill.status==='PENDING'&&!closedDeposit&&!bill.exitFreeze?Math.max(0,(asOf-parseDay(dueDate))/DAY_MS):0,issues=[...blockers].sort() as CollectionBlocker[],outstandingAmount=issues.length?null:bill.status==='PENDING'?payable:0,confirmedOverdueAmount=outstandingAmount===null?null:overdueDays>0?outstandingAmount:0;
  const sourceSnapshot:CollectionBillSnapshot={...(bill.exitFreeze?{exitFreeze:bill.exitFreeze}:{}),...(hasRelief?{adjustments,credits}:{}),...(hasSegmentFacts?{depositApplications,segmentReductions}:{}),version:hasSegmentFacts?3:hasRelief?2:1,policyVersion:COLLECTION_FACTS_VERSION,billId:bill.id,orderId:bill.orderId,customerId:bill.customerId,type:bill.type,status:bill.status,amount:frozenMoney(bill.amount),paidAmount:frozenMoney(bill.paidAmount),dueDate,payments:paymentSnapshots};
- return{billId:bill.id,orderId:bill.orderId,customerId:bill.customerId,type:bill.type,status:bill.status,amount:money(bill.amount)?bill.amount:null,paidAmount:money(bill.paidAmount)?bill.paidAmount:null,dueDate,overdueDays,level:collectionLevel(overdueDays),outstandingAmount,confirmedOverdueAmount,settled:issues.length===0&&['PAID','VOID'].includes(bill.status),blockers:issues,sourceSnapshot,sourceHash:canonicalHash(sourceSnapshot)};
+ return{billId:bill.id,orderId:bill.orderId,customerId:bill.customerId,type:bill.type,status:bill.status,amount:money(bill.amount)?bill.amount:null,paidAmount:money(bill.paidAmount)?bill.paidAmount:null,dueDate,overdueDays,level:collectionLevel(overdueDays),outstandingAmount,confirmedOverdueAmount,settled:issues.length===0&&(closedDeposit||['PAID','VOID'].includes(bill.status)),blockers:issues,sourceSnapshot,sourceHash:canonicalHash(sourceSnapshot)};
 }
 
 export function collectionSummary(order:CollectionOrderRef,bills:readonly CollectionBillSource[],asOfDate:string,linkedBillIds:readonly string[]=[]){

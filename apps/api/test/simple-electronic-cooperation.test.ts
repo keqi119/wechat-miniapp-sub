@@ -8,7 +8,7 @@ import {requireFrozenSimpleAgreement} from '../src/partners/simple-agreements';
 import {readRevenueRuleSnapshot} from '../src/partners/revenue-rules';
 import {snapshotLuxuryRevenueRule,requireFrozenLuxuryAgreement} from '../src/partners/luxury-authority';
 import {unbindPartnerVehicle} from '../src/partners/cooperation-exit';
-import {SimpleAgreementService,readSimpleAgreementSnapshot,readSimpleAgreementFile,readLuxuryAgreementSnapshot,historicalLuxuryWindow} from '../src/partners/simple-agreements';
+import {SimpleAgreementService,readSimpleAgreementSnapshot,readSimpleAgreementFile,readLuxuryAgreementSnapshot,readLuxuryReleaseAgreements,historicalLuxuryWindow} from '../src/partners/simple-agreements';
 import {cooperationContentHash,activateElectronicCooperation,assertElectronicCooperationCurrent,reconcileElectronicCooperation} from '../src/electronic-documents/cooperation';
 import PDFDocument from 'pdfkit';
 import {ContractPdfArtifactWriterService} from '../src/contract/contract-pdf-artifact-writer.service';
@@ -68,7 +68,8 @@ test('simple signing document preserves PNG originals and rejects unreadable or 
  const manifest={fileId:file.id,sha256:file.sha256,size:file.size,mimeType:file.mimeType,name:file.name};
  const source:any={kind:'COOPERATION',parties:[{role:'OWNER',partyId:f.owner.id,name:f.owner.name,subjectType:'ENTERPRISE',creditCode:'SYN000000000000001'},{role:'PLATFORM',partyId:'platform',name:'上海宁达信息科技有限公司',subjectType:'ENTERPRISE',creditCode:'SYN000000000000002'}],scope:{simpleCooperation:{partnerRateBps:0,sourceFiles:[manifest]},vehicleFacts:[{id:f.vehicle.id,vin:f.vehicle.vin,plateNumber:null}]}};
  const rendered=await renderSimpleCooperationDocument(db,source,'SYNTHETIC-PNG',1,'C:/Windows/Fonts/msyh.ttc'),pdf=await MergedPdf.load(rendered.buffer);assert.equal(pdf.getPageCount(),3);
- const names=pdf.catalog.lookup(PDFName.of('Names'),PDFDict).lookup(PDFName.of('EmbeddedFiles'),PDFDict).lookup(PDFName.of('Names'),PDFArray),stream=names.lookup(1,PDFDict).lookup(PDFName.of('EF'),PDFDict).lookup(PDFName.of('F'),PDFRawStream);
+ const names=pdf.catalog.lookup(PDFName.of('Names'),PDFDict).lookup(PDFName.of('EmbeddedFiles'),PDFDict).lookup(PDFName.of('Names'),PDFArray),stream=names.lookup(1,PDFDict).lookup(PDFName.of('EF'),PDFDict).lookup(PDFName.of('F'));
+ assert.ok(stream instanceof PDFRawStream);
  assert.deepEqual(Buffer.from(decodePDFRawStream(stream).decode()),png);
  const brokenBytes=Buffer.from('%PDF-1.7\nThis is deliberately not a readable PDF original.\n%%EOF'),bad=await controller.adminUpload({buffer:brokenBytes,size:brokenBytes.length,mimetype:'application/pdf',originalname:'synthetic-invalid.pdf'} as any,{admin:f.actor,body:{purpose:'contract'}}),badFile=await db.storedFile.findUniqueOrThrow({where:{id:bad.id}});
  source.scope.simpleCooperation.sourceFiles=[{fileId:badFile.id,sha256:badFile.sha256,size:badFile.size,mimeType:badFile.mimeType,name:badFile.name}];
@@ -177,7 +178,8 @@ for(const perCar of [false,true])test(perCar?'R4 合作双模式签署原件、�
   const sourceFile=await db.storedFile.findUniqueOrThrow({where:{id:archive.sourceFileId!}}),pdfBytes=await readFile(sourceFile.storagePath),pdf=await MergedPdf.load(pdfBytes);
   assert.equal(pdf.getPageCount(),scope.electronicDocument.pageCount);
   for(const role of ['OWNER','PLATFORM'])assert.equal(scope.electronicDocument.positions[role][0].pagenum,pdf.getPageCount()-1,'provider uses zero-based final-page positions');
-  const names=pdf.catalog.lookup(PDFName.of('Names'),PDFDict).lookup(PDFName.of('EmbeddedFiles'),PDFDict).lookup(PDFName.of('Names'),PDFArray),embedded=names.lookup(1,PDFDict).lookup(PDFName.of('EF'),PDFDict).lookup(PDFName.of('F'),PDFRawStream);
+  const names=pdf.catalog.lookup(PDFName.of('Names'),PDFDict).lookup(PDFName.of('EmbeddedFiles'),PDFDict).lookup(PDFName.of('Names'),PDFArray),embedded=names.lookup(1,PDFDict).lookup(PDFName.of('EF'),PDFDict).lookup(PDFName.of('F'));
+  assert.ok(embedded instanceof PDFRawStream);
   assert.deepEqual(Buffer.from(decodePDFRawStream(embedded).decode()),bytes,'the original PDF is also preserved byte-for-byte as an attachment');
   await mkdir('../../.runtime/simple-cooperation-review',{recursive:true});await writeFile(perCar?'../../.runtime/simple-cooperation-review/synthetic-luxury-terms.pdf':'../../.runtime/simple-cooperation-review/synthetic-cooperation-source.pdf',pdfBytes);
   assert.deepEqual(task.parties.map(p=>p.role).sort(),['OWNER','PLATFORM']);assert.equal(task.status,'PREPARED');
@@ -218,6 +220,14 @@ for(const perCar of [false,true])test(perCar?'R4 合作双模式签署原件、�
    assert.equal(await readLuxuryAgreementSnapshot(db,f.vehicle.id,{startsAt:new Date(+archivedAt-1),endsAt:contractEnd}),null);
    assert.equal((await readLuxuryAgreementSnapshot(db,f.vehicle.id,{startsAt:archivedAt,endsAt:contractEnd}))?.luxuryTerm?.termHash,a?.luxuryTerm?.termHash);
    assert.equal(await readLuxuryAgreementSnapshot(db,f.vehicle.id,{startsAt:archivedAt,endsAt:new Date(+contractEnd+1)}),null);
+   const vehicles=[f.vehicle.id,otherVehicle.id];
+   for(const [startsAt,endsAt] of [[archivedAt,contractEnd],[new Date(+archivedAt-1),contractEnd],[archivedAt,new Date(+contractEnd+1)]]){
+    const approved=await readLuxuryReleaseAgreements(db,vehicles,startsAt,endsAt);
+    for(const id of vehicles){
+     const direct=await readLuxuryAgreementSnapshot(db,id,{startsAt,endsAt});
+     assert.deepEqual(approved.get(id)??null,direct);
+    }
+   }
    assert.equal('monthlyAmountFen' in a!.luxuryTerm!,false);
    const ownerId=f.owner.id,preview=new SimplePartnerRevenueController(db);
    const req={admin:f.actor},ms=+archivedAt;

@@ -49,7 +49,9 @@ export async function activateLegalTemplate(tx:any,id:string,raw:unknown,actor:S
   if(v31){const parsed=validateV31Template(JSON.parse(document.content));ensure(document.type===v31TemplateType(parsed.kind),409,'V31_TEMPLATE_INVALID','正文类型不匹配');}
   const reviewed=reviewedMainCarDocument(document.type);
   if(reviewed&&([r4MileageType,r4SegmentType,r4ConfirmationType].includes(document.type)||document.title===reviewed.title)){
-   ensure(document.title===reviewed.title&&document.content===reviewed.content,409,'MAINCAR_R4_CHANGED',reviewed.code+' 与已确认 R4 正文不一致，请重新登记草稿');
+   const verified=document.title===reviewed.title&&(
+    document.content===reviewed.content||document.content===reviewedMainCarDocument(document.type,'R7')?.content);
+   ensure(verified,409,'MAINCAR_R4_CHANGED',reviewed.code+' 与审定的主驾正文不一致，请重新登记草稿');
   }
   const monthly=[monthlyMainCarDocumentType,currentMonthlyMainCarDocumentType,r4MileageType].includes(document.type),scene=[sceneDocumentType,currentSceneDocumentType,dailyRentSceneDocumentType].includes(document.type);
   let body=v31||document.type===schedulingType?'已核验完整结构化来源':document.content;if(!v31&&!scene&&!['usage-policy-v2','swap-credit-v2'].includes(document.type))try{const parsed=JSON.parse(body);if(typeof parsed?.body==='string')body=parsed.body;}catch{}

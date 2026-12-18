@@ -32,6 +32,60 @@ function fixture(){
  return{tx,vehicle,version,plan,listing,commands,audits,events,...facts,setStaff:(v:any)=>{current=v;}};
 }
 
+test('combined publication reuses evidence only within a transaction, rechecking bytes, condition and exact listing under lock',async()=>{
+ const {PublicationReview,requirePublicationReady}=await import('../src/vehicles/publish-readiness');
+ const f=fixture(),id=f.vehicle.id,review=new PublicationReview(f.tx);
+ let privacyReads=0,partnerScans=0,singleCarReads=0;
+ const read=f.tx.vehicle.findUnique;
+ f.tx.vehicle.findUnique=async(q:any)=>{singleCarReads++;return read(q);};
+ const readListings=f.tx.vehicleListing.findMany;
+ let separateListings=0;
+ f.tx.vehicleListing.findMany=async(q:any)=>{separateListings++;return readListings(q);};
+ f.tx.vehicle.findMany=async({select}:any)=>[{
+  ...f.vehicle,modelDefinition:{powertrainType:f.vehicle.powertrainType},assetProfile:f.asset,conditionAssessment:f.condition,
+  ...(select.listings?{listings:await readListings({where:{vehicleId:id}})}:{}),
+ }];
+ f.tx.vehicleInspectionFile={count:async()=>{privacyReads++;return 0;}};
+ const scan=f.tx.partnerAgreement.findMany;
+ f.tx.partnerAgreement.findMany=async(q:any)=>{partnerScans++;return scan(q);};
+ await review.loadCandidates([id,'different-vehicle']);
+ const preflight=()=>review.preflight(f.tx,id,now);
+ const publish=()=>requirePublicationReady(f.tx,id,f.listing.id,now,review);
+ assert.equal((await preflight()).ready,true);
+ assert.equal((await preflight()).ready,true);
+ assert.equal(singleCarReads,0,'preflight must use the grouped vehicle facts');
+ assert.equal(separateListings,0,'preflight must load candidate listings together');
+ assert.equal((await publish()).readiness.goodsId,f.listing.id);
+ assert.equal(singleCarReads,1,'the locked write must reload current vehicle facts');
+ assert.equal(separateListings,1,'the locked write must reload the selected listing');
+ assert.equal(privacyReads,1);
+ assert.equal(partnerScans,1);
+ const source=f.listing.productSourceHash;
+ f.listing.productSourceHash='changed';
+ await assert.rejects(publish,code('PUBLISH_REQUIREMENTS'));
+ f.listing.productSourceHash=source;
+ f.condition.fireDamage=null;
+ await assert.rejects(publish,code('PUBLISH_REQUIREMENTS'));
+ f.condition.fireDamage=false;
+ const digest=f.publicFile.sha256;
+ f.publicFile.sha256='0'.repeat(64);
+ await assert.rejects(publish,code('PUBLISH_REQUIREMENTS'));
+ f.publicFile.sha256=digest;
+ const later=fixture();
+ later.tx.vehicleInspectionFile={count:async()=>1};
+ assert.equal((await review.preflight(later.tx,id,now)).ready,false);
+ await assert.rejects(()=>requirePublicationReady(later.tx,id,later.listing.id,now,review),code('PUBLISH_REQUIREMENTS'));
+});
+
+test('an unsuccessful file-boundary read cannot become clearance on retry',async()=>{
+ const {PublicationReview}=await import('../src/vehicles/publish-readiness');
+ const f=fixture(),review=new PublicationReview(f.tx);
+ f.tx.electronicFileQuarantine={count:async()=>1};
+ const check=()=>review.preflight(f.tx,f.vehicle.id,now);
+ await assert.rejects(check,code('ELECTRONIC_QUARANTINE_PRIVATE'));
+ await assert.rejects(check,code('ELECTRONIC_QUARANTINE_PRIVATE'));
+});
+
 test('fixed six readiness checks use actual Shanghai publication date and allow complete draft slots',async()=>{
  const f=fixture(),r=await readiness(f);assert.equal(r.ready,true);assert.equal(r.publicationDate,'2026-11-04');assert.equal(r.vehicleRevision,3);assert.deepEqual(r.checks.map((c:any)=>c.key),['VEHICLE_INFO','PARTNER_INFO','PRODUCT','PHOTOS','BAAS','CONDITION']);assert.equal(r.checks[4].required,false);assert.equal(r.checks[4].passed,true);assert.equal(f.plan.active,false);assert.equal(f.listing.status,'DRAFT');
  const specific=await readiness(f,'goods');assert.equal(specific.goodsId,'goods');assert.equal(specific.goodsRevision,2);assert.equal(specific.ready,true);
@@ -77,6 +131,7 @@ test('goods publish rechecks all categories, freezes only true basic condition a
 
 test('existing miniapp report label/value and narrative expose true damage without a client source change',async()=>{
  const f=fixture();f.vehicle.catalogPublished=true;f.condition.fireDamage=true;await new GoodsService().publish(f.tx,actor,'goods',{revision:2,idempotencyKey:'publish-client-disclosure'});f.vehicle.status='PUBLISHED';f.vehicle.holdId='synthetic-held';
+ f.tx.luxuryPackageVersion={findMany:async()=>[]};
  f.tx.vehicle.findFirst=async()=>({...f.vehicle,plans:[{...f.plan,listing:f.listing,productVersion:f.version}]});
  const result=await new CatalogController(f.tx).vehicle(f.vehicle.id);
  assert.equal(result.report.items.find((row:any)=>row.label==='是否火烧')?.value,'是');assert.equal(result.report.items.find((row:any)=>row.label==='是否泡水')?.value,'否');assert.match(result.vehicle.conditionDisclosure,/火烧：是/);assert.equal(JSON.stringify(result).includes('assessedBy'),false);assert.equal(JSON.stringify(result).includes('operator'),false);

@@ -1,7 +1,8 @@
-import {r4MileageType,isR4Document,mainCarR4Documents} from './r4-documents';
+import {hasMainCarBundle,type MainCarEdition} from './document-edition';
+import {r4MileageType,reviewedPolicyRelease,mainCarDocuments} from './r4-documents';
 import {termMonthlyFeesInput,type TermMonthlyFees,termDepositAmountsInput,type TermDepositAmounts,validTermDeposits} from '../products/types';
 import {monthlyTermsText} from './monthly-terms';
-import {monthlyBillingPolicy,monthlyTermMonths} from './monthly-version';
+import {monthlyBillingPolicy,monthlyTermMonths,sharedMileageRule,monthlyExitRule} from './monthly-version';
 import {ensure} from '../common/errors';
 import {hash} from '../common/data';
 import {sameCatalogModel} from './catalog-name';
@@ -14,7 +15,7 @@ export {isSegmentedMainCar} from './segmented-policy';
 export const quarterDocumentType='usage-policy-luxury-maincar-quarter-v1';
 export const sceneDocumentType='luxury-scene-policy-v1';
 export const monthlyDocumentType=monthlyMainCarDocumentType;
-export const mainCarMileageDocumentType=(snapshot:any)=>snapshot?.documentRelease==='R4'?r4MileageType:isCurrentLuxuryCommercialPolicy(snapshot)?currentMonthlyMainCarDocumentType:isSegmentedMainCar(snapshot)?monthlyDocumentType:quarterDocumentType;
+export const mainCarMileageDocumentType=(snapshot:any)=>hasMainCarBundle(snapshot?.documentRelease)?r4MileageType:isCurrentLuxuryCommercialPolicy(snapshot)?currentMonthlyMainCarDocumentType:isSegmentedMainCar(snapshot)?monthlyDocumentType:quarterDocumentType;
 export const mainCarSceneDocumentType=(snapshot:any)=>mainCarScenePricingRule(snapshot)?dailyRentSceneDocumentType:isCurrentLuxuryCommercialPolicy(snapshot)?currentSceneDocumentType:sceneDocumentType;
 export function draftSceneDocumentType(docs:any[],id:string|undefined,current:boolean){
  if(!current)return sceneDocumentType;
@@ -61,8 +62,8 @@ export function buildMainCarSnapshot(row:any,product:any,docs:any[],modelSources
  const scenePolicyType=draftSceneDocumentType(docs,draft.scenePolicyDocumentId,current);
  const dailyRent=scenePolicyType===dailyRentSceneDocumentType;
  const r4=dailyRent&&docs.some(doc=>doc.id===draft.monthlyPolicyDocumentId&&doc.type===r4MileageType);
- if(r4)ensure(isR4Document(docs.find(doc=>doc.id===draft.monthlyPolicyDocumentId),'M03')&&
-  isR4Document(docs.find(doc=>doc.id===draft.scenePolicyDocumentId),'M04'),409,'MAINCAR_R4_CHANGED','请选择同版审定的 R4 里程与场景政策');
+ const documentRelease=r4?reviewedPolicyRelease(docs.find(doc=>doc.id===draft.monthlyPolicyDocumentId),
+  docs.find(doc=>doc.id===draft.scenePolicyDocumentId)):undefined;
  ensure(!current||segmented,409,'MAINCAR_PRODUCT_TERMS','当前商务规则仅适用于分段主驾产品');
  ensure(product.businessKind==='LUXURY_MAINCAR'&&(product.configurationVersion===undefined||[1,3].includes(product.configurationVersion)),409,'MAINCAR_PRODUCT_UNAPPROVED','主驾须使用对应独立业务产品配置');
  ensure(product.productVersionId===row.productVersionId&&product.minimumTermMonths===3&&(segmented?Number.isInteger(product.months)&&product.months>=3&&product.months<=12&&Number.isInteger(product.mileagePerMonthKm)&&product.mileagePerMonthKm>=0&&product.mileagePerMonthKm<=2147483647:product.months===3&&product.mileagePerMonthKm===1500),409,'MAINCAR_PRODUCT_TERMS','主驾产品期限或里程配置不完整');
@@ -74,7 +75,7 @@ export function buildMainCarSnapshot(row:any,product:any,docs:any[],modelSources
   ...(draft.stockMode?{stockMode:draft.stockMode}:{}),
   ...(segmented&&product.termDepositAmounts?{termDepositAmounts:termDepositAmountsInput.parse(product.termDepositAmounts)}:{}),
   ...(segmented&&product.termMonthlyFees?{termMonthlyFees:termMonthlyFeesInput.parse(product.termMonthlyFees)}:{}),
-  ...(r4?{documentRelease:'R4' as const}:{}),
+  ...(documentRelease?{documentRelease}:{}),
   schema:segmented?segmentedMainCarSchema:'LUXURY_MAINCAR_V1',offerId:row.offerId,offerVersionId:row.id,version:row.version,title:row.title,description:row.description,category:row.category,
   models,modelDefinitionIds:row.modelDefinitionIds,yearMin:row.yearMin,yearMax:row.yearMax,conditionStandard:row.conditionStandard,conditionLimits:draft.conditionLimits,specialRestrictions:draft.specialRestrictions,vehicleIds:row.vehicleIds,
   productVersionId:product.productVersionId,productHash:canonicalHash(product),monthlyFeeAmount:product.monthlyFeeAmount as number,months:segmented?product.months:3,depositKind:segmented&&!product.termDepositAmounts?'TWO_MONTHS':'FIXED',depositAmount:segmented?(product.termDepositAmounts?.[3]??product.monthlyFeeAmount*2):6000000,excessMileagePriceAmount:product.excessMileagePriceAmount as number,
@@ -86,7 +87,7 @@ export function buildMainCarSnapshot(row:any,product:any,docs:any[],modelSources
  };
  return {...data,snapshotHash:canonicalHash(data)};
 }
-export type MainCarSnapshot={stockMode?:'MODEL';termDepositAmounts?:TermDepositAmounts;termMonthlyFees?:TermMonthlyFees;billingPolicy?:typeof monthlyBillingPolicy;baseOfferSnapshotHash?:string;baseMonths?:number;firstMonthRentFen?:number;monthlyTermsText?:string;documentRelease?:'R4';schema:string;offerId:string;offerVersionId:string;version:number;title:string;description:string;category:string;models:ModelSource[];modelDefinitionIds:string[];yearMin:number;yearMax:number;conditionStandard:string;conditionLimits:{allowFireDamage:boolean;allowFloodDamage:boolean;allowStructuralDamage:boolean};specialRestrictions:string;vehicleIds:string[];productVersionId:string;productHash:string;monthlyFeeAmount:number;months:number;depositKind:string;depositAmount:number;excessMileagePriceAmount:number;scarceVehicle?:boolean;minimumTermMonths?:number;validityMonths?:number;minimumSegmentMonths?:number;segmentedPolicy?:(typeof dailyRentSegmentedCommercialPolicy|typeof segmentedCommercialPolicy|typeof legacySegmentedCommercialPolicy)&{scarceVehicle:boolean};mileagePolicy:{policyVersion:string;quarterMonths?:number;quarterAllowanceKm?:number;monthlyAllowanceKm?:number;document:{documentId:string;version:number;contentHash:string}};sceneModelDefinitionIds?:string[];sceneModels?:ModelSource[];scenePolicy:{policyVersion:string;document:{documentId:string;version:number;contentHash:string};pricingRule?:ScenePricingRule};snapshotHash:string};
+export type MainCarSnapshot={monthlyExitRule?:typeof monthlyExitRule;monthlyMileageRule?:typeof sharedMileageRule;initialActivationRule?:'AVAILABLE_WINDOW_V1';stockMode?:'MODEL';termDepositAmounts?:TermDepositAmounts;termMonthlyFees?:TermMonthlyFees;billingPolicy?:typeof monthlyBillingPolicy;baseOfferSnapshotHash?:string;baseMonths?:number;firstMonthRentFen?:number;monthlyTermsText?:string;documentRelease?:MainCarEdition;schema:string;offerId:string;offerVersionId:string;version:number;title:string;description:string;category:string;models:ModelSource[];modelDefinitionIds:string[];yearMin:number;yearMax:number;conditionStandard:string;conditionLimits:{allowFireDamage:boolean;allowFloodDamage:boolean;allowStructuralDamage:boolean};specialRestrictions:string;vehicleIds:string[];productVersionId:string;productHash:string;monthlyFeeAmount:number;months:number;depositKind:string;depositAmount:number;excessMileagePriceAmount:number;scarceVehicle?:boolean;minimumTermMonths?:number;validityMonths?:number;minimumSegmentMonths?:number;segmentedPolicy?:(typeof dailyRentSegmentedCommercialPolicy|typeof segmentedCommercialPolicy|typeof legacySegmentedCommercialPolicy)&{scarceVehicle:boolean};mileagePolicy:{policyVersion:string;quarterMonths?:number;quarterAllowanceKm?:number;monthlyAllowanceKm?:number;document:{documentId:string;version:number;contentHash:string}};sceneModelDefinitionIds?:string[];sceneModels?:ModelSource[];scenePolicy:{policyVersion:string;document:{documentId:string;version:number;contentHash:string};pricingRule?:ScenePricingRule};snapshotHash:string};
 /** Never mutate the price version or reuse a customer-selected period as an initial bill count. */
 export function freezeMonthlyApplication(base:MainCarSnapshot,months:number,expectedHash:string):MainCarSnapshot{
  const source=assertMainCarSnapshot(base),term=monthlyTermMonths(months);
@@ -95,7 +96,7 @@ export function freezeMonthlyApplication(base:MainCarSnapshot,months:number,expe
  const rate=source.termMonthlyFees?.[term];
  ensure(rate,409,'TERM_FEES_REQUIRED','本车型尚未发布周期月费，请稍后再试');
  const facts={...data,baseOfferSnapshotHash:snapshotHash,baseMonths:source.months,months:term,minimumSegmentMonths:0,
-  billingPolicy:monthlyBillingPolicy,monthlyFeeAmount:rate,depositAmount:source.termDepositAmounts?.[term]??2*rate,firstMonthRentFen:rate,monthlyTermsText:monthlyTermsText(term)};
+  monthlyExitRule,monthlyMileageRule:sharedMileageRule,initialActivationRule:'AVAILABLE_WINDOW_V1' as const,billingPolicy:monthlyBillingPolicy,monthlyFeeAmount:rate,depositAmount:source.termDepositAmounts?.[term]??2*rate,firstMonthRentFen:rate,monthlyTermsText:monthlyTermsText(term)};
  return {...facts,snapshotHash:canonicalHash(facts)};
 }
 export function assertMainCarSnapshot(snapshot:any):MainCarSnapshot{
@@ -110,9 +111,9 @@ export function assertMainCarSnapshot(snapshot:any):MainCarSnapshot{
   const fees=termMonthlyFeesInput.safeParse(data.termMonthlyFees);
   ensure(fees.success&&isSegmentedMainCar(data)&&(data.billingPolicy?data.monthlyFeeAmount===fees.data[data.months as 3|6|12]:data.months===3&&data.monthlyFeeAmount===fees.data[3]),409,'MAINCAR_SNAPSHOT_INVALID','请核对车型各订阅周期的月费');
  }
- if(data.billingPolicy!==undefined||data.baseOfferSnapshotHash!==undefined||data.monthlyTermsText!==undefined||data.firstMonthRentFen!==undefined||data.baseMonths!==undefined){
-  const {billingPolicy,baseOfferSnapshotHash,baseMonths,firstMonthRentFen,monthlyTermsText:terms,...original}=data;
-  ensure(billingPolicy===monthlyBillingPolicy&&isSegmentedMainCar(original)&&[3,6,12].includes(original.months)&&original.minimumSegmentMonths===0&&
+ if(data.monthlyExitRule!==undefined||data.monthlyMileageRule!==undefined||data.initialActivationRule!==undefined||data.billingPolicy!==undefined||data.baseOfferSnapshotHash!==undefined||data.monthlyTermsText!==undefined||data.firstMonthRentFen!==undefined||data.baseMonths!==undefined){
+  const {monthlyExitRule:exit,monthlyMileageRule,initialActivationRule,billingPolicy,baseOfferSnapshotHash,baseMonths,firstMonthRentFen,monthlyTermsText:terms,...original}=data;
+  ensure((exit===undefined||exit===monthlyExitRule&&monthlyMileageRule===sharedMileageRule)&&(monthlyMileageRule===undefined||monthlyMileageRule===sharedMileageRule)&&(initialActivationRule===undefined||initialActivationRule==='AVAILABLE_WINDOW_V1')&&billingPolicy===monthlyBillingPolicy&&isSegmentedMainCar(original)&&[3,6,12].includes(original.months)&&original.minimumSegmentMonths===0&&
     original.termMonthlyFees&&original.depositAmount===(original.termDepositAmounts?.[original.months as 3|6|12]??2*firstMonthRentFen)&&firstMonthRentFen===original.monthlyFeeAmount&&terms===monthlyTermsText(original.months)&&snapshotHash===canonicalHash(data),409,'MAINCAR_SNAPSHOT_INVALID','月付周期或签约条款已变化');
   assertMainCarSnapshot({...original,monthlyFeeAmount:original.termMonthlyFees[3],depositAmount:original.termDepositAmounts?.[3]??original.termMonthlyFees[3]*2,months:baseMonths,minimumSegmentMonths:1,snapshotHash:baseOfferSnapshotHash});
   return snapshot;
@@ -120,9 +121,9 @@ export function assertMainCarSnapshot(snapshot:any):MainCarSnapshot{
  const sceneIds=data.sceneModelDefinitionIds;
  const sceneModels=data.sceneModels;
  const pricingRule=mainCarScenePricingRule(data);
- if(data.documentRelease!==undefined)ensure(data.documentRelease==='R4'&&pricingRule&&
-  data.mileagePolicy?.document?.contentHash===hash(mainCarR4Documents.M03.content)&&
-  data.scenePolicy?.document?.contentHash===hash(mainCarR4Documents.M04.content),409,'MAINCAR_SNAPSHOT_INVALID','主驾文书版本与冻结规则不一致');
+ if(data.documentRelease!==undefined)ensure(hasMainCarBundle(data.documentRelease)&&pricingRule&&
+  data.mileagePolicy?.document?.contentHash===hash(mainCarDocuments(data.documentRelease).M03.content)&&
+  data.scenePolicy?.document?.contentHash===hash(mainCarDocuments(data.documentRelease).M04.content),409,'MAINCAR_SNAPSHOT_INVALID','主驾文书版本与冻结规则不一致');
  ensure(data.scenePolicy?.pricingRule===pricingRule,409,'MAINCAR_SNAPSHOT_INVALID','主驾场景冻结计价规则已变化');
  ensure(sceneIds===undefined?sceneModels===undefined:offerModelIds.safeParse(sceneIds).success&&Array.isArray(sceneModels)
    &&sceneIds.length===sceneModels.length&&sceneModels.every((model:ModelSource,index:number)=>validSceneModel(model)&&model.id===sceneIds[index]),

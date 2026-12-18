@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {currentMonthlyMainCarDocumentType,currentSceneDocumentType} from '../src/luxury-maincar/segmented-policy';
+import {sceneTemplateFor} from '../src/luxury-scenarios/scene-template';
 import {appId,mainCarCustomer,mainCarSources} from './maincar-request-fixture';
 import {command,JourneyHarness} from './seven-module-journey-fixtures';
 
 test('自动匹配只绑定已授权合格实车，首次联合发布按确认范围生效，既有停供与定价开关不变',
  {skip:process.env.NODE_ENV!=='test'},async()=>{
- const h=new JourneyHarness();
+ const h=new JourneyHarness({countQueries:true});
  const saved={
   WECHAT_MINIPROGRAM_APP_ID:process.env.WECHAT_MINIPROGRAM_APP_ID,
   WECHAT_ADDITIONAL_MINIPROGRAMS_JSON:process.env.WECHAT_ADDITIONAL_MINIPROGRAMS_JSON,
@@ -62,6 +63,14 @@ test('自动匹配只绑定已授权合格实车，首次联合发布按确认�
   await sceneInsurance(h,vehicle.id);
   const others=await Promise.all([add(),add(),add(),add()]);
   const [excluded,off,stopped]=[await add(),await add(),await add()];
+  // Give the selected cars distinct multi-image galleries. Binding checks must
+  // not fan out per photo, while each original still needs its own byte check.
+  for(const vehicleId of others){
+   const cover=(await h.db.vehicle.findUniqueOrThrow({where:{id:vehicleId}})).coverFileId!;
+   const gallery=[cover];
+   for(let i=0;i<3;i++)gallery.push((await h.proof(h.maker,'vehicle',true)).id);
+   await h.db.vehicle.update({where:{id:vehicleId},data:{mediaFileIds:gallery}});
+  }
   await h.db.vehicle.update({where:{id:off},data:{catalogPublished:false}});
   await h.publishGoods(stopped,stored.id);
   await h.db.vehicleListing.updateMany({where:{vehicleId:stopped,productVersionId:stored.id},data:{visible:false}});
@@ -71,7 +80,9 @@ test('自动匹配只绑定已授权合格实车，首次联合发布按确认�
   const before=await h.db.mainCarOfferVersion.findUniqueOrThrow({where:{id:live.id}});
   const original=await h.get(url);
   assert.deepEqual(original.vehicles.map((v:any)=>v.id),[vehicle.id]);
+  const startPreview=h.queryCount;
   const first=await plan();
+  const previewQueries=h.queryCount-startPreview;
   assert.equal(first.stockMode,'MODEL');
   const selected=[vehicle.id,...others].sort();
   assert.deepEqual(first.vehicles.map((v:any)=>v.id),selected,JSON.stringify(first.vehicles.map((v:any)=>v.blockers)));
@@ -82,14 +93,81 @@ test('自动匹配只绑定已授权合格实车，首次联合发布按确认�
   assert.equal(await h.db.vehicleListing.count({where:{productVersionId:next.id}}),0);
   const request=(preview:any)=>({...command(preview.revision),stockMode:'MODEL',planHash:preview.planHash});
   await h.reject(url,request(original),h.maker,'REVISION_CONFLICT');
+  // A partner available on the start date alone cannot cover a 30-day release.
+  const {agreementVersionId}=await h.db.partnerAgreementVehicle.findUniqueOrThrow({where:{vehicleId:others[0]}});
+  const agreement=await h.db.partnerAgreementVersion.findUniqueOrThrow({where:{id:agreementVersionId}});
+  const partial=new Date(Date.now()+14*86_400_000).toISOString().slice(0,10);
+  try{
+   await h.db.partnerAgreementVersion.update({where:{id:agreementVersionId},data:{validUntil:partial}});
+   const shorter=await plan();
+   assert.deepEqual(shorter.vehicles.map((v:any)=>v.id),selected.filter(id=>id!==others[0]));
+   assert.ok(shorter.skipped.some((v:any)=>v.id===others[0]&&v.blockers.some((b:any)=>b.code==='AUTHORITY')));
+   await h.reject(url,request(first),h.maker,'REVISION_CONFLICT');
+  }finally{
+   await h.db.partnerAgreementVersion.update({where:{id:agreementVersionId},data:{validUntil:agreement.validUntil}});
+  }
   await h.db.vehicle.update({where:{id:others[0]},data:{catalogPublished:false}});
   await h.reject(url,request(first),h.maker,'REVISION_CONFLICT');
   assert.equal(await h.db.vehicleListing.count({where:{productVersionId:next.id}}),0);
   await h.db.vehicle.update({where:{id:others[0]},data:{catalogPublished:true}});
+  // A new private reference between preview and submit must invalidate that preview.
+  const affected=others[1],gallery=(await h.db.vehicle.findUniqueOrThrow({where:{id:affected}})).mediaFileIds;
+  const fileId=gallery[2];
+  const prior=request(await plan());
+  const {sha256}=await h.db.storedFile.findUniqueOrThrow({where:{id:fileId}});
+  await h.db.vehicleInspectionFile.create({data:{vehicleId:others[1],fileId,sha256,uploadedBy:h.maker.id}});
+  await h.reject(url,prior,h.maker,'REVISION_CONFLICT');
+  const changed=await plan();
+  assert.deepEqual(changed.vehicles.map((v:any)=>v.id),selected.filter(id=>id!==others[1]));
+  assert.ok(changed.skipped.some((v:any)=>v.id===others[1]&&v.blockers.some((b:any)=>b.code==='PHOTOS')));
+  assert.equal(await h.db.vehicleListing.count({where:{productVersionId:next.id}}),0);
+  const fresh=await h.proof(h.maker,'vehicle',true);
+  await h.db.vehicle.update({where:{id:affected},data:{mediaFileIds:gallery.map(id=>id===fileId?fresh.id:id)}});
   const body=request(await plan());
-  const result=await h.post(url,body);
-  assert.deepEqual(await h.post(url,body),result);
-  assert.equal(result.stockCount,5);
+  const startRelease=h.queryCount;
+  const firstRelease=await h.post(url,body);
+  const releaseQueries=h.queryCount-startRelease;
+  assert.deepEqual(await h.post(url,body),firstRelease);
+  assert.equal(firstRelease.stockCount,5);
+  // The operator can still audit and replay the same full goods receipts.
+  const createdSlots=await h.db.vehicleListing.findMany({where:{productVersionId:next.id},select:{id:true,vehicleId:true,subscriptionPlanId:true}});
+  assert.equal(createdSlots.length,5);
+  const receipts=await h.db.productCommand.findMany({where:{actorId:h.maker.id,action:{in:['GOODS_CREATE','GOODS_PUBLISH']}}});
+  for(const entry of createdSlots){
+   const recorded=receipts.map(c=>c.resultSnapshot as any).filter(r=>r.id===entry.id);
+   assert.deepEqual(recorded.map(r=>r.status).sort(),['DRAFT','PUBLISHED']);
+   for(const item of recorded){
+    assert.equal(item.vehicle.id,entry.vehicleId);
+    assert.equal(item.productVersion.id,next.id);
+    assert.equal(item.subscriptionPlanId,entry.subscriptionPlanId);
+    assert.equal(item.plan.id,entry.subscriptionPlanId);
+    assert.equal(item.appDisplay.visible,item.status==='PUBLISHED');
+   }
+  }
+  const approved=await h.get(admin+'/'+firstRelease.id);
+  const frozen=await h.db.mainCarOfferVersion.findUniqueOrThrow({where:{id:firstRelease.id}});
+  const target=await h.db.modelDefinition.create({data:{brand:'合成',name:h.prefix+'范围',modelYear:2024}});
+  const scopeDraft=await h.post(admin+'/'+approved.id+'/scene-scope-drafts',{
+   ...command(approved.revision),productVersionId:next.id,mode:'SELECTED',sceneModelDefinitionIds:[target.id],
+  });
+  assert.equal(scopeDraft.policyDraft.stockMode,'MODEL');
+  assert.deepEqual(scopeDraft.vehicleIds,approved.vehicleIds);
+  const scopePlan=await plan();
+  assert.equal(scopePlan.append,false);
+  assert.equal(scopePlan.baseId,scopeDraft.id);
+  assert.equal(scopePlan.canPublish,true,JSON.stringify(scopePlan.blockers));
+  assert.deepEqual(scopePlan.sceneModelDefinitionIds,[target.id]);
+  assert.deepEqual(scopePlan.vehicles.map((car:any)=>car.id).sort(),selected);
+  const startScope=h.queryCount;
+  const result=await h.post(url,request(scopePlan));
+  const scopeQueries=h.queryCount-startScope;
+  // Fixed 8-car fixture, 5 eligible. Query budgets avoid machine-dependent timing assertions.
+  const counts={previewQueries,releaseQueries,scopeQueries};
+  assert.ok(Object.values(counts).every(n=>n>0)&&previewQueries<=320&&releaseQueries<=780&&scopeQueries<=560,
+   '5-car release query budget exceeded or counter disabled '+JSON.stringify(counts));
+  assert.equal(result.id,scopeDraft.id);
+  assert.equal(result.stockMode,'MODEL');assert.equal(result.stockCount,5);
+  assert.deepEqual(await h.db.mainCarOfferVersion.findUniqueOrThrow({where:{id:firstRelease.id}}),frozen);
   const row=await h.db.mainCarOfferVersion.findUniqueOrThrow({where:{id:result.id}});
   assert.deepEqual([...row.vehicleIds].sort(),selected);
   assert.equal((row.snapshot as any).stockMode,'MODEL');
@@ -102,15 +180,28 @@ test('自动匹配只绑定已授权合格实车，首次联合发布按确认�
   const old=await h.db.vehicleListing.findFirstOrThrow({where:{vehicleId:stopped,productVersionId:stored.id}});
   assert.equal(old.visible,false);
   const customer=await mainCarCustomer(h,'主驾测试');
-  const list=await h.get(publicPath.slice(0,-1),customer);
-  assert.equal(list.items.filter((item:any)=>item.id===result.id).length,1);
-  assert.equal(list.items.some((item:any)=>item.id===live.id),false);
+  // Independently recommended items can fill the first unfiltered page.
+  // The model filter must expose this offer exactly once, with neither prior version.
+  const forModel='modelDefinitionId='+encodeURIComponent(offer.modelDefinitionIds[0]);
+  const list=await h.get(publicPath.slice(0,-1)+'?'+forModel,customer);
+  assert.equal(list.total,1);
+  assert.deepEqual(list.items.map((item:any)=>item.id),[result.id]);
+  assert.deepEqual(list.items[0].sceneModels.map((item:any)=>item.id),[target.id]);
   assert.doesNotMatch(JSON.stringify(list),/vehicleIds|ownerId|plateNumber|stockMode/);
   // The same offer can take a newly authorized car without changing its published
   // vehicle list or monthly terms. Neither a read nor a failed allocation writes a plan.
   await h.db.vehicle.updateMany({where:{id:{in:selected}},data:{catalogPublished:false}});
   const publicOffer=()=>h.get(publicPath+result.id,customer);
   assert.equal((await publicOffer()).canApply,false);
+  const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+  const checkDay=async(date=today)=>{
+   const path=publicPath+result.id+'/first-use-availability?requestedStartDate='+date+'&offerSnapshotHash='+(row.snapshot as any).snapshotHash;
+   const reply=await h.get(path,customer);
+   assert.deepEqual(Object.keys(reply).sort(),['available','offerSnapshotHash','offerVersionId','requestedStartDate']);
+   return reply.available;
+  };
+  assert.equal(list.items[0].firstUseDateCheck,true);
+  assert.equal(await checkDay(),false);
   const later=await add();
   // Shared supply for a matching car is an explicit staff decision, never
   // the side effect of a vehicle edit or an inventory read.
@@ -156,9 +247,11 @@ test('自动匹配只绑定已授权合格实车，首次联合发布按确认�
   assert.deepEqual(joined.current,[]);
   const catalog=await publicOffer();
   assert.equal(catalog.canApply,true);
+  assert.equal(catalog.firstUseDateCheck,true);
+  assert.equal(await checkDay(),true);
   assert.equal(catalog.snapshotHash,(row.snapshot as any).snapshotHash);
   assert.equal(catalog.availableVehicleIds,undefined);
-  const staff=async()=>(await h.get(admin+'?status=PUBLISHED')).items.find((o:any)=>o.id===result.id);
+  const staff=async()=>(await h.get(admin+'?status=PUBLISHED&'+forModel)).items.find((o:any)=>o.id===result.id);
   assert.deepEqual((await staff()).availableVehicleIds,[later]);
   const listings=()=>h.db.vehicleListing.count({where:{vehicleId:later}});
   assert.equal(await listings(),0);
@@ -181,7 +274,20 @@ test('自动匹配只绑定已授权合格实车，首次联合发布按确认�
   assert.deepEqual(await available({...snapshot,productHash:'mismatch'}),[]);
   await book();
   await assert.rejects(()=>lock(false));
-  assert.deepEqual((await lock(true)).candidates.map(c=>c.vehicleId),[later]);
+  // A clean test database has no pre-existing scene signing template. Seed
+  // only this fixture, without depending on another journey having run first.
+  const type=sceneTemplateFor(snapshot);
+  const previousScene=await h.db.legalDocument.aggregate({where:{type},_max:{version:true}});
+  const template=await h.db.legalDocument.create({data:{
+   type,title:'合成换用模板',version:(previousScene._max.version??0)+1,status:'PUBLISHED',
+   confirmedBy:h.reviewer.id,confirmedAt:new Date(),publishedAt:new Date(),
+   content:JSON.stringify({schema:type,body:'仅供隔离核对',requiredSigners:['CUSTOMER','MAIN_OWNER','SCENE_OWNER','PLATFORM']})
+  }});
+  try{
+   assert.deepEqual((await lock(true)).candidates.map(c=>c.vehicleId),[later]);
+  }finally{
+   await h.db.legalDocument.delete({where:{id:template.id}});
+  }
   const stockPath='/admin/luxury/scene-stock?modelIds='+offer.modelDefinitionIds[0]+'&startDate='+range.fromDate+'&days=3';
   const readStock=()=>h.get(stockPath);
   assert.equal((await h.raw(stockPath,undefined,h.finance)).status,403);
@@ -198,6 +304,8 @@ test('自动匹配只绑定已授权合格实车，首次联合发布按确认�
   const insurance=await h.db.insurancePolicyVersion.findFirstOrThrow({where:{vehicleIds:{has:later}}});
   const changeEnd=(endAt:Date)=>h.db.insurancePolicyVersion.update({where:{id:insurance.id},data:{endAt}});
   await changeEnd(endAt);
+  // Suitable for the short scene below, not for the full initial paid period.
+  assert.equal(await checkDay(),false);
   const forecast=()=>h.db.$transaction(tx=>readSceneInventory(tx,snapshot,range));
   assert.deepEqual((await forecast()).days.map(d=>d.availableVehicleCount),[1,1,1,0]);
   await book();
@@ -260,6 +368,19 @@ test('自动匹配只绑定已授权合格实车，首次联合发布按确认�
   const quote=await h.get('/admin/applications/'+application.id+'/final-plan-defaults');
   assert.equal(quote.source.productVersionId,next.id);
   assert.equal(quote.values.monthlyFeeAmount,nextRates[6]);assert.equal(quote.values.depositAmount,termDepositAmounts[6]);
+  // The real first car was admitted after this customer's offer was published.
+  // Quoting works only if the same person can still reach the application.
+  const appPath='/customer/applications/'+application.id,recordPath='/customer/records/applications/'+application.id;
+  const direct=await h.get(appPath,customer);
+  assert.equal(direct.id,application.id);
+  assert.equal((await h.get(recordPath,customer)).id,application.id);
+  const mine=await h.get('/customer/records/applications',customer);
+  assert.equal(mine.items.filter((item:any)=>item.id===application.id).length,1);
+  assert.equal((await h.get('/customer/dashboard',customer)).application?.id,application.id);
+  const stranger=await mainCarCustomer(h,'另外一位客户');
+  await h.reject(appPath,undefined,stranger,'NOT_FOUND');
+  await h.reject(recordPath,undefined,stranger,'NOT_FOUND');
+  assert.ok(!(await h.get('/customer/records/applications',stranger)).items.some((item:any)=>item.id===application.id));
   assert.equal((await publicOffer()).canApply,false);
   assert.deepEqual(await h.db.mainCarOfferVersion.findUniqueOrThrow({where:{id:result.id}}),row);
   assert.equal(h.externalCalls+h.payment.providerCalls+h.esignCalls+h.realSmsSends,0);

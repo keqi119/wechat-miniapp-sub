@@ -110,8 +110,9 @@ export function SourceEditor({execute,locked,prior,onDirty,inline}:{inline?:Desk
  {competing?<p>此车型已有定价。<a href={'#luxury-product-workbench?'+new URLSearchParams({record:competing.productId,view:'new-version'})}>打开原定价产品追加版本</a></p>:null}
  {siblings.length>0?<fieldset><legend>同时适用的年款</legend>{siblings.map(m=><label key={m.id}><input type="checkbox" checked={otherYears.includes(m.id)} onChange={e=>setOtherYears(e.target.checked?[...otherYears,m.id]:otherYears.filter(id=>id!==m.id))}/>{m.modelYear} 款</label>)}<small>只调整定价适用年款。对客商品的承诺年款及实车范围请在「履约与换用」核对。</small></fieldset>:null}
  <label>预约分类<select aria-label="预约分类" name="scarcity" required defaultValue={previous?.scarceVehicle===true?'scarce':previous?.scarceVehicle===false?'normal':''}>
-  <option value="">请选择预约分类</option><option value="normal">普通车型 · 至少提前 3 个工作日</option><option value="scarce">稀缺车型 · 至少提前 7 个自然日</option>
+  <option value="">请选择预约分类</option><option value="normal">普通车型 · 恢复或换用至少提前 3 个工作日</option><option value="scarce">稀缺车型 · 恢复或换用至少提前 7 个自然日</option>
  </select></label>
+ <p className="lt-source-note">首次启用时，所选车型在起租日及履约期间有合格档期且可安排交付，可选今天或之后的日期。提交申请不锁车，不承诺交付。</p>
  {previous?.scarceVehicle==null&&prior?.suggestedScarcity!==undefined?<p>历史商品标记为{prior.suggestedScarcity?'稀缺':'普通'}车型，请核对本版分类。</p>:null}
  {previous&&!previous.termMonthlyFees&&initial.length>1?<p className="lt-source-note">已带入各周期最近发布的月费。请核对三档金额，再保存为统一定价。</p>:null}
  <fieldset className="luxury-term-pricing"><legend>订阅月费与履约保证金</legend>
@@ -142,8 +143,8 @@ export function SourceEditor({execute,locked,prior,onDirty,inline}:{inline?:Desk
   </div>}</fieldset>}</form>;
 }
 
-export async function mainCarProductVersions(){
- const products=await directory<{id:string;versions:Product[];currentPricingVersionId?:string|null;luxuryPricingModelId?:string|null}>('/admin/products?businessKind=LUXURY_MAINCAR','products.read');
+export async function mainCarProductVersions(signal?:AbortSignal){
+ const products=await directory<{id:string;versions:Product[];currentPricingVersionId?:string|null;luxuryPricingModelId?:string|null}>('/admin/products?businessKind=LUXURY_MAINCAR','products.read',signal);
  for(const product of products){
   if(!product.versions.length||product.versions.some(v=>v.businessKind!=='LUXURY_MAINCAR'||v.productId!==product.id))throw Error('主驾来源产品目录与当前业务不一致，请重新读取。');
  }
@@ -277,12 +278,12 @@ function OfferDraftForm({prior,execute,locked,productId,sourceVersionId,data,upg
  })}</ul></div>}
  <fieldset><legend>允许的车况记录</legend>{(Object.keys(limits) as (keyof Limits)[]).map(key=><label key={key}><input type="checkbox" name={key} defaultChecked={prior?.policyDraft.conditionLimits?.[key]}/>{limits[key]}</label>)}</fieldset>
  <Inputs name="restrictions" label="特殊限制说明" value={prior?.policyDraft.specialRestrictions}/>
- {fixed?<p>预约分类随定价 · {source?.scarceVehicle?'稀缺车型，至少提前 7 个自然日':'普通车型，至少提前 3 个工作日'}</p>:null}
+ {fixed?<p>首次启用时，所选车型在起租日及履约期间有合格档期且可安排交付，可选今天或之后的日期。预约分类随定价 · {source?.scarceVehicle?'稀缺车型，恢复或换用至少提前 7 个自然日':'普通车型，恢复或换用至少提前 3 个工作日'}</p>:null}
  <SceneScopeEditor mode={sceneMode} setMode={setSceneMode} selected={sceneModels} setSelected={setSceneModels} models={data.models} published={data.publishedSceneModels}/>
  {source?.configurationVersion===3?<SegmentedPolicyFields docs={data.docs} prior={prior} upgrade={upgradeDaily}/>:<>
   <PolicySelect kind="quarter" docs={data.docs} initial={prior?.policyDraft.quarterPolicyDocumentId}/>
   <PolicySelect kind="scene" docs={data.docs} initial={prior?.policyDraft.scenePolicyDocumentId}/>
  </>}
- <p>每辆所选实车都须核对合作协议、车况和与定价版本对应的履约方案。保存草稿后可查看逐车缺项。</p>
- <button className="button primary" disabled={!source||!chosen.length||unavailableCars.length>0||!readySceneScope}>保存商品草稿</button></fieldset></form>;
+ <p>{source?.termMonthlyFees?'已勾选 '+cars.length+' 台。'+(cars.length?'保存后核对车辆授权、车况、保险和档期，确认发布时自动关联定价，无需逐车上架。':'请至少勾选一台履约实车。'):'每辆所选实车都须核对合作协议、车况和与定价版本对应的履约方案。保存草稿后可查看逐车缺项。'}</p>
+ <button className="button primary" disabled={!source||!chosen.length||!!source.termMonthlyFees&&!cars.length||unavailableCars.length>0||!readySceneScope}>保存商品草稿</button></fieldset></form>;
 }

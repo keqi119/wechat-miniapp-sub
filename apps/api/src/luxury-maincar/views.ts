@@ -3,6 +3,7 @@ import {readMainCarReadiness} from './readiness';
 import {applicationInclude,applicationView} from '../applications/applications';
 import {assertMainCarSnapshot,MainCarSnapshot,isSegmentedMainCar} from './policy';
 import {monthlyBillingPolicy} from './monthly-version';
+import type {ApplicationContext} from './application-check';
 import {ensure} from '../common/errors';
 import {sceneDailyRentCatalogPrice} from '../luxury-scenarios/pricing';
 
@@ -22,20 +23,28 @@ export function catalogSnapshot(row:any){
   throw error;
  }
 }
-export function offerDto(row:any,ready:boolean,staff=false){
+export function offerDto(row:any,ready:boolean,staff=false,sourceReady=ready,context?:ApplicationContext){
  const snapshot=catalogSnapshot(row);
  if(!staff)ensure(snapshot,404,'NOT_FOUND','商品不存在');
  const base={id:row.id,offerId:row.offerId,version:row.version,revision:row.revision,status:row.status,title:row.title,description:row.description,category:row.category,
   modelDefinitionIds:row.modelDefinitionIds,yearMin:row.yearMin,yearMax:row.yearMax,conditionStandard:row.conditionStandard,canApply:ready,
   applicationReadiness:{ready,blockers:ready?[]:[{code:'MAINCAR_OFFER_UNAVAILABLE',message:'当前无可申请的已核定车源'}]},orderReadiness:mainCarOrderReadiness};
- return {...base,...(!staff&&snapshot?.termMonthlyFees&&isSegmentedMainCar(snapshot)?{applicationBillingPolicy:monthlyBillingPolicy}:{}),...(snapshot?customerOfferSnapshot(snapshot):{}),...(staff?{productVersionId:row.productVersionId,vehicleIds:row.vehicleIds,policyDraft:row.policyDraft,publishedAt:row.publishedAt}: {})};
+ const billingPolicy=snapshot?.termMonthlyFees&&isSegmentedMainCar(snapshot)?monthlyBillingPolicy:null;
+ const applicationCheck=staff&&context?{...context,billingPolicy,sourceReady}:undefined;
+ return {...base,...(!staff&&billingPolicy?{applicationBillingPolicy:billingPolicy,...(sourceReady?{firstUseDateCheck:true}:{})}:{}),
+  ...(applicationCheck?{applicationCheck}:{}),...(snapshot?customerOfferSnapshot(snapshot):{}),
+  ...(staff?{productVersionId:row.productVersionId,vehicleIds:row.vehicleIds,policyDraft:row.policyDraft,publishedAt:row.publishedAt}: {})};
 }
 export async function requestDto(tx:any,row:any,staff=false){
  const snapshot=assertMainCarSnapshot(row.offerSnapshot);
  const source=row.applicationId?await tx.application.findFirst({where:{id:row.applicationId,customerId:row.customerId,businessKind:'LUXURY_MAINCAR',originAppId:row.originAppId},include:applicationInclude}):null;
  ensure(!row.applicationId||source&&assertMainCarSnapshot(source.mainCarSnapshot).snapshotHash===snapshot.snapshotHash,409,'MAINCAR_APPLICATION_SOURCE','关联申请来源已变化');
  if(isSegmentedMainCar(snapshot))ensure(Number.isInteger(row.requestedMonths)&&row.requestedMonths>=1&&(snapshot.billingPolicy?row.requestedMonths===snapshot.months:row.requestedMonths<=snapshot.months)&&(!source||source.mainCarRequestedMonths===row.requestedMonths),409,'MAINCAR_APPLICATION_SOURCE','首段启用月数与申请不一致');
- const orderReadiness=await readMainCarReadiness(tx,{mainCarSnapshot:snapshot,application:source,plan:source?.finalPlans[0]});
+ // Readiness is for creating an order. A confirmed application must not be
+ // re-evaluated against today's templates, transaction switch or released hold.
+ const orderReadiness=source?.order
+  ?{ready:false,blockers:[{code:'MAINCAR_ORDER_CREATED',message:'本申请已生成订单，后续进度请查看订阅订单。'}]}
+  :await readMainCarReadiness(tx,{mainCarSnapshot:snapshot,application:source,plan:source?.finalPlans[0]});
  const view=source?applicationView(source,staff):null;
  const application=view?{id:view.id,status:view.status,revision:view.revision,statusText:view.statusText,vehicle:view.vehicle,order:view.order,finalPlan:view.finalPlan}:null;
  return {id:row.id,status:row.status,revision:row.revision,requestedStartDate:row.requestedStartDate,...(isSegmentedMainCar(snapshot)?{requestedMonths:row.requestedMonths}:{}),offerSnapshot:customerOfferSnapshot(snapshot),applicationId:row.applicationId,

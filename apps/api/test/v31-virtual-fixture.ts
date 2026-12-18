@@ -34,7 +34,13 @@ export async function seedVirtualEnterpriseProof(h:JourneyHarness,ownerId:string
 }
 export async function finishVirtualTask(h:JourneyHarness,task:any,actors:any[]){
  const signed=new Set<string>();const provider:any={upload:async()=>({evidenceHash:'a'.repeat(64)}),manualUrl:async()=>({url:'https://synthetic.invalid/'}),querySigner:async(_d:any,p:any)=>({...syntheticSigningTime(new Date()),status:signed.has(p.transactionId)?'SIGNED':'ABSENT',evidenceHash:'b'.repeat(64)}),fileContract:async()=>({evidenceHash:'c'.repeat(64)}),downloadFinal:async()=>({bytes:Buffer.from('%PDF-1.7\nSynthetic virtual proof '+randomUUID()+'\n%%EOF')}),verifyFinalFile:async(t:any,b:Buffer)=>syntheticFinalVerification(t,createHash('sha256').update(b).digest('hex'))};
- const service=new ElectronicDocumentService(h.db,provider,new ContractPdfArtifactWriterService(h.db),{afterArchive:async(tx:any,t:any)=>t.kind==='EARLY_TERMINATION'?(await import('../src/orders/termination')).activateTermination06(tx,t):t.kind==='VEHICLE_SWAP'?(await import('../src/vehicle-changes/electronic-archive')).activateElectronicSwap(tx,t):t.kind==='COOPERATION_GRANT'?archiveSealGrant(tx,t):t.kind==='COOPERATION'?activateElectronicCooperation(tx,t):activateElectronicSubscription(tx,t)});
+ const service=new ElectronicDocumentService(h.db,provider,new ContractPdfArtifactWriterService(h.db),{afterArchive:async(tx:any,t:any)=>{
+  if(t.kind==='EARLY_TERMINATION')await (await import('../src/orders/termination')).activateTermination06(tx,t);
+  else if(t.kind==='VEHICLE_SWAP')await (await import('../src/vehicle-changes/electronic-archive')).activateElectronicSwap(tx,t);
+  else if(t.kind==='COOPERATION_GRANT')await archiveSealGrant(tx,t);
+  else if(t.kind==='COOPERATION')await activateElectronicCooperation(tx,t);
+  else await activateElectronicSubscription(tx,t);
+ }});
  const command=(revision:number)=>({revision,idempotencyKey:randomUUID()});let current=await h.db.electronicSigningTask.findUniqueOrThrow({where:{id:task.id}});
  await service.start({kind:'ADMIN',id:h.reviewer.id},task.id,command(current.revision));
  for(const actor of actors){current=await h.db.electronicSigningTask.findUniqueOrThrow({where:{id:task.id}});await service.sign(actor,task.id,{...command(current.revision),sourceSha256:task.sourceSha256,accepted:true});const party=await h.db.electronicSigningParty.findFirstOrThrow({where:{taskId:task.id,subjectId:actor.kind==='CUSTOMER'?actor.id:actor.ownerId}});signed.add(party.transactionId);current=await h.db.electronicSigningTask.findUniqueOrThrow({where:{id:task.id}});await service.sync(actor,task.id,command(current.revision));}

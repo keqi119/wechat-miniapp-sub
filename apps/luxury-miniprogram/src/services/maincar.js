@@ -1,3 +1,4 @@
+const {requiresMainCarDisclosure}=require('../utils/quote-disclosure');
 const { catalogCoverUrl } = require('./luxury-media');
 const {publishedAlbum}=require('./product-album');
 const offers = '/public/luxury/maincar-offers';
@@ -75,7 +76,7 @@ function snapshot(s) {
   check(s.scenePolicy.pricingRule==null||(currentCommercial&&s.scenePolicy.pricingRule==='SCENE_DAILY_RENT_V1'));
   check(Number.isInteger(s.yearMin) && Number.isInteger(s.yearMax) && s.yearMin>=1900 && s.yearMax<=2100 && Array.isArray(s.models) && s.models.length>0 && Array.isArray(s.modelDefinitionIds) && s.modelDefinitionIds.length===s.models.length);
   check(new Set(s.modelDefinitionIds).size===s.models.length && s.models.every((m,i)=>hasText(m?.id) && m.id===s.modelDefinitionIds[i] && hasText(m.brand) && hasText(m.name) && m.brand===s.models[0].brand && m.name===s.models[0].name && Number.isInteger(m.modelYear) && m.modelYear>=s.yearMin && m.modelYear<=s.yearMax));
-  const r4=s.documentRelease==='R4';
+  const r4=requiresMainCarDisclosure(s.documentRelease);
   check(!r4||currentCommercial&&s.scenePolicy.pricingRule==='SCENE_DAILY_RENT_V1');
   return {...s,segmented,termPrices,lowestMonthlyFeeText:termPrices[2]?.monthlyFeeText||money(s.monthlyFeeAmount),currentCommercial,sceneScopeText:sceneScope(s),restorationText:currentCommercial?'主驾恢复时限7个自然日，国家公布放假期间暂停计时，普通周末计入；无车租费及低价代步差价按实际核退。':'主驾恢复保障按本单签约规则执行。',incidentText:currentCommercial?'有责事故按车辆定损金额的30%核定加速折旧费；全损按同一比例核定重置损失，两项不重复。线下核定后展示账单供支付。':'',breachText:currentCommercial?'严重违约责任以本单签署的合同为准。':'',termText:monthly?'每月30天 · 按月先付 · 首次交车起12个月内使用 · 最低付费3个月':segmented?'12个月内分段使用 · 最低付费3个月':s.months+'个月订阅',depositLabel:'履约保证金',mileageText:segmented?'每服务月 '+s.mileagePolicy.monthlyAllowanceKm+' 公里，不结转':'每3个月 4500公里',modelText:s.models[0].brand+' '+s.models[0].name,categoryText:s.category==='BUSINESS'?'商务':'性能',monthlyFeeText:money(s.monthlyFeeAmount),depositText:money(s.depositAmount),excessText:money(s.excessMileagePriceAmount),yearsText:s.models.map(m=>m.modelYear+' 款').join('、')};
 }
@@ -105,8 +106,9 @@ function offerView(row, apiBase) {
   const sceneScopeText=terms.sceneModels?.length?terms.sceneModels.map(m=>[m.brand,displayName(m),m.modelYear?m.modelYear+'款':''].filter(Boolean).join(' ')).join('、'):terms.sceneScopeText;
   // Offer descriptions apply to a new subscription, even when stock still uses a V2 source snapshot.
   const breachText='经核实违约事实并履行合同约定的程序，认定构成严重违约的，按合同载明的金额一次性扣收全部履约保证金，不予返还。同一损失或同一未履行部分不重复收取。';
+  const monthlyApplication=terms.segmented&&terms.termPrices.length===3&&row.applicationBillingPolicy===monthlyPolicy;
   const termPrices=displayPrices(row,terms),lowest=termPrices[termPrices.length-1];
-  return {...terms,termPrices,hasPriceRange:termPrices.length>1,lowestFeeFen:lowest?.monthlyFeeAmount??terms.monthlyFeeAmount,lowestMonthlyFeeText:lowest?.monthlyFeeText??terms.monthlyFeeText,title,breachText,modelText:first.brand+' '+label,sceneScopeText,...(album?{album}:{}),monthlyApplication:terms.segmented&&terms.termPrices.length===3&&row.applicationBillingPolicy===monthlyPolicy,applicationReadiness:customerReadiness(row.applicationReadiness),orderReadiness:customerReadiness(row.orderReadiness),
+  return {...terms,termPrices,hasPriceRange:termPrices.length>1,lowestFeeFen:lowest?.monthlyFeeAmount??terms.monthlyFeeAmount,lowestMonthlyFeeText:lowest?.monthlyFeeText??terms.monthlyFeeText,title,breachText,modelText:first.brand+' '+label,sceneScopeText,...(album?{album}:{}),monthlyApplication,firstUseDateCheck:monthlyApplication&&row.firstUseDateCheck===true,applicationReadiness:customerReadiness(row.applicationReadiness),orderReadiness:customerReadiness(row.orderReadiness),
     coverImageUrl:catalogCoverUrl(row.coverImageUrl,apiBase),sceneDailyRentText:row.sceneDailyRentFen==null?'':money(row.sceneDailyRentFen),sceneModelCards};
 }
 function requestView(row) {
@@ -180,6 +182,12 @@ function createMainCarApi(config, request, platform) {
     if(owner()===stamp && cmd?.phase==='refresh' && cmd.body.offerVersionId===id) save('submit',null);
     return row;
   }
+  async function checkMainCarFirstUse(id,requestedStartDate,offerSnapshotHash) {
+    check(date(requestedStartDate)&&hash(offerSnapshotHash));
+    const row=await call('GET',offers+'/'+pathId(id)+'/first-use-availability',{requestedStartDate,offerSnapshotHash},false);
+    check(row?.offerVersionId===id&&row.offerSnapshotHash===offerSnapshotHash&&row.requestedStartDate===requestedStartDate&&typeof row.available==='boolean');
+    return row.available;
+  }
   async function getMainCarRequest(id) {
     const stamp=owner(),row=requestView(await call('GET',requests+'/'+pathId(id)));assertOwner(stamp);check(row.id===id);
     const key='cancel:'+id,cmd=journal().commands[key];
@@ -216,7 +224,7 @@ function createMainCarApi(config, request, platform) {
     } finally { running.delete(lease); }
   }
   return {
-    getMainCarOffers:(page=1)=>list(offers,page,viewOffer,false),getMainCarOffer,
+    getMainCarOffers:(page=1)=>list(offers,page,viewOffer,false),getMainCarOffer,checkMainCarFirstUse,
     getMainCarRequests:(page=1)=>list(requests,page,requestView,true),getMainCarRequest,
     mainCarPending:key=>journal().commands[key]||null,
     submitMainCar:input=>command('submit',()=>submitBody(input),requests),

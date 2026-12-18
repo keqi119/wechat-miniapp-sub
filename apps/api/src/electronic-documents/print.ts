@@ -2,7 +2,7 @@ import {retentionBody} from '../luxury-blindbox/retention-policy';
 import {sceneBody,type SceneTemplateRef} from '../luxury-scenarios/fulfillment-template';
 import {isSceneTemplateType} from '../luxury-scenarios/scene-template';
 import {isMainCarTemplateType,mainCarBody,type MainCarTemplateReference} from '../luxury-maincar/contracts';
-import PDFDocument from 'pdfkit';
+import {layoutPrivatePdf,type PrivateLayout} from './private-layout';
 import {hash} from '../common/data';
 import {ensure} from '../common/errors';
 import {NINDA_PLATFORM_LEGAL_ENTITY} from '../common/platform-legal-entity';
@@ -10,7 +10,6 @@ import {useCjkFont} from '../contract/pdf-font';
 import {assertPartyDetails,partyPrintValue,ArchiveParty} from '../offline-documents/parties';
 import {assertElectronicParties,requiredSignerRoles} from './policy';
 import type {ElectronicDocumentKind,SignerRole} from './types';
-import type {ElectronicPosition} from './provider';
 import {buildV31Document,type V31RenderSnapshot} from '../contract-terms/render-model';
 import {paragraphs,validateV31Template,v31TemplateType} from '../contract-terms/template-map';
 import {renderV31Nodes} from '../contract-terms/pdf-layout';
@@ -122,66 +121,47 @@ export function buildElectronicPrintModel(input:ElectronicPrintInput){
  const labels:Record<string,string>={CUSTOMER:'承租人',OWNER:input.kind.startsWith('COOPERATION')?'合作方':input.blindBoxTemplate||allocation||designation||input.kind==='BLIND_BOX_CROSS_RETENTION'?'订阅出租方':'实际出租方',ACTUAL_OWNER:'本次实际出租方',PLATFORM:'平台服务方'};
  return{...input,virtualAcceptance,body:virtualAcceptance?VIRTUAL_NOTICE+'\n'+VIRTUAL_PRECEDENCE+'\n'+body:body,structuredNodes:v31?.sections,signatureNotes:v31?.signatureNotes,signers:roles.map(role=>{const party=input.parties.find(p=>p.role===role)!;return{...party,role,label:v31?.roleLabels[role]??labels[role],details:partyPrintValue(party)};})};
 }
-/** Private formal PDF. Identity numbers are render inputs, never an electronic task JSON field. */
-export async function renderElectronicDocument(input:ElectronicPrintInput,fontPath=process.env.CONTRACT_CJK_FONT_PATH){
- const model=buildElectronicPrintModel(input);ensure(fontPath,503,'CJK_FONT_REQUIRED','电子协议中文字体未配置');
- const doc=new PDFDocument({size:'A4',margins:{top:48,bottom:48,left:48,right:48},bufferPages:true,info:{Title:model.template.title,Author:NINDA_PLATFORM_LEGAL_ENTITY}}),chunks:Buffer[]=[];
- const ready=new Promise<Buffer>((resolve,reject)=>{doc.on('data',(c:Buffer)=>chunks.push(c));doc.on('end',()=>resolve(Buffer.concat(chunks)));doc.on('error',reject);});
- useCjkFont(doc,fontPath);const width=doc.page.width-96;let page=0;doc.on('pageAdded',()=>page++);
- for(const fixed of input.v31Snapshot?.fixedTemplates??[]){ensure(hash(fixed.content)===fixed.hash,409,'V31_TEMPLATE_CHANGED','固定正文摘要不一致');doc.file(Buffer.from(fixed.content,'utf8'),{name:`V31-${fixed.id}-v${fixed.version}.json`,description:'获准完整固定三方订阅模板及带入映射'});}
- const heading=(title:string)=>{if(doc.y>doc.page.height-140)doc.addPage();doc.fontSize(12).fillColor('#1f2937').text(title,{width,paragraphGap:8}).moveDown(.2);};
- const prose=(content:string)=>{
-  const lines=content.split(/\r?\n/);for(let i=0;i<lines.length;i++){
-   const line=lines[i].trim();if(!line){doc.moveDown(.35);continue;}
-   const isHeading=/^(?:#{1,6}\s|第[一二三四五六七八九十百0-9]+条|[一二三四五六七八九十]+[、\s])/.test(line),text=line.replace(/^#{1,6}\s+/,''),size=isHeading?12:10;
-   doc.fontSize(size);const height=doc.heightOfString(text,{width,lineGap:4}),next=lines.slice(i+1).find(v=>v.trim())||'';
-   const reserve=isHeading?height+Math.min(110,doc.fontSize(10).heightOfString(next,{width,lineGap:4}))+15:Math.min(height,doc.page.height-120);
-   if(doc.y+reserve>doc.page.height-48)doc.addPage();
-   doc.fontSize(size).fillColor('#222222').text(text,{width,lineGap:4,paragraphGap:isHeading?7:5});
-  }
- };
- if(model.structuredNodes){
-  if(model.virtualAcceptance){
-   const boldPath=process.env.CONTRACT_CJK_BOLD_FONT_PATH||fontPath.replace('Regular.ttc','Bold.ttc');
-   ensure(boldPath!==fontPath,503,'CJK_BOLD_FONT_REQUIRED','测试说明须配置真实中文粗体');
-   doc.registerFont('virtual-wrapper-bold',boldPath,process.env.CONTRACT_CJK_BOLD_FONT_FACE||'NotoSansCJKsc-Bold');
-   doc.font('virtual-wrapper-bold').fontSize(16).fillColor('#1f2937').text('虚拟验收测试说明',{width,paragraphGap:12});
-   doc.fontSize(12).fillColor('#8b1a1a').text(VIRTUAL_NOTICE,{width,lineGap:4,paragraphGap:12});
-   useCjkFont(doc,fontPath);prose(VIRTUAL_PRECEDENCE+'\n测试说明版本：'+VIRTUAL_WRAPPER_VERSION);
-   doc.addPage();
-  }
-  const boldPath=process.env.CONTRACT_CJK_BOLD_FONT_PATH||fontPath.replace('Regular.ttc','Bold.ttc');
-  ensure(boldPath!==fontPath,503,'CJK_BOLD_FONT_REQUIRED','V3.1重要条款须配置真实中文粗体');
-  renderV31Nodes(doc,model.structuredNodes,{regular:{path:fontPath,face:process.env.CONTRACT_CJK_FONT_FACE||'NotoSansCJKsc-Regular'},bold:{path:boldPath,face:process.env.CONTRACT_CJK_BOLD_FONT_FACE||'NotoSansCJKsc-Bold'}});
- }else{
- doc.fontSize(19).text(model.template.title,{align:'center',width}).moveDown(.6).fontSize(9).fillColor('#555555').text(`协议编号：${model.number}    文件版本：${model.version}`,{width,align:'center'}).moveDown(1);
- heading('当事人信息');for(const signer of model.signers)doc.fontSize(10).fillColor('#222222').text(`${signer.label}：${signer.details}`,{width,lineGap:4,paragraphGap:7});
- for(const section of model.sections){heading(section.title);for(const row of section.rows)doc.fontSize(10).fillColor('#222222').text(`${row.label}：${row.value}`,{width,lineGap:4,paragraphGap:7});}
- heading('协议正文');prose(model.body);
+/** Keep the layout independent of database and signing state. */
+export function privateLayout(model:ReturnType<typeof buildElectronicPrintModel>):PrivateLayout{
+ const attachments:PrivateLayout['attachments']=[];
  if(model.blindBoxBaseAttachments){
   const release=releaseByType('subscription',model.blindBoxTemplate?.type);
   ensure(release,409,'DRAW_CONTRACT_EDITION','抽卡附件版本与合同不一致');
-  for(const role of ['drawRules','handoverRules'] as const){
-   doc.addPage();
-   heading(`签约附件 ${release.texts[role].code} · 第 ${model.blindBoxBaseAttachments[role].version} 版`);
-   prose(release.texts[role].content);
-  }
+  for(const role of ['drawRules','handoverRules'] as const)attachments.push({
+   title:`签约附件 ${release.texts[role].code} · 第 ${model.blindBoxBaseAttachments[role].version} 版`,
+   body:release.texts[role].content,
+  });
  }
- if(model.usageAppendix){heading('里程使用规则附件');prose(model.usageAppendix);}
- }
- // A dedicated page guarantees three large, non-overlapping, fully visible seal areas.
- doc.addPage();heading('电子签署页');doc.fontSize(9).fillColor('#555555').text('本签署页与前述正文及明细构成完整协议。各方核对全文后，通过本人实名账号签署；企业自动用印须具备有效授权。',{width,lineGap:4}).moveDown(1);
- if(model.signatureNotes)for(const p of paragraphs(model.signatureNotes))prose(p.runs.map(r=>r.text).join(''));
- const positions:Partial<Record<SignerRole,ElectronicPosition[]>>={};
- for(const signer of model.signers){
-  const height=signer.subjectType==='ENTERPRISE'?150:90;const y=doc.y;
-  if(y+height+48>doc.page.height-48)doc.addPage();
-  const top=doc.y;doc.fontSize(10).fillColor('#222222').text(`${signer.label}：${signer.name}`,48,top,{width,lineGap:3});
-  const boxY=doc.y+8,boxX=doc.page.width-48-190;
-  doc.lineWidth(.5).strokeColor('#cbd5e1').rect(boxX,boxY,190,height).stroke();doc.fontSize(9).fillColor('#777777').text(signer.subjectType==='ENTERPRISE'?'企业电子签章':'本人电子签名',48,boxY+12,{width:width-215});
-  positions[signer.role]=[{pagenum:page,x:Math.round((boxX+95)/doc.page.width*800*100)/100,y:Math.round((boxY+height/2)/doc.page.height*1131*100)/100}];doc.y=boxY+height+20;
- }
- const range=doc.bufferedPageRange();ensure(range.count<=100,409,'ELECTRONIC_DOCUMENT_TOO_LONG','电子协议页数过多，请核对明细');
- for(let i=0;i<range.count;i++){doc.switchToPage(i);doc.page.margins.bottom=0;if(model.virtualAcceptance)doc.fontSize(8).fillColor('#8b1a1a').text(VIRTUAL_NOTICE,48,doc.page.height-42,{width,align:'center',lineBreak:false});doc.fontSize(7).fillColor('#777777').text(`${model.number} · 第 ${i+1} / ${range.count} 页 · 版本 ${model.version}`,48,doc.page.height-27,{width,align:'center',lineBreak:false});}
- doc.end();const buffer=await ready;ensure(buffer.length<=20*1024*1024,409,'ELECTRONIC_DOCUMENT_TOO_LARGE','电子协议超过渠道文件大小限制');return{buffer,positions,pageCount:range.count};
+ return {
+  title:model.template.title,number:model.number,version:model.version,body:model.body,usageAppendix:model.usageAppendix,
+  signers:model.signers.map(({role,name,label,details,subjectType})=>({role,name,label,details,subjectType})),
+  sections:model.sections.map(({title,rows})=>({title,rows:rows.map(({label,value})=>({label,value}))})),attachments,
+ };
+}
+
+/** Private formal PDF. Identity numbers are render inputs, never an electronic task JSON field. */
+export async function renderElectronicDocument(input:ElectronicPrintInput,fontPath=process.env.CONTRACT_CJK_FONT_PATH){
+ const model=buildElectronicPrintModel(input);ensure(fontPath,503,'CJK_FONT_REQUIRED','电子协议中文字体未配置');
+ const layout=privateLayout(model),nodes=model.structuredNodes;
+ return layoutPrivatePdf(layout,fontPath,{
+  virtualNotice:model.virtualAcceptance?VIRTUAL_NOTICE:undefined,
+  signatureNotes:model.signatureNotes?paragraphs(model.signatureNotes).map(p=>p.runs.map(r=>r.text).join('')):[],
+  attach(doc){
+   for(const fixed of input.v31Snapshot?.fixedTemplates??[]){ensure(hash(fixed.content)===fixed.hash,409,'V31_TEMPLATE_CHANGED','固定正文摘要不一致');doc.file(Buffer.from(fixed.content,'utf8'),{name:`V31-${fixed.id}-v${fixed.version}.json`,description:'获准完整固定三方订阅模板及带入映射'});}
+  },
+  draw:nodes?(doc,width,prose)=>{
+   if(model.virtualAcceptance){
+    const boldPath=process.env.CONTRACT_CJK_BOLD_FONT_PATH||fontPath.replace('Regular.ttc','Bold.ttc');
+    ensure(boldPath!==fontPath,503,'CJK_BOLD_FONT_REQUIRED','测试说明须配置真实中文粗体');
+    doc.registerFont('virtual-wrapper-bold',boldPath,process.env.CONTRACT_CJK_BOLD_FONT_FACE||'NotoSansCJKsc-Bold');
+    doc.font('virtual-wrapper-bold').fontSize(16).fillColor('#1f2937').text('虚拟验收测试说明',{width,paragraphGap:12});
+    doc.fontSize(12).fillColor('#8b1a1a').text(VIRTUAL_NOTICE,{width,lineGap:4,paragraphGap:12});
+    useCjkFont(doc,fontPath);prose(VIRTUAL_PRECEDENCE+'\n测试说明版本：'+VIRTUAL_WRAPPER_VERSION);
+    doc.addPage();
+   }
+   const boldPath=process.env.CONTRACT_CJK_BOLD_FONT_PATH||fontPath.replace('Regular.ttc','Bold.ttc');
+   ensure(boldPath!==fontPath,503,'CJK_BOLD_FONT_REQUIRED','V3.1重要条款须配置真实中文粗体');
+   renderV31Nodes(doc,nodes,{regular:{path:fontPath,face:process.env.CONTRACT_CJK_FONT_FACE||'NotoSansCJKsc-Regular'},bold:{path:boldPath,face:process.env.CONTRACT_CJK_BOLD_FONT_FACE||'NotoSansCJKsc-Bold'}});
+  }:undefined,
+ });
 }

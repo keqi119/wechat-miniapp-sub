@@ -50,7 +50,7 @@ export async function reconcileOrdinaryReceivable(tx:any,billId:string,actorId='
  let changed=false;
  if(before.status!==after.status||before.paidAmount!==after.paidAmount){
   ensure((await tx.bill.updateMany({where:{id:bill.id,status:bill.status,paidAmount:bill.paidAmount,amount:bill.amount},data:after})).count===1,409,'BILL_CHANGED','账单已变化，请刷新');
-  await audit(tx,actorId,'RECALCULATE_BILL_RECEIVABLE','bills',bill.id,{orderId:order.id,before,after,receivedAmount:cash.received,refundedAmount:cash.returned,outstandingAmount:cash.outstanding},actorType);changed=true;
+  await audit(tx,actorId,'RECALCULATE_BILL_RECEIVABLE','bills',bill.id,{orderId:order.id,before,after,receivedAmount:cash.received,refundedAmount:cash.returned,...(balance.depositReturnedAmount?{depositReturnedAmount:balance.depositReturnedAmount}:{}),outstandingAmount:balance.payableAmount},actorType);changed=true;
  }
  if(order.status==='AWAITING_HANDOVER'&&(bill.type==='DEPOSIT'||bill.type==='SUBSCRIPTION'&&bill.sequence===1)&&!(await readDeliveryFunding(tx,order)).ready){
   const delivered=await tx.handover.count({where:{orderId:order.id,type:'DELIVERY',status:'COMPLETED'}}),usage=await tx.usageAccount.findUnique({where:{orderId:order.id}});
@@ -59,5 +59,5 @@ export async function reconcileOrdinaryReceivable(tx:any,billId:string,actorId='
    await audit(tx,actorId,'RETURN_TO_PAYMENT_AFTER_REFUND','orders',order.id,{billId:bill.id,before:'AWAITING_HANDOVER',after:'AWAITING_PAYMENT'},actorType);
   }
  }
- return{changed,before,after,outstandingAmount:cash.outstanding};
+ return{changed,before,after,outstandingAmount:balance.payableAmount};
 }

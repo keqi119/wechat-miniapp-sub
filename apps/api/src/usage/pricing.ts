@@ -1,3 +1,4 @@
+import type {sharedMileageRule} from '../luxury-maincar/monthly-version';
 import {assertMainCarProduct,assertMainCarPrice} from '../luxury-maincar/contracts';
 import { ensure } from '../common/errors';
 import { canonicalHash } from '../customers/types';
@@ -8,7 +9,7 @@ import {assertPackageSnapshot} from '../luxury/policy';
 import {parseBlindBoxPackageSnapshot} from '../luxury-blindbox/package-policy';
 import {drawRules,isDrawRule} from '../luxury-blindbox/draw-release';
 
-export type UsagePricing={policyVersion:'USAGE_V1'|'USAGE_V2'|'LUXURY_QUARTER_V1'|'LUXURY_MAINCAR_QUARTER_V1'|'LUXURY_MAINCAR_MONTHLY_V1'|typeof drawRules[number];baseAllowanceKm:number;excessPriceAmount:number;sourceHash:string;settlementMonths?:3;quarterAllowanceKm?:4500};
+export type UsagePricing={monthlyMileageRule?:typeof sharedMileageRule;policyVersion:'USAGE_V1'|'USAGE_V2'|'LUXURY_QUARTER_V1'|'LUXURY_MAINCAR_QUARTER_V1'|'LUXURY_MAINCAR_MONTHLY_V1'|typeof drawRules[number];baseAllowanceKm:number;excessPriceAmount:number;sourceHash:string;settlementMonths?:3;quarterAllowanceKm?:4500};
 export const isQuarterlyPricing=(pricing:UsagePricing)=>isQuarterPolicy(pricing.policyVersion);
 
 // The original signed order policy is the authority. Current products never price existing usage.
@@ -24,7 +25,7 @@ export function freezeUsagePricing(terms:any):UsagePricing{
  if(policy.policyVersion===mainCarMonthlyVersion){
   const s=terms.mainCarSnapshot;assertMainCarPrice(s,terms);assertMainCarProduct(s,terms.productSnapshot);
   ensure(s.schema==='LUXURY_MAINCAR_SEGMENTED_V1'&&terms.usagePolicyVersion===mainCarMonthlyVersion&&policy.packageSnapshotHash===s.snapshotHash&&policy.templateHash===s.mileagePolicy.document.contentHash&&policy.documentId===s.mileagePolicy.document.documentId&&policy.documentVersion===s.mileagePolicy.document.version&&policy.baseAllowanceKm===s.mileagePolicy.monthlyAllowanceKm&&policy.excessPriceAmount===s.excessMileagePriceAmount,409,'USAGE_POLICY','分段月度价格与原冻结来源不符');
-  return {policyVersion:mainCarMonthlyVersion,baseAllowanceKm:policy.baseAllowanceKm,excessPriceAmount:policy.excessPriceAmount,sourceHash:canonicalHash(policy)};
+  return {policyVersion:mainCarMonthlyVersion,...(s.monthlyMileageRule?{monthlyMileageRule:s.monthlyMileageRule}:{}),baseAllowanceKm:policy.baseAllowanceKm,excessPriceAmount:policy.excessPriceAmount,sourceHash:canonicalHash(policy)};
  }
  if(policy.policyVersion===mainCarQuarterVersion){
   const s=terms.mainCarSnapshot;assertMainCarPrice(s,terms);assertMainCarProduct(s,terms.productSnapshot);

@@ -1,3 +1,4 @@
+import {hasMainCarBundle} from '../luxury-maincar/document-edition';
 import {mainCarSigningKind} from '../luxury-maincar/segmented-policy';
 import {isSegmentedMainCar,segmentedMainCarSchema} from '../luxury-maincar/segmented-policy';
 import {customerOfferSnapshot} from '../luxury-maincar/views';
@@ -170,7 +171,7 @@ export class ApplicationsController {
 
         const range=leaseRange(startDate,input.months);
         if(productSnapshot&&pricingMode==='STANDARD')assertProductQuote(productSnapshot,input,app.mainCarSnapshot);if(contractMode==='ELECTRONIC'&&!segmented)ensure(input.months===productSnapshot?.months&&productSnapshot?.minimumTermMonths!=null&&validTermMonths(input.months,productSnapshot.minimumTermMonths),409,'PRODUCT_TERM_INVALID','约定期限须不低于产品最短期限且至少三个月');
-        ensure(((app.mainCarSnapshot as any)?.documentRelease==='R4')===('mainCarR4' in input.commercialTerms&&!!input.commercialTerms.mainCarR4),400,'MAINCAR_R4_FACTS','请核对本单收退款、保险披露与重点条款说明，按对应主驾版本填写');
+        ensure((hasMainCarBundle((app.mainCarSnapshot as any)?.documentRelease))===('mainCarR4' in input.commercialTerms&&!!input.commercialTerms.mainCarR4),400,'MAINCAR_R4_FACTS','请核对本单收退款、保险披露与重点条款说明，按对应主驾版本填写');
         if(contractMode==='ELECTRONIC'){ensure(input.firstDueDate===undefined,400,'INDEPENDENT_DUE_DATE_DISABLED','新电子方案首期为交付前预付款，不单独指定首期付款日');ensure(electronicCommercialTermsInput.safeParse(input.commercialTerms).success,400,'COMMERCIAL_TERMS_REQUIRED','只填写本单车辆、联系地址与计划交付事实');}
         if(contractMode==='ELECTRONIC')electronicDeliveryPlan(input.startDate,input.commercialTerms.handoverArrangement);
         const agreedFeeComponents=contractMode==='ELECTRONIC'?assertAgreedFeeComponents(productSnapshot,input,app.mainCarSnapshot):undefined;

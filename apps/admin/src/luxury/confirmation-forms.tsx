@@ -37,7 +37,7 @@ function ConfirmationFormsBody({orderId,disabled,refreshKey}:Props){
   }finally{if(request.current===controller){request.current=null;setBusy(false);}}
  }
  return <section className="confirmation-forms" aria-label="交易与交还确认单">
-  <header><div><h3>{view?.templateVersion==='R4'?'M06 · 主驾订阅交易与交还确认单':'交易与交还确认单'}</h3><p>按本单记录自动汇总；事实资料仍在原业务页面办理。</p></div><button className="button" type="button" onClick={reload}>刷新确认单</button></header>
+  <header><div><h3>{view?.templateVersion==='R4'||view?.templateVersion==='R7'?'M06 · 主驾订阅交易与交还确认单':'交易与交还确认单'}</h3><p>按本单记录自动汇总；事实资料仍在原业务页面办理。</p></div><button className="button" type="button" onClick={reload}>刷新确认单</button></header>
   {!view&&!read.error&&!fileError?<p role="status">正在读取本单确认单…</p>:null}
   {read.error?<ErrorNotice error={read.error} retry={reload}/>:null}{fileError?<ErrorNotice error={fileError}/>:null}
   {view?<><p className="confirmation-forms-notice">{view.notice}</p><p className="muted">文书版本 {view.templateVersion} · 读取时间 {date(view.generatedAt)}</p>

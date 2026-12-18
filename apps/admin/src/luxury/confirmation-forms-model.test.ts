@@ -6,6 +6,7 @@ function view(){return {schema:'LUXURY_CONFIRMATION_FORMS_V1',templateVersion:'V
 test('reads only this order and exact supported template schema',()=>{
  assert.equal(readConfirmationForms(view(),'o1').forms[0].rows[0].value,'30,000元');
  assert.equal(readConfirmationForms({...view(),templateVersion:'R4'},'o1').templateVersion,'R4');
+ assert.equal(readConfirmationForms({...view(),templateVersion:'R7'},'o1').templateVersion,'R7');
  for(const change of [{orderId:'other'},{schema:'UNKNOWN'},{templateVersion:'V0.3'},{sourceHash:'not-hash'},{generatedAt:'invalid'}])assert.throws(()=>readConfirmationForms({...view(),...change},'o1'));
 });
 test('rejects malformed instance identities, statuses, duplicate records and invented completeness',()=>{

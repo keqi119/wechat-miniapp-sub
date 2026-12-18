@@ -9,11 +9,17 @@ test('HTTP seal evidence, fee inputs/replays and optional cancellation attachmen
   await h.start();const car=await h.post('/admin/vehicles',{...command(),brand:'合成',model:'EV',title:'查验边界-'+h.prefix,vin:'L'+randomUUID().replaceAll('-','').slice(0,16).toUpperCase(),year:2026,city:'上海',mileageKm:1,mediaFileIds:[]});
   const file=await h.post(`/admin/vehicles/${car.id}/inspection-files`,h.form({idempotencyKey:randomUUID()},'私密查验',true)),normal=await h.proof(h.maker,'evidence');
   const seal={sealName:'仅本地合成',organizationName:platformLegalEntity(),providerCustomerId:'synthetic-'+h.prefix,providerSignatureId:'synthetic-'+h.prefix,evidenceFileId:file.id};
-  const oldFlag=process.env.ESIGN_NEW_REQUESTS_ENABLED;process.env.ESIGN_NEW_REQUESTS_ENABLED='true';
+  const oldFlag=process.env.ESIGN_NEW_REQUESTS_ENABLED;
+  const previousMode=process.env.NEW_ORDER_CONTRACT_MODE;
   try{
+   // Exercise the local draft boundary only. JourneyHarness blocks outbound providers.
+   process.env.ESIGN_NEW_REQUESTS_ENABLED='true';process.env.NEW_ORDER_CONTRACT_MODE='ESIGN';
    await h.reject('/admin/enterprise-seals',seal,h.reviewer,'VEHICLE_INSPECTION_ROUTE_REQUIRED');assert.equal(await h.db.enterpriseSeal.count({where:{evidenceFileId:file.id}}),0);
    const draft=await h.post('/admin/enterprise-seals',{...seal,evidenceFileId:normal.id},h.reviewer);assert.equal(draft.status,'DRAFT');
-  }finally{if(oldFlag===undefined)delete process.env.ESIGN_NEW_REQUESTS_ENABLED;else process.env.ESIGN_NEW_REQUESTS_ENABLED=oldFlag;}
+  }finally{
+   if(previousMode===undefined)delete process.env.NEW_ORDER_CONTRACT_MODE;else process.env.NEW_ORDER_CONTRACT_MODE=previousMode;
+   if(oldFlag===undefined)delete process.env.ESIGN_NEW_REQUESTS_ENABLED;else process.env.ESIGN_NEW_REQUESTS_ENABLED=oldFlag;
+  }
   // Deliberate synthetic fixtures for already-existing pre-signature business; no signing/payment channel is invoked.
   const customer=await h.db.customer.create({data:{mobile:'synthetic-boundary-'+h.prefix,name:'仅本地合成',profile:{}}});
   const plan=await h.db.subscriptionPlan.create({data:{vehicleId:car.id,name:'仅本地合成',months:1,monthlyFeeAmount:100,mileagePerMonthKm:0,excessMileagePriceAmount:0,energyDescription:'合成',conditions:'合成',benefits:[],active:false}});

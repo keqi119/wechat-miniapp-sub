@@ -4,11 +4,11 @@ import {hash} from './data';
 import {ensure} from './errors';
 
 type Text={code:string;title:string;content:string;docxSha256:string};
-export const releaseReader=(directory:string)=>()=>readFileSync(join(directory,'r4-texts.json'),'utf8');
+export const releaseReader=(directory:string,file:'r4-texts.json'|'r7-texts.json'='r4-texts.json')=>()=>readFileSync(join(directory,file),'utf8');
 
 // Public builds may omit business documents. Validate the entire private release
 // on first use, before exposing a single entry to any signing or publishing flow.
-export function privateRelease<K extends string>(keys:readonly K[],digest:string,read:()=>string,version:'R4'|'R5'='R4'){
+export function privateRelease<K extends string>(keys:readonly K[],digest:string,read:()=>string,version:'R4'|'R5'|'R7'='R4'){
  let verified:Record<K,Text>|undefined;
  function load(key:K){
   if(!verified){

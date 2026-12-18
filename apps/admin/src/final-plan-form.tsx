@@ -1,3 +1,4 @@
+import {requiresMainCarDisclosure} from './luxury/r4-disclosure.ts';
 import { useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { api, type Entity } from './core';
@@ -54,7 +55,7 @@ export function FinalPlanForm({ entity, review, fields, warning, onSubmit, onCan
   return <div className="final-plan-form">
     <div className="final-plan-source" role="note">
       <div><strong>产品来源：{prepared.defaults.source.name} · 第 {prepared.defaults.source.version} 版</strong>
-        {prepaid?<MainCarPrepaidSummary terms={prepaid}/>:<p>{electronic&&prepared.defaults.luxuryPackage?.schema==='LUXURY_MAINCAR_SEGMENTED_V1'?(prepared.defaults.luxuryPackage.documentRelease==='R4'?'主驾 R4 · 核对本次用车月数、签约月费、收退款主体及保险披露材料。':'按本单锁定主驾月费及用车月数核对报价。'):electronic?'按发布产品核对实际月数、约定费用组成与本单事实；固定法律正文由审定模板提供。':'价格、期限、里程及产品说明已从关联产品读取。14项条款可逐项修改；已有人工条款优先保留。'}</p>}
+        {prepaid?<MainCarPrepaidSummary terms={prepaid}/>:<p>{electronic&&prepared.defaults.luxuryPackage?.schema==='LUXURY_MAINCAR_SEGMENTED_V1'?(requiresMainCarDisclosure(prepared.defaults.luxuryPackage.documentRelease)?'主驾 '+prepared.defaults.luxuryPackage.documentRelease+' · 核对本次用车月数、签约月费、收退款主体及保险披露材料。':'按本单锁定主驾月费及用车月数核对报价。'):electronic?'按发布产品核对实际月数、约定费用组成与本单事实；固定法律正文由审定模板提供。':'价格、期限、里程及产品说明已从关联产品读取。14项条款可逐项修改；已有人工条款优先保留。'}</p>}
       </div>
       <button type="button" className="text-button" disabled={loading} onClick={retry}><RefreshCw size={14} className={loading ? 'spin' : undefined}/>{loading ? '正在读取产品' : '重新读取产品'}</button>
       <small>重新读取仅更新未修改的默认内容；人工修改及已填写日期会保留。</small>

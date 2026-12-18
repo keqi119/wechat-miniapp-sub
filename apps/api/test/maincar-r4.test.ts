@@ -1,8 +1,8 @@
 import {missingDocuments} from './private-documents';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {registerMainCarR4Drafts} from '../src/luxury-maincar/r4-registration';
-import {mainCarR4Documents,readR4Bundle,renderR4Terms} from '../src/luxury-maincar/r4-documents';
+import {registerMainCarR4Drafts,registerMainCarR7Drafts} from '../src/luxury-maincar/r4-registration';
+import {mainCarR4Documents,mainCarR7Documents,readR4Bundle,readMainCarBundle,renderR4Terms,reviewedPolicyRelease} from '../src/luxury-maincar/r4-documents';
 import {activateLegalTemplate,legalContentHash} from '../src/operations/legal-template';
 import {mainCarBody} from '../src/luxury-maincar/contracts';
 import {mainCarMonthlyBody} from '../src/usage/policy';
@@ -35,14 +35,14 @@ function harness(){
   archiveCommand:{findUnique:async()=>null,create:async()=>({})},auditLog:{create:async()=>({})},
   legalDocument:{
    findUnique:async({where}:any)=>records.find(r=>r.id===where.id),
-   findMany:async({where}:any)=>records.filter(r=>(where.type.in?.includes(r.type)||r.type===where.type)&&(!where.status||where.status===r.status)).reverse(),
+   findMany:async({where}:any)=>records.filter(r=>(where.id?where.id.in.includes(r.id):where.type.in?.includes(r.type)||r.type===where.type)&&(!where.status||where.status===r.status)).reverse(),
    create:async({data}:any)=>{const row={...data,id:'doc-'+records.length};records.push(row);return row;},
    updateMany:async({where,data}:any)=>records.filter(r=>r.type===where.type&&r.status===where.status).forEach(r=>Object.assign(r,data)),
    update:async({where,data}:any)=>Object.assign(records.find(r=>r.id===where.id),data)
   }};
  const register=(key:string)=>registerMainCarR4Drafts(tx,actor,{idempotencyKey:key});
  const publish=(d:any)=>activateLegalTemplate(tx,d.id,{expectedVersion:d.version,expectedContentHash:legalContentHash(d),confirmed:true,idempotencyKey:'publish-'+d.id},actor);
- return {tx,records,register,publish};
+ return {tx,records,register,publish,actor};
 }
 test('R4 主驾：只登记六份受控草稿，重试复用，不停用旧商品文书',{skip:missingDocuments('maincar')},async()=>{
  const {records,register,tx,publish}=harness();
@@ -82,4 +82,48 @@ test('R4 主驾合同用锁定金额和真实编号，拒绝未填金额；旧�
  assert.doesNotMatch(result,/【金额】/);
  assert.throws(()=>renderR4Terms(main,body,'M-123',0));
  assert.equal(renderR4Terms({...main,content:'旧版'},'历史【金额】','M-123',0),'历史【金额】');
+});
+
+test('R7 登记独立草稿，六份同版核定才可引用，旧单仍能按 R4 原始摘要履行',{skip:missingDocuments('maincar','maincarR7')},async()=>{
+ const {records,actor,register,tx,publish}=harness();
+ await register('old-contract-01');
+ for(const row of records)await publish(row);
+ const frozen=await readR4Bundle(tx);
+ const seed=(idempotencyKey:string)=>registerMainCarR7Drafts(tx,actor,{idempotencyKey});
+ await assert.rejects(readMainCarBundle(tx,'R7'));
+ const {items}=await seed('monthly-main-01');
+ assert.equal(items.length,6);
+ assert.ok(items.every(i=>i.status==='DRAFT'&&i.version===2));
+ await seed('monthly-main-02');
+ assert.equal(records.length,12);
+ assert.deepEqual(await readR4Bundle(tx),frozen);
+ const current=records.slice(6);
+ const [main,scene,mileage,rules]=current;
+ assert.equal(reviewedPolicyRelease(mileage,rules),'R7');
+ assert.equal(reviewedPolicyRelease(records[2],records[3]),'R4');
+ assert.throws(()=>reviewedPolicyRelease(mileage,records[3]));
+ assert.throws(()=>reviewedPolicyRelease(records[2],rules));
+ for(const row of current.slice(0,5))await publish(row);
+ await assert.rejects(readMainCarBundle(tx,'R7'));
+ await publish(current[5]);
+ const latest=await readMainCarBundle(tx,'R7');
+ assert.equal(latest.M06.id,items[5].id);
+ assert.deepEqual(await readR4Bundle(tx,frozen),frozen);
+ await assert.rejects(readMainCarBundle(tx,'R7',frozen));
+ await assert.rejects(readR4Bundle(tx,latest));
+ assert.match(mainCarBody(main),/首次启用主驾/);
+ assert.match(mainCarMonthlyBody(mileage.content),/\{\{baseAllowanceKm\}\}/);
+ const body=renderR4Terms(main,mainCarBody(main),'N-702',7799800);
+ assert.match(body,/77998\.00元/);
+ assert.match(body,/申请当日/);
+ assert.match(body,/3个工作日/);
+ assert.match(body,/7个自然日/);
+ assert.match(body,/逐月预付/);
+ assert.match(body,/首次实际交付/);
+ assert.doesNotMatch(body,/【金额】/);
+ assert.notEqual(scene.content,mainCarR4Documents.M02.content);
+ assert.equal(scene.content,mainCarR7Documents.M02.content);
+ const d={...current[5],id:'tampered',status:'DRAFT',version:3,content:current[5].content+'改动'};
+ records.push(d);
+ await assert.rejects(publish(d));
 });

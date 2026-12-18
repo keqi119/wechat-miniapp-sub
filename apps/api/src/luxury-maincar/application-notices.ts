@@ -31,12 +31,18 @@ export async function requireRequestConsents(tx:Prisma.TransactionClient,custome
 }
 
 const inputSchema=z.object({idempotencyKey:key}).strict();
-export async function registerApplicationNotices(tx:Prisma.TransactionClient,actor:StaffActor,raw:unknown){
+export function registerMainCarNotice(tx:Prisma.TransactionClient,actor:StaffActor,raw:unknown){
+ return registerNotices(tx,actor,raw,true);
+}
+export function registerApplicationNotices(tx:Prisma.TransactionClient,actor:StaffActor,raw:unknown){
+ return registerNotices(tx,actor,raw,false);
+}
+async function registerNotices(tx:Prisma.TransactionClient,actor:StaffActor,raw:unknown,maincarOnly:boolean){
  const input=inputSchema.parse(raw);
  await requireCurrentStaff(tx,actor,'legal-documents',true);
- return archiveCommand(tx,actor,'luxury-application-notices','REGISTER_TEMPLATES',input,async()=>{
+ return archiveCommand(tx,actor,'luxury-application-notices',maincarOnly?'REGISTER_MAINCAR_NOTICE':'REGISTER_TEMPLATES',input,async()=>{
   const items=[];
-  for(const {type,title,content} of Object.values(notices)){
+  for(const {type,title,content} of maincarOnly?[notices.application]:Object.values(notices)){
    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'legal-template:'+type}))`;
    const existing=await tx.legalDocument.findMany({where:{type},orderBy:{version:'desc'}});
    const same=(d:typeof existing[number])=>d.title===title&&d.content===content;

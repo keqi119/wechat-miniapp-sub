@@ -22,6 +22,24 @@ const docs=[{id:'mileage',type:'usage-policy-luxury-maincar-monthly-v1'},{id:'sc
 function product(){const parsed=productDraftInput.parse(draft);return versionSnapshot({...productDraftData(parsed),id:'p',productId:'product',version:1,items:draft.items});}
 
 const base=buildMainCarSnapshot(offer,product(),docs,models);
+test('new monthly applications freeze the mileage rule and older signed applications keep their snapshot',()=>{
+ const selected=freezeMonthlyApplication(base,3,base.snapshotHash);
+ const {monthlyExitRule,monthlyMileageRule,snapshotHash,...old}=selected;
+ assert.equal(monthlyExitRule,'CONFIRMED_30D_V1');
+ const mileageOnly={...old,monthlyMileageRule};
+ const prev=assertMainCarSnapshot({...mileageOnly,snapshotHash:canonicalHash(mileageOnly)});
+ assert.equal(prev.monthlyExitRule,undefined);assert.equal(prev.monthlyMileageRule,'SHARED_30D_V1');
+ for(const broken of [{...old,monthlyExitRule},{...mileageOnly,monthlyExitRule:'UNKNOWN'}]){
+  assert.throws(()=>assertMainCarSnapshot({...broken,snapshotHash:canonicalHash(broken)}));
+ }
+ assert.equal(monthlyMileageRule,'SHARED_30D_V1');
+ assert.equal(assertMainCarSnapshot(selected).snapshotHash,snapshotHash);
+ const prior={...old,snapshotHash:canonicalHash(old)};
+ assert.equal(assertMainCarSnapshot(prior).snapshotHash,prior.snapshotHash);
+ assert.throws(()=>assertMainCarSnapshot({...selected,monthlyMileageRule:undefined}));
+ const invalid={...old,monthlyMileageRule:'RESET_ON_RESUME'};
+ assert.throws(()=>assertMainCarSnapshot({...invalid,snapshotHash:canonicalHash(invalid)}));
+});
 test('monthly contract includes the locked rate and timing override without charging the entire period in advance',()=>{
  const s=freezeMonthlyApplication(base,6,base.snapshotHash),content='synthetic fixture';
  const plan={mainCarSnapshot:s,months:6,startDate:'2027-01-08',commercialTerms:{},productSnapshot:{benefits:[]},

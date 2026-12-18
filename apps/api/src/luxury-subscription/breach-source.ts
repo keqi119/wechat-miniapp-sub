@@ -12,7 +12,7 @@ import {monthlySegmentEndAt} from './monthly-source';
 export async function readBreachSources(tx:any,source:any){
  if(!isCurrentLuxuryCommercialPolicy(source.order))return null;
  const bills=await tx.bill.findMany({where:{orderId:source.order.id,customerId:source.order.customerId,status:'PENDING'},include:billBalanceInclude,orderBy:{dueDate:'asc'}});
- const road=isR4BreachOrder(source.order)?{documentRelease:'R4',assignments:await breachAssignments(tx,source.order)}:{};
+ const road=isR4BreachOrder(source.order)?{documentRelease:source.order.finalPlanSnapshot.mainCarSnapshot.documentRelease,assignments:await breachAssignments(tx,source.order)}:{};
  return {...road,holderId:source.pin.ownerId,recipients:[{id:source.order.customerId,label:'乙方承租客户'},{id:source.pin.platformSubjectId,label:'丙方平台'}],bills:bills.filter((b:any)=>balanceFromBill(b).payableAmount>0).map((b:any)=>({id:b.id,title:(b.description||'本单待付费用')+' · 到期日 '+b.dueDate.toISOString().slice(0,10)}))};
 }
 export async function freezeBreachGround(tx:any,order:any,input:any){

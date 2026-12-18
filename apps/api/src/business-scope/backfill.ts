@@ -16,7 +16,7 @@ export async function reviewHistoricalScope(db:Db,apply:boolean,emit:(row:Result
     const items:any[]=resource==='productVersion'?await tx.productVersion.findMany({...query,include:{...productVersionInclude,mainCarOffers:{select:{id:true},take:1},listings:{include:{vehicle:true,subscriptionPlan:true}},plans:{where:{vehicle:{virtualAcceptanceScopeId:{not:null}}},include:{listing:true,vehicle:{select:{id:true,virtualAcceptanceScopeId:true}}}}}}):resource==='application'?await tx.application.findMany({...query,select:applicationSource}):
       await tx.order.findMany({...query,select:{id:true,customerId:true,businessKind:true,originAppId:true,finalPlanSnapshot:true,application:{select:applicationSource}}});
     const refs=resource==='productVersion'?await packageSources(tx,items.map(row=>row.id)):null;
-    if(resource!=='productVersion')await verifyApplicationProducts(tx,items.map(item=>resource==='application'?item:item.application));
+    const confirmations=resource==='productVersion'?undefined:await verifyApplicationProducts(tx,items.map(item=>resource==='application'?item:item.application));
     const page:Result[]=[];
     for(const item of items){
      let kind;
@@ -28,7 +28,7 @@ export async function reviewHistoricalScope(db:Db,apply:boolean,emit:(row:Result
       }else{
        kind=classifyProduct(item,packages,item.listings.some((listing:any)=>hasHistoricalListing({...listing.subscriptionPlan,listing,productVersion:item},listing.vehicle)));
       }
-     }else{kind=resource==='application'?classifyApplication(item):classifyOrder(item);}
+     }else{kind=resource==='application'?classifyApplication(item,confirmations):classifyOrder(item,confirmations);}
      let outcome:Result['outcome']=kind?(item.businessKind?'ALREADY_CLASSIFIED':'ELIGIBLE'):'PENDING_REVIEW';
      if(apply&&kind&&outcome==='ELIGIBLE'){
       const args={where:{id:item.id,businessKind:null},data:{businessKind:kind}};

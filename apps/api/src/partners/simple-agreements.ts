@@ -347,6 +347,31 @@ export async function readLuxuryInventoryWindow(tx:any,vehicleId:string,from:Dat
 // Use the same per-VIN agreement, archive and file checks as the booking
 // reader. These projections live for one calendar read and never grant a hold.
 export async function readLuxuryInventoryWindows(tx:Prisma.TransactionClient,vehicles:Map<string,Prisma.VehicleGetPayload<{include:{modelDefinition:true}}>>,from:Date,until:Date){
+ return readAgreementBatch(tx,vehicles,from,until,'FORECAST');
+}
+
+// Preflight requires authorization for the full interval. Calendar projections
+// can instead show partial overlap. Neither read replaces the checks on hold.
+export async function readLuxuryReleaseAgreements(tx:Prisma.TransactionClient,vehicleIds:string[],from:Date,until:Date){
+ if(!vehicleIds.length||!(from<until))return new Map<string,LuxuryAgreementSnapshot>();
+ const cars=await tx.vehicle.findMany({where:{id:{in:vehicleIds}},include:{modelDefinition:true}});
+ try{
+  return await readAgreementBatch(tx,new Map(cars.map(car=>[car.id,car])),from,until,'RELEASE');
+ }catch(error){
+  // A restricted paper may belong to an inactive agreement. On that uncommon
+  // path, preserve the exact per-car checks and fail on any applicable denial.
+  if(!(error instanceof HttpException&&error.getStatus()===403))throw error;
+  const selected=new Map<string,LuxuryAgreementSnapshot>();
+  for(const id of vehicleIds){
+   const grant=await readLuxuryAgreementSnapshot(tx,id,{startsAt:from,endsAt:until});
+   if(grant)selected.set(id,grant);
+  }
+  return selected;
+ }
+}
+
+async function readAgreementBatch(tx:Prisma.TransactionClient,vehicles:Map<string,Prisma.VehicleGetPayload<{include:{modelDefinition:true}}>>,
+ from:Date,until:Date,purpose:'FORECAST'|'RELEASE'){
  const result=new Map<string,LuxuryAgreementSnapshot>();
  if(!vehicles.size||!(from<until))return result;
  const bindings=await tx.partnerAgreementVehicle.findMany({where:{vehicleId:{in:[...vehicles.keys()]},releasedAt:null}});
@@ -368,7 +393,7 @@ export async function readLuxuryInventoryWindows(tx:Prisma.TransactionClient,veh
   if(!batch.length)return;
   try{await assertNotAssetFiles(tx,batch);}
   catch(error){
-   if(!(error instanceof HttpException&&error.getStatus()===403))throw error;
+   if(purpose==='RELEASE'||!(error instanceof HttpException&&error.getStatus()===403))throw error;
    if(batch.length===1){fileIds.delete(batch[0]);return;}
    const mid=Math.floor(batch.length/2);
    await checkFiles(batch.slice(0,mid));await checkFiles(batch.slice(mid));
@@ -385,7 +410,7 @@ export async function readLuxuryInventoryWindows(tx:Prisma.TransactionClient,veh
   const window=await currentAgreement(tx,vehicleId,true,{startsAt:from,endsAt:until},{
    binding,vehicle:vehicles.get(vehicleId),owner:owners.get(ownerId),agreement:agreements.get(agreementId),
    version:versions.get(agreementVersionId),fileIds,proof,
-  },true);
+  },purpose==='FORECAST');
   if(window)result.set(vehicleId,window);
  }
  return result;

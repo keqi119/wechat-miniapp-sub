@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {Db} from '../src/common/db';
 import {createElectronicTask,reserveElectronicOperation} from '../src/electronic-documents/repository';
-import {finalizeElectronicArchive,loadElectronicArchiveProof} from '../src/electronic-documents/archive';
+import {finalizeElectronicArchive,loadElectronicArchiveProof,proofInclude,verifiedArchiveProof} from '../src/electronic-documents/archive';
 import {offlineOrder} from './offline-fixtures';
 import {esignNow,sha,signingParties} from './electronic-fixtures';
 const code=(value:string)=>(e:any)=>e?.getResponse?.().error?.code===value;
@@ -54,6 +54,16 @@ test('an electronic archive needs Ningda signature and provider filing; it never
     const archived=await db.serial(tx=>finalizeElectronicArchive(tx,task.id,esignNow));assert.equal(archived.current,true);
     const v=await db.archiveVersion.findUniqueOrThrow({where:{id:f.version.id}});assert.equal(v.status,'ARCHIVED');assert.equal(v.reviewedBy,null);assert.equal(v.partyChecks,null);assert.equal(v.originalCustodian,null);
     const proof=await loadElectronicArchiveProof(db,f.version.id,esignNow);assert.equal(proof?.parties.length,3);assert.equal(proof?.finalFile.id,final.id);
+    const version=await db.archiveVersion.findUniqueOrThrow({where:{id:f.version.id},include:proofInclude});
+    const sign=version.electronicTask;assert.ok(sign?.finalFile);
+    assert.deepEqual(verifiedArchiveProof(version,esignNow),proof);
+    assert.throws(()=>verifiedArchiveProof({...version,invalidatedAt:esignNow},esignNow),code('ELECTRONIC_ARCHIVE_REQUIRED'));
+    assert.throws(()=>verifiedArchiveProof({...version,electronicTask:{...sign,archiveVersionId:randomUUID()}},esignNow),code('ELECTRONIC_ARCHIVE_REQUIRED'));
+    const foreign={...sign.finalFile,customerId:randomUUID()};
+    assert.throws(()=>verifiedArchiveProof({...version,electronicTask:{...sign,finalFile:foreign}},esignNow),code('ELECTRONIC_FINAL_PDF_REQUIRED'));
+    for(const files of [[],[...version.files,...version.files],[{...version.files[0],versionId:randomUUID()}]]){
+      assert.throws(()=>verifiedArchiveProof({...version,files},esignNow),code('ELECTRONIC_ARCHIVE_MANIFEST_MISMATCH'));
+    }
     const replay=await db.serial(tx=>finalizeElectronicArchive(tx,task.id,esignNow));assert.equal(replay.taskId,task.id);
     assert.equal(await db.archiveFile.count({where:{versionId:f.version.id}}),1);
     await db.archiveFile.deleteMany({where:{versionId:f.version.id}});

@@ -1,3 +1,4 @@
+import {requiresMainCarDisclosure} from './r4-disclosure.ts';
 import {useCallback,useState} from 'react';
 import {api,can,date} from '../core';
 import {Command,CommandBoundary,FormFields,endpoint} from '../domain-ui';
@@ -29,7 +30,7 @@ function roadFields(source:any,files?:BusinessValue){
  return [...speed.map(f=>({...f,when:{key:'category',value:'EXCESS_SPEED'}})),...traffic.map(f=>({...f,when:{key:'category',value:'TRAFFIC_NEGLECT'}}))];
 }
 function fields(source:any,files?:BusinessValue,category?:BusinessValue):BusinessField[]{
- const r4=source.documentRelease==='R4',road=r4&&(category==='EXCESS_SPEED'||category==='TRAFFIC_NEGLECT');
+ const r4=requiresMainCarDisclosure(source.documentRelease),road=r4&&(category==='EXCESS_SPEED'||category==='TRAFFIC_NEGLECT');
  return [
  {key:'category',label:'严重违约事实',kind:'select',required:true,choices:[{value:'OVERDUE_PAYMENT',label:'欠费超过3个自然日且催告未补救'},{value:'OVERDUE_RETURN',label:'迟还超过3个自然日'},{value:'USE_VIOLATION',label:'转租、危险驾驶等严重用车违规'},{value:'MATERIAL_RISK',label:'严重侵害出租方或平台权益的风险'},...(r4?[{value:'EXCESS_SPEED',label:'超速且实际车速达到 180 公里/小时'},{value:'TRAFFIC_NEGLECT',label:'无正当理由逾期未处理交通违法'}]:[])]},
  {key:'billId',label:'逾期待付账单',kind:'select',required:true,when:{key:'category',value:'OVERDUE_PAYMENT'},choices:(source.bills||[]).map((b:any)=>({value:b.id,label:b.title}))},
@@ -49,7 +50,7 @@ export function BreachTermination({orderId,disabled,refreshKey}:{orderId:string;
  const load=useCallback(async(signal?:AbortSignal)=>exitRead(await api.request(path+'/termination',{permission:'orders.read',signal}),orderId),[path,orderId,epoch,refreshKey]),read=useRead(load),v=read.value,write=['ADMIN','OPERATIONS'].includes(api.session?.user.role||'')&&can(api.session?.user.permissions||[],'orders.write'),after=async()=>{await load();refresh(n=>n+1);};
  if(!v)return <ReadState {...read}/>;const s=v.case,source=v.breachSources;
  return <section className="luxury-admin luxury-scene"><h3>严重违约解除</h3><p>普通欠费或迟还须超过3个自然日。严重用车违规与重大权益风险按实际事实核验。先完成授权、通知到达及适用的催告程序，再由另一名运营复核。</p><CommandBoundary disabled={disabled}>
- {write&&source&&exitCanPropose(v)?<Command afterUpload={()=>{}} label="登记严重违约解除与通知" path={path+'/unilateral-termination'} permission="orders.write" fields={fields(source)} renderFields={source.documentRelease==='R4'?props=><FormFields {...props} fields={fields(source,props.values.groundEvidenceFileIds,props.values.category)}/>:undefined} build={values=>breachTerminationBody(v,values)} after={after} note="仅登记已发生且有证据的事实；不会自动扣押金、发送通知或标记车辆已归还。"/>:null}
+ {write&&source&&exitCanPropose(v)?<Command afterUpload={()=>{}} label="登记严重违约解除与通知" path={path+'/unilateral-termination'} permission="orders.write" fields={fields(source)} renderFields={requiresMainCarDisclosure(source.documentRelease)?props=><FormFields {...props} fields={fields(source,props.values.groundEvidenceFileIds,props.values.category)}/>:undefined} build={values=>breachTerminationBody(v,values)} after={after} note="仅登记已发生且有证据的事实；不会自动扣押金、发送通知或标记车辆已归还。"/>:null}
  {s?.kind==='UNILATERAL'?<><h4>{s.state==='PROPOSED'?'待独立复核':'解除记录'}</h4><p>{s.reason}</p>{s.effectiveAt?<p>解除生效：{date(s.effectiveAt)}</p>:null}{v.reviewSource?.proposal?.evidence?.map((f:any,i:number)=><p key={f.id}><a href={endpoint('/admin/terminations/'+encodeURIComponent(s.id)+'/files/'+encodeURIComponent(f.id))} target="_blank" rel="noreferrer">查看违约、授权及通知凭据 {i+1}</a></p>)}{write&&s.state==='PROPOSED'?<Command afterUpload={()=>{}} label="独立复核严重违约解除" path={'/admin/terminations/'+encodeURIComponent(s.id)+'/review'} permission="orders.write" revision={s.revision} fields={[{key:'decision',label:'复核结论',kind:'select',required:true,choices:[{value:'VERIFIED',label:'证据与解除条件核验通过'},{value:'REJECTED',label:'退回补正'}]},{key:'note',label:'核验意见',kind:'textarea',required:true}]} after={after}/>:null}</>:null}
  </CommandBoundary></section>;
 }

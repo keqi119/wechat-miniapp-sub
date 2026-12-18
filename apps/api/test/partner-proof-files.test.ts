@@ -56,14 +56,18 @@ test('unrelated finance and service evidence retain existing authorized generic 
  }
 });
 
+function originals(file:any){
+ return fileReadStore({storedFile:{count:async()=>0,findMany:async()=>[file]}});
+}
+
 test('partner proof validation accepts backend identity and legacy evidence without accepting customer or malformed material',async()=>{
  for(const purpose of ['identity','evidence']){
-  const file=proof(purpose);assert.deepEqual(await evidenceFiles({vehicleDocumentFile:{count:async()=>0},assetPrivateFile:{count:async()=>0},storedFile:{findMany:async()=>[file]}},[file.id]),[file]);
+  const file=proof(purpose);assert.deepEqual(await evidenceFiles(originals(file),[file.id]),[file]);
   for(const changed of [{customerId:'customer'},{adminId:null},{mimeType:'text/plain'},{sha256:'invalid'}]){
-   await assert.rejects(evidenceFiles({vehicleDocumentFile:{count:async()=>0},assetPrivateFile:{count:async()=>0},storedFile:{findMany:async()=>[{...file,...changed}]}},[file.id]),code('PARTNER_MATERIALS_REQUIRED'));
+   await assert.rejects(evidenceFiles(originals({...file,...changed}),[file.id]),code('PARTNER_MATERIALS_REQUIRED'));
   }
  }
- for(const purpose of ['vehicle','profile','insurance','partner-settlement'])await assert.rejects(evidenceFiles({vehicleDocumentFile:{count:async()=>0},assetPrivateFile:{count:async()=>0},storedFile:{findMany:async()=>[proof(purpose)]}},['proof']),code('PARTNER_MATERIALS_REQUIRED'));
+ for(const purpose of ['vehicle','profile','insurance','partner-settlement'])await assert.rejects(evidenceFiles(originals(proof(purpose)),['proof']),code('PARTNER_MATERIALS_REQUIRED'));
 });
 
 // Preserve historical identity compatibility and current ownership using an
@@ -75,16 +79,17 @@ function partnerStore(purpose:string){
  const commands=new Map<string,any>(),zero={count:async()=>0};
  const change=(row:any,data:any)=>({...row,...data,...(data.revision&&typeof data.revision==='object'?{revision:row.revision+data.revision.increment}:{})});
  const tx:any={
-  vehicleDocumentFile:{count:async()=>0},assetPrivateFile:{count:async()=>0},
+  vehicleDocumentFile:zero,assetPrivateFile:zero,vehicleInspectionFile:zero,electronicFileQuarantine:zero,
   $queryRaw:async()=>[],$executeRaw:async()=>1,
   adminUser:{findUnique:async({where}:any)=>({...((where.id===maker.id)?maker:reviewer),active:true}),findMany:async()=>[maker,reviewer]},
   vehicleOwner:{findUnique:async()=>owner},customer:{findUnique:async()=>({id:'customer'})},
-  storedFile:{findMany:async({where}:any)=>where.id.in.includes(file.id)?[file]:[]},
+  storedFile:{...zero,findMany:async({where}:any)=>where.id.in.includes(file.id)?[file]:[]},
   archiveCommand:{findUnique:async({where}:any)=>commands.get(JSON.stringify(where.actorId_resourceId_action_key)),create:async({data}:any)=>{const{actorId,resourceId,action,key}=data;commands.set(JSON.stringify({actorId,resourceId,action,key}),data);return data;}},
   auditLog:{create:async({data}:any)=>data},
   partnerIdentityBinding:{findUnique:async()=>binding,create:async({data}:any)=>(binding={id:'binding',...data}),update:async({data}:any)=>(binding=change(binding,data))},
   partnerVerification:{findFirst:async()=>verification,create:async({data}:any)=>(verification={id:'verification',...data}),update:async({data}:any)=>(verification=change(verification,data))},
   vehicle:{findUnique:async()=>({id:'vehicle',reservedOrderId:null,holdId:null})},
+  partnerAgreementVehicle:{findUnique:async()=>null},
   vehicleAssignment:zero,vehicleHold:zero,order:zero,fieldHandoverTask:zero,handover:zero,
   ownerVehicle:{findUnique:async()=>vehicleBinding,upsert:async({create,update}:any)=>(vehicleBinding=vehicleBinding?change(vehicleBinding,update):{id:'vehicle-binding',...create})},
   partnerVehicleBindingProposal:{create:async({data}:any)=>(proposal={id:'proposal',status:'SUBMITTED',...data}),findUnique:async()=>proposal,update:async({data}:any)=>(proposal=change(proposal,data))},
