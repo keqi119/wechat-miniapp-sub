@@ -29,7 +29,13 @@ export class LocalVerifiedPayment extends PaymentGateway {
 }
 
 export class JourneyHarness {
- readonly db=new Db({datasourceUrl:process.env.TEST_DATABASE_URL});
+ readonly db:Db;
+ queryCount=0;
+ constructor({countQueries=false}:{countQueries?:boolean}={}){
+  this.db=new Db({datasourceUrl:process.env.TEST_DATABASE_URL,...(countQueries?{log:[{emit:'event',level:'query'}]}:{})});
+  // Keep a counter only. Never collect statements, parameters or credentials.
+  if(countQueries)(this.db as any).$on('query',()=>{this.queryCount++;});
+ }
  readonly payment=new LocalVerifiedPayment();readonly docs:Record<string,any>={};
  readonly prefix=randomUUID();readonly origin='https://journey.example.test';
  app:any;base='';externalCalls=0;esignCalls=0;identityCalls=0;preparedPdfs=0;readonly databaseErrors:{code:string;databaseCode?:string}[]=[];

@@ -31,7 +31,7 @@ import {electronicHash,electronicAutoAuthorityReady,nextSigningAction,selectSign
 import {finalizeElectronicArchive,captureStoppedSigningEvidence,proofFor} from './archive';
 import {ElectronicProvider,ElectronicProviderDocument} from './provider';
 import {assertElectronicCooperationCurrent} from './cooperation';
-import {prepareElectronicDocument,resolveElectronicPreparation} from './prepare';
+import {prepareElectronicDocument,prepareForSigning,resolveElectronicPreparation} from './prepare';
 import {assertV31PreparationCurrent} from '../contract-terms/preparation';
 import type {SignerRole,SigningPartyInput} from './types';
 import {isSimpleElectronicCooperation} from './simple-cooperation-files';
@@ -157,7 +157,7 @@ export class ElectronicDocumentService{
   return this.db.serial(tx=>readCooperationWorkspace(tx,actor,ownerId,versionId,capability,this.now(),task=>this.view(task),task=>readCooperationNotices(tx,task,this.sms.configured(),this.now())));
  }
  async detail(actor:ElectronicActor,id:string){const task=await this.db.electronicSigningTask.findUnique({where:{id},include:{parties:true,sealGrant:true,archiveVersion:true}});ensure(task,404,'NOT_FOUND','电子合同不存在');await this.access(this.db,actor,task,false,true);return this.view(task,actor);}
- async prepare(actor:ElectronicActor,raw:unknown){ensure(actor.kind==='ADMIN',403,'FORBIDDEN','仅运营可准备电子协议');const result=await this.db.serial(tx=>prepareElectronicDocument(tx,raw,actor.id,this.writer));return this.detail(actor,result.taskId);}
+ async prepare(actor:ElectronicActor,raw:unknown){ensure(actor.kind==='ADMIN',403,'FORBIDDEN','仅运营可准备电子协议');const result=await prepareForSigning(this.db,raw,actor.id,this.writer);return this.detail(actor,result.taskId);}
  async list(actor:ElectronicActor,orderId?:string,paging:unknown={},orders?:string[],ownerGroup?:'pending'|'archived'){
   const q=z.object({page:z.coerce.number().int().min(1).max(10000).default(1),pageSize:z.coerce.number().int().min(1).max(100).default(20)}).strict().parse(paging);
   const where:any={...(orderId?{orderId}:{})};

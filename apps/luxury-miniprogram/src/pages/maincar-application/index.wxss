@@ -16,6 +16,7 @@ page { background: #070809; }
 .period.selected { background: #f7f7f5; color: #111315; border-color: #f7f7f5; }
 .selected .days { color: #393e43; }
 .date-row { font-weight: 500; min-height: 48px; border-bottom: 1px solid #323539; padding: 10rpx 0; }
+.date-check { display: flex; align-items: center; min-height: 44px; color: #c6c9cd; font-size: max(13px,25rpx); }
 .date-row text + text { font-weight: 400; color: #d1d4d7; }
 .payment { margin: 20rpx 0; }
 .charge { min-height: 60rpx; font-variant-numeric: tabular-nums; }

@@ -1,3 +1,4 @@
+import {hasMainCarBundle} from './document-edition';
 import {luxuryCommercialRevision,mainCarScenePricingRule} from './segmented-policy';
 import {randomUUID} from 'node:crypto';
 import {HttpException} from '@nestjs/common';
@@ -13,16 +14,18 @@ import {productVersionInclude} from '../products/types';
 import {isCurrentPublishedLuxuryPricingVersion,requireCurrentLuxuryPricingVersion} from '../products/model-pricing';
 import {requireMainCarProductSnapshot} from './product-source';
 import {shanghaiDay} from '../usage/rules';
-import {requirePublicationReady} from '../vehicles/publish-readiness';
-import {draftInput,publishInput,offerQuery} from './types';
-import {buildMainCarSnapshot,assertMainCarSnapshot,sceneModelsFromIds} from './policy';
+import {requirePublicationReady,type PublicationReview} from '../vehicles/publish-readiness';
+import {draftInput,publishInput,firstUseQuery,offerQuery,sceneScopeInput,policyDraft} from './types';
+import {releaseBase} from './release-base';
+import {buildMainCarSnapshot,assertMainCarSnapshot,isSegmentedMainCar,sceneModelsFromIds} from './policy';
 import {eligibleMainCarStock} from './holds';
 import {availableModelChoices} from './matched-allocation';
 import {mainCarCatalogState,visibleMainCarVersions} from './catalog-settings';
 import {publishedTermMap} from './published-terms';
 import {catalogSnapshot,offerDto,MainCarOfferDto} from './views';
+import {readApplicationContext} from './application-check';
 import {readOfferCoverImages} from './cover-image';
-import {readR4Bundle} from './r4-documents';
+import {readMainCarBundle} from './r4-documents';
 import {requireDailyRentMainCarTemplate} from './contracts';
 import {readSceneTemplate} from '../luxury-scenarios/scene-template';
 
@@ -61,9 +64,9 @@ async function snapshotFromSources(tx:any,row:any,purpose:'frozen'|'publish'|'ne
  const sourceModels=purpose==='publish'?models:retainFrozenSpelling(models,row.snapshot?.models);
  const snapshot=buildMainCarSnapshot(row,product,docs,sourceModels,purpose==='publish'?models:row.snapshot?.sceneModels??[]);
  if(purpose!=='frozen'&&mainCarScenePricingRule(snapshot)){
-  if(purpose==='publish')ensure(snapshot.documentRelease==='R4',409,'MAINCAR_R4_REQUIRED','新版场景换用须搭配 R4 主驾月度里程政策');
-  if(snapshot.documentRelease==='R4'){
-   const refs=await readR4Bundle(tx);
+  if(purpose==='publish')ensure(hasMainCarBundle(snapshot.documentRelease),409,'MAINCAR_R4_REQUIRED','新版场景换用须搭配同版主驾月度里程政策');
+  if(hasMainCarBundle(snapshot.documentRelease)){
+   const refs=await readMainCarBundle(tx,snapshot.documentRelease);
    ensure(refs.M03.id===snapshot.mileagePolicy.document.documentId&&refs.M04.id===snapshot.scenePolicy.document.documentId,
     409,'MAINCAR_R4_CHANGED','月度里程或场景政策版本已更换，请追加商品版本');
   }
@@ -88,35 +91,99 @@ export async function offerPriceIsCurrent(tx:any,row:{productVersionId:string}){
  const price=await tx.productVersion.findUnique({where:{id:row.productVersionId},select:{id:true,productId:true,status:true,modelDefinitionIds:true}});
  return !!price&&await isCurrentPublishedLuxuryPricingVersion(tx,price);
 }
-export async function offerAvailable(tx:any,row:any,startDay=shanghaiDay(new Date()),requestedMonths?:number,reportTemplateBlockers=false,availableVehicleIds?:string[]){
- if(row.status!=='PUBLISHED')return false;
- if(await tx.mainCarOfferVersion.count({where:{offerId:row.offerId,version:{gt:row.version},status:'PUBLISHED'}}))return false;
+// Source eligibility and availability on one date are separate. A blocked day
+// must not conceal another date, nor may a disabled price open date selection.
+export async function assessMainCarOffer(tx:any,row:any,startDay=shanghaiDay(new Date()),requestedMonths?:number,reportTemplateBlockers=false,availableVehicleIds?:string[]){
+ const inactive={available:false,sourceReady:false};
+ if(row.status!=='PUBLISHED')return inactive;
+ if(await tx.mainCarOfferVersion.count({where:{offerId:row.offerId,version:{gt:row.version},status:'PUBLISHED'}}))return inactive;
+ let snapshot;
  try{
-  const snapshot=await checkOfferSources(tx,row,true);
-  if(snapshot.stockMode==='MODEL'){
-   const choices=await availableModelChoices(tx,snapshot,startDay);
-   availableVehicleIds?.push(...choices.map(car=>car.vehicleId));
-   return choices.length>0;
-  }
-  for(const id of snapshot.vehicleIds){
-   try{await eligibleMainCarStock(tx,snapshot,id,startDay,undefined,requestedMonths);if(!availableVehicleIds)return true;availableVehicleIds.push(id);}catch(error){if(!businessBlock(error))throw error;}
-  }
-  return !!availableVehicleIds?.length;
+  snapshot=await checkOfferSources(tx,row,true);
  }catch(error){
   if(reportTemplateBlockers&&mainCarScenePricingRule(row.snapshot)&&error instanceof HttpException){
    const code=(error.getResponse() as any)?.error?.code;
    if(['MAINCAR_TEMPLATE_REQUIRED','MAINCAR_TEMPLATE_INVALID','SCENE_TEMPLATE_REQUIRED'].includes(code))throw error;
   }
-  if(businessBlock(error))return false;
+  if(businessBlock(error))return inactive;
   throw error;
  }
+ try{
+  if(snapshot.stockMode==='MODEL'){
+   const choices=await availableModelChoices(tx,snapshot,startDay);
+   availableVehicleIds?.push(...choices.map(car=>car.vehicleId));
+   return {available:choices.length>0,sourceReady:true};
+  }
+  const months=requestedMonths??(snapshot.termMonthlyFees?1:undefined);
+  const matches=availableVehicleIds??[];
+  for(const id of snapshot.vehicleIds){
+   try{
+    await eligibleMainCarStock(tx,snapshot,id,startDay,undefined,months);
+    matches.push(id);
+    if(!availableVehicleIds)break;
+   }catch(error){if(!businessBlock(error))throw error;}
+  }
+  return {available:matches.length>0,sourceReady:true};
+ }catch(error){
+  if(businessBlock(error))return {available:false,sourceReady:true};
+  throw error;
+ }
+}
+
+export async function offerAvailable(tx:any,row:any,startDay?:string,requestedMonths?:number,reportTemplateBlockers=false,availableVehicleIds?:string[]){
+ return (await assessMainCarOffer(tx,row,startDay,requestedMonths,reportTemplateBlockers,availableVehicleIds)).available;
+}
+
+export async function firstUseAvailability(tx:any,id:string,raw:unknown){
+ const {requestedStartDate,offerSnapshotHash}=firstUseQuery.parse(raw);
+ ensure(requestedStartDate>=shanghaiDay(new Date()),400,'INVALID_START_DATE','请选择今天或以后的起租日期。');
+ const row=await tx.mainCarOfferVersion.findFirst({where:{id,status:'PUBLISHED'}});
+ ensure(row&&(await mainCarCatalogState(tx))(row.id)==='VISIBLE',404,'NOT_FOUND','商品已下架或更新，请重新选择。');
+ const snapshot=catalogSnapshot(row);
+ ensure(snapshot?.termMonthlyFees&&isSegmentedMainCar(snapshot)&&snapshot.snapshotHash===offerSnapshotHash,
+  409,'MAINCAR_SOURCE_CHANGED','方案已更新，请重新读取。');
+ // All monthly tiers require one first period. Check the same complete window
+ // as submission without exposing a VIN, reserving stock or creating a request.
+ const result=await assessMainCarOffer(tx,row,requestedStartDate,1);
+ ensure(result.sourceReady,409,'MAINCAR_SOURCE_CHANGED','方案已更新，请重新读取。');
+ return {offerVersionId:row.id,offerSnapshotHash,requestedStartDate,available:result.available};
 }
 export async function createMainCarDraft(tx:any,actor:StaffActor,raw:unknown,modelRelease=false){
  const input=draftInput.parse(raw);
  ensure(!input.policyDraft.stockMode||modelRelease,409,'MAINCAR_MODEL_RELEASE_REQUIRED','自动匹配须在确认发布新版时核对');
  await requireCurrentStaff(tx,actor,'luxury',true);
  await tx.$executeRaw`UPDATE "AdminUser" SET id=id WHERE id=${actor.id}`;
- return archiveCommand(tx,actor,'maincar-offers','DRAFT',input,async()=>{
+ return archiveCommand(tx,actor,'maincar-offers','DRAFT',input,()=>appendDraft(tx,actor,input));
+}
+export async function createSceneScopeDraft(tx:any,actor:StaffActor,previousVersionId:string,raw:unknown){
+ const input=sceneScopeInput.parse(raw);
+ await requireCurrentStaff(tx,actor,'luxury',true);
+ await requireCurrentStaff(tx,actor,'products',false);
+ await requireCurrentStaff(tx,actor,'model-definitions',false);
+ await tx.$executeRaw`UPDATE "AdminUser" SET id=id WHERE id=${actor.id}`;
+ return archiveCommand(tx,actor,'maincar-offer:'+previousVersionId,'SCENE_SCOPE',input,async()=>{
+  const {productVersionId,revision,idempotencyKey,sceneModelDefinitionIds}=input;
+  await tx.$queryRaw`SELECT id FROM "MainCarOfferVersion" WHERE id=${previousVersionId} FOR UPDATE`;
+  const price=await readMainCarSourceProduct(tx,productVersionId);
+  ensure(price?.businessKind==='LUXURY_MAINCAR'&&price.configurationVersion===3&&price.termMonthlyFees&&price.termDepositAmounts,
+   409,'MAINCAR_RELEASE_PRICE','请核对当前商品对应的三档定价及保证金');
+  const {base}=await releaseBase(tx,price.productId);
+  ensure(base.id===previousVersionId&&base.productVersionId===productVersionId&&base.revision===revision,
+   409,'REVISION_CONFLICT','商品或草稿已变化，请刷新并核对最新换用范围');
+  const rules=policyDraft.parse(base.policyDraft);
+  const saved=rules.sceneModelDefinitionIds;
+  ensure(!saved||saved.length!==sceneModelDefinitionIds.length||!saved.every(id=>sceneModelDefinitionIds.includes(id)),
+   409,'MAINCAR_SCENE_SCOPE_UNCHANGED','换用范围与当前版本相同，无需追加草稿');
+  // Copy exclusively from the locked version. The caller cannot supply
+  // vehicle bindings, pricing, documents, stock mode or other offer terms.
+  const {title,description,category,modelDefinitionIds,yearMin,yearMax,conditionStandard,vehicleIds}=base;
+  return appendDraft(tx,actor,draftInput.parse({previousVersionId,revision,idempotencyKey,productVersionId,
+   title,description,category,modelDefinitionIds,yearMin,yearMax,conditionStandard,vehicleIds,
+   policyDraft:{...rules,sceneModelDefinitionIds}}),true);
+ });
+}
+
+async function appendDraft(tx:any,actor:StaffActor,input:ReturnType<typeof draftInput.parse>,scopeOnly=false){
   const {previousVersionId,revision,idempotencyKey,...data}=input;
   let offerId:string=randomUUID(),version=1;
   if(previousVersionId){
@@ -139,16 +206,15 @@ export async function createMainCarDraft(tx:any,actor:StaffActor,raw:unknown,mod
    sceneModelsFromIds(data.policyDraft.sceneModelDefinitionIds,sceneModels);
   }
   ensure(await tx.vehicle.count({where:{id:{in:data.vehicleIds},virtualAcceptanceScopeId:null}})===data.vehicleIds.length,409,'MAINCAR_VEHICLE_MISMATCH','车源须引用真实库存');
-  const policyDraft=found.configurationVersion===3?{
+  const policyDraft=!scopeOnly&&found.configurationVersion===3?{
    ...data.policyDraft,commercialRevision:luxuryCommercialRevision,
    ...(typeof found.scarceVehicle==='boolean'?{scarce:found.scarceVehicle}:{})
   }:data.policyDraft;
   const row=await tx.mainCarOfferVersion.create({data:{...data,policyDraft,offerId,version,createdBy:actor.id}});
   await audit(tx,actor.id,'CREATE','maincar-offers',row.id,{offerId,version});
   return offerDto(row,false,true);
- });
 }
-export async function publishMainCarOffer(tx:any,actor:StaffActor,raw:unknown):Promise<MainCarOfferDto>{
+export async function publishMainCarOffer(tx:any,actor:StaffActor,raw:unknown,review?:PublicationReview):Promise<MainCarOfferDto>{
  const input=publishInput.parse(raw);
  await requireCurrentStaff(tx,actor,'luxury',true);
  await requireCurrentStaff(tx,actor,'goods',true);
@@ -161,7 +227,7 @@ export async function publishMainCarOffer(tx:any,actor:StaffActor,raw:unknown):P
   for(const id of [...snapshot.vehicleIds].sort()){
    await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id=${id} FOR UPDATE`;
    const {vehicle,listingId}=await eligibleMainCarStock(tx,snapshot,id,today);
-   await requirePublicationReady(tx,id,listingId,now);
+   await requirePublicationReady(tx,id,listingId,now,review);
    models.add(vehicle.modelDefinitionId);
   }
   ensure(row.modelDefinitionIds.every((id:string)=>models.has(id)),409,'MAINCAR_MODEL_REQUIRED','每项可订车型均须有符合承诺的真实实车');
@@ -231,11 +297,14 @@ export async function listMainCarOffers(tx:any,raw:unknown,staff:boolean){
  const snapshots=staff?[]:rows.map(catalogSnapshot).filter(snapshot=>snapshot!==null);
  const [published,covers,albums]=await Promise.all([publishedTermMap(tx,rows),staff?undefined:readOfferCoverImages(tx,snapshots),publicAlbums(tx,snapshots)]);
  const state=staff?await mainCarCatalogState(tx):undefined;
+ const now=new Date(),day=shanghaiDay(now);
+ const needsCheck=(row:any)=>row.status==='PUBLISHED'&&row.snapshot?.termMonthlyFees&&state?.(row.id)==='VISIBLE';
+ const context=staff&&rows.some(needsCheck)?await readApplicationContext(tx,now):undefined;
  const items=await Promise.all(rows.map(async(row:any)=>{
   const availableVehicleIds=staff&&row.status==='PUBLISHED'?[] as string[]:undefined;
   const catalogState=state&&row.status==='PUBLISHED'?state(row.id):undefined;
-  const available=await offerAvailable(tx,row,undefined,undefined,false,availableVehicleIds);
-  const offer={...offerDto(row,available&&(!staff||catalogState==='VISIBLE'),staff),...(catalogState?{catalogState}:{}),
+  const {available,sourceReady}=await assessMainCarOffer(tx,row,day,undefined,false,availableVehicleIds);
+  const offer={...offerDto(row,available&&(!staff||catalogState==='VISIBLE'),staff,sourceReady,needsCheck(row)?context:undefined),...(catalogState?{catalogState}:{}),
     ...(availableVehicleIds?{availableVehicleIds}:{})};
   const terms=published.get(row.id);
   return covers?{...offer,...(terms?{publishedTerms:terms}:{}),...(albums.has(row.id)?{album:albums.get(row.id)}:{}),coverImageUrl:covers.get(row.id)??null}:terms?{...offer,publishedTerms:terms}:offer;

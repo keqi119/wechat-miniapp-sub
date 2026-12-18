@@ -9,14 +9,25 @@ function customerChargesView(raw,orderId){
  const items=raw.items.map(r=>{
   check(r?.orderId===orderId&&text(r.id)&&!seen.has(r.id)&&amount(r.revision)&&digest(r.sourceHash)&&['ACCIDENT','SERIOUS_BREACH'].includes(r.kind)&&['PROPOSED','REVIEWED','READY','EXECUTED'].includes(r.status)&&amount(r.amount)&&Array.isArray(r.evidence));seen.add(r.id);
   const c=r.calculation;check(c&&amount(c.amount));let formulaText,calculationRows,offlineText='';
+  const signedDeposit=r.kind==='SERIOUS_BREACH'&&c.basis==='R4_SIGNED_DEPOSIT';
+  if(!signedDeposit)check(c.basis===undefined&&c.depositAmount===undefined);
   if(r.kind==='ACCIDENT'){
    check(['ACCELERATED_DEPRECIATION','REPLACEMENT_LOSS'].includes(c.kind)&&amount(c.assessmentAmount)&&c.assessmentAmount>0&&c.rateBasisPoints===3000&&amount(c.grossAmount)&&c.grossAmount===Math.floor((c.assessmentAmount*3000+5000)/10000)&&amount(c.sameLossRecoveredAmount)&&c.sameLossRecoveredAmount<=c.grossAmount&&c.amount===c.grossAmount-c.sameLossRecoveredAmount&&['CONFIRMED','DISPUTED'].includes(r.offlineHandling?.status));
    formulaText='本次有责事故定损金额 × 30% − 同项已获赔偿。加速折旧费与全损重置损失互不叠加。';
    calculationRows=[{label:'定损金额',value:money(c.assessmentAmount)},{label:'按30%核算',value:money(c.grossAmount)},{label:'同项已获赔偿',value:money(c.sameLossRecoveredAmount)}];offlineText=(r.offlineHandling.status==='CONFIRMED'?'线下已确认':'线下存在争议，待核定')+' · '+time(r.offlineHandling.handledAt);
+  }else if(signedDeposit){
+   check(amount(c.depositAmount)&&c.depositAmount>0&&c.amount===c.depositAmount&&c.months===undefined&&c.monthlyFeeAmount===undefined);
+   // A reviewed resolution can reduce the final amount without changing the signed basis.
+   const resolution=r.resolution;
+   if(resolution?.reviewedAt!=null){
+    check(text(resolution.reviewedAt)&&Number.isFinite(Date.parse(resolution.reviewedAt))&&resolution.amount===r.amount);
+   }else check(r.amount===c.amount);
+   formulaText='按合同载明的履约保证金核定。同一损失或同一未履行部分不重复收取。';
+   calculationRows=[{label:'签约履约保证金',value:money(c.depositAmount)}];
   }else{check(amount(c.monthlyFeeAmount)&&c.monthlyFeeAmount>0&&c.months===2&&c.amount===c.monthlyFeeAmount*2);formulaText='两个锁定主驾月费。与普通提前解约补偿、未履行最低承诺费用不重复收取。';calculationRows=[{label:'锁定主驾月费',value:money(c.monthlyFeeAmount)},{label:'约定月份',value:'2 个月'}];}
   check(r.amount<=c.amount&&(!r.billId||text(r.billId))&&(!r.customerDecision||['ACCEPTED','OBJECTED'].includes(r.customerDecision)));
   const files=new Map();for(const f of r.evidence){check(text(f?.id));const prior=files.get(f.id);check(!prior||prior.mimeType===f.mimeType);files.set(f.id,{id:f.id,name:f.name||'核定依据',mimeType:f.mimeType,canOpen:mimes.includes(f.mimeType)});}
-  return{id:r.id,orderId,kind:r.kind,revision:r.revision,sourceHash:r.sourceHash,status:r.status,title:r.title|| (r.kind==='SERIOUS_BREACH'?'严重违约违约金':c.kind==='REPLACEMENT_LOSS'?'全损车辆重置损失':'有责事故加速折旧费'),amount:r.amount,amountText:money(r.amount),calculationRows,formulaText,offlineText,offlineNote:r.offlineHandling?.note||'',note:r.note||'',billId:r.status==='EXECUTED'?r.billId||null:null,evidence:[...files.values()],customerDecision:r.customerDecision||null,customerReason:r.customerReason||'',responseText:r.customerDecision==='ACCEPTED'?'已确认本版费用':r.customerDecision==='OBJECTED'?'已提交异议':'',canRespond:r.kind==='SERIOUS_BREACH'&&r.status==='REVIEWED'&&r.canRespond===true,statusText:({PROPOSED:'待独立复核',REVIEWED:r.kind==='ACCIDENT'?'线下核定待完成':'待核对费用或提出异议',READY:'费用依据已核定',EXECUTED:'已生成核定账单'})[r.status],resolutionText:r.resolution?(r.resolution.reviewedAt?'解决依据已核验':'解决依据待核验')+' · '+r.resolution.reference:''};
+  return{id:r.id,orderId,kind:r.kind,revision:r.revision,sourceHash:r.sourceHash,status:r.status,title:signedDeposit?'严重违约履约保证金扣收':r.title|| (r.kind==='SERIOUS_BREACH'?'严重违约违约金':c.kind==='REPLACEMENT_LOSS'?'全损车辆重置损失':'有责事故加速折旧费'),amount:r.amount,amountText:money(r.amount),calculationRows,formulaText,offlineText,offlineNote:r.offlineHandling?.note||'',note:r.note||'',billId:r.status==='EXECUTED'?r.billId||null:null,evidence:[...files.values()],customerDecision:r.customerDecision||null,customerReason:r.customerReason||'',responseText:r.customerDecision==='ACCEPTED'?'已确认本版费用':r.customerDecision==='OBJECTED'?'已提交异议':'',canRespond:r.kind==='SERIOUS_BREACH'&&r.status==='REVIEWED'&&r.canRespond===true,statusText:({PROPOSED:'待独立复核',REVIEWED:r.kind==='ACCIDENT'?'线下核定待完成':'待核对费用或提出异议',READY:'费用依据已核定',EXECUTED:'已生成核定账单'})[r.status],resolutionText:r.resolution?(r.resolution.reviewedAt?'解决依据已核验':'解决依据待核验')+' · '+r.resolution.reference:''};
  });return {orderId,items};
 }
 function recoveriesView(raw,orderId){check(raw?.orderId===orderId&&Array.isArray(raw.items));const seen=new Set();return {orderId,items:raw.items.map(r=>{check(r?.orderId===orderId&&text(r.id)&&!seen.has(r.id)&&text(r.segmentId)&&text(r.handoverId)&&text(r.terminationId)&&amount(r.revision)&&digest(r.sourceHash)&&['PROPOSED','COMPLETED'].includes(r.status)&&amount(r.readingKm));seen.add(r.id);return{id:r.id,orderId,segmentId:r.segmentId,handoverId:r.handoverId,status:r.status,receivedText:time(r.receivedAt),readingKm:r.readingKm,statusText:r.status==='COMPLETED'?'收回事实已独立核验':'收回事实待独立核验',reviewedText:r.reviewedAt?time(r.reviewedAt):''};})};}

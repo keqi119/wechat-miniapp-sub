@@ -24,4 +24,7 @@ function publicTerms(disclosure){
  for(const row of disclosure.rows)terms[row.key]=row.value;
  return terms;
 }
-module.exports={quoteDisclosure,publicTerms};
+function requiresMainCarDisclosure(edition){
+ return edition==='R4'||edition==='R7';
+}
+module.exports={quoteDisclosure,publicTerms,requiresMainCarDisclosure};

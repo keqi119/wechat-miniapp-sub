@@ -1,3 +1,4 @@
+import {hasMainCarBundle} from '../luxury-maincar/document-edition';
 import {isCurrentLuxuryCommercialPolicy,luxuryCommercialRevision,mainCarScenePricingRule} from '../luxury-maincar/segmented-policy';
 import {HttpException} from '@nestjs/common';
 import {ZodError} from 'zod';
@@ -116,7 +117,7 @@ async function commercialSource(tx:any,{booking:b,order,change}:Locked,input:Quo
  const t=await liveTerms(tx,order),scene=await sceneOffer(tx,b.sceneOfferVersionId,{retained:true});
  ensure(canonicalHash(b.mainCarSnapshotJson)===canonicalHash(t.main)&&b.mainCarSnapshotHash===t.main.snapshotHash&&t.assignment.id===change.originalAssignmentId&&t.chain.original.contractId===change.originalContractId&&t.chain.original.archiveVersionId===change.originalArchiveVersionId,409,'SCENE_SOURCE_CHANGED','主驾约定、原合同档案或当前在用分配已变化');
  const r4Disclosure=frozenQuote?frozenQuote.r4Disclosure:input.r4Disclosure;
- ensure((b.reason==='CUSTOMER_SCENE'&&t.main.documentRelease==='R4')===!!r4Disclosure,400,'MAINCAR_R4_FACTS','请按本单签约版本核对场景车保险及重点条款说明凭证');
+ ensure((b.reason==='CUSTOMER_SCENE'&&hasMainCarBundle(t.main.documentRelease))===!!r4Disclosure,400,'MAINCAR_R4_FACTS','请按本单签约版本核对场景车保险及重点条款说明凭证');
  const pricingRule=b.reason==='CUSTOMER_SCENE'?mainCarScenePricingRule(t.main):undefined;
  if(pricingRule&&!frozenQuote)ensure(await offerPriceIsCurrent(tx,scene),409,'LUXURY_PRICING_NOT_CURRENT','该商品引用的定价不可用，请重新预约报价');
  const startAt=input.startAt?new Date(input.startAt):b.startAt,endAt=input.endAt?new Date(input.endAt):b.endAt;

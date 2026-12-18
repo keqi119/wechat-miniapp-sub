@@ -1,3 +1,4 @@
+const {requiresMainCarDisclosure}=require('../utils/quote-disclosure');
 const {applicationActionView} = require('./luxury-application');
 function pairedApplication(app,request) {
   const pair=request.application;
@@ -10,7 +11,7 @@ function pairedApplication(app,request) {
     const complete=usagePolicyComplete && plan.contractMode==='ELECTRONIC' && plan.termsComplete===true && plan.months===(segmented?request.requestedMonths:terms.months) && plan.product?.months===(terms.billingPolicy?terms.baseMonths:terms.months) && (!terms.billingPolicy||plan.mainCarTerms?.billingPolicy===terms.billingPolicy && plan.mainCarTerms?.firstMonthRentFen===terms.monthlyFeeAmount && plan.mainCarTerms?.monthlyTermsText===terms.monthlyTermsText) && plan.product?.minimumTermMonths===(segmented?3:terms.months) && plan.monthlyFeeAmount===terms.monthlyFeeAmount && plan.depositAmount===terms.depositAmount && plan.excessMileagePriceAmount===terms.excessMileagePriceAmount && /^[a-f0-9]{64}$/.test(plan.commercialHash) && !!plan.startDateText && plan.startDateText!=='待确认' && !!plan.notes && !!plan.energyText && Array.isArray(plan.benefits);
     finalPlan={...plan,usagePolicyComplete,complete};
   }
-  return applicationActionView({...app,mainCar:true,requiresDisclosure:terms.documentRelease==='R4',sceneScopeText:terms.sceneScopeText,finalPlan,orderReadiness:request.orderReadiness});
+  return applicationActionView({...app,mainCar:true,requiresDisclosure:requiresMainCarDisclosure(terms.documentRelease),sceneScopeText:terms.sceneScopeText,finalPlan,orderReadiness:request.orderReadiness});
 }
 function dashboardView(row,sub) {
   if(!row?.application?.order || row.application.order.id!==sub?.id || row.applicationId!==sub.applicationId || !sub.statusText)throw Error('订单与主驾申请尚未核对，请刷新。');

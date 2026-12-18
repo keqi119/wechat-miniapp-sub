@@ -1,3 +1,4 @@
+import {hasMainCarBundle,type MainCarEdition} from './document-edition';
 import type {Prisma} from '@prisma/client';
 import {hash} from '../common/data';
 import {ensure} from '../common/errors';
@@ -6,54 +7,75 @@ import {dailyRentSceneTemplateType} from '../luxury-scenarios/scene-template';
 import {fillR4Form,signedFormFields,type MainCarForm} from './r4-form';
 import type {ArchiveParty} from '../offline-documents/parties';
 import {privateRelease,releaseReader} from '../common/private-release';
-const texts=privateRelease(['M01','M02','M03','M04','M05','M06'] as const,
+const original=privateRelease(['M01','M02','M03','M04','M05','M06'] as const,
  '0c8f7e440abbf7e09382212540f4a95b651ba55955ddb8ed73cc868d8a750547',releaseReader(__dirname));
 
+const monthly=privateRelease(['M01','M02','M03','M04','M05','M06'] as const,
+ '41668906864ae43dca529de65f1a89d70a5708622e643621165ab7af3e657a4a',releaseReader(__dirname,'r7-texts.json'),'R7');
 export const r4MileageType='usage-policy-luxury-maincar-monthly-v3';
 export const r4SegmentType='luxury-maincar-segment-r4';
 export const r4ConfirmationType='luxury-maincar-confirmation-r4';
-export type R4Code=keyof typeof texts;
-function document(code:R4Code,type:string,content=texts[code].content){
- const {title,docxSha256}=texts[code];
- return {code,type,title,docxSha256,content};
-}
+export type R4Code=keyof typeof original;
 const types={M01:dailyRentMainCarTemplateType,M02:dailyRentSceneTemplateType,M03:r4MileageType,M04:dailyRentSceneDocumentType,M05:r4SegmentType,M06:r4ConfirmationType};
-function documents(){return {
- M01:document('M01',dailyRentMainCarTemplateType,JSON.stringify({
-  schema:dailyRentMainCarTemplateType,body:texts.M01.content,requiredSigners:['CUSTOMER','OWNER','PLATFORM']
- })),
- M02:document('M02',dailyRentSceneTemplateType,JSON.stringify({
-  schema:dailyRentSceneTemplateType,body:texts.M02.content,requiredSigners:['CUSTOMER','MAIN_OWNER','SCENE_OWNER','PLATFORM']
- })),
- M03:document('M03',r4MileageType,JSON.stringify({
-  schema:monthlyMainCarPolicyVersion,earlyReturnAllowance:'ACTUAL_DAYS_CEIL_KM',
-  body:'本单每服务月包含 {{baseAllowanceKm}} 公里；本单超公里单价 {{excessPriceYuan}} 元/公里。\n\n'+texts.M03.content
- })),
- M04:document('M04',dailyRentSceneDocumentType),
- M05:document('M05',r4SegmentType),
- M06:document('M06',r4ConfirmationType)
-};}
-let cache:ReturnType<typeof documents>|undefined;
-const byCode=(code:R4Code)=>(cache??=documents())[code];
-export const mainCarR4Documents=Object.freeze({
- get M01(){return byCode('M01');},get M02(){return byCode('M02');},get M03(){return byCode('M03');},
- get M04(){return byCode('M04');},get M05(){return byCode('M05');},get M06(){return byCode('M06');}
-});
-export function reviewedMainCarDocument(type:string){
+function edition(texts:typeof original){
+ function document(code:R4Code,type:string,content=texts[code].content){
+  const {title,docxSha256}=texts[code];
+  return {code,type,title,docxSha256,content};
+ }
+ function documents(){return {
+  M01:document('M01',dailyRentMainCarTemplateType,JSON.stringify({
+   schema:dailyRentMainCarTemplateType,body:texts.M01.content,requiredSigners:['CUSTOMER','OWNER','PLATFORM']
+  })),
+  M02:document('M02',dailyRentSceneTemplateType,JSON.stringify({
+   schema:dailyRentSceneTemplateType,body:texts.M02.content,requiredSigners:['CUSTOMER','MAIN_OWNER','SCENE_OWNER','PLATFORM']
+  })),
+  M03:document('M03',r4MileageType,JSON.stringify({
+   schema:monthlyMainCarPolicyVersion,earlyReturnAllowance:'ACTUAL_DAYS_CEIL_KM',
+   body:'本单每服务月包含 {{baseAllowanceKm}} 公里；本单超公里单价 {{excessPriceYuan}} 元/公里。\n\n'+texts.M03.content
+  })),
+  M04:document('M04',dailyRentSceneDocumentType),
+  M05:document('M05',r4SegmentType),
+  M06:document('M06',r4ConfirmationType)
+ };}
+ let cache:ReturnType<typeof documents>|undefined;
+ const byCode=(code:R4Code)=>(cache??=documents())[code];
+ return Object.freeze({
+  get M01(){return byCode('M01');},get M02(){return byCode('M02');},get M03(){return byCode('M03');},
+  get M04(){return byCode('M04');},get M05(){return byCode('M05');},get M06(){return byCode('M06');}
+ });
+}
+export const mainCarR4Documents=edition(original);
+export const mainCarR7Documents=edition(monthly);
+export function mainCarDocuments(release:MainCarEdition){
+ ensure(hasMainCarBundle(release),409,'MAINCAR_SNAPSHOT_INVALID','主驾文书版本不正确');
+ return release==='R7'?mainCarR7Documents:mainCarR4Documents;
+}
+export function reviewedMainCarDocument(type:string,release:MainCarEdition='R4'){
  const key=(Object.keys(types) as R4Code[]).find(code=>types[code]===type);
- return key?byCode(key):undefined;
+ return key?mainCarDocuments(release)[key]:undefined;
 }
 type Template={type:string;content:string};
+function documentEdition(doc:Template|undefined,code:R4Code):MainCarEdition|undefined{
+ if(!doc||doc.type!==types[code])return;
+ if(doc.content===mainCarR4Documents[code].content)return 'R4';
+ if(doc.content===mainCarR7Documents[code].content)return 'R7';
+}
 export function isR4Document(doc:Template|undefined,code:R4Code){
- if(!doc||doc.type!==types[code])return false;
- const source=mainCarR4Documents[code];
- return doc?.type===source.type&&doc.content===source.content;
+ return documentEdition(doc,code)==='R4';
+}
+export function reviewedPolicyRelease(mileage:Template|undefined,scene:Template|undefined){
+ const release=documentEdition(mileage,'M03');
+ ensure(release&&documentEdition(scene,'M04')===release,409,'MAINCAR_R4_CHANGED','里程与场景政策须选用同一套已核定的主驾文书');
+ return release;
 }
 
 type Ref={id:string;version:number;contentHash:string;docxSha256:string};
 export type R4Bundle=Record<R4Code,Ref>;
 export async function readR4Bundle(tx:Prisma.TransactionClient,frozen?:R4Bundle){
- const sources=Object.values(mainCarR4Documents);
+ return readMainCarBundle(tx,'R4',frozen);
+}
+export async function readMainCarBundle(tx:Prisma.TransactionClient,release:MainCarEdition,frozen?:R4Bundle){
+ const sources=Object.values(mainCarDocuments(release));
  const docs=await tx.legalDocument.findMany({where:frozen
   ?{id:{in:Object.values(frozen).map(d=>d.id)}}
   :{type:{in:sources.map(s=>s.type)},status:'PUBLISHED'}});
@@ -63,16 +85,17 @@ export async function readR4Bundle(tx:Prisma.TransactionClient,frozen?:R4Bundle)
   ensure(rows.length===1&&doc.confirmedBy?.trim()&&doc.confirmedAt&&doc.publishedAt&&doc.publishedAt>=doc.confirmedAt&&
    (doc.status==='PUBLISHED'||(!!frozen&&doc.status==='RETIRED')),409,'MAINCAR_R4_REQUIRED',source.code+' '+source.title+' 未启用或存在重复有效版本');
   const pinned=frozen?.[source.code],contentHash=hash(doc.content);
-  ensure(isR4Document(doc,source.code)&&doc.title===source.title&&(!frozen||pinned?.id===doc.id&&pinned.version===doc.version&&
-    pinned.contentHash===contentHash&&pinned.docxSha256===source.docxSha256),409,'MAINCAR_R4_CHANGED',source.code+' 与已核定的主驾 R4 版本不一致');
+  ensure(doc.content===source.content&&doc.title===source.title&&(!frozen||pinned?.id===doc.id&&pinned.version===doc.version&&
+    pinned.contentHash===contentHash&&pinned.docxSha256===source.docxSha256),409,'MAINCAR_R4_CHANGED',source.code+' 与已核定的主驾 '+release+' 版本不一致');
   refs[source.code]={id:doc.id,version:doc.version,contentHash,docxSha256:source.docxSha256};
  }
  return refs;
 }
 
 export function renderR4Terms(template:Template,body:string,number:string,depositFen:number){
- const main=isR4Document(template,'M01'),scene=isR4Document(template,'M02');
+ const main=documentEdition(template,'M01'),scene=documentEdition(template,'M02');
  if(!main&&!scene)return body;
+ const texts=(main??scene)==='R7'?monthly:original;
  ensure(Number.isSafeInteger(depositFen)&&depositFen>0&&number?.trim()&&!/[\r\n]/.test(number),
   409,'MAINCAR_R4_FACTS','缺少签约保证金金额或正式编号');
  const amount=(depositFen/100).toFixed(2);
@@ -81,8 +104,9 @@ export function renderR4Terms(template:Template,body:string,number:string,deposi
 }
 
 export function mainCarSigningBody(template:Template,body:string,number:string,depositFen:number,parties:ArchiveParty[],form?:MainCarForm,otherScene=false){
- const main=isR4Document(template,'M01'),scene=isR4Document(template,'M02');
+ const main=documentEdition(template,'M01'),scene=documentEdition(template,'M02');
  if(!main&&!scene)return body;
+ const texts=(main??scene)==='R7'?monthly:original;
  if(scene&&otherScene&&!form){
   // Replacement and amendments have their own signed facts, not a new customer-paid swap.
   return renderR4Terms(template,body,number,depositFen).split('\n附件：主驾场景换用确认单')[0];

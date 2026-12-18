@@ -1,3 +1,4 @@
+import {requiresMainCarDisclosure} from './luxury/r4-disclosure.ts';
 import { commercialTermLabels } from './business-terms.ts';
 import { creditPlanInitial, type CreditReview } from './credit.ts';
 import type { Entity } from './core.ts';
@@ -42,7 +43,7 @@ export function finalPlanInitial(entity: Entity, review: CreditReview | undefine
       source.snapshotHash!==defaults.luxuryPackage?.snapshotHash)throw Error('申请与报价的计费规则不一致，请刷新申请后重新读取。');
   }
   const previous = object(entity.finalPlan);
-  const r4=defaults.contractMode==='ELECTRONIC'&&defaults.luxuryPackage?.documentRelease==='R4';
+  const r4=defaults.contractMode==='ELECTRONIC'&&requiresMainCarDisclosure(defaults.luxuryPackage?.documentRelease);
   const prior=object(previous.commercialTerms),current=object(defaults.values.commercialTerms);
   const sameVehicle=!!current.vehicleIdentification&&prior.vehicleIdentification===current.vehicleIdentification;
   const r4Facts=r4?Object.fromEntries(r4PlanFields.map(({key})=>[key,

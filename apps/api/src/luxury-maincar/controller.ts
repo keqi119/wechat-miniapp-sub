@@ -1,10 +1,10 @@
-import {Body,Controller,Get,Inject,Param,Post,Query,Req,Res,UploadedFile,UseInterceptors} from '@nestjs/common';
+import {Body,Controller,Get,Header,Inject,Param,Post,Query,Req,Res,UploadedFile,UseInterceptors} from '@nestjs/common';
 import {FileInterceptor} from '@nestjs/platform-express';
 import {streamFile} from '../files/storage';
 import {drawAlbumScope} from '../luxury-blindbox/package-album';
 import {albumScope,readAlbum,changeAlbum,uploadAlbumImage,readAlbumImage,publicAlbums} from './album-service';
-import {registerApplicationNotices} from './application-notices';
-import {registerMainCarR4Drafts} from './r4-registration';
+import {registerApplicationNotices,registerMainCarNotice} from './application-notices';
+import {registerMainCarR4Drafts,registerMainCarR7Drafts} from './r4-registration';
 import {readLuxuryPlatformReadiness} from './platform-readiness';
 import {readRequestStock} from './matched-allocation';
 import {reviewSceneStock} from '../luxury-scenarios/stock-review';
@@ -19,8 +19,9 @@ import {requireCurrentStaff} from '../auth/staff-session';
 import {commandInput} from './types';
 import {publishedTermMap} from './published-terms';
 import {catalogSnapshot,offerDto} from './views';
+import {readApplicationContext} from './application-check';
 import {readOfferCoverImages,readSceneModelCoverImages} from './cover-image';
-import {createMainCarDraft,publishMainCarOffer,voidMainCarDraft,listMainCarOffers,offerAvailable} from './offers';
+import {createMainCarDraft,createSceneScopeDraft,publishMainCarOffer,voidMainCarDraft,listMainCarOffers,assessMainCarOffer,firstUseAvailability} from './offers';
 import {readMainCarPublishChecks} from './publish-checks';
 import {submitMainCarRequest,cancelMainCarRequest,reviewMainCarRequest,confirmMainCarVehicle,listMainCarRequests,readMainCarRequest} from './applications';
 
@@ -102,6 +103,10 @@ export class MainCarController{
  releaseAlbum(@Param('versionId') id:string,@Body() body:unknown,@Req() req:any){return this.editAlbum(id,'publish',body,req);}
  @Post('admin/luxury/product-versions/:versionId/album/withdraw')
  withdrawAlbum(@Param('versionId') id:string,@Body() body:unknown,@Req() req:any){return this.editAlbum(id,'withdraw',body,req);}
+ @Post('admin/luxury/application-notices/maincar-draft')
+ registerMainCarApplicationNotice(@Body() input:unknown,@Req() req:any){
+  return this.db.serial(async tx=>registerMainCarNotice(tx,await staffActor(tx,req,false),input));
+ }
  @Post('admin/luxury/application-notices/drafts')
  registerNotices(@Body() input:unknown,@Req() req:any){
   return this.db.serial(async tx=>registerApplicationNotices(tx,await staffActor(tx,req,false),input));
@@ -109,6 +114,10 @@ export class MainCarController{
  @Post('admin/luxury/maincar/r4/document-drafts')
  registerR4(@Body() input:unknown,@Req() req:any){
   return this.db.serial(async tx=>registerMainCarR4Drafts(tx,await staffActor(tx,req,false),input));
+ }
+ @Post('admin/luxury/maincar/r7/document-drafts')
+ registerR7(@Body() input:unknown,@Req() req:any){
+  return this.db.serial(async tx=>registerMainCarR7Drafts(tx,await staffActor(tx,req,false),input));
  }
  @Get('admin/luxury/maincar-readiness')
  platformReadiness(@Req() req:any){return this.db.serial(async tx=>{await staffActor(tx,req,false);return readLuxuryPlatformReadiness(tx);});}
@@ -138,6 +147,12 @@ export class MainCarController{
  }
  @Get('public/luxury/maincar-offers')
  publicList(@Query() query:any,@Req() req:any){publicScope(req);return this.db.serial(tx=>listMainCarOffers(tx,query,false));}
+ @Get('public/luxury/maincar-offers/:id/first-use-availability')
+ @Header('Cache-Control','no-store')
+ publicFirstUse(@Param('id') id:string,@Req() req:any,@Query() query:unknown){
+  publicScope(req);
+  return this.db.serial(tx=>firstUseAvailability(tx,id,query));
+ }
  @Get('public/luxury/maincar-offers/:id')
  publicOffer(@Param('id') id:string,@Req() req:any){publicScope(req);return this.offerDetail(id);}
  @Get('admin/luxury/maincar-offers')
@@ -155,7 +170,9 @@ export class MainCarController{
    ensure(row,404,'NOT_FOUND','商品不存在');
    const catalogState=row.status==='PUBLISHED'?(await mainCarCatalogState(tx))(row.id):undefined;
    if(!req)ensure(catalogState==='VISIBLE',404,'NOT_FOUND','商品不存在');
-   const offer=offerDto(row,catalogState==='VISIBLE'&&await offerAvailable(tx,row),!!req);
+   const context=req&&catalogState==='VISIBLE'&&catalogSnapshot(row)?.termMonthlyFees?await readApplicationContext(tx):undefined;
+   const check=catalogState==='VISIBLE'?await assessMainCarOffer(tx,row,context?.asOfDate):null;
+   const offer=offerDto(row,check?.available??false,!!req,check?.sourceReady??false,context);
    const publishedTerms=(await publishedTermMap(tx,[row])).get(row.id);
    if(req)return {...offer,...(catalogState?{catalogState}:{}),...(publishedTerms?{publishedTerms}:{})};
    const snapshot=catalogSnapshot(row);
@@ -169,6 +186,10 @@ export class MainCarController{
  }
  @Post('admin/luxury/maincar-offers')
  draft(@Body() body:any,@Req() req:any){return this.db.serial(async tx=>createMainCarDraft(tx,await staffActor(tx,req,true),body));}
+ @Post('admin/luxury/maincar-offers/:id/scene-scope-drafts')
+ sceneDraft(@Param('id') id:string,@Body() body:unknown,@Req() req:any){
+  return this.db.serial(async tx=>createSceneScopeDraft(tx,await staffActor(tx,req,true),id,body));
+ }
  @Post('admin/luxury/maincar-offers/:id/publish')
  publish(@Param('id') id:string,@Body() body:any,@Req() req:any){return this.db.serial(async tx=>publishMainCarOffer(tx,await staffActor(tx,req,true),{...commandInput.parse(body),offerVersionId:id}));}
  @Post('admin/luxury/maincar-offers/:id/void')

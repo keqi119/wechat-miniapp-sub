@@ -1,5 +1,6 @@
 import {refundStaff} from '../billing/refund-execution';
-import {simpleCooperationFileWhere} from '../electronic-documents/cooperation-file-reference';
+import {filePrivacyBoundary} from './privacy-boundary';
+export {filePrivacyBoundary} from './privacy-boundary';
 import {recordOnlineEvidenceOpened} from '../operations/online-handover';
 import { Controller, Get, Inject, Param, Post, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -17,20 +18,6 @@ import {readableFileName,uploadedFileName} from './filename';
 import {streamFile} from './storage';
 const root = resolve(process.env.UPLOAD_DIR || resolve(projectRoot, 'var/uploads'));
 const interceptor = FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
-async function cooperationEvidence(tx:any,id:string){
- const legacy=await tx.partnerIdentityBinding.count({where:{evidenceFileIds:{has:id}}})||await tx.partnerVerification.count({where:{evidenceFileIds:{has:id}}})||await tx.partnerVehicleBindingProposal.count({where:{evidenceFileId:id}})||await tx.ownerVehicle.count({where:{evidenceFileId:id}})||await tx.partnerVehicleBindingHistory.count({where:{evidenceFileId:id}});
- if(legacy)return true;
- const evidence=(payload:any):boolean=>!!payload&&typeof payload==='object'&&Object.entries(payload).some(([key,value])=>['subjectEvidenceFileIds','authorizationEvidenceFileIds','evidenceFileIds'].includes(key)&&Array.isArray(value)&&value.includes(id)||typeof value==='object'&&(Array.isArray(value)?value.some(evidence):evidence(value)));
- const [drafts,submissions]=await Promise.all([tx.partnerCooperationDraft.findMany({select:{payload:true}}),tx.partnerCooperationSubmission.findMany({select:{subjectEvidenceFileIds:true,representatives:true,domainVersions:true}})]);
- return drafts.some((row:any)=>evidence(row.payload))||submissions.some(evidence);
-}
-/** The same retained private bindings govern media reads and publication readiness. */
-export async function filePrivacyBoundary(tx:any,id:string){
- ensure(!await tx.electronicFileQuarantine.count({where:{fileId:id}}),403,'ELECTRONIC_QUARANTINE_PRIVATE','隔离签署证据不可通过普通文件入口读取');
- const [financial,archive,source,insurance,cooperation,agreement,asset,renewalEvidence,vehicleDocument,inspection]=await Promise.all([tx.partnerSettlementFile.findUnique({where:{fileId:id}}),tx.archiveFile.count({where:{fileId:id}}),tx.archiveVersion.count({where:{sourceFileId:id}}),tx.insurancePolicyFile.count({where:{fileId:id}}),cooperationEvidence(tx,id),tx.partnerAgreementVersion.count({where:simpleCooperationFileWhere(id)}),tx.assetPrivateFile.findUnique({where:{fileId:id},select:{fileId:true}}),tx.orderRenewalCancellation.count({where:{OR:[{signatureEvidenceFileIds:{has:id}},{mutualAgreementEvidenceFileIds:{has:id}}]}}),tx.vehicleDocumentFile.count({where:{fileId:id}}),tx.vehicleInspectionFile.count({where:{fileId:id}})]);
- const lifecycleEvidence=await tx.renewalCancellationFact.count({where:{payload:{path:['evidence'],array_contains:[{id}]}}});
- return{financial,asset,inspection:!!inspection,vehicleDocument:!!vehicleDocument,versioned:!!(archive||source||insurance||agreement),cooperation,renewalEvidence:!!(renewalEvidence||lifecycleEvidence)};
-}
 export const publicVehicleMediaStatuses=['PUBLISHED','RESERVED','IN_USE'] as const;
 export const publicVehicleMediaFileFilter:Prisma.StoredFileWhereInput={customerId:null,purpose:'vehicle',mimeType:{in:['image/png','image/jpeg']}};
 export async function readPublicVehicleMedia(tx:Prisma.TransactionClient,id:string){

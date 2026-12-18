@@ -31,6 +31,65 @@ test('detail selects the term before applying, retains it on return and passes n
  assert.match(view,/previewOnly/);
  offer.monthlyApplication=true;url='';await detail.onShow();detail.apply();assert.equal(url,'');
  assert.equal(detail.data.previewOnly,false);
+ offer.firstUseDateCheck=true;await detail.onShow();detail.apply();
+ assert.equal(url,'/pages/maincar-application/index?id=offer&months=6');
+ assert.match(view,/查询起租档期/);
+});
+function dateOffer(){
+ return {id:'offer',canApply:false,segmented:true,monthlyApplication:true,firstUseDateCheck:true,
+  snapshotHash:'a'.repeat(64),termMonthlyFees:{3:4099900,6:3899900,12:3699900}};
+}
+const when=offset=>new Date(Date.now()+(8+offset*24)*3600000).toISOString().slice(0,10);
+test('a future first-use date may pass even when today is blocked, and only the latest result enables submission',async()=>{
+ const h=form(),p=h.page,responses=[],calls=[];
+ h.service.getMainCarOffer=async()=>dateOffer();
+ h.service.checkMainCarFirstUse=(...args)=>{calls.push(args);return new Promise(resolve=>responses.push(resolve));};
+ await p.onShow();
+ p.accept({detail:{value:['yes']}});
+ const first=p.choose({detail:{value:when(0)}});
+ const next=p.choose({detail:{value:when(1)}});
+ assert.equal(p.data.dateStatus,'checking');
+ assert.deepEqual(calls,[['offer',when(0),'a'.repeat(64)],['offer',when(1),'a'.repeat(64)]]);
+ await p.submit();assert.equal(h.posts(),0);
+ responses[1](true);await next;
+ responses[0](false);await first;
+ assert.equal(p.data.dateStatus,'available');
+ assert.equal(p.data.requestedStartDate,when(1));assert.equal(p.data.entry.canApply,false);
+ await p.submit();assert.equal(h.posts(),1);
+});
+test('a stale success, failed check or account change never permits a booking',async()=>{
+ const h=form(),p=h.page,offer={...dateOffer(),canApply:true};
+ h.service.getMainCarOffer=async()=>offer;
+ let resolve;
+ h.service.checkMainCarFirstUse=async(_id,date)=>date===when(0)?new Promise(r=>{resolve=r}):false;
+ await p.onShow();p.accept({detail:{value:['yes']}});
+ const first=p.choose({detail:{value:when(0)}});
+ await p.choose({detail:{value:when(1)}});
+ resolve(true);await first;
+ assert.equal(p.data.dateStatus,'unavailable');
+ await p.submit();assert.equal(h.posts(),0);
+ h.service.checkMainCarFirstUse=async()=>{throw Error('offline');};
+ await p.checkDate();assert.equal(p.data.dateStatus,'error');
+ await p.submit();assert.equal(h.posts(),0);
+ h.service.checkMainCarFirstUse=async()=>true;
+ await p.checkDate();assert.equal(p.data.dateStatus,'available');
+ h.service.checkMainCarFirstUse=async()=>false;
+ await p.onShow();assert.equal(p.data.dateStatus,'unavailable');
+ h.service.checkMainCarFirstUse=async()=>new Promise(r=>{resolve=r;});
+ const old=p.checkDate();
+ h.switchTo('second');await p.onShow();resolve(true);await old;
+ assert.equal(p.data.dateStatus,'');assert.equal(p.data.requestedStartDate,'');assert.equal(p.data.accepted,false);
+});
+test('when the date check is required, a concurrent loss of inventory invalidates the prior lookup',async()=>{
+ const h=form(),p=h.page;
+ h.service.getMainCarOffer=async()=>dateOffer();
+ h.service.checkMainCarFirstUse=async()=>true;
+ await p.onShow();p.accept({detail:{value:['yes']}});await p.choose({detail:{value:when(1)}});
+ h.service.submitMainCar=async()=>{throw Object.assign(Error('档期变化'),{code:'MAINCAR_OFFER_UNAVAILABLE'});};
+ await p.submit();
+ assert.equal(p.data.dateStatus,'unavailable');
+ assert.equal(p.data.requestedStartDate,when(1));
+ assert.equal(p.data.submitted,null);
 });
 test('monthly enrollment selects total duration, never an initial stint, and old servers cannot charge the new durations',async()=>{
  const h=form(),p=h.page,offer={id:'offer',segmented:true,months:3,canApply:true,snapshotHash:'a'.repeat(64)};
@@ -56,6 +115,20 @@ test('home reserves the original 77px navigation plus safe inset and monthly for
  const application=read('pages/maincar-application/index.wxml');
  for(const text of ['订阅周期','首月订阅费','实际收车','30 天','12 个月','最低付费','作废'])assert.ok(application.includes(text),text);
  assert.doesNotMatch(application+read('pages/maincar-detail/index.wxml'),/本次用车月数|每次至少|整月计费|按本段月数付费/);
+});
+test('first maincar use follows Shanghai today and later stock, never a three or seven day floor',async()=>{
+ const h=form(),p=h.page;
+ p.onLoad({id:'offer'});await p.onShow();
+ const day=offset=>new Date(Date.now()+(8+24*offset)*3600000).toISOString().slice(0,10);
+ assert.equal(p.data.today,day(0));
+ p.choose({detail:{value:day(-1)}});assert.equal(p.data.requestedStartDate,'');
+ for(const offset of [0,1]){p.choose({detail:{value:day(offset)}});assert.equal(p.data.requestedStartDate,day(offset));}
+ const page=name=>fs.readFileSync(path.join(__dirname,'../src/pages/maincar-'+name+'/index.wxml'),'utf8');
+ assert.match(page('application'),/mode="date"[^>]*start="{{today}}"/);
+ assert.match(page('application'),/首次启用.*档期/);
+ assert.match(page('detail'),/首次启用.*档期/);
+ assert.match(page('detail'),/恢复.*换用.*7个自然日.*3个工作日/);
+ assert.doesNotMatch(page('detail'),/本车型至少提前7个自然日预约/);
 });
 function form(){
   let page,owner='one',submitted=0,visited=[];

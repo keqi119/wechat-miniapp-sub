@@ -33,7 +33,11 @@ test('handover response and completed command cache replay revalidate mapped his
 });
 test('service and mileage idempotent reads cannot return an asset attachment after mapping changes',async()=>{
  const f=base(),serviceInput={type:'rescue',orderId:'order',location:'site',description:'help',mobile:'13800000000',fileIds:['private'],idempotencyKey:'service-key'},mileageInput={orderId:'order',readingKm:10,recordedAt:'2026-01-01T02:00:00Z',fileIds:['private'],idempotencyKey:'mileage-key'};
- f.tx.serviceRequest={findUnique:async()=>({...serviceInput,customerId:'customer',requestHash:hash(serviceInput)})};f.tx.mileage={findUnique:async()=>({...mileageInput,recordedAt:new Date(mileageInput.recordedAt)})};const controller=new WorkflowsController({serial:async(fn:any)=>fn(f.tx)} as any,{} as any,{} as any);await assert.rejects(controller.service(serviceInput,{customer:{id:'customer'}}),denied);await assert.rejects(controller.mileage(mileageInput,{customer:{id:'customer'}}),denied);assert.equal(f.writes(),0);
+ const session={customerId:'customer',appId:'standard-test'};
+ const request={customer:{id:'customer'},session,miniappAppId:session.appId};
+ const application={id:'source',customerId:session.customerId,vehicleId:'car',subscriptionPlanId:'plan',subscriptionPlan:{id:'plan',vehicleId:'car'}};
+ f.tx.order={findFirst:async()=>({id:'order',customerId:session.customerId,application})};
+ f.tx.serviceRequest={findUnique:async()=>({...serviceInput,customerId:'customer',requestHash:hash(serviceInput)})};f.tx.mileage={findUnique:async()=>({...mileageInput,recordedAt:new Date(mileageInput.recordedAt)})};const controller=new WorkflowsController({serial:async(fn:any)=>fn(f.tx)} as any,{} as any,{} as any);await assert.rejects(controller.service(serviceInput,request),denied);await assert.rejects(controller.mileage(mileageInput,request),denied);assert.equal(f.writes(),0);
 });
 function swapFixture(){
  const f=base(),at=new Date('2026-01-10T02:00:00Z'),change={id:'change',kind:'VEHICLE_CHANGE',orderId:'order',customerId:'customer',activeQuoteId:'quote',status:'AWAITING_FINANCE'},order={id:'order',customerId:'customer',contractMode:'ESIGN',status:'ACTIVE',currentAssignmentId:'assignment'},assignment={id:'assignment',orderId:'order',customerId:'customer',status:'ACTIVE',vehicleId:'vehicle',startAt:new Date('2026-01-01'),startReadingKm:0},quote={id:'quote',snapshot:{originalAssignmentId:'assignment',plannedReturnAt:at.toISOString(),oldVehicleIdentification:'EV',periods:[],depositRefundAmount:0,depositAmount:0},contract:{status:'SIGNED'},financePreparedAt:at};
@@ -43,7 +47,10 @@ test('swap creation and completed replay reject private files without creating a
  const f=swapFixture(),input={side:'RETURN',actualAt:f.at.toISOString(),readingKm:10,fileIds:['private'],checklist:[]};await assert.rejects(createSwapHandover(f.tx,f.change,input,actor),denied);assert.equal(f.writes(),0);await assert.rejects(completeSwapHandover(f.tx,{id:'done',orderId:'order',status:'COMPLETED',fileIds:['private']},actor.id),denied);f.tx.assetPrivateFile=mapping([]);assert.equal((await createSwapHandover(f.tx,f.change,input,actor)).id,'swap-handover');
 });
 function reconciliationFixture(){
- const f=base(),payment={id:'payment',customerId:'customer',billId:'bill',amount:100,providerTransactionId:'verified',status:'SUCCEEDED',reconciliationRequired:true,revision:0,bill:{id:'bill',orderId:'order',type:'SUBSCRIPTION'},refunds:[{status:'SUCCEEDED',amount:100}]},record={id:'review',paymentId:'payment',evidenceFileIds:['private'],status:'SUBMITTED',submittedBy:'submitter'};
+ const f=base(),payment={id:'payment',customerId:'customer',billId:'bill',amount:100,providerTransactionId:'verified',status:'SUCCEEDED',reconciliationRequired:true,revision:0,bill:{id:'bill',orderId:'order',type:'SUBSCRIPTION'},refunds:[{status:'SUCCEEDED',amount:100,providerRefundId:'test-refund-receipt',succeededAt:new Date('2026-01-01T00:00:00Z')}]},record={id:'review',paymentId:'payment',evidenceFileIds:['private'],status:'SUBMITTED',submittedBy:'submitter'};
+ const staff=(id:string)=>({id,staffPersonId:id+'-person'});
+ f.tx.adminUser.findUniqueOrThrow=async({where}:any)=>staff(where.id);
+ f.tx.adminUser.findMany=async({where}:any)=>where.id.in.map(staff);
  Object.assign(f.tx,{payment:{findUnique:async()=>payment,findUniqueOrThrow:async()=>payment,update:async()=>{f.write();return{revision:1};}},paymentReconciliation:{findMany:async()=>[record],findUnique:async()=>record,count:async()=>0,create:async({data}:any)=>{f.write();return{id:'review',...data};}}});return{...f,record,service:new PaymentReconciliationService()};
 }
 test('financial evidence submit, list, review and cached result cannot legitimize private files with forged evidence purpose',async()=>{

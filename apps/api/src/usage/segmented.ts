@@ -1,5 +1,7 @@
+import {monthlyMileageOpening,sliceFacts,type MileageOpening} from './monthly-mileage';
+import {sharedMileageRule} from '../luxury-maincar/monthly-version';
 import {requireReturnConfirmationOrRecovery} from '../luxury-subscription/recovery';
-import {isMonthlyMainCar,monthlyBillingPolicy,prepaidMonthMs} from '../luxury-subscription/monthly-policy';
+import {isMonthlyMainCar,prepaidMonthMs} from '../luxury-subscription/monthly-policy';
 import {monthlySliceAllowance,monthlyUsageSlices} from '../luxury-subscription/monthly-source';
 import {dateOnly} from '../billing/rules';
 import {ensure} from '../common/errors';
@@ -25,10 +27,6 @@ async function verifyReturnEvidence(tx:any,event:any,pin?:SegmentReceiptPin){
  await requireOnlineEvidence(tx,await tx.handover.findUniqueOrThrow({where:{id:event.id}}));
  const proof=await swapReceiptMeteringSource(tx,{assignment:a,vehicleId:a.vehicleId,endHandoverId:event.id,endAt:event.actualAt,endReadingKm:event.readingKm});
  ensure(proof?.receipt.eventId===pin.eventId&&proof.receipt.factHash===pin.factHash,409,'USAGE_SEGMENT_RECEIPT_SOURCE');
-}
-function sliceFacts(segment:any,row:ReturnType<typeof monthlyUsageSlices>[number]){
- return {billingPolicy:monthlyBillingPolicy,segmentHash:segment.snapshotHash,startsAt:row.startsAt.toISOString(),
-  endsAt:row.endsAt.toISOString(),elapsedBeforeMs:row.elapsedBeforeMs};
 }
 
 /** Subscription rent months and metering row numbers are independent across pauses. */
@@ -87,7 +85,7 @@ export async function completeSegmentUsageReturn(tx:any,order:any,segment:any,ev
  ensure(!early||['CUSTOMER_VOLUNTARY','CUSTOMER_BREACH','PROVIDER_FAULT','LEGAL_TERMINATION'].includes(reason),409,'USAGE_RETURN_REASON_REQUIRED','提前还车须明确已核实责任原因');
  const fullDays=(end(last)-start(last))/86400000,performedDays=Math.min(fullDays,Math.max(1,Math.ceil((at-start(last))/86400000))),voluntary=['CUSTOMER_VOLUNTARY','CUSTOMER_BREACH'].includes(reason);
  const pricing=freezeUsagePricing(order.finalPlanSnapshot),allowanceKm=monthly?
-  monthlySliceAllowance(pricing.baseAllowanceKm,last.pricingSnapshot.monthlySlice.elapsedBeforeMs,Math.min(at,end(last))-start(last)):
+  pricing.monthlyMileageRule===sharedMileageRule?pricing.baseAllowanceKm:monthlySliceAllowance(pricing.baseAllowanceKm,last.pricingSnapshot.monthlySlice.elapsedBeforeMs,Math.min(at,end(last))-start(last)):
   monthlyReturnAllowance(pricing.baseAllowanceKm,fullDays,performedDays,early&&voluntary);
  const earlyReturn={handoverId:event.id,actualReturnAt:event.actualAt.toISOString(),reason,fullDays,performedDays,...(receiptPin?{receiptPin}:{}),allowanceKm},sourceHash=canonicalHash(earlyReturn);
  if(last.status==='SETTLED'){ensure(!early&&last.endReadingKm===event.readingKm,409,'USAGE_RETURN_PERIOD_SETTLED');}
@@ -107,7 +105,13 @@ export async function completeSegmentUsageReturn(tx:any,order:any,segment:any,ev
  return {accountId:account.id,lastPeriodId:last.id,chargedMonths,allowanceKm:earlyReturn.allowanceKm};
 }
 export async function readSegmentPeriodAllowance(tx:any,p:any,pricing:any){
- if(pricing.policyVersion!==segmentedMonthlyVersion)return pricing.baseAllowanceKm;
+ return (await readSegmentMeter(tx,p,pricing)).allowanceKm;
+}
+export async function readSegmentMeter(tx:any,p:any,pricing:any):Promise<{allowanceKm:number;opening?:MileageOpening}>{
+ if(pricing.policyVersion!==segmentedMonthlyVersion)return {allowanceKm:pricing.baseAllowanceKm};
+ const shared=pricing.monthlyMileageRule===sharedMileageRule;
+ let opening:MileageOpening|undefined;
+ ensure(!shared||p.pricingSnapshot?.monthlySlice,409,'MONTHLY_ALLOWANCE_SOURCE','本期里程月界缺失');
  const s=p.pricingSnapshot?.earlyReturn;
  let monthlyAllowance:number|undefined;
  if(p.pricingSnapshot?.monthlySlice){
@@ -118,12 +122,16 @@ export async function readSegmentPeriodAllowance(tx:any,p:any,pricing:any){
   const row=monthlyUsageSlices(segment,segment.actualDeliveryAt,sub.validUntil)[p.segmentSequence-1];
   ensure(row&&canonicalHash(p.pricingSnapshot.monthlySlice)===canonicalHash(sliceFacts(segment,row)),409,'MONTHLY_ALLOWANCE_SOURCE');
   const end=s?Math.min(+row.endsAt,Date.parse(s.actualReturnAt)):+row.endsAt;
-  monthlyAllowance=monthlySliceAllowance(pricing.baseAllowanceKm,row.elapsedBeforeMs,end-+row.startsAt);
+  ensure(shared===(sub.snapshot?.mainCarSnapshot?.monthlyMileageRule===sharedMileageRule),409,'MONTHLY_ALLOWANCE_SOURCE','请核对已签里程规则');
+  if(shared){
+   opening=await monthlyMileageOpening(tx,p,segment,sub,pricing);
+   monthlyAllowance=pricing.baseAllowanceKm;
+  }else monthlyAllowance=monthlySliceAllowance(pricing.baseAllowanceKm,row.elapsedBeforeMs,end-+row.startsAt);
  }
- if(!s)return monthlyAllowance??pricing.baseAllowanceKm;
+ if(!s)return {allowanceKm:opening?.allowanceAtStartKm??monthlyAllowance??pricing.baseAllowanceKm,opening};
  ensure(canonicalHash(s)===p.pricingSnapshot.earlyReturnHash,409,'MONTHLY_ALLOWANCE_SOURCE');
  const h=await tx.handover.findUnique({where:{id:s.handoverId}});ensure(h?.orderId===p.orderId&&h.luxurySegmentId===p.luxurySegmentId,409,'MONTHLY_ALLOWANCE_SOURCE');
  if(s.receiptPin){const e=await currentSwapReceipt(tx,h.changeId,true);ensure(e?.receivedAt.toISOString()===s.actualReturnAt,409,'MONTHLY_ALLOWANCE_SOURCE');await verifyReturnEvidence(tx,{...h,actualAt:e.receivedAt,readingKm:e.readingKm},s.receiptPin);}
  else{ensure(h.actualAt?.toISOString()===s.actualReturnAt&&h.status==='COMPLETED',409,'MONTHLY_ALLOWANCE_SOURCE');await requireReturnConfirmationOrRecovery(tx,h);}
- const value=monthlyAllowance??monthlyReturnAllowance(pricing.baseAllowanceKm,s.fullDays,s.performedDays,['CUSTOMER_VOLUNTARY','CUSTOMER_BREACH'].includes(s.reason));ensure(value===s.allowanceKm,409,'MONTHLY_ALLOWANCE_SOURCE');return value;
+ const value=monthlyAllowance??monthlyReturnAllowance(pricing.baseAllowanceKm,s.fullDays,s.performedDays,['CUSTOMER_VOLUNTARY','CUSTOMER_BREACH'].includes(s.reason));ensure(value===s.allowanceKm,409,'MONTHLY_ALLOWANCE_SOURCE');return {allowanceKm:opening?.allowanceAtStartKm??value,opening};
 }

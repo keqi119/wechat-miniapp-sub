@@ -1,4 +1,5 @@
-import {readR4Bundle,type R4Bundle} from './r4-documents';
+import {hasMainCarBundle} from './document-edition';
+import {readMainCarBundle,type R4Bundle} from './r4-documents';
 import {z} from 'zod';
 import {ensure} from '../common/errors';
 import {hash} from '../common/data';
@@ -62,7 +63,7 @@ export async function buildMainCarContractSource(tx:any,application:any,plan:any
  ensure(lessor.templateHash===hash(template.content)&&lessor.templateVersion===template.version&&lessor.vehicleId===vehicle.id,409,'MAINCAR_TEMPLATE_CHANGED','逐单正文或车辆与出租方来源不符');
  const quarter=await readMainCarRule(tx,s.mileagePolicy.document,mainCarMileageDocumentType(s),!!frozenTemplate),scene=await readMainCarRule(tx,s.scenePolicy.document,mainCarSceneDocumentType(s),!!frozenTemplate);
  ensure(plan.usagePolicy?.policyVersion===s.mileagePolicy.policyVersion&&plan.usagePolicy.templateHash===hash(quarter.content),409,'MAINCAR_RULE_CHANGED','逐单季度附件来源不符');
- const documents=s.documentRelease==='R4'?await readR4Bundle(tx,frozenBundle):undefined;
+ const documents=hasMainCarBundle(s.documentRelease)?await readMainCarBundle(tx,s.documentRelease,frozenBundle):undefined;
  if(documents)ensure((!frozenTemplate||frozenBundle)&&documents.M01.id===template.id&&documents.M03.id===quarter.id&&documents.M04.id===scene.id,
   409,'MAINCAR_R4_CHANGED','逐单文书与签署版本不一致');
  const facts={...(s.billingPolicy?{billingPolicy:s.billingPolicy,monthlyTermsText:s.monthlyTermsText,firstMonthRentFen:s.firstMonthRentFen}:{}),...(documents?{documents}:{}),family:mainCarTemplateFor(s),applicationId:application.id,customerId:application.customerId,offerSnapshotHash:s.snapshotHash,productHash:s.productHash,vehicle:{id:vehicle.id,vin:vehicle.vin,plateNumber:vehicle.plateNumber,modelDefinitionId:vehicle.modelDefinitionId,modelYear:vehicle.modelDefinition.modelYear},ownerId:lessor.ownerId,agreementVersionId:lessor.agreementVersionId,agreementHash:lessor.agreementHash,template:{id:template.id,version:template.version,hash:hash(template.content)},...(isSegmentedMainCar(s)?{requestedMonths:plan.months,monthly:s.mileagePolicy.document}:{quarter:s.mileagePolicy.document}),scene:s.scenePolicy.document,sceneContent:scene.content};

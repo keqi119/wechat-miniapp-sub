@@ -1,4 +1,5 @@
 import type {Order} from '@prisma/client';
+import {firstCarConfirmations} from './first-car';
 import {productVersionInclude} from '../products/types';
 import {classifyProduct,packageSources,hasHistoricalListing,verifiedVirtualPlan} from './product';
 import {ensure} from '../common/errors';
@@ -27,33 +28,34 @@ export async function verifyApplicationProducts(tx:any,apps:any[]){
    plan.virtualOrderId=record?.orderId??null;
   }else{plan.scopeProductKind=classifyProduct(product,refs,hasHistoricalListing(plan,plan.vehicle));}
  }
+ return firstCarConfirmations(tx,linked,luxuryAppId);
 }
 export async function requireOrderScope(tx:any,scope:CustomerBusinessScope,orderId:string,options?:ScopeOptions):Promise<ScopedOrder>{
  const row=await tx.order.findFirst({where:{id:orderId,customerId:scope.customerId},include:{application:{select:applicationSource}}});
- await verifyApplicationProducts(tx,[row?.application]);
- const kind=row&&classifyOrder(row);
+ const confirmations=await verifyApplicationProducts(tx,[row?.application]);
+ const kind=row&&classifyOrder(row,confirmations);
  ensure(canSeeKind(scope,kind,options),404,'NOT_FOUND','订单不存在');
  return row;
 }
 export async function requireApplicationScope(tx:any,scope:CustomerBusinessScope,id:string,options?:ScopeOptions){
  const row=await tx.application.findFirst({where:{id,customerId:scope.customerId},select:applicationSource});
- await verifyApplicationProducts(tx,[row]);
- const kind=classifyApplication(row);
+ const confirmations=await verifyApplicationProducts(tx,[row]);
+ const kind=classifyApplication(row,confirmations);
  ensure(kind&&canSeeKind(scope,kind,options),404,'NOT_FOUND','申请不存在');
  return kind;
 }
 export async function scopedOrderIds(tx:any,scope:CustomerBusinessScope,options?:ScopeOptions):Promise<string[]>{
  const rows=await tx.order.findMany({where:{customerId:scope.customerId},select:{id:true,customerId:true,businessKind:true,originAppId:true,finalPlanSnapshot:true,application:{select:applicationSource}}});
- await verifyApplicationProducts(tx,rows.map((row:any)=>row.application));
- return rows.filter((row:any)=>canSeeKind(scope,classifyOrder(row),options)).map((row:any)=>row.id);
+ const confirmations=await verifyApplicationProducts(tx,rows.map((row:any)=>row.application));
+ return rows.filter((row:any)=>canSeeKind(scope,classifyOrder(row,confirmations),options)).map((row:any)=>row.id);
 }
 export async function hasActiveApplication(tx:any,customerId:string,kind:import('./types').BusinessKind){
  const rows=await tx.application.findMany({where:{customerId,status:{in:['SUBMITTED','IN_REVIEW','NEEDS_INFO','AWAITING_CONFIRMATION']}},select:applicationSource});
- await verifyApplicationProducts(tx,rows);
- return rows.some((row:any)=>classifyApplication(row)===kind);
+ const confirmations=await verifyApplicationProducts(tx,rows);
+ return rows.some((row:any)=>classifyApplication(row,confirmations)===kind);
 }
 export async function scopedApplicationIds(tx:any,scope:CustomerBusinessScope):Promise<string[]>{
  const rows=await tx.application.findMany({where:{customerId:scope.customerId},select:applicationSource});
- await verifyApplicationProducts(tx,rows);
- return rows.filter((row:any)=>{const kind=classifyApplication(row);return kind&&scope.businessKinds.includes(kind);}).map((row:any)=>row.id);
+ const confirmations=await verifyApplicationProducts(tx,rows);
+ return rows.filter((row:any)=>{const kind=classifyApplication(row,confirmations);return kind&&scope.businessKinds.includes(kind);}).map((row:any)=>row.id);
 }

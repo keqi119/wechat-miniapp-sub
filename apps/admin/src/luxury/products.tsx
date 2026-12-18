@@ -1,4 +1,5 @@
 import {termPriceText} from './term-pricing';
+import {actions,readReleasePlan,releaseReady,ReleaseReview} from './maincar-release';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {luxuryProductSections,type LuxuryProductSection} from '../luxury-product-framework';
 import type {DeskEditor} from './workbench-detail';
@@ -34,6 +35,8 @@ function SourceWorkbench({center}:{center:boolean}){
  const q=useQueue<Offer>(offersPath,'',1,{intentScope:'pricing'});
  const [albumLocked,setAlbumLocked]=useState(false);
  const [offerLocked,setOfferLocked]=useState(false),locked=q.locked||offerLocked||albumLocked;
+ const [seenScope,markScope]=useState<string>();
+ const savedScope=q.completedAction?.scopeWrite&&q.completedResultId;
  const [dirty,markDirty]=useState(false);
  const leaveEditor=()=>{
   if(!dirty)return true;
@@ -63,9 +66,11 @@ function SourceWorkbench({center}:{center:boolean}){
    <a className={'button '+(blindBox?'primary':'')} href="#luxury-product-workbench?line=blind-box" aria-current={blindBox?'page':undefined} aria-disabled={locked} onClick={event=>{if(locked||!leaveEditor())event.preventDefault();}}>随机抽卡订阅</a>
   </nav>}
   {blindBox?<BlindBoxLaunchReview center={center} onDirty={markDirty} refreshVersion={q.refreshVersion} write={rights.write} locked={locked} onLockedChange={setOfferLocked}/>:<LuxuryWorkbenchOverview center={center} dirty={dirty}
+    scopeResult={{id:savedScope,review:!!savedScope&&seenScope!==savedScope&&!!q.completedAction?.scopeWrite?.confirm,
+     dismiss:()=>markScope(savedScope),feedback:q.scopeError}}
     inlinePricing={(id,inline)=><SourceVersionEditor onDirty={markDirty} key={id+':'+q.refreshVersion} id={id} execute={q.execute} locked={locked} inline={inline}/>}
     leaveEditor={leaveEditor} albumDisabled={q.locked||offerLocked} guardAlbum={setAlbumLocked} section={section} recordId={editRecordId} refreshVersion={q.refreshVersion} locked={locked} canDraft={canDraft} canOffer={rights.write} onPricingRecord={selectSource} executePricing={q.execute}
-   savedProductId={q.completedAction?.source&&!q.completedAction.sourcePublication&&!q.completedAction.versionChange?(q.completedAction.reviewProductId??q.completedResultId):undefined} savedReviewVersion={q.completedAction?.reviewProductId?q.completedResultId:undefined}
+   savedProductId={q.completedAction?.source&&!q.completedAction.scopeWrite&&!q.completedAction.sourcePublication&&!q.completedAction.versionChange?(q.completedAction.reviewProductId??q.completedResultId):undefined} savedReviewVersion={q.completedAction?.reviewProductId?q.completedResultId:undefined}
    pricing={canDraft?editRecordId?<SourceVersionEditor onDirty={markDirty} key={editRecordId+':'+q.refreshVersion} id={editRecordId} execute={q.execute} locked={locked}/>:<SourceEditor onDirty={markDirty} key={q.refreshVersion} execute={q.execute} locked={locked}/>:<p>当前账号的权限仅支持查阅所授权的豪车产品资料。</p>}
    offers={(selection,opened)=><Products embedded {...selection} onCommitted={id=>{q.refresh();if(id)opened(id);}} onLockedChange={setOfferLocked}/>}/>}
  </section>;
@@ -146,6 +151,7 @@ function OfferDetail({id,productId,sourceVersionId,upgradeDaily,edit,writable,lo
  const fetchDetail=useCallback(async(signal?:AbortSignal)=>{
   const result=await api.request<Offer>(itemPath(offersPath,id),{permission:'luxury.read',signal});
   if(result.id!==id)throw Error('商品读取结果与当前记录不一致');
+  if(!edit&&sourceVersionId&&sourceVersionId!==result.productVersionId)throw Error('商品与当前定价版本不一致，请返回车型重新核对。');
   if(productId){
    const versions=await mainCarProductVersions();
    if(!versions.some(version=>version.id===result.productVersionId&&version.productId===productId))
@@ -156,7 +162,7 @@ function OfferDetail({id,productId,sourceVersionId,upgradeDaily,edit,writable,lo
    if(!checks.latest||checks.revision!==result.revision)throw Error('商品版本已变化，请刷新后重新核对。');
   }
   return result;
- },[id,productId,edit]);
+ },[id,productId,edit,sourceVersionId]);
  const detail=useRead(fetchDetail),row=detail.value;
  if(!row)return <ReadState {...detail}/>;
  if(edit&&writable&&row.status!=='VOIDED')return <OfferEditor prior={row} upgradeDaily={upgradeDaily} productId={productId} sourceVersionId={sourceVersionId} locked={locked} execute={execute}/>;
@@ -196,14 +202,28 @@ function OfferApproval({row,execute,writable,locked,newVersion,refresh}:{
  const voided=row.status==='VOIDED';
  const loadChecks=useCallback(async(signal?:AbortSignal)=>voided?undefined:await getPublishChecks(row,signal),[row,voided]);
  const checks=useRead(loadChecks),sameRevision=checks.value?.revision===row.revision;
- const checked=sameRevision?checks.value:undefined;
- const current=!!checked&&checked.revision===row.revision&&checked.latest;
+ const legacy=sameRevision?checks.value:undefined;
+ const current=!!legacy?.latest;
+ const selectedSource=sources.value?.product;
+ const combined=row.status==='DRAFT'&&!!(selectedSource?.termMonthlyFees||row.termMonthlyFees);
+ const [review,setReview]=useState(false);
+ const loadPlan=useCallback(async(signal?:AbortSignal)=>{
+  if(!combined||!current)return;
+  if(!selectedSource?.termMonthlyFees||!selectedSource.termDepositAmounts)throw Error('请先核对商品引用的三档定价及保证金。');
+  return readReleasePlan(selectedSource,row.policyDraft.stockMode??'SELECTED',signal,row);
+ },[combined,current,row,selectedSource]);
+ const release=useRead(loadPlan),plan=release.value;
+ // The direct endpoint checks an already linked car. A tiered draft must use the
+ // transaction's own plan instead. Never fall back to a separate per-car publish.
+ const checked=combined&&current?plan&&legacy?{...legacy,sourceBlockers:plan.blockers,vehicles:plan.vehicles}:undefined:legacy;
  if(!sources.value)return <ReadState {...sources}/>;
  const {product,models,cars,docs}=sources.value,policy=row.policyDraft;
  const doc=(id?:string)=>{const d=docs.find(v=>v.id===id);return d?<GuidanceLink href={workbenchRuleHref(d.type,d.id)}>{d.title} · 第 {d.version} 版</GuidanceLink>:'待核对';};
  const limit=policy.conditionLimits;
  const gaps=offerReviewGaps(row,product,docs);
- const complete=current&&checked.canPublish&&!gaps.length&&!checked.sourceBlockers.length&&checked.vehicles.every(vehicle=>!vehicle.blockers.length);
+ const canRelease=mainCarRights(api.session?.user).source&&can(api.session?.user.permissions??[],'goods.write');
+ const complete=current&&checked?.canPublish&&!gaps.length&&!checked.sourceBlockers.length&&checked.vehicles.every(vehicle=>!vehicle.blockers.length)
+  &&(!combined||canRelease&&releaseReady(plan));
  const draft=row.status==='DRAFT';
  const sourceHref=product?productWarehouseHref('LUXURY',product.productId)+'&'+new URLSearchParams({versionId:product.id}):productWarehouseHref('LUXURY');
  const pricingHref=product?'#luxury-product-workbench?'+new URLSearchParams({record:product.productId,view:'details'}):'#luxury-product-workbench';
@@ -243,12 +263,15 @@ function OfferApproval({row,execute,writable,locked,newVersion,refresh}:{
  {daily?<p>临租日价补差 · {dailyRentDescription}</p>:null}
  <p>车况限制 · {limit?['火烧'+(limit.allowFireDamage?'允许':'禁用'),'水淹'+(limit.allowFloodDamage?'允许':'禁用'),'结构损伤'+(limit.allowStructuralDamage?'允许':'禁用')].join('、'):'待核定'}</p>
  <p>{segmented?'月度里程政策':'季度里程政策'} · {doc(segmented?policy.monthlyPolicyDocumentId:policy.quarterPolicyDocumentId)}<br/>场景服务政策 · {doc(policy.scenePolicyDocumentId)}</p>
- {!voided&&<section className="luxury-source-gaps" aria-label={draft?'发布前核对':'当前商品核对'}>
+ {!voided&&<section className="luxury-source-gaps" data-stock-ready={combined&&complete?true:undefined} aria-label={draft?'发布前核对':'当前商品核对'}>
   <strong>{draft?'发布前核对':'当前商品核对'}</strong>
   {!checks.value?<ReadState error={checks.error} retry={refresh}/>:null}
   {checks.value&&!sameRevision?<p>商品版本已变化，请刷新后重新核对。</p>:null}
   {checked&&!checked.latest?<p>此版本已有更新版本，请核对最新商品草稿。</p>:null}
-  {draft&&checked?.latest&&!checked.canPublish?<p>当前账号无权发布主驾商品。</p>:null}
+  {combined&&current&&!plan?<ReadState error={release.error} retry={refresh}/>:null}
+  {combined&&plan&&<p>按车型发布，已勾选 {plan.vehicles.length} 台实车。确认后自动关联本版定价，无需逐车上架。</p>}
+  {draft&&checked?.latest&&(!checked.canPublish||combined&&!canRelease)?<p>当前账号无权发布主驾商品。</p>:null}
+  {combined&&plan&&!plan.canPublish&&plan.blockers.length===0&&plan.vehicles.every(v=>!v.blockers.length)&&canRelease&&<p>当前版本未通过发布核对，请刷新确认商品状态和发布权限。</p>}
   {gapActions.length>0&&<ul>{gapActions.map(gap=><li key={gap.message}><span>{gap.message}</span> {gap.href?<GuidanceLink href={gap.href}>{gap.action}</GuidanceLink>:null}</li>)}</ul>}
   {checked&&checked.sourceBlockers.length>0&&<ul>{checked.sourceBlockers.map((blocker,index)=>{
    const link=backendAction(blocker.code,blocker.message);
@@ -258,7 +281,8 @@ function OfferApproval({row,execute,writable,locked,newVersion,refresh}:{
    const car=cars.find(item=>item.id===vehicle.id);
    const owners=car?.cooperationRegistration?.owners;
    const ownerId=car?.cooperationOwner?.id||(owners?.length===1?owners[0].id:undefined);
-   return <li key={vehicle.id}><strong>{car?carLabel(car):'未找到车辆 · '+vehicle.id}</strong> {vehicle.blockers.length?'待补齐':'已通过当前核对'}
+   const stock=plan?.vehicles.find(item=>item.id===vehicle.id);
+   return <li key={vehicle.id}><strong>{car?carLabel(car):'未找到车辆 · '+vehicle.id}</strong> <span>{vehicle.blockers.length?'待补齐':stock?actions[stock.action]:'已通过当前核对'}</span>
     {vehicle.blockers.length>0&&<ul>{vehicle.blockers.map((blocker,index)=>{
      const link=vehicleBlockerLink(vehicle.id,row.productVersionId,blocker,ownerId);
      return <li key={blocker.code+':'+index}><span>{blocker.message}</span> <GuidanceLink href={link.href}>{link.action}</GuidanceLink></li>;
@@ -268,8 +292,11 @@ function OfferApproval({row,execute,writable,locked,newVersion,refresh}:{
   {draft&&gaps.length>0?<p>补齐来源后，可基于此版追加草稿。</p>:null}
  </section>}
  {draft&&writable&&<button type="button" className="button primary" disabled={locked||!complete} onClick={()=>{
-  if(!locked&&complete)void execute({path:itemPath(offersPath,row.id)+'/publish',body:{revision:row.revision},readPath:offersPath,label:'发布主驾商品'});
+  if(locked||!complete)return;
+  if(combined){setReview(true);return;}
+  void execute({path:itemPath(offersPath,row.id)+'/publish',body:{revision:row.revision},readPath:offersPath,label:'发布主驾商品'});
  }}>发布主驾商品</button>}
+ {review&&combined&&product&&<ReleaseReview source={product} offers={[row]} draft={row} models={models} locked={locked||!complete} close={()=>setReview(false)} execute={execute}/>}
  {writable&&!voided&&<button className="button" disabled={locked||!current} onClick={newVersion}>基于此版追加草稿</button>}
  </>;
 }

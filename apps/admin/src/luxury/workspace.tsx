@@ -1,6 +1,8 @@
 import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
 import {api,ApiError,type Page,type Session} from '../core';
 import {ErrorNotice,Loading} from '../ui';
+import {verifyScopeWrite,type ScopeWrite} from './scene-scope-model';
+import type {Offer} from './models';
 import {LuxuryCommand} from '../luxury-command';
 import {verifyPackageWrite,type PackageWriteReadback} from './blind-box-model';
 import {sessionPendingIntent,subscribePendingIntent,pendingIntentCurrent,intentUiLease,runPendingIntent,releasePendingIntent,resetPendingIntent} from '../session-pending-intents';
@@ -14,10 +16,10 @@ export function Gate({children,finance=false}:{children:ReactNode;finance?:boole
  useEffect(()=>{const changed=()=>setEpoch(v=>v+1);window.addEventListener('admin-session-change',changed);return()=>window.removeEventListener('admin-session-change',changed);},[]);
  return (finance?settlementRight(api.session?.user,false):mainCarRights(api.session?.user).read)?<div className="luxury-maincar" key={epoch}>{children}</div>:<p role="alert">当前账号无权读取豪车主驾业务。</p>;
 }
-export async function directory<T>(path:string,permission:string):Promise<T[]>{
+export async function directory<T>(path:string,permission:string,signal?:AbortSignal):Promise<T[]>{
  const rows:T[]=[];
  for(let page=1;;page++){
-  const part=await api.request<Page<T>>(path+(path.includes('?')?'&':'?')+'page='+page+'&pageSize=100',{permission});
+  const part=await api.request<Page<T>>(path+(path.includes('?')?'&':'?')+'page='+page+'&pageSize=100',{permission,signal});
   if(!Array.isArray(part.items)||!Number.isSafeInteger(part.total))throw Error('目录响应无效，请重新读取');
   rows.push(...part.items);
   if(rows.length>=part.total)return rows;
@@ -31,7 +33,7 @@ export function useRead<T>(load:(signal?:AbortSignal)=>Promise<T>){
  useEffect(()=>{const controller=new AbortController();set(undefined);load(controller.signal).then(value=>{if(!controller.signal.aborted)set({load,value});},error=>{if(!controller.signal.aborted)set({load,error});});return()=>controller.abort();},[load,attempt]);
  return {...(state?.load===load?state:{}),retry:()=>retry(n=>n+1)};
 }
-export type Action={path:string;body:Record<string,unknown>;label:string;readPath:string;source?:boolean;release?:{productId:string;versionId:string;vehicleIds:string[];stockMode?:'MODEL'|'SELECTED'};updatePricingDraftId?:string;reviewProductId?:string;fixedRead?:boolean;relatedReads?:string[];versionChange?:{productId:string;versionId:string;status:'SUSPENDED'|'PUBLISHED'};sourcePublication?:{productId:string;versionId:string};offerVoidId?:string;packageWrite?:PackageWriteReadback};
+export type Action={scopeWrite?:ScopeWrite;path:string;body:Record<string,unknown>;label:string;readPath:string;source?:boolean;release?:{expectedOfferId?:string;productId:string;versionId:string;vehicleIds:string[];stockMode?:'MODEL'|'SELECTED'};updatePricingDraftId?:string;reviewProductId?:string;fixedRead?:boolean;relatedReads?:string[];versionChange?:{productId:string;versionId:string;status:'SUSPENDED'|'PUBLISHED'};sourcePublication?:{productId:string;versionId:string};offerVoidId?:string;packageWrite?:PackageWriteReadback};
 type PriceDraftRecord={id:string;versions?:Array<Record<string,unknown>&{
  id:string;version:number;revision:number;modelDefinitionIds?:string[];termMonthlyFees?:Record<string,number>;termDepositAmounts?:Record<string,number>;
 }>};
@@ -96,11 +98,12 @@ export function useQueue<T>(path:string,status:string,page:number,settings?:{fin
   try{
    await Promise.all([target,...action.relatedReads||[]].filter(url=>!orderId||url!==path).map(async url=>{
     const result=await api.request(url,{permission:action.source?'products.read':permission+'.read',signal:controller?.signal});
+    if(action.scopeWrite&&url===target)verifyScopeWrite(action.scopeWrite,intent.resultId,result as Offer);
     if(action.release){
      const release=action.release;
      if(url===target){
       const offer=result as {id:string;productVersionId:string;status:string;vehicleIds:string[];policyDraft?:{stockMode?:string}};
-      if(!intent.resultId||offer.id!==intent.resultId||offer.productVersionId!==release.versionId||offer.status!=='PUBLISHED'||
+      if(!intent.resultId||offer.id!==intent.resultId||release.expectedOfferId&&offer.id!==release.expectedOfferId||offer.productVersionId!==release.versionId||offer.status!=='PUBLISHED'||
        release.stockMode&&(offer.policyDraft?.stockMode??'SELECTED')!==release.stockMode||
        offer.vehicleIds?.length!==release.vehicleIds.length||!release.vehicleIds.every(id=>offer.vehicleIds.includes(id)))
        throw Error('商品发布结果待核对，请重新读取。');
@@ -138,7 +141,7 @@ export function useQueue<T>(path:string,status:string,page:number,settings?:{fin
     else if(url.startsWith(scenarios+'/')||url.startsWith(cases+'/'))verifyOrderRecord(result,orderId,decodeURIComponent(id));
    }));
    await read(controller?.signal);
-   if(action.release&&pendingIntentCurrent(intent))intent.resultId=action.release.productId;
+   if(action.release&&!action.release.expectedOfferId&&pendingIntentCurrent(intent))intent.resultId=action.release.productId;
    if(action.offerVoidId&&pendingIntentCurrent(intent))intent.resultId=action.offerVoidId;
   }finally{scopedReadback.current=undefined;}
  }
@@ -205,8 +208,13 @@ export function useQueue<T>(path:string,status:string,page:number,settings?:{fin
  const notice=<>{visibleError?<ErrorNotice error={visibleError instanceof PermissionDenial?visibleError.denied:visibleError}/>:null}
  {denied&&<div className="luxury-admin-notice" role="status"><p>{phase==='readback'?'操作已提交，读取结果被拒绝。':phase==='unknown'?'原操作结果未知，重试被拒绝。':'本次写入被拒绝。'}请重新核验当前账号权限。</p><button className="button" disabled={disabled||verifying} onClick={()=>void verifyPermission()}>重新核验权限</button></div>}
  {!denied&&phase!=='idle'&&<div className="luxury-admin-notice" role="status"><p>{intent.snapshot?.label} · {phase==='conflict'?'资料已变化，请重新读取后核对。':phase==='readback'?'操作已提交，等待读回结果。':'请求结果未知，已保留原操作。'}</p><button className="button" disabled={disabled||intent.busy} onClick={()=>phase==='conflict'?void recover():intent.snapshot&&void execute(intent.snapshot)}>{phase==='conflict'?'重新读取并核对':phase==='readback'?'重新读取结果':'按原内容重试'}</button></div>}
- {intent.completed&&<p role="status">{intent.snapshot?.release?'定价、履约车辆和主驾商品已发布并核对。':intent.snapshot?.versionChange?intent.snapshot.label+'，状态已核对。':intent.snapshot?.sourcePublication?'定价版本已发布并核对。请继续准备该版本的履约车辆。':intent.snapshot?.source&&settings?.intentScope==='pricing'?'定价草稿已保存。请在所选产品中核对并发布。':'操作已保存并回读。'}</p>}</>;
- return {list,locked,execute,notice,refreshVersion,completedAction:intent.completed?intent.snapshot:undefined,completedResultId:intent.completed?intent.resultId:undefined,refresh:()=>refresh(n=>n+1)};
+ {intent.completed&&<p role="status">{intent.snapshot?.scopeWrite?(intent.snapshot.scopeWrite.stage==='draft'?'换用范围已保存为商品草稿，线上版本未变。':'主驾商品换用范围已发布并核对。'):intent.snapshot?.release?'定价、履约车辆和主驾商品已发布并核对。':intent.snapshot?.versionChange?intent.snapshot.label+'，状态已核对。':intent.snapshot?.sourcePublication?'定价版本已发布并核对。请继续准备该版本的履约车辆。':intent.snapshot?.source&&settings?.intentScope==='pricing'?'定价草稿已保存。请在所选产品中核对并发布。':'操作已保存并回读。'}</p>}</>;
+ const scope=intent.snapshot?.scopeWrite;
+ const scopeError=scope&&visibleError instanceof Error?{baseId:scope.priorId,message:
+  phase==='readback'?'已提交，等待读回核对。请在工作台顶部重新读取结果。':
+  phase==='unknown'?(scope.stage==='published'?'发布结果待确认':'保存结果待确认')+'，请在工作台顶部按原内容重试。':
+  visibleError.message+(scope.stage==='published'?' 商品草稿已保留，请重新核对。':'')}:undefined;
+ return {list,locked,execute,notice,refreshVersion,scopeError,completedAction:intent.completed?intent.snapshot:undefined,completedResultId:intent.completed?intent.resultId:undefined,refresh:()=>refresh(n=>n+1)};
 }
 export function ReadState({error,retry}:{error?:unknown;retry:()=>void}){return error?<ErrorNotice error={error} retry={retry}/>:<Loading/>;}
 export function Pager({page,total,locked,change}:{page:number;total:number;locked:boolean;change:(n:number)=>void}){

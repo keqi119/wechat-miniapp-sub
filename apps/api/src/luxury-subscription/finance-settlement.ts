@@ -8,6 +8,8 @@ import {ensure} from '../common/errors';
 import {audit,notify} from '../common/data';
 import {canonicalHash} from '../customers/types';
 import {isMonthlyMainCar,monthlyMaturitySettlement,prepaidMonthMs} from './monthly-policy';
+import {previewExitRent,applyExitRent} from './monthly-exit-value';
+import {previewExitMileage} from './monthly-exit-mileage';
 import {monthlySource} from './monthly-source';
 import {subscriptionSource} from './read';
 import {subscriptionMoneyFacts,readSubscriptionFinancials} from './finance';
@@ -87,22 +89,34 @@ export async function previewSubscriptionSettlement(tx:any,orderId:string,select
    if((selected==='VOLUNTARY_TERMINATION')!==(row.proposal.reasonKind==='PERSONAL'))blockers.push('TERMINATION_REASON_MISMATCH');
   }
  }
- const calculation=subscriptionSettlementAmounts({kind:selected,monthlyFeeAmount:s.monthlyFeeAmount,minimumPaidMonths:s.minimumPaidMonths,paidRentAmount:money.paidRentAmount,commitmentCreditAmount:money.commitmentCreditAmount,remainingUnperformedRentAmount,depositAvailableAmount:money.depositAvailableAmount,priorTerminal:false,...(breachClaim?{breachChargeAmount:breachClaim.amount}:{})});
+ const monthlyExit=monthly&&!breachClaim?await previewExitRent(tx,order,s,termination,blockers):undefined;
+ const exitMileage=monthlyExit&&selected==='VOLUNTARY_TERMINATION'&&!blockers.length?
+  await previewExitMileage(tx,order,termination,periods):undefined;
+ const calculation=subscriptionSettlementAmounts({kind:selected,monthlyFeeAmount:s.monthlyFeeAmount,minimumPaidMonths:s.minimumPaidMonths,paidRentAmount:money.paidRentAmount,commitmentCreditAmount:money.commitmentCreditAmount,remainingUnperformedRentAmount,depositAvailableAmount:money.depositAvailableAmount,priorTerminal:false,
+  ...(breachClaim?{breachChargeAmount:breachClaim.amount}:{}),
+  ...(breachClaim?.basis==='R4_SIGNED_DEPOSIT'?{signedDepositAmount:s.depositRequiredAmount}:{})});
  const existingRentDebt=money.debts.filter((b:any)=>b.type==='SUBSCRIPTION').reduce((n:number,b:any)=>n+b.amount,0),existingDebtAmount=money.debts.reduce((n:number,b:any)=>n+b.amount,0);
- const newChargeAmount=selected==='MATURITY'?Math.max(0,calculation.chargeAmount-existingRentDebt):calculation.chargeAmount,totalDebt=existingDebtAmount+newChargeAmount;
+ const newChargeAmount=selected==='MATURITY'?Math.max(0,calculation.chargeAmount-existingRentDebt):
+  calculation.chargeAmount+(exitMileage?.summary.exitMileageAmount??0);
+ const totalDebt=existingDebtAmount+newChargeAmount;
  ensure(Number.isSafeInteger(totalDebt)&&totalDebt<=2147483647,409,'SUBSCRIPTION_AMOUNT_OVERFLOW');
  const maturity=monthly&&selected==='MATURITY'?monthlyMaturitySettlement({
   months:s.availableMonths,monthlyFeeAmount:s.monthlyFeeAmount,paidRentAmount:money.paidRentAmount,
   commitmentCreditAmount:money.commitmentCreditAmount,existingRentDebtAmount:existingRentDebt,
   otherDebtAmount:existingDebtAmount-existingRentDebt,depositAvailableAmount:money.depositAvailableAmount}):null;
- const depositAppliedAmount=Math.min(totalDebt,money.depositAvailableAmount),amounts={...calculation,chargeAmount:newChargeAmount,existingDebtAmount,totalDebtAmount:totalDebt,depositAppliedAmount,additionalPaymentAmount:totalDebt-depositAppliedAmount,refundAmount:money.depositAvailableAmount-depositAppliedAmount,...maturity};
- const source={version:1,policyVersion:'LUXURY_MAINCAR_SEGMENTED_V1',...(monthly?{billingPolicy:order.finalPlanSnapshot.mainCarSnapshot.billingPolicy,startedAt:monthly.startedAt?.toISOString()??null,validUntil:monthly.validUntil?.toISOString()??null,usedMs:monthly.usedMs}:{}),kind:selected,orderId,customerId:s.customerId,subscriptionId:s.id,subscriptionSnapshotHash:s.snapshotHash,subscriptionRevision:s.revision,termination,...(selected==='CUSTOMER_BREACH'?{breachClaim}:{}),segments:segments.map((v:any)=>({id:v.id,revision:v.revision,status:v.status,chargedMonths:v.chargedMonths,actualReturnAt:v.actualReturnAt?.toISOString()??null,returnHandoverId:v.returnHandoverId})),money,amounts,usedMonths,remainingUnperformedRentAmount};
+ const depositAppliedAmount=Math.min(totalDebt,money.depositAvailableAmount),amounts={...calculation,chargeAmount:newChargeAmount,existingDebtAmount,totalDebtAmount:totalDebt,depositAppliedAmount,additionalPaymentAmount:totalDebt-depositAppliedAmount,refundAmount:money.depositAvailableAmount-depositAppliedAmount,...maturity,...monthlyExit?.summary,...exitMileage?.summary};
+ const source={version:1,...(monthlyExit?{monthlyExit}:{}),...(exitMileage?{exitMileage}:{}),policyVersion:'LUXURY_MAINCAR_SEGMENTED_V1',...(monthly?{billingPolicy:order.finalPlanSnapshot.mainCarSnapshot.billingPolicy,startedAt:monthly.startedAt?.toISOString()??null,validUntil:monthly.validUntil?.toISOString()??null,usedMs:monthly.usedMs}:{}),kind:selected,orderId,customerId:s.customerId,subscriptionId:s.id,subscriptionSnapshotHash:s.snapshotHash,subscriptionRevision:s.revision,termination,...(selected==='CUSTOMER_BREACH'?{breachClaim}:{}),segments:segments.map((v:any)=>({id:v.id,revision:v.revision,status:v.status,chargedMonths:v.chargedMonths,actualReturnAt:v.actualReturnAt?.toISOString()??null,returnHandoverId:v.returnHandoverId})),money,amounts,usedMonths,remainingUnperformedRentAmount};
  return {orderId,revision:s.revision,kind:selected,sourceHash:canonicalHash(source),source,amounts,blockers:[...new Set(blockers)]};
 }
 export function subscriptionSettlementView(row:any,actor?:any){
  const amounts=row.source.amounts,financial=actor&&['ADMIN','FINANCE'].includes(actor.role),customer=actor?.role==='CUSTOMER';
  const automaticMaturity=row.kind==='MATURITY'&&amounts.refundAmount===0;
- const lineItems=[...(row.source.money?.debts??[]).map((d:any)=>({kind:'EXISTING_BILL',billId:d.billId,description:d.description??d.type,amount:d.amount})),...(amounts.chargeAmount?[{kind:row.kind==='MATURITY'?'MINIMUM_SHORTFALL':'TERMINATION_COMPENSATION',billId:row.chargeBillId??null,description:row.kind==='MATURITY'?'年度最低付费承诺差额':row.kind==='CUSTOMER_BREACH'?(row.source.breachClaim?.basis==='R4_SIGNED_DEPOSIT'?'严重违约履约保证金扣收（不叠加普通解约补偿或未履行最低承诺）':'严重违约违约金（不叠加普通解约补偿或未履行最低承诺）'):'全约提前解除补偿',amount:amounts.chargeAmount}]:[]),...(amounts.depositAppliedAmount?[{kind:'DEPOSIT_APPLICATION',billId:null,description:'保证金冲抵',amount:-amounts.depositAppliedAmount}]:[]),...(amounts.refundAmount?[{kind:'DEPOSIT_REFUND',billId:null,description:'应退保证金余额',amount:amounts.refundAmount}]:[])];
+ const separateCharge=amounts.chargeAmount-(amounts.exitMileageAmount??0);
+ const lineItems=[...(amounts.exitMileageAmount?[{kind:'EXIT_MILEAGE',billId:row.chargeBillId??null,
+  description:'末月实用 '+amounts.exitMileageUsedKm+' 公里，折算额度 '+amounts.exitMileageAllowanceKm+
+   ' 公里，已计超额 '+amounts.exitMileageBilledKm+' 公里，本次新增 '+amounts.exitMileageAddedKm+' 公里',
+  amount:amounts.exitMileageAmount}]:[]),...(row.source.monthlyExit?.lines??[]).map((line:any)=>({kind:'RENT_REFUND',billId:line.billId,
+  description:'第'+line.month+'订阅月未用月费原路退回',amount:-line.amount})),...(row.source.money?.debts??[]).map((d:any)=>({kind:'EXISTING_BILL',billId:d.billId,description:d.description??d.type,amount:d.amount})),...(separateCharge?[{kind:row.kind==='MATURITY'?'MINIMUM_SHORTFALL':'TERMINATION_COMPENSATION',billId:row.chargeBillId??null,description:row.kind==='MATURITY'?'年度最低付费承诺差额':row.kind==='CUSTOMER_BREACH'?(row.source.breachClaim?.basis==='R4_SIGNED_DEPOSIT'?'严重违约履约保证金扣收（不叠加普通解约补偿或未履行最低承诺）':'严重违约违约金（不叠加普通解约补偿或未履行最低承诺）'):'全约提前解除补偿',amount:separateCharge}]:[]),...(amounts.depositAppliedAmount?[{kind:'DEPOSIT_APPLICATION',billId:null,description:'保证金冲抵',amount:-amounts.depositAppliedAmount}]:[]),...(amounts.refundAmount?[{kind:'DEPOSIT_REFUND',billId:null,description:'应退保证金余额',amount:amounts.refundAmount}]:[])];
  return {id:row.id,orderId:row.orderId,revision:row.revision,kind:row.kind,status:row.status,sourceHash:row.sourceHash,amounts,lineItems,automaticMaturity,confirmedAt:row.customerConfirmedAt,reviewedAt:row.reviewedAt,executedAt:row.executedAt,chargeBillId:row.chargeBillId,customerDecision:row.customerDecision,customerReason:row.customerReason,resolution:row.resolution?{basis:row.resolution.basis,reference:row.resolution.reference,reviewedAt:row.resolutionReviewedAt}:null,deadline:settlementDeadline(row.customerConfirmedAt??row.resolutionReviewedAt,7),canRespond:customer&&row.kind==='CUSTOMER_BREACH'&&['PROPOSED','REVIEWED'].includes(row.status)&&!row.customerConfirmedAt&&!row.resolutionReviewedAt,canResolve:financial&&row.kind==='CUSTOMER_BREACH'&&row.status==='REVIEWED'&&!row.customerConfirmedAt&&!row.resolutionReviewedAt,canReviewResolution:financial&&row.kind==='CUSTOMER_BREACH'&&row.status==='REVIEWED'&&!!row.resolution&&!row.resolutionReviewedAt&&row.resolutionCreatedBy!==actor.id,canConfirm:customer&&['PROPOSED','REVIEWED'].includes(row.status)&&!row.customerConfirmedAt&&!row.resolutionReviewedAt,canReview:financial&&row.status==='PROPOSED'&&row.createdBy!==actor.id,canExecute:financial&&row.status==='REVIEWED'&&(!!row.customerConfirmedAt||!!row.resolutionReviewedAt||automaticMaturity)};
 }
 export async function readSubscriptionFinance(tx:any,orderId:string,actor?:any){
@@ -138,8 +152,11 @@ export async function executeSubscriptionSettlement(tx:any,orderId:string,id:str
   const acceptedAt=await requireSettlementAcceptance(tx,r);
   const v=await previewSubscriptionSettlement(tx,orderId,r.kind);ensure(!v.blockers.length&&v.sourceHash===r.sourceHash,409,'SUBSCRIPTION_SETTLEMENT_CHANGED');
   const {order,subscription:s}=await subscriptionSource(tx,orderId),targets=[...v.source.money.debts];let chargeBillId:string|null=null;
-  if(v.amounts.chargeAmount){const seq=await tx.bill.aggregate({where:{orderId,type:'LUXURY_SUBSCRIPTION_SETTLEMENT'},_max:{sequence:true}}),b=await tx.bill.create({data:{orderId,customerId:s.customerId,type:'LUXURY_SUBSCRIPTION_SETTLEMENT',sequence:(seq._max.sequence??0)+1,amount:v.amounts.chargeAmount,status:'PENDING',dueDate:new Date(new Date().toISOString().slice(0,10)),createdBy:actor.id,reviewedBy:r.reviewedBy,reviewedAt:r.reviewedAt,description:r.kind==='MATURITY'?'年度最低付费承诺未付差额':r.kind==='CUSTOMER_BREACH'?(isR4BreachOrder(order)?'严重违约履约保证金扣收（合同固定金额，按核定金额结算）':'严重违约违约金（两个签约月费，按核定金额）'):'全约提前解除补偿'}});chargeBillId=b.id;targets.push({billId:b.id,type:b.type,amount:b.amount,status:b.status});}
+  if(v.amounts.chargeAmount){const seq=await tx.bill.aggregate({where:{orderId,type:'LUXURY_SUBSCRIPTION_SETTLEMENT'},_max:{sequence:true}}),b=await tx.bill.create({data:{orderId,customerId:s.customerId,type:'LUXURY_SUBSCRIPTION_SETTLEMENT',sequence:(seq._max.sequence??0)+1,amount:v.amounts.chargeAmount,status:'PENDING',dueDate:new Date(new Date().toISOString().slice(0,10)),createdBy:actor.id,reviewedBy:r.reviewedBy,reviewedAt:r.reviewedAt,description:r.kind==='MATURITY'?'年度最低付费承诺未付差额':r.kind==='CUSTOMER_BREACH'?(isR4BreachOrder(order)?'严重违约履约保证金扣收（合同固定金额，按核定金额结算）':'严重违约违约金（两个签约月费，按核定金额）'):v.amounts.exitMileageAmount?
+   '提前解除补偿 '+v.amounts.compensationAmount+' 分，末月新增超里程 '+v.amounts.exitMileageAddedKm+' 公里 × '+
+    v.amounts.exitMileagePriceAmount+' 分/公里':'全约提前解除补偿'}});chargeBillId=b.id;targets.push({billId:b.id,type:b.type,amount:b.amount,status:b.status});}
   r=await tx.luxurySubscriptionSettlement.update({where:{id},data:{status:'EXECUTED',terminalKey:r.kind==='MINIMUM_FULFILLED'?null:s.id,executedAt:new Date(),chargeBillId,revision:{increment:1}}});
+  await applyExitRent(tx,order,r,actor.id,acceptedAt);
   for(const target of targets){
    let remaining=target.amount;
    for(const d of v.source.money.deposits){

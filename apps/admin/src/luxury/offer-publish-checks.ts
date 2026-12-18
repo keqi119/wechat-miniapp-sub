@@ -27,10 +27,14 @@ export function verifyOfferPublishChecks(result:OfferPublishChecks,offerId:strin
 
 import {supplyHref} from '../vehicle-supply-model';
 export function vehicleBlockerLink(vehicleId:string,productVersionId:string,blocker:PublishBlocker,ownerId?:string){
+ if(blocker.code==='INSURANCE')return {href:resourceHref('vehicles',vehicleId,'insurance'),action:'核对保险'};
+ if(blocker.code==='OCCUPIED'||blocker.code==='RESTRICTED')return {href:'#luxury-inventory?'+new URLSearchParams({vehicleId}),action:'核对档期'};
+ if(['EXCLUDED','LUXURY_SUPPLY_EXCLUDED','MAINCAR_STOCK_EXCLUDED','PLAN_STOPPED','SHARED_OFF'].includes(blocker.code))
+  return {href:supplyHref(vehicleId,'LUXURY_MAINCAR',productVersionId),action:'核对供车状态'};
  if(blocker.code==='PARTNER_INFO')return {href:resourceHref('vehicles',vehicleId,'documents'),action:'核对合作方资料'};
  if(blocker.code==='PHOTOS')return {href:resourceHref('vehicles',vehicleId,'photos'),action:'补车辆照片'};
  if(blocker.code==='BAAS')return {href:resourceHref('vehicles',vehicleId,'battery-baas'),action:'核对电池资料'};
- if(/COOPERATION|AGREEMENT|LESSOR|OWNER/.test(blocker.code))
+ if(/COOPERATION|AGREEMENT|LESSOR|OWNER|AUTHORITY/.test(blocker.code))
   return {href:ownerId?resourceHref('partners',ownerId,'agreements'):'#partners',action:'核对合作协议'};
  if(/MISMATCH|CONDITION/.test(blocker.code))
   return {href:resourceHref('vehicles',vehicleId,'inspection'),action:'核对车况'};

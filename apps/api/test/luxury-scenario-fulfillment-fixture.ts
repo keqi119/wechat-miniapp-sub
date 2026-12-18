@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {confirmedSceneFixture} from './luxury-scenario-fixture';
 import {command} from './seven-module-journey-fixtures';
-import {prepareElectronicDocument} from '../src/electronic-documents/prepare';
+import {prepareForSigning} from '../src/electronic-documents/prepare';
 import {ContractPdfArtifactWriterService} from '../src/contract/contract-pdf-artifact-writer.service';
 import {finishVirtualTask} from './v31-virtual-fixture';
 import {FieldHandoverService} from '../src/field-handover/service';
@@ -14,12 +14,14 @@ import {requireElectronicSwapChain} from '../src/vehicle-changes/electronic-sour
 import {mainCarJourney} from './maincar-lifecycle-journey';
 import {segmentedJourney} from './segmented-lifecycle-journey';
 
-export async function runScenarioJourney(tctx:TestContext,disposition:'RESTORE_MAINCAR'|'END_SUBSCRIPTION'|'END_SEGMENT',afterOutbound?:(context:any)=>Promise<void>,reason:'CUSTOMER_SCENE'|'PROVIDER_REPLACEMENT'='PROVIDER_REPLACEMENT',nearServiceEnd=false,sceneDays?:number,segmented=false,reviseFirstDelivery=false,options:{commercialV2?:boolean;dailyRent?:boolean;signedScene?:boolean}={}){
-  if(segmented)tctx.mock.timers.enable({apis:['Date'],now:new Date('2026-12-03T10:00:00+08:00')});
-  const journey=segmented?(fn:any)=>segmentedJourney(tctx.mock.timers,fn,undefined,options):mainCarJourney;
+export async function runScenarioJourney(tctx:TestContext,disposition:'RESTORE_MAINCAR'|'END_SUBSCRIPTION'|'END_SEGMENT',afterOutbound?:(context:any)=>Promise<void>,reason:'CUSTOMER_SCENE'|'PROVIDER_REPLACEMENT'='PROVIDER_REPLACEMENT',nearServiceEnd=false,sceneDays?:number,segmented=false,reviseFirstDelivery=false,options:{commercialV2?:boolean;dailyRent?:boolean;signedScene?:boolean;activeOrder?:{h:any;order:any;customer:any;main:any;sceneMonthlyFeeAmount:number;onDelivery?:()=>Promise<void>}}={}){
+  const active=options.activeOrder;
+  if(active)assert.ok(segmented&&disposition==='RESTORE_MAINCAR');
+  if(segmented&&!active)tctx.mock.timers.enable({apis:['Date'],now:new Date('2026-12-03T10:00:00+08:00')});
+  const journey=active?(fn:any)=>fn(active.h,active.order,active.customer,active.main):segmented?(fn:any)=>segmentedJourney(tctx.mock.timers,fn,undefined,options):mainCarJourney;
   await journey(async(h:any,order:any,customer:any,main:any)=>{
    const db=h.db,where={orderId:order.id},before=await db.serviceObligation.findMany({where,orderBy:{id:'asc'}});
-   const {booking,returnVehicle,startAt,endAt}=await confirmedSceneFixture(h,order,customer,main,{reason,disposition,alternateReturn:disposition==='RESTORE_MAINCAR',nearServiceEnd,sceneDays,signedScene:options.signedScene});
+   const {booking,returnVehicle,startAt,endAt}=await confirmedSceneFixture(h,order,customer,main,{reason,disposition,alternateReturn:!active&&disposition==='RESTORE_MAINCAR',nearServiceEnd,sceneDays,signedScene:options.signedScene,sceneMonthlyFeeAmount:active?.sceneMonthlyFeeAmount});
    if(segmented){assert.equal(booking.returnDisposition,disposition);assert.equal(await db.orderServiceStage.count({where}),0);}
    assert.equal(await db.orderChange.count({where:{...where,leg:'RETURN'}}),0);
    const out=await db.orderChange.findUniqueOrThrow({where:{id:booking.outboundChangeId}});
@@ -40,7 +42,7 @@ export async function runScenarioJourney(tctx:TestContext,disposition:'RESTORE_M
    if(segmented){const original=await db.electronicSigningTask.findFirstOrThrow({where:{orderId:order.id,kind:'SUBSCRIPTION'}});await db.ownerSeal.updateMany({where:{ownerId:{in:[original.ownerId,original.platformSubjectId]}},data:{checkedAt:new Date()}});}
    const template=await db.legalDocument.update({where:{id:accepted.snapshot.template.documentId},data:{status:'RETIRED'}});
    await db.legalDocument.create({data:{type:template.type,title:'下一版合成场景协议',version:template.version+1,content:template.content,status:'PUBLISHED',confirmedBy:h.reviewer.id,confirmedAt:new Date(),publishedAt:new Date()}});
-   const prepared=await db.serial((tx:any)=>prepareElectronicDocument(tx,{kind:'VEHICLE_SWAP',resourceId:out.id,...command(out.revision)},h.reviewer.id,new ContractPdfArtifactWriterService(db),{fontPath:process.env.CONTRACT_CJK_FONT_PATH}));
+   const prepared=await prepareForSigning(db,{kind:'VEHICLE_SWAP',resourceId:out.id,...command(out.revision)},h.reviewer.id,new ContractPdfArtifactWriterService(db));
    const task=await db.electronicSigningTask.findUniqueOrThrow({where:{id:prepared.taskId}});
    assert.equal((await db.archiveVersion.findUniqueOrThrow({where:{id:task.archiveVersionId}})).templateId,template.id);
    const owner=await db.ownerESignAccount.findUniqueOrThrow({where:{ownerId:task.ownerId}}),platform=await db.ownerESignAccount.findUniqueOrThrow({where:{ownerId:task.platformSubjectId}});
@@ -137,10 +139,13 @@ export async function runScenarioJourney(tctx:TestContext,disposition:'RESTORE_M
    assert.equal(terms.snapshot.depositAmount,order.finalPlanSnapshot.depositAmount);
    const ret=await db.orderChange.findFirst({where:{scenarioId:booking.id,leg:'RETURN'}});
    assert.equal(+(await db.luxuryScenarioBooking.findUniqueOrThrow({where:{id:booking.id}})).endAt,+endAt);
+   await active?.onDelivery?.();
    async function advanceToReturn(){tctx.mock.timers.setTime(+endAt+60000);await refreshTestIdentity();}
    if(afterOutbound){await afterOutbound({h,db,order,customer,main,scene,ret,out,booking,terms,owner,platform,physical,refreshTestIdentity,startAt,endAt,returnVehicle,task});return;}
    if(disposition==='RESTORE_MAINCAR'){
-    assert.notEqual(returnVehicle.vin,main.vin);assert.equal(ret.targetVehicleId,returnVehicle.id);assert.equal(ret.originalAssignmentId,scene.id);assert.equal(ret.priorTermsVersionId,terms.id);
+    if(active)assert.equal(returnVehicle.id,main.id);
+    else assert.notEqual(returnVehicle.vin,main.vin);
+    assert.equal(ret.targetVehicleId,returnVehicle.id);assert.equal(ret.originalAssignmentId,scene.id);assert.equal(ret.priorTermsVersionId,terms.id);
     const quote=await db.delayQuote.findUniqueOrThrow({where:{id:ret.activeQuoteId}}),b=await db.luxuryScenarioBooking.findUniqueOrThrow({where:{id:booking.id}});
     assert.equal(quote.snapshot.agreementMode,'INHERITED_OUTBOUND');assert.equal(quote.snapshot.agreementProof.archiveVersionId,task.archiveVersionId);
     const {requireScenarioLegSource}=await import('../src/luxury-scenarios/source');
@@ -152,7 +157,7 @@ export async function runScenarioJourney(tctx:TestContext,disposition:'RESTORE_M
     await h.post('/customer/luxury/scenarios/'+booking.id+'/confirm-return',{...command(b.revision),quoteId:quote.id,commercialHash:quote.commercialHash},customer);
     await advanceToReturn();await physical('SWAP_RETURN',ret.id,8350);await physical('SWAP_DELIVERY',ret.id,625);
     assert.deepEqual(phases,['SWAP_RETURN','SWAP_DELIVERY','SWAP_RETURN','SWAP_DELIVERY']);
-    assert.equal(await db.vehicleAssignment.count({where}),3);
+    assert.equal(await db.vehicleAssignment.count({where}),active?4:3);
     const recovered=await db.vehicleAssignment.findFirstOrThrow({where:{...where,status:'ACTIVE'}});
     assert.equal(recovered.vehicleId,returnVehicle.id);
     const proofRows=await db.vehicleAssignment.findMany({where:{...where,status:'CLOSED'}});

@@ -33,7 +33,7 @@ import { allowed } from '../auth/access';
 import { passwordHash } from '../auth/auth.service';
 import { applicationInclude, applicationView } from '../applications/applications';
 import {billPublicationView,withBillPublication} from '../billing/publication-view';
-import {withBillBalances} from '../billing/display';
+import {billStatusFilter,withBillBalances} from '../billing/display';
 import {readVehiclePublicationReadiness,readVehicleActivationReadiness,requireVehicleActivationReady} from '../vehicles/publish-readiness';
 import {readVehicleCatalogReadiness,setVehicleCatalogPublished} from '../vehicles/catalog-publication';
 export const delegates: Record<string, string> = { 'model-definitions': 'modelDefinition', vehicles: 'vehicle', plans: 'subscriptionPlan', customers: 'customer', applications: 'application', orders: 'order', contracts: 'contract', bills: 'bill', payments: 'payment', deposits: 'depositEntry', refunds: 'refund', handovers: 'handover', mileages: 'mileage', entitlements: 'entitlement', services: 'serviceRequest', notifications: 'notification', users: 'adminUser', 'audit-logs': 'auditLog', 'legal-documents': 'legalDocument' };
@@ -73,7 +73,7 @@ export class AdminController {
     const [applications, contracts, bills, handovers, services, recentActivity, refunds, paymentExceptions,workbench] = await Promise.all([
       readCount('applications',()=>this.db.application.count({where:{status:{in:['SUBMITTED','IN_REVIEW','NEEDS_INFO']}}})),
       readCount('contracts',()=>this.db.contract.count({where:{status:{in:['DRAFT','PENDING']}}})),
-      readCount('bills',()=>this.db.bill.count({where:{status:'PENDING'}})),
+      readCount('bills',async()=>this.db.bill.count({where:await billStatusFilter(this.db,'PENDING')})),
       readCount('handovers',()=>this.db.handover.count({where:{status:{notIn:['COMPLETED','SUPERSEDED']}}})),
       readCount('services',()=>this.db.serviceRequest.count({where:{status:{in:['SUBMITTED','ACCEPTED','ASSIGNED','IN_PROGRESS']}}})),
       allowed(role,'audit-logs',false)?this.db.auditLog.findMany({take:10,orderBy:{createdAt:'desc'}}):Promise.resolve([]),
@@ -92,7 +92,8 @@ export class AdminController {
     if(resource==='legal-documents'&&query.productType!==undefined)where.AND=[legalDocumentProductTypeFilter(query.productType)];
     if(resource==='handovers'&&query.orderId!==undefined)where.orderId=z.string().trim().min(1).max(200).parse(query.orderId);
     if(resource==='payments'&&query.reconciliationRequired!==undefined){ensure(['true','false'].includes(String(query.reconciliationRequired)),400,'VALIDATION','请提供有效对账筛选');where.reconciliationRequired=String(query.reconciliationRequired)==='true';}
-    if (query.status && !['customers','users','audit-logs','model-definitions','notifications','deposits'].includes(resource)) where.status = query.status;
+    if(resource==='bills'&&(query.status==='PENDING'||query.status==='PAID'))where.AND=[await billStatusFilter(this.db,query.status)];
+    else if (query.status && !['customers','users','audit-logs','model-definitions','notifications','deposits'].includes(resource)) where.status = query.status;
     const searchFields: Record<string,string[]> = { vehicles: ['title','brand','model','vin','plateNumber'], 'model-definitions': ['name','brand'], plans: ['name'], customers: ['name','mobile'], users: ['name','username'], 'legal-documents': ['title'], services: ['description','mobile'], notifications: ['title','content'] };
     if (query.keyword) where.OR = (searchFields[resource] || ['id']).map(field => ({ [field]: { contains: String(query.keyword), mode: 'insensitive' } }));
     const model = (this.db as any)[delegate]; const [items, total] = await Promise.all([model.findMany({ where, skip: p.skip, take: p.take, orderBy: { createdAt: 'desc' }, ...(['applications','orders'].includes(resource) ? { include: { customer: { select: { id:true,name:true,mobile:true } },vehicle: { select: { id:true,title:true } } } } : resource==='contracts'?{include:{order:{select:{finalPlanSnapshot:true}}}}:{}) }), model.count({ where })]);
@@ -107,7 +108,10 @@ export class AdminController {
     const value = await (this.db as any)[delegates[resource]].findUnique({ where: { id }, ...(resource === 'applications' ? { include: {...applicationInclude,customer:{select:customerSelect}} } :resource==='orders'?{include:{customer:{select:customerSelect}}}: resource==='contracts'?{include:{order:{select:{finalPlanSnapshot:true}}}}:{}) });
     ensure(value, 404, 'NOT_FOUND', '记录不存在');const staff=['ADMIN','OPERATIONS'].includes(request.admin.role),result=resource==='applications'?{...applicationView(value,staff),customer:value.customer,...(staff?{note:value.note||''}:{})}:value;
     if(['applications','orders'].includes(resource)&&staff)result.customerProfileUrl=`/api/admin/${resource}/${encodeURIComponent(id)}/customer-profile`;
-    if(resource==='bills')return safe(resource,{...(await withBillBalances(this.db,[result]))[0],publication:await billPublicationView(this.db,result)},request.admin.role);
+    if(resource==='bills'){
+      const [bill]=await withBillBalances(this.db,[result]);
+      return safe(resource,{...bill,publication:await billPublicationView(this.db,bill)},request.admin.role);
+    }
     if(resource==='customers')return safe(resource,(await withAdminCustomerIdentity(this.db,[result],request.admin.role))[0],request.admin.role);
     return safe(resource,result,request.admin.role);
   }

@@ -34,7 +34,7 @@ export async function readLuxuryPlatformReadiness(tx:any,flags={maincarEnabled:p
  });
  if(!sceneOffers.some(o=>o.ready))sceneBlockers.push({code:'SCENE_SCHEDULING_REQUIRED',message:'尚无已核定预约排期的有效场景车型'});
  return {scope:'GLOBAL_CONFIGURATION' as const,orderVerificationRequired:true as const,existingFulfillmentAffected:false as const,
-  documentDraftGroups:{maincar:true,notice:true},
+  documentDraftGroups:{maincar:true,maincarR7:true,notice:true,maincarNotice:true},
   catalog:{ready:catalogBlockers.length===0,blockers:catalogBlockers,publishedVersions:offers.length,usableVersions:usable.length,offers},
   maincarTransactions:{enabled:flags.maincarEnabled,ready:maincarBlockers.length===0,blockers:maincarBlockers},
   scenarioTransactions:{enabled:flags.sceneEnabled,ready:sceneBlockers.length===0,blockers:sceneBlockers,offers:sceneOffers},

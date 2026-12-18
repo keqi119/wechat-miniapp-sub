@@ -22,9 +22,17 @@
         </view>
       </view>
     </block>
-    <picker mode="date" value="{{requestedStartDate}}" disabled="{{busy}}" bindchange="choose">
+    <picker mode="date" start="{{today}}" value="{{requestedStartDate || today}}" disabled="{{busy}}" bindchange="choose">
       <view class="date-row"><text>期望起租日期</text><text>{{requestedStartDate || '选择日期'}}　›</text></view>
     </picker>
+    <block wx:if="{{entry.firstUseDateCheck}}">
+      <button wx:if="{{dateStatus === 'changed'}}" class="inline-link" bindtap="reload">方案已更新，请重新核对<text>刷新 ›</text></button>
+      <button wx:elif="{{dateStatus === 'error' || dateStatus === 'unavailable'}}" class="inline-link" bindtap="checkDate">
+        {{dateStatus === 'error' ? '暂时无法核对档期' : '这天起租暂无合适档期，可换一天'}}<text>重查档期 ›</text>
+      </button>
+      <view wx:else class="date-check">{{dateStatus === 'checking' ? '正在核对首月档期…' : dateStatus === 'available' ? '首月有可用车源，提交时将再次核对。' : '选择日期后核对首月档期。'}}</view>
+    </block>
+    <view class="policy-copy" wx:if="{{entry.segmented}}">首次启用可选今天或以后的日期，须有覆盖用车期间的合格档期，并能安排交付。提交申请不收费，不构成签约、锁车或交付承诺。</view>
     <view class="payment">
       <view class="charge"><text>{{entry.segmented ? '首月订阅费' : '每月订阅费'}}</text><text class="fee">{{rentText}}</text></view>
       <view class="charge"><text>履约保证金</text><text>{{guaranteeText}}</text></view>
@@ -36,7 +44,7 @@
     </block>
     <view wx:else class="policy-copy">{{entry.termText}}</view>
     <view wx:if="{{entry.segmented && !entry.monthlyApplication}}" class="policy-copy">当前仅可预览订阅方案，暂未开放申请。</view>
-    <view wx:for="{{entry.applicationReadiness.blockers}}" wx:key="code" class="policy-copy">{{item.message}}</view>
+    <block wx:if="{{!entry.firstUseDateCheck}}"><view wx:for="{{entry.applicationReadiness.blockers}}" wx:key="code" class="policy-copy">{{item.message}}</view></block>
     <button wx:if="{{legal}}" class="inline-link legal" bindtap="openLegal">《{{legal.title}}》第 {{legal.version}} 版<text>阅读 ›</text></button>
     <button wx:else class="inline-link legal" bindtap="openLegal">豪车订阅申请须知<text>预览 ›</text></button>
     <view wx:if="{{!legal}}" class="policy-copy">正式须知尚未发布，当前仅供预览，暂不能提交申请。</view>
@@ -45,7 +53,7 @@
       <checkbox-group wx:if="{{legal}}" bindchange="accept"><label class="luxury-check"><checkbox value="yes" color="#161a18" checked="{{accepted}}" disabled="{{busy}}"/>我已阅读并同意此版申请须知</label></checkbox-group>
       <view wx:if="{{formError}}" class="luxury-error">{{formError}}</view>
 
-      <button class="luxury-primary" bindtap="submit" disabled="{{busy || !legal || !accepted || !requestedStartDate || !entry.canApply || (entry.segmented && !entry.monthlyApplication)}}">提交申请</button>
+      <button class="luxury-primary" bindtap="submit" disabled="{{busy || !legal || !accepted || !requestedStartDate || (entry.firstUseDateCheck ? dateStatus !== 'available' : !entry.canApply) || (entry.segmented && !entry.monthlyApplication)}}">提交申请</button>
     </block>
   </block>
 </view>

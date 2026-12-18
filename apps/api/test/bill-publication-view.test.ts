@@ -9,9 +9,9 @@ import {workspaceProjection} from '../src/offline-documents/workspace.service';
 const now=new Date('2026-10-29T16:00:00Z'); // 北京10月30日
 function fixture(){
  let writes=0,locks=0;
- const order={id:'order',customerId:'customer',status:'AWAITING_PAYMENT',contractMode:'OFFLINE',finalPlanSnapshot:{commercialHash:'a'.repeat(64)}};
+ const order={id:'order',vehicleId:'vehicle',customerId:'customer',status:'AWAITING_PAYMENT',contractMode:'OFFLINE',finalPlanSnapshot:{commercialHash:'a'.repeat(64)}};
  const archive:any={id:'archive',currentApprovedVersionId:'version',versions:[{id:'version',status:'ARCHIVED',businessSnapshotHash:'a'.repeat(64)}]};
- const tx:any={$queryRaw:async()=>{locks++;},order:{findUnique:async()=>order,findUniqueOrThrow:async()=>order,update:async()=>{writes++;return order;}},documentArchive:{findFirst:async()=>archive},archiveFeedback:{count:async()=>0},orderChange:{findFirst:async()=>null},vehicleReceiptEvent:{findFirst:async()=>null},usageAccount:{findUnique:async()=>null}};
+ const tx:any={vehicle:{findUnique:async()=>({id:'vehicle',virtualAcceptanceScopeId:null})},$queryRaw:async()=>{locks++;},order:{findUnique:async()=>order,findUniqueOrThrow:async()=>order,update:async()=>{writes++;return order;}},documentArchive:{findFirst:async()=>archive},archiveFeedback:{count:async()=>0},orderChange:{findFirst:async()=>null},vehicleReceiptEvent:{findFirst:async()=>null},usageAccount:{findUnique:async()=>null}};
  const bill:any={id:'bill',orderId:'order',customerId:'customer',type:'SUBSCRIPTION',status:'DRAFT',amount:489900,paidAmount:0,dueDate:new Date('2026-11-03')};
  return {tx,order,archive,bill,counts:()=>({writes,locks})};
 }

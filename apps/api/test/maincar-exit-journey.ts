@@ -1,0 +1,165 @@
+import type {TestContext} from 'node:test';
+import assert from 'node:assert/strict';
+import {segmentedJourney} from './segmented-lifecycle-journey';
+import {firstMainCar,handover,refreshProof} from './maincar-monthly-fixture';
+import {command} from './seven-module-journey-fixtures';
+import {signAnnualTermination} from './subscription-termination-fixture';
+
+const day=86400000;
+const fee=3899900,deposit=7799800;
+
+type ExitCause='PERSONAL'|'STATUTORY'|'EXPIRED';
+export async function exerciseCustomerExit(t:TestContext,cause:ExitCause,km:number){
+ const clock=t.mock.timers;
+ clock.enable({apis:['Date'],now:new Date('2026-12-17T10:00:00+08:00')});
+ await segmentedJourney(clock,async(h,order,customer,main)=>{
+  const db=h.db,where={orderId:order.id},started=Date.now();
+  const path='/customer/luxury/subscriptions/'+order.id,admin='/admin/luxury/subscriptions/'+order.id;
+  const read=()=>h.get(path,customer);
+  const current=()=>db.order.findUniqueOrThrow({where:{id:order.id}});
+  const fresh=async(at:number)=>{
+   clock.setTime(at);
+   const expiresAt=new Date(at+370*day);
+   await db.customerSession.updateMany({where:{customerId:customer.id},data:{expiresAt}});
+   await db.adminSession.updateMany({where:{adminId:{in:[h.maker.id,h.reviewer.id,h.finance.id]}},data:{expiresAt}});
+   await db.eSignAccount.update({where:{customerId:customer.id},data:{certValidUntil:expiresAt}});
+   const task=await db.electronicSigningTask.findFirstOrThrow({where:{...where,kind:'SUBSCRIPTION'}});
+   await db.ownerESignAccount.updateMany({where:{ownerId:{in:[task.ownerId,task.platformSubjectId]}},data:{certValidUntil:expiresAt}});
+   await refreshProof(h,order.id,customer);
+  };
+  const first=await read(),segment='/segments/'+first.currentSegment.id;
+  assert.equal(first.monthlyPayment.prepaidRemainingMs,30*day);
+  assert.equal(first.monthlyUse.remainingMs,90*day);
+  await fresh(started+8*day);
+  const requestedReturnDate=new Date(started+10*day).toISOString().slice(0,10);
+  await h.post(path+segment+'/request-return',{...command(first.currentSegment.revision),requestedReturnDate,reason:'合成客户短暂停用'},customer);
+  await h.post(admin+segment+'/approve-pause',command((await read()).currentSegment.revision));
+  await fresh(started+10*day);
+  assert.equal((await read()).monthlyUse.usedMs,10*day,'收车前继续计时');
+  await handover(h,order.id,customer,'RETURN',501+km);
+  const paused=await read();
+  assert.equal(paused.monthlyUse.status,'PAUSED');
+  assert.equal(paused.monthlyPayment.prepaidRemainingMs,20*day);
+  assert.equal(paused.monthlyUse.remainingMs,80*day);
+  assert.equal(paused.depositAvailableAmount,deposit);
+  assert.equal(paused.monthlyPayment.nextDueAt,null);
+  assert.equal((await current()).currentAssignmentId,null);
+  const initialMeter=await db.usagePeriod.findFirstOrThrow({where:{...where,status:{not:'CANCELLED'}}});
+  const settleURL='/admin/usage-periods/'+initialMeter.id+'/settle';
+  const settled=await h.post(settleURL,command(initialMeter.revision),h.finance);
+  assert.equal(settled.excessAmount,0);
+  const periodWhere={where:{id:initialMeter.id}};
+  const frozenMeter=await db.usagePeriod.findUniqueOrThrow(periodWhere);
+  assert.equal(frozenMeter.usedKm,km);
+  assert.equal(frozenMeter.baseUsedKm,km);
+  const shortMonth=async()=>{
+   assert.equal((await current()).status,'COMPLETED');
+   assert.equal(h.externalCalls+h.esignCalls+h.realSmsSends,0);
+   const refunds=await db.refund.aggregate({where:{obligation:where,status:'SUCCEEDED'},_sum:{amount:true}});
+   const expected=cause==='EXPIRED'?0:2599933+deposit-(cause==='PERSONAL'?fee+Math.max(0,km-667)*1500:0);
+   assert.equal(refunds._sum.amount??0,expected);
+   const visible=await h.get('/customer/records/orders/'+order.id,customer);
+   assert.equal(visible.status,'COMPLETED');
+  };
+  if(cause==='EXPIRED'){
+   const expiry=Date.parse(first.validUntil);
+   await fresh(expiry);
+   const kind='MATURITY';
+   const p=await h.post(admin+'/settlement-preview',{kind},h.finance);
+   assert.deepEqual(p.blockers,[]);
+   assert.equal(p.amounts.minimumShortfallAmount,deposit);
+   assert.equal(p.amounts.refundAmount,0);
+   assert.equal(p.amounts.exitMileageAmount,undefined);
+   const proposed=await h.post(admin+'/settlements',{...command(p.revision),kind,sourceHash:p.sourceHash},h.finance);
+   const route=admin+'/settlements/'+proposed.id;
+   const reviewed=await h.post(route+'/review',command(proposed.revision),h.reviewer);
+   assert.equal(reviewed.automaticMaturity,true);
+   await h.post(route+'/execute',{...command(reviewed.revision),sourceHash:reviewed.sourceHash},h.finance);
+   if((await current()).status!=='COMPLETED'){
+    const finance=await h.get(admin+'/finance',h.finance);
+    await h.post(admin+'/finance/recheck',command(finance.revision),h.finance);
+   }
+   assert.equal(await db.refundObligation.count({where}),0);
+   return shortMonth();
+  }
+  const personal=cause==='PERSONAL',mileage=personal?Math.max(0,km-667)*1500:0;
+  const charge=personal?fee+mileage:0;
+  const kind=personal?'VOLUNTARY_TERMINATION':'PROVIDER_TERMINATION';
+  const preview=()=>h.post(admin+'/settlement-preview',{kind},h.finance);
+  assert.ok((await preview()).blockers.includes('TERMINATION_EFFECT_REQUIRED'));
+  assert.equal(await db.refundObligation.count({where}),0);
+  await signAnnualTermination(h,await current(),customer,true,cause);
+  const wrong=await h.post(admin+'/settlement-preview',{kind:personal?'PROVIDER_TERMINATION':'VOLUNTARY_TERMINATION'},h.finance);
+  assert.ok(wrong.blockers.includes('TERMINATION_REASON_MISMATCH'));
+  const p=await preview();
+  assert.deepEqual(p.blockers,[]);
+  const unused=2599933,earned=fee-unused;
+  if(personal){
+   assert.equal(p.amounts.exitMileageAmount,mileage);
+   assert.equal(p.amounts.exitMileageAllowanceKm,667);
+   assert.equal(p.amounts.exitMileageUsedKm,km);
+   assert.equal(p.amounts.exitMileageAddedKm,Math.max(0,km-667));
+   assert.equal(p.amounts.exitMileagePriceAmount,1500);
+  }else assert.equal(p.amounts.exitMileageAmount,undefined);
+  assert.equal(p.amounts.compensationAmount,personal?fee:0);
+  assert.equal(p.amounts.chargeAmount,charge);
+  assert.equal(p.amounts.rentRefundAmount,unused);
+  assert.equal(p.amounts.performedRentAmount,earned);
+  assert.equal(p.amounts.depositAppliedAmount,charge);
+  assert.equal(p.amounts.refundAmount,deposit-charge);
+  const request={...command(p.revision),sourceHash:p.sourceHash,kind};
+  const candidate=await h.post(admin+'/settlements',request,h.finance);
+  assert.equal((await h.post(admin+'/settlements',request,h.finance)).id,candidate.id);
+  const endpoint=admin+'/settlements/'+candidate.id;
+  const reviewed=await h.post(endpoint+'/review',command(candidate.revision),h.reviewer);
+  assert.equal(reviewed.lineItems.find((i:any)=>i.kind==='RENT_REFUND')?.amount,-unused);
+  const item=(name:string)=>reviewed.lineItems.filter((i:any)=>i.kind===name).map((i:any)=>i.amount);
+  assert.deepEqual(item('TERMINATION_COMPENSATION'),personal?[fee]:[]);
+  assert.deepEqual(item('EXIT_MILEAGE'),mileage?[mileage]:[]);
+  const accepted=await h.post(path+'/settlements/'+candidate.id+'/confirm',{...command(reviewed.revision),sourceHash:p.sourceHash},customer);
+  const run={...command(accepted.revision),sourceHash:p.sourceHash};
+  const executed=await h.post(endpoint+'/execute',run,h.finance);
+  assert.equal(executed.status,'EXECUTED');
+  assert.equal((await h.post(endpoint+'/execute',run,h.finance)).id,executed.id);
+  const obligations:import('@prisma/client').RefundObligation[]=await db.refundObligation.findMany({where,orderBy:{amount:'asc'}});
+  assert.deepEqual(obligations.map(o=>[o.sourceKind,o.amount,o.workingDays]),[
+   ['SEGMENT_REDUCTION',unused,7],['SUBSCRIPTION_DEPOSIT',deposit-charge,7]]);
+  for(const o of obligations){
+   assert.notEqual((await current()).status,'COMPLETED');
+   const payment=await db.payment.findUniqueOrThrow({where:{id:o.paymentId}});
+   const original=await db.bill.findUniqueOrThrow({where:{id:payment.billId}});
+   assert.equal(original.orderId,order.id);
+   assert.equal(original.type,o.sourceKind==='SUBSCRIPTION_DEPOSIT'?'DEPOSIT':'SUBSCRIPTION');
+   const refund=await h.post('/admin/refunds',{paymentId:o.paymentId,obligationId:o.id,amount:o.amount,
+    reason:'合成测试，按整单解除确认与逐笔原收款退回',idempotencyKey:command().idempotencyKey},h.finance);
+   await h.post('/admin/refunds/'+refund.id+'/approve',{},h.reviewer);
+   const after=await db.bill.findUniqueOrThrow({where:{id:original.id}});
+   assert.equal(after.status,'PAID');
+   if(original.type==='SUBSCRIPTION'){
+    assert.equal(after.paidAmount,earned);
+    const interim=await h.get(admin+'/finance',h.finance);
+    assert.ok(interim.closure.blockers.some((b:any)=>(b.code||b)==='SUBSCRIPTION_REFUND_PENDING'));
+    assert.equal(interim.financials.paidRentAmount,earned);
+   }
+  }
+  const finance=await h.get(admin+'/finance',h.finance);
+  await h.post(admin+'/finance/recheck',command(finance.revision),h.finance);
+  assert.equal((await current()).status,'COMPLETED');
+  assert.equal(await db.refundObligation.count({where}),2);
+  assert.equal(await db.luxurySegmentBillReduction.count({where:{...where,reason:'MONTHLY_EXIT'}}),1);
+  assert.equal(await db.bill.count({where:{...where,type:'LUXURY_SUBSCRIPTION_SETTLEMENT'}}),personal?1:0);
+  assert.equal(await db.luxurySubscriptionSettlement.count({where:{...where,status:'EXECUTED'}}),1);
+  assert.deepEqual(await db.usagePeriod.findUniqueOrThrow(periodWhere),frozenMeter);
+  assert.equal(await db.bill.count({where:{...where,type:'MILEAGE_EXCESS'}}),0);
+  if(mileage){
+   const bill=await db.bill.findFirstOrThrow({where:{...where,type:'LUXURY_SUBSCRIPTION_SETTLEMENT'}});
+   assert.equal(bill.amount,3944900);
+   assert.match(bill.description!,/30 公里/);
+  }
+  if(km===697){
+   await fresh(started+65*day);
+   await shortMonth();
+  }
+  assert.equal(h.externalCalls+h.esignCalls+h.realSmsSends,0);
+ },undefined,firstMainCar);
+}

@@ -1,3 +1,4 @@
+import {hasMainCarBundle} from '../luxury-maincar/document-edition';
 import {assertMainCarSnapshot,sceneScopeForDocument} from '../luxury-maincar/policy';
 import {canonicalHash} from '../customers/types';
 import {ensure} from '../common/errors';
@@ -24,7 +25,7 @@ function scenarioAgreementScope(source:ScenarioLegSource){
  ensure(assertMainCarSnapshot(booking.mainCarSnapshotJson).snapshotHash===booking.mainCarSnapshotHash&&s.mainCarSnapshotHash===booking.mainCarSnapshotHash&&s.price.returnDisposition===booking.returnDisposition,409,'SCENE_AGREEMENT_SCOPE_CHANGED');
  ensure(s.template?.schema===sceneTemplateFor(booking.mainCarSnapshotJson),409,'SCENE_TEMPLATE_REQUIRED','场景正文须对应本单已签主驾规则');
  const frozenDocuments=order.finalPlanSnapshot.mainCarContractSource?.documents;
- if(booking.mainCarSnapshotJson.documentRelease==='R4'){
+ if(hasMainCarBundle(booking.mainCarSnapshotJson.documentRelease)){
   ensure(frozenDocuments?.M02?.id===s.template.documentId&&frozenDocuments.M02.version===s.template.version&&
    frozenDocuments.M02.contentHash===s.template.contentHash,409,'SCENE_TEMPLATE_REQUIRED','场景单须引用本合同签约时冻结的 M02 正文');
  }
@@ -56,7 +57,7 @@ export async function scenarioPreparation(tx:any,id:string):Promise<ElectronicPr
  const parties=[{role:'CUSTOMER',partyId:customer.id,name:customer.name,subjectType:'INDIVIDUAL'},{role:'OWNER',partyId:owner.id,name:owner.name,subjectType:owner.subjectType,creditCode:owner.creditCode},{...platform,creditCode:(await tx.vehicleOwner.findUniqueOrThrow({where:{id:platform.partyId}})).creditCode}];
  ensure(parties.every(p=>order.finalPlanSnapshot.partiesSnapshot.some((o:any)=>o.role===p.role&&o.partyId===p.partyId&&o.subjectType===p.subjectType)),409,'ELECTRONIC_PARTIES_MISMATCH');
  const money=(n:number)=>(n/100).toFixed(2)+' 元';
- const r4=booking.mainCarSnapshotJson.documentRelease==='R4';
+ const r4=hasMainCarBundle(booking.mainCarSnapshotJson.documentRelease);
  const dailyRentRows=s.price.pricingRule===sceneDailyRentPricingRule?[
   {label:'场景车执行月费',value:money(s.sceneMonthlyFen)},
   {label:'场景车临租日价',value:money(s.price.sceneDailyRentFen)},

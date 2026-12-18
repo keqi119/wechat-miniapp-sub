@@ -1,3 +1,6 @@
+export function requiresMainCarDisclosure(edition:unknown){
+ return edition==='R4'||edition==='R7';
+}
 export const r4InsuranceFields=[
  {key:'insuranceDetails',label:'实际保险保障与限制'},
  {key:'insuranceReference',label:'保险披露材料编号'},

@@ -12,7 +12,17 @@ function persistence(purpose='evidence',bound=false){
  const tx:any={adminUser:{findUnique:async()=>({...actor,active:true})},vehicleInspectionFile:{count:async({where}:any)=>Number(bound&&where.fileId.in.includes(file.id))},storedFile:{count:async({where}:any)=>Number((where.id===file.id||where.id?.in?.includes(file.id))&&(!where.purpose||where.purpose===file.purpose))},auditLog:{create:async({data}:any)=>{audits.push(data);return data;}},notification:{create:async({data}:any)=>{notices.push(data);return data;}},$queryRaw:async()=>[],serial:async(f:any)=>f(tx)};
  return{tx,rows,audits,notices,file};
 }
-async function enabled(action:()=>Promise<void>){const prior=process.env.ESIGN_NEW_REQUESTS_ENABLED;process.env.ESIGN_NEW_REQUESTS_ENABLED='true';try{await action();}finally{if(prior===undefined)delete process.env.ESIGN_NEW_REQUESTS_ENABLED;else process.env.ESIGN_NEW_REQUESTS_ENABLED=prior;}}
+async function enabled(action:()=>Promise<void>){
+ const prior=process.env.ESIGN_NEW_REQUESTS_ENABLED;
+ const previousMode=process.env.NEW_ORDER_CONTRACT_MODE;
+ try{
+  process.env.ESIGN_NEW_REQUESTS_ENABLED='true';process.env.NEW_ORDER_CONTRACT_MODE='ESIGN';
+  await action();
+ }finally{
+  if(previousMode===undefined)delete process.env.NEW_ORDER_CONTRACT_MODE;else process.env.NEW_ORDER_CONTRACT_MODE=previousMode;
+  if(prior===undefined)delete process.env.ESIGN_NEW_REQUESTS_ENABLED;else process.env.ESIGN_NEW_REQUESTS_ENABLED=prior;
+ }
+}
 test('enterprise seal draft rejects inspection purpose or binding before creating a seal or audit',()=>enabled(async()=>{
  for(const[purpose,bound]of [['vehicle-inspection',false],['evidence',true]]as const){
   const f=persistence(purpose,bound);f.tx.enterpriseSeal={create:async({data}:any)=>{const row={id:'draft-seal',...data};f.rows.push(row);return row;}};

@@ -9,6 +9,9 @@ import {mainCarTerms} from './term-pricing';
 import {Gate,ReadState,useRead,directory} from './workspace';
 import {useListField} from './list-location';
 import {DisplaySettings,displayOrder,loadSettings} from './catalog-settings';
+import {compareCustomerEntry,type CustomerEntry} from './application-status';
+import {ApplicationCheckPanel} from './application-check';
+import {displayOnly} from './term-preview';
 import './term-workbench.css';
 
 type CustomerVersion={id:string;version:number;name:string;monthlyFen:number};
@@ -16,9 +19,9 @@ type DrawPackage={key:PackageKey;name?:string;draft:CustomerVersion|null;publish
 type DrawItem=CustomerVersion&{key:PackageKey;depositFen:number;randomYearCount:number;canApply:boolean;models:{label:string;years:number[]}[]};
 const headers={'X-Miniapp-AppId':'wxc7275031f0e23983'};
 async function liveMain(signal?:AbortSignal){
- const result=new Map<string,Pick<Offer,'id'|'canApply'>>();
+ const result=new Map<string,CustomerEntry>();
  for(let page=1;;page++){
-  const batch=await api.request<{items:Pick<Offer,'id'|'canApply'>[];total:number}>('/public/luxury/maincar-offers?page='+page+'&pageSize=100',{headers,signal,cache:'no-store'});
+  const batch=await api.request<{items:CustomerEntry[];total:number}>('/public/luxury/maincar-offers?page='+page+'&pageSize=100',{headers,signal,cache:'no-store'});
   if(!Array.isArray(batch.items)||!Number.isSafeInteger(batch.total))throw Error('主驾目录返回不完整');
   const previous=result.size;
   for(const row of batch.items)result.set(row.id,row);
@@ -44,13 +47,14 @@ function useCatalogFilter(){
 }
 function MainCatalog({refresh}:{refresh:number}){
  const filters=useCatalogFilter();
+ const [checked,selectCheck]=useListField<string>('check','');
  const data=useRead(useCallback(async(signal?:AbortSignal)=>{
   const [sources,offers,visible,settings]=await Promise.all([mainCarProductVersions(),directory<Offer>(offersPath,'luxury.read'),
    liveMain(signal).catch(()=>undefined),loadSettings('MAINCAR',signal).catch(()=>undefined)]);
   const products=workbenchProductProgress(sources,offers,undefined);
   // Only the active record of each published family can contribute to saleable stock.
   const items=products.map(product=>{
-   const published=product.published.filter(o=>visible?.has(o.id)).map(o=>({...o,canApply:visible!.get(o.id)!.canApply}));
+   const published=product.published.filter(o=>visible?.has(o.id));
    const state=settings?.get(product.id);
    const released=[...product.published,...product.hidden??[]];
    const setting=state&&released.some(o=>o.id===state.versionId)?state:undefined;
@@ -60,22 +64,32 @@ function MainCatalog({refresh}:{refresh:number}){
    const label=(row.offer??source)?.models?.[0];
    const title=label?[label.brand,label.name].join(' '):'内部定价方案 · '+product.latest.name;
    const listed=visible?!!published.length:undefined;
-   const ready=published.some(o=>o.canApply&&!!o.termMonthlyFees);
-   return {show,row,title,listed,ready,setting,source};
+   const states=published.map(offer=>{
+    const price=product.versions.find(v=>v.id===offer.productVersionId);
+    const priceDisabled=price?.status!=='PUBLISHED';
+    return {offer,priceDisabled,status:compareCustomerEntry(offer,visible!.get(offer.id)!,displayOnly(offer,price),priceDisabled)};
+   });
+   const entry=states.find(item=>item.offer.id===row.offer?.id);
+   return {show,row,title,listed,ready:states.some(s=>s.status.ready),entry,states,setting,source};
   }).sort((a,b)=>displayOrder(a.setting,b.setting));
   return {items,known:!!settings&&!!visible&&items.reduce((n,r)=>n+r.show.published.length,0)===visible.size};
  },[refresh]));
  if(!data.value)return <ReadState {...data}/>;
  const {items,known}=data.value;
  const results=items.filter(i=>filters.match([i.title,(i.row.offer??i.source)?.title].filter(Boolean).join(' '),i.listed,i.ready));
+ const selected=checked?items.find(item=>item.states.some(s=>s.offer.id===checked)):undefined;
+ const targetCheck=selected?.states.find(item=>item.offer.id===checked);
  return <>
   <CatalogFilter {...filters} count={items.filter(i=>i.listed).length} unknown={!known} unit="款"/>
   {!known&&<p className="luxury-workbench-warning" role="status">小程序展示目录与产品记录未能核对，请刷新后再核实上架状态。</p>}
+  {targetCheck&&selected?<ApplicationCheckPanel key={targetCheck.offer.id} productId={selected.show.id}
+   offer={targetCheck.offer} headers={headers} priceDisabled={targetCheck.priceDisabled} close={()=>selectCheck('')}/>:
+   checked?<p role="status">该版本已下架或未核实，请刷新列表。<button type="button" className="text-button" onClick={()=>selectCheck('')}>收起核对</button></p>:null}
   <div className="luxury-publishing-table lt-products"><table aria-label="主驾商品列表"><thead><tr>
    <th>主驾车型</th>{mainCarTerms.map(n=><th key={n}>{n} 个月<small>月费 / 保证金</small></th>)}
    <th>履约车辆<small>可用 / 关联</small></th><th>客户可见性</th><th>操作</th>
   </tr></thead><tbody>
-   {results.map(({show,row,title,listed,ready,setting,source})=>{
+   {results.map(({show,row,title,listed,entry,states,setting,source})=>{
     const target='#luxury-product-workbench?'+new URLSearchParams({record:show.id,view:'details'});
     const offer=row.offer??source,years=offer&&(offer.yearMin===offer.yearMax?offer.yearMin:offer.yearMin+'–'+offer.yearMax);
     return <tr key={show.id}><th scope="row"><a className="lt-title" href={target}>{title}</a>
@@ -86,8 +100,11 @@ function MainCatalog({refresh}:{refresh:number}){
      <td>{offer?<a href={inventoryLink(offer.modelDefinitionIds)}>{availability(show)}</a>:listed===false?'未上架':'待读取'}</td>
      <td>{listed==null?'待核实':listed?'已上架':setting?.visible===false?'人工下架':'未上架'}
       {setting&&<small>{setting.recommended?'推荐 · ':''}排序 {setting.sortOrder}</small>}
-      {listed&&<small>{ready?'可申请':row.label==='仅供预览'?'仅供预览 · 需统一定价':'暂不可申请 · 核对履约条件'}</small>}</td>
+      {entry&&<small className="lc-intake-note">{entry.status.ready?'今日可申请':entry.status.detail}</small>}</td>
      <td><div className="lt-shortcuts">
+      {states.filter(s=>!!s.offer.termMonthlyFees).map(({offer:item})=>
+       <button type="button" className="text-button" key={item.id} aria-expanded={checked===item.id}
+        onClick={()=>selectCheck(checked===item.id?'':item.id)}>核对申请{states.length>1?' · '+item.title:''}</button>)}
       {offer&&<a href={'#luxury-product-workbench?'+new URLSearchParams({record:show.id,view:'preview',versionId:offer.productVersionId,offerVersionId:offer.id})}>预览</a>}
       <DisplaySettings setting={setting} title={title} reload={data.retry}/>
       <a href={target}>管理产品</a>

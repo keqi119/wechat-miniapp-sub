@@ -1,3 +1,4 @@
+import {hasMainCarBundle} from '../luxury-maincar/document-edition';
 import {z} from 'zod';
 import {hash} from '../common/data';
 import {ensure} from '../common/errors';
@@ -28,7 +29,7 @@ export function validateSceneTemplateContent(content:string,expectedType:string=
 export async function readSceneTemplate(tx:any,source?:any,ref?:{id:string;version:number;contentHash:string}){
  const plan=source?.finalPlanSnapshot;
  const type=sceneTemplateFor(source),pinned=ref??plan?.mainCarContractSource?.documents?.M02;
- if(plan?.mainCarSnapshot?.documentRelease==='R4')ensure(pinned?.id,409,'SCENE_TEMPLATE_REQUIRED','缺少本单场景协议版本');
+ if(hasMainCarBundle(plan?.mainCarSnapshot?.documentRelease))ensure(pinned?.id,409,'SCENE_TEMPLATE_REQUIRED','缺少本单场景协议版本');
  const rows=await tx.legalDocument.findMany({where:pinned?{type,id:pinned.id,status:{in:['PUBLISHED','RETIRED']}}:{type,status:'PUBLISHED'},take:2}),doc=rows[0];
  if(pinned)ensure(doc?.id===pinned.id&&doc.version===pinned.version&&hash(doc.content)===pinned.contentHash,409,'SCENE_TEMPLATE_REQUIRED','场景协议与签约时冻结的版本不一致');
  ensure(rows.length===1&&doc.type===type&&doc.confirmedBy&&doc.confirmedAt&&doc.publishedAt>=doc.confirmedAt,409,'SCENE_TEMPLATE_REQUIRED','须有经核定发布的场景专用正文');

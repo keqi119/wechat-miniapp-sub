@@ -10,7 +10,8 @@ import {archiveCommand} from '../offline-documents/command';
 import {lockOrder,requireContractReady} from '../offline-documents/readiness';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {buildElectronicLessorSnapshot} from '../electronic-documents/initial-terms';
-import {actualLuxuryPeriod,snapshotLuxuryRevenueRule} from '../partners/luxury-authority';
+import {initialDeliveryAvailable} from '../luxury-maincar/model-supply';
+import {actualLuxuryPeriod,plannedMonthlyPeriod,snapshotLuxuryRevenueRule} from '../partners/luxury-authority';
 import {currentPhysicalReceipt,requireReceiptMatchesHandover} from '../offline-documents/vehicle-receipt';
 import {requireVehicleUnrestricted} from '../vehicles/operational-restrictions';
 import {openSegments} from '../vehicle-changes/assignments';
@@ -70,7 +71,13 @@ export async function requestSegment(tx:any,actor:any,orderId:string,raw:unknown
    ensure(!s.closedAt&&['PAUSED','FULFILLED'].includes(s.status)&&!order.currentAssignmentId&&
     (balance.canResume||balance.status==='NOT_STARTED')&&!segments.some((v:any)=>['REQUESTED','CONFIRMED','CANCEL_REQUESTED'].includes(v.status)),
     409,'SEGMENT_NOT_PAUSED','请先完成暂停审批和实际收车，并核对是否有待办理的预约或余额到期');
-   ensure(input.requestedStartDate>=earliestSegmentDay(now,!!main.segmentedPolicy?.scarceVehicle),400,'SEGMENT_NOTICE','普通车型提前3个工作日，稀缺车型提前7个自然日预约');
+   // A cancelled reservation is not a delivery. Keep the old notice period for existing contracts.
+   if(balance.status==='NOT_STARTED'&&main.initialActivationRule==='AVAILABLE_WINDOW_V1'){
+    ensure(input.requestedStartDate>=shanghaiDay(now),400,'SEGMENT_NOTICE','首次启用请选择今天或之后的日期');
+    const ownerId=order.finalPlanSnapshot.lessorSnapshot?.ownerId;
+    ensure(ownerId&&await initialDeliveryAvailable(tx,main,plannedMonthlyPeriod(input.requestedStartDate,1),undefined,ownerId),
+     409,'MAINCAR_OFFER_UNAVAILABLE','所选日期暂无符合条件的可用档期或交付安排，请选择其他日期。');
+   }else ensure(input.requestedStartDate>=earliestSegmentDay(now,!!main.segmentedPolicy?.scarceVehicle),400,'SEGMENT_NOTICE','普通车型提前3个工作日，稀缺车型提前7个自然日预约');
    snapshot=monthlyReservation(s,input.requestedStartDate,balance.usedMs,balance.validUntil);
   }else{
    const {months}=segmentRequestInput.parse(input);
@@ -110,6 +117,10 @@ export async function confirmSegment(tx:any,actor:any,orderId:string,segmentId:s
    const rows=await tx.luxuryServiceSegment.findMany({where:{subscriptionId:s.id},orderBy:{sequence:'asc'},include:{responsibilitySettlement:true}});
    const {balance}=monthlySource(s,rows,new Date());
    ensure(balance.canResume||balance.status==='NOT_STARTED',409,'SEGMENT_NOT_PAUSED');
+   if(balance.status==='NOT_STARTED'&&main.initialActivationRule==='AVAILABLE_WINDOW_V1'){
+    ensure(await initialDeliveryAvailable(tx,main,plannedMonthlyPeriod(range.startDate,1),vehicle.id,lessor.ownerId),
+     409,'VEHICLE_UNAVAILABLE','待交付车辆档期或交付条件已变化，请重新核对。');
+   }
    const {live,nextSequence}=monthlyRentAccounts(s,await monthlyRentBills(tx,s));
    if(live.length*prepaidMonthMs<=balance.usedMs){
     ensure(live.length*prepaidMonthMs===balance.usedMs,409,'MONTHLY_RENT_SOURCE','已有用车月待核账');

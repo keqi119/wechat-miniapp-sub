@@ -21,6 +21,21 @@ test('luxury notice drafts require authorization, separate activation and confir
   const input={idempotencyKey:randomUUID()};
   assert.equal((await h.raw(endpoint,input,h.finance)).status,403);
   assert.equal((await h.raw(endpoint,{...input,publish:true})).status,400);
+  // The single-document command may not create a credit notice or activate anything.
+  const scoped='/admin/luxury/application-notices/maincar-draft';
+  const before=await h.db.legalDocument.findMany({where:{type:{not:notices.application.type}},orderBy:{id:'asc'}});
+  const first={idempotencyKey:randomUUID()};
+  assert.equal((await h.raw(scoped,first,h.finance)).status,403);
+  assert.equal((await h.raw(scoped,{...first,type:notices.credit.type})).status,400);
+  const one=await h.post(scoped,first);
+  assert.equal(one.items.length,1);assert.equal(one.items[0].type,'luxury-application');
+  assert.equal(one.items[0].status,'DRAFT');
+  assert.deepEqual(await h.post(scoped,first),one);
+  assert.deepEqual(await h.post(scoped,{idempotencyKey:randomUUID()}),one);
+  assert.deepEqual(await h.db.legalDocument.findMany({where:{type:{not:notices.application.type}},orderBy:{id:'asc'}}),before);
+  const pending=await h.db.legalDocument.findUniqueOrThrow({where:{id:one.items[0].id}});
+  assert.equal(pending.content,notices.application.content);assert.equal(pending.confirmedAt,null);
+  assert.equal((await h.get('/public/legal/luxury-application',anon)).id,h.docs[notices.application.type].id);
   const result=await h.post(endpoint,input);
   assert.equal(result.items.length,2);
   assert.deepEqual(await h.post(endpoint,input),result);

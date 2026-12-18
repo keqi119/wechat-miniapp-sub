@@ -1,3 +1,4 @@
+import type {Prisma,StoredFile} from '@prisma/client';
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {shanghaiDay} from '../usage/rules';
@@ -7,10 +8,27 @@ import type {ElectronicArchiveProof,ElectronicBinding,ElectronicSignerProof,Sign
 
 const iso=(value:Date|null|undefined)=>value?.toISOString()??'';
 const manifestHash=(file:ElectronicArchiveProof['finalFile'])=>canonicalHash([{fileId:file.id,sha256:file.sha256,size:file.size}]);
-export async function proofFor(tx:any,task:any,archivedAt:Date,now:Date){
+const proofFile={select:{id:true,customerId:true,sha256:true,mimeType:true,size:true}} as const;
+type ProofFile=Pick<StoredFile,keyof typeof proofFile.select>;
+export const proofInclude={
+  files:{select:{versionId:true,fileId:true,position:true,uploadedRole:true}},
+  electronicTask:{include:{parties:true,sourceFile:proofFile,finalFile:proofFile}}
+} as const satisfies Prisma.ArchiveVersionInclude;
+type ProofVersion=Prisma.ArchiveVersionGetPayload<{include:typeof proofInclude}>;
+
+function taskSnapshot(task:any){
   const snapshot=assertElectronicTaskSnapshot(task);
   ensure(task.uploadStatus==='UPLOADED'&&task.filingStatus==='CONFIRMED'&&task.finalFileId&&task.finalSha256,409,'ELECTRONIC_ARCHIVE_REQUIRED','签署及归档步骤尚未齐备');
-  const [source,final]=await Promise.all([tx.storedFile.findUnique({where:{id:task.sourceFileId}}),tx.storedFile.findUnique({where:{id:task.finalFileId}})]);
+  return snapshot;
+}
+
+export async function proofFor(tx:any,task:any,archivedAt:Date,now:Date){
+  const snapshot=taskSnapshot(task);
+  const [source,final]=await Promise.all([tx.storedFile.findUnique({where:{id:task.sourceFileId},...proofFile}),tx.storedFile.findUnique({where:{id:task.finalFileId},...proofFile})]);
+  return fileProof(task,archivedAt,now,snapshot,source,final);
+}
+
+function fileProof(task:any,archivedAt:Date,now:Date,snapshot:ReturnType<typeof taskSnapshot>,source:ProofFile|null,final:ProofFile|null){
   ensure(source&&final&&source.customerId===(task.customerId??null)&&final.customerId===(task.customerId??null),409,'ELECTRONIC_FINAL_PDF_REQUIRED','电子签文件归属不匹配');
   const parties:ElectronicSignerProof[]=task.parties.map((p:any)=>({...frozenParty(p),providerContractId:task.providerContractId,sourceSha256:task.sourceSha256,status:p.status,mode:p.mode,attemptedAt:iso(p.attemptedAt),verifiedAt:iso(p.verifiedAt),providerSignedAt:iso(p.providerSignedAt),providerSignedAtRaw:p.providerSignedAtRaw,providerSignedAtPrecisionMs:p.providerSignedAtPrecisionMs,queryEvidenceHash:p.enrichmentQueryEvidenceHash??p.queryEvidenceHash,...(p.authorityEvidenceHash?{authorityEvidenceHash:p.authorityEvidenceHash}:{})}));
   const proof:ElectronicArchiveProof={taskId:task.id,archiveVersionId:task.archiveVersionId,kind:task.kind,businessHash:task.businessHash,providerContractId:task.providerContractId,status:'ARCHIVED',finalVerification:task.finalVerification,sourceFile:{id:source.id,sha256:source.sha256},finalFile:{id:final.id,sha256:final.sha256,mimeType:final.mimeType,size:final.size},uploadedAt:iso(task.uploadedAt),parties,filing:{status:task.filingStatus,providerContractId:task.providerContractId,responseHash:task.filingEvidenceHash,confirmedAt:iso(task.filedAt)},archivedAt:iso(archivedAt)};
@@ -18,12 +36,18 @@ export async function proofFor(tx:any,task:any,archivedAt:Date,now:Date){
   assertElectronicArchiveProof(proof,expected);return proof;
 }
 export async function loadElectronicArchiveProof(tx:any,archiveVersionId:string,now=new Date()):Promise<ElectronicArchiveProof|null>{
-  const version=await tx.archiveVersion.findUnique({where:{id:archiveVersionId},include:{electronicTask:{include:{parties:true}}}});
+  const version=await tx.archiveVersion.findUnique({where:{id:archiveVersionId},include:proofInclude});
+  return verifiedArchiveProof(version,now);
+}
+
+// Share the same checks for a single archive and for a group of signed documents.
+// Callers hydrate the relations in the same transaction, never from the client.
+export function verifiedArchiveProof(version:ProofVersion|null,now:Date):ElectronicArchiveProof|null{
   if(!version?.electronicTask)return null;
   const task=version.electronicTask;
-  ensure(version.executionMode==='ELECTRONIC'&&version.status==='ARCHIVED'&&!version.invalidatedAt&&task.status==='ARCHIVED'&&task.archivedAt&&version.businessSnapshotHash===task.businessHash&&version.sourceFileId===task.sourceFileId,409,'ELECTRONIC_ARCHIVE_REQUIRED','电子合同归档证据不完整或已失效');
-  const proof=await proofFor(tx,task,task.archivedAt,now),files=await tx.archiveFile.findMany({where:{versionId:version.id}});
-  ensure(files.length===1&&files[0].fileId===proof.finalFile.id&&files[0].position===0&&files[0].uploadedRole==='PROVIDER'&&version.fileManifestHash===manifestHash(proof.finalFile),409,'ELECTRONIC_ARCHIVE_MANIFEST_MISMATCH','电子归档文件清单缺失或发生变化');
+  ensure(task.archiveVersionId===version.id&&version.executionMode==='ELECTRONIC'&&version.status==='ARCHIVED'&&!version.invalidatedAt&&task.status==='ARCHIVED'&&task.archivedAt&&version.businessSnapshotHash===task.businessHash&&version.sourceFileId===task.sourceFileId,409,'ELECTRONIC_ARCHIVE_REQUIRED','电子合同归档证据不完整或已失效');
+  const proof=fileProof(task,task.archivedAt,now,taskSnapshot(task),task.sourceFile,task.finalFile),files=version.files;
+  ensure(files.length===1&&files[0].versionId===version.id&&files[0].fileId===proof.finalFile.id&&files[0].position===0&&files[0].uploadedRole==='PROVIDER'&&version.fileManifestHash===manifestHash(proof.finalFile),409,'ELECTRONIC_ARCHIVE_MANIFEST_MISMATCH','电子归档文件清单缺失或发生变化');
   return proof;
 }
 export async function finalizeElectronicArchive(tx:any,taskId:string,now=new Date()){

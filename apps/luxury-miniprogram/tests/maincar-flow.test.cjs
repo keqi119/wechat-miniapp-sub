@@ -23,6 +23,22 @@ function fixture() {
   return {db,api:make(),make,calls,replies};
 }
 const ok=data=>({statusCode:200,data});
+test('public date lookup binds offer, immutable snapshot and calendar day, no auth or submission',async()=>{
+ const {api,replies,calls}=fixture(),offerSnapshotHash='a'.repeat(64),requestedStartDate='2027-01-02';
+ const answer={offerVersionId:'v1',offerSnapshotHash,requestedStartDate,available:false};
+ const check=()=>api.checkMainCarFirstUse('v1',requestedStartDate,offerSnapshotHash);
+ replies.push(ok(answer));assert.equal(await check(),false);
+ assert.equal(calls[0].method,'GET');
+ assert.equal(calls[0].url,'https://local.invalid/api/public/luxury/maincar-offers/v1/first-use-availability');
+ assert.deepEqual(calls[0].data,{requestedStartDate,offerSnapshotHash});
+ assert.equal(calls[0].header.Authorization,undefined);
+ for(const mismatch of [{requestedStartDate:'2027-01-03'},{offerSnapshotHash:'b'.repeat(64)},{offerVersionId:'v2'},{available:1}]){
+  replies.push(ok({...answer,...mismatch}));await assert.rejects(check,{code:'RESPONSE'});
+ }
+ await assert.rejects(()=>api.checkMainCarFirstUse('v1','2027-02-29',offerSnapshotHash));
+ assert.equal(calls.length,5);assert.equal(api.mainCarPending('submit'),null);
+});
+
 test('首车待确认不阻断申请；真实申请限制单独展示',()=>{
   const orderReadiness={ready:false,blockers:[{code:'MAINCAR_TRANSACTION_NOT_READY',message:'请先选定首车并审核逐单交易来源'}]};
   const view=offerView({...offer,orderReadiness});

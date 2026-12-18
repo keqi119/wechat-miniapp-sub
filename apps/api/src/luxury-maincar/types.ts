@@ -15,15 +15,20 @@ export const draftInput=commandInput.extend({
  title:text,description:z.string().trim().min(1).max(2000),category,productVersionId:id,modelDefinitionIds:offerModelIds.refine(ids=>ids.length>0),
  yearMin:year,yearMax:year,conditionStandard:text,vehicleIds:offerModelIds,policyDraft,previousVersionId:id.optional()
 }).strict().refine(value=>value.yearMax>=value.yearMin);
+export const sceneScopeInput=commandInput.extend({
+ productVersionId:id,mode:z.enum(['MAINCAR_ONLY','SELECTED']),sceneModelDefinitionIds:offerModelIds,
+}).strict().refine(value=>(value.mode==='MAINCAR_ONLY')===(value.sceneModelDefinitionIds.length===0));
 export const publishInput=commandInput.extend({offerVersionId:id}).strict();
 const dateOnly=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value=>{
  const date=new Date(value+'T00:00:00Z');
  return Number.isFinite(date.valueOf())&&date.toISOString().slice(0,10)===value;
 });
+const offerSnapshotHash=z.string().regex(/^[0-9a-f]{64}$/);
+export const firstUseQuery=z.object({requestedStartDate:dateOnly,offerSnapshotHash}).strict();
 const submission=commandInput.extend({revision:z.literal(0),offerVersionId:id,requestedStartDate:dateOnly,consents:consentInput.length(1)});
 export const submitInput=z.union([
  submission.extend({requestedMonths:z.number().int().min(1).max(12).optional(),billingPolicy:z.never().optional(),subscriptionMonths:z.never().optional(),offerSnapshotHash:z.never().optional()}).strict(),
- submission.extend({billingPolicy:z.literal('MAINCAR_30D_PREPAID_V1'),subscriptionMonths:z.union([z.literal(3),z.literal(6),z.literal(12)]),offerSnapshotHash:z.string().regex(/^[0-9a-f]{64}$/),requestedMonths:z.never().optional()}).strict()
+ submission.extend({billingPolicy:z.literal('MAINCAR_30D_PREPAID_V1'),subscriptionMonths:z.union([z.literal(3),z.literal(6),z.literal(12)]),offerSnapshotHash,requestedMonths:z.never().optional()}).strict()
 ]);
 const selection=commandInput.extend({vehicleId:id,vehicleRevision:revision});
 export const confirmInput=z.union([

@@ -1,5 +1,6 @@
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
+import {depositReturnSelect,returnedDepositForBill} from './deposit-returns';
 import {receivableCash} from './receivable-cash';
 import {appliedDepositForBill,depositApplicationInclude} from './deposit-applications';
 
@@ -9,6 +10,7 @@ export interface BillBalanceInput {
  netCashAppliedAmount:number;
  creditAmount:number;
  depositAppliedAmount?:number;
+ depositReturnedAmount?:number;
 }
 export interface BillBalance extends BillBalanceInput {
  effectiveReceivableAmount:number;
@@ -18,7 +20,7 @@ export interface BillBalance extends BillBalanceInput {
 
 /** Callers verify source ledgers first. Credits are compensation, never cash. */
 export const billBalanceInclude={designationCheckout:{select:{status:true,paymentId:true,sourceHash:true,
- settlements:{where:{kind:'APPROVE'},select:{paymentId:true,revision:true,source:true,sourceHash:true}}}},payments:{include:{refunds:true,allocations:true}},adjustments:true,credits:{include:{releases:true}},depositApplications:{include:depositApplicationInclude},segmentReductions:true} as const;
+ settlements:{where:{kind:'APPROVE'},select:{paymentId:true,revision:true,source:true,sourceHash:true}}}},payments:{include:{refunds:{include:{obligation:{select:depositReturnSelect}}},allocations:true}},adjustments:true,credits:{include:{releases:true}},depositApplications:{include:depositApplicationInclude},segmentReductions:true} as const;
 // Only the confirmed receipt reduces the booked bill. Additional receipts are returned separately.
 function designationReduction(bill:any){
  if(bill.type!=='BLIND_BOX_DESIGNATION_PREPAY')return 0;
@@ -51,8 +53,8 @@ export function balanceFromBill(bill:any){
   ensure(released<=c.amount,409,'BILL_FUNDS_REVIEW');return n+released;
  },0);
  if(reduction||credit)ensure(!bill.payments.some((p:any)=>p.allocations?.length),409,'BILL_ALLOCATION_REVIEW','原收款存在单独的分配记录');
- const deposit=appliedDepositForBill(bill);
- try{return projectBillBalance({grossAmount:bill.amount,netCashAppliedAmount:cash.net,serviceReductionAmount:reduction,creditAmount:credit,...(deposit?{depositAppliedAmount:deposit}:{})});}
+ const deposit=appliedDepositForBill(bill),returned=returnedDepositForBill(bill);
+ try{return projectBillBalance({grossAmount:bill.amount,netCashAppliedAmount:cash.net,serviceReductionAmount:reduction,creditAmount:credit,...(returned?{depositReturnedAmount:returned}:{}),...(deposit?{depositAppliedAmount:deposit}:{})});}
  catch{throwBalanceReview();}
 }
 function throwBalanceReview():never{ensure(false,409,'BILL_FUNDS_REVIEW','现金、减免和抵扣金额需核对');}
@@ -61,13 +63,14 @@ export async function readBillBalance(tx:any,billId:string){
  return balanceFromBill(bill);
 }
 export function projectBillBalance(source:BillBalanceInput):BillBalance {
- const {grossAmount,serviceReductionAmount,netCashAppliedAmount,creditAmount}=source,depositAppliedAmount=source.depositAppliedAmount??0;
- for(const value of [grossAmount,serviceReductionAmount,netCashAppliedAmount,creditAmount,depositAppliedAmount]){
+ const {grossAmount,serviceReductionAmount,netCashAppliedAmount,creditAmount}=source,depositAppliedAmount=source.depositAppliedAmount??0,depositReturnedAmount=source.depositReturnedAmount??0;
+ for(const value of [grossAmount,serviceReductionAmount,netCashAppliedAmount,creditAmount,depositAppliedAmount,depositReturnedAmount]){
   if(!Number.isSafeInteger(value)||value<0||value>2147483647)throw new RangeError('BILL_BALANCE_AMOUNT_INVALID');
  }
- const effectiveReceivableAmount=grossAmount-serviceReductionAmount;
+ const effectiveReceivableAmount=grossAmount-serviceReductionAmount-depositReturnedAmount;
  if(effectiveReceivableAmount<0||netCashAppliedAmount>grossAmount||creditAmount+depositAppliedAmount>Math.max(0,effectiveReceivableAmount-netCashAppliedAmount))throw new RangeError('BILL_BALANCE_ALLOCATION_REVIEW');
  return {grossAmount,serviceReductionAmount,effectiveReceivableAmount,netCashAppliedAmount,creditAmount,
+  ...(source.depositReturnedAmount===undefined?{}:{depositReturnedAmount}),
   ...(source.depositAppliedAmount===undefined?{}:{depositAppliedAmount}),payableAmount:Math.max(0,effectiveReceivableAmount-netCashAppliedAmount-creditAmount-depositAppliedAmount),
   cashRefundDueAmount:Math.max(0,netCashAppliedAmount-effectiveReceivableAmount)};
 }

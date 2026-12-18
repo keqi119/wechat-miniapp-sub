@@ -5,6 +5,7 @@ import {assertPackageSnapshot} from '../luxury/policy';
 import {parseBlindBoxPackageSnapshot} from '../luxury-blindbox/package-policy';
 import {canonicalHash} from '../customers/types';
 import type {BusinessKind, CustomerBusinessScope} from './types';
+import {confirmedFirstCar,matchesFirstCarContract,needsFirstCarConfirmation,type FirstCarConfirmations} from './first-car';
 
 export const luxuryAppId='wxc7275031f0e23983';
 function kinds(appId:string):readonly BusinessKind[]{
@@ -20,7 +21,7 @@ export function resolveCustomerBusinessScope(request:any):CustomerBusinessScope 
 export function requireBusinessKind(scope:CustomerBusinessScope,kind:BusinessKind){
  ensure(scope.businessKinds.includes(kind),404,'NOT_FOUND','记录不存在');
 }
-export function classifyApplication(row:any):BusinessKind|null {
+export function classifyApplication(row:any,confirmations?:FirstCarConfirmations):BusinessKind|null {
  if(!row)return null;
  if(row.businessKind==='LUXURY_BLIND_BOX'||row.blindBoxPackageSnapshot!=null||row.blindBoxRequest){
   const request=row.blindBoxRequest,reservation=request?.reservation;
@@ -47,7 +48,9 @@ export function classifyApplication(row:any):BusinessKind|null {
   if(row.businessKind!=='LUXURY_MAINCAR')return null;
   try{assertMainCarSnapshot(row.mainCarSnapshot);}catch{return null;}
   if(isSegmentedMainCar(row)&&(!Number.isInteger(row.mainCarRequestedMonths)||row.mainCarRequestedMonths<1||row.mainCarRequestedMonths>row.mainCarSnapshot.months))return null;
-  if(!validPlan||plan.productVersionId!==row.mainCarSnapshot.productVersionId||!row.mainCarSnapshot.vehicleIds?.includes(row.vehicleId))return null;
+  const snapshot=row.mainCarSnapshot;
+  if(!validPlan||plan.productVersionId!==snapshot.productVersionId||!Array.isArray(snapshot.vehicleIds))return null;
+  if(!snapshot.vehicleIds.includes(row.vehicleId)&&!confirmedFirstCar(row,snapshot,confirmations))return null;
   inferred='LUXURY_MAINCAR';
  }else if(row.businessKind==='LUXURY_MAINCAR'){
   return null;
@@ -60,9 +63,9 @@ export function classifyApplication(row:any):BusinessKind|null {
  if(inferred==='LUXURY_MAINCAR'&&row.originAppId!==luxuryAppId || inferred==='LUXURY_LEGACY'&&row.luxuryPackageSnapshot==null)return null;
  return inferred;
 }
-export function classifyOrder(row:any):BusinessKind|null {
+export function classifyOrder(row:any,confirmations?:FirstCarConfirmations):BusinessKind|null {
  const app=row.application;
- const kind=classifyApplication(app);
+ const kind=classifyApplication(app,confirmations);
  if(kind==='LUXURY_BLIND_BOX'){
   const request=app.blindBoxRequest,reservation=request.reservation,snapshot=row.finalPlanSnapshot,source=snapshot?.blindBoxReservation,quote=snapshot?.blindBoxQuote;
   return row.businessKind===kind&&row.customerId===app.customerId&&row.originAppId===luxuryAppId&&
@@ -87,6 +90,7 @@ export function classifyOrder(row:any):BusinessKind|null {
   if(kind!=='LUXURY_MAINCAR'||snap.mainCarSnapshot.snapshotHash!==app.mainCarSnapshot?.snapshotHash)return null;
   try{assertMainCarSnapshot(snap.mainCarSnapshot);}catch{return null;}
   if(isSegmentedMainCar(snap)&&snap.months!==app.mainCarRequestedMonths)return null;
+  if(needsFirstCarConfirmation(app)&&!matchesFirstCarContract(row))return null;
  }
  return kind;
 }

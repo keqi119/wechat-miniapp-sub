@@ -6,8 +6,7 @@ import {command} from './seven-module-journey-fixtures';
 import {monthlyBillingPolicy} from '../src/luxury-maincar/monthly-version';
 import {monthlyTermsText} from '../src/luxury-maincar/monthly-terms';
 
-import {WorkflowsController} from '../src/operations/workflows';
-import {FilesController} from '../src/files/files';
+import {handover,refreshProof} from './maincar-monthly-fixture';
 import {earliestSegmentDay} from '../src/luxury-subscription/rules';
 import {ensureNextMonthlyRent} from '../src/luxury-subscription/monthly-rent';
 import {publishBillAutomatically} from '../src/billing/auto-publication';
@@ -15,37 +14,43 @@ import {BillingService} from '../src/billing/billing';
 import {randomUUID} from 'node:crypto';
 
 const day=86400000;
-async function handover(h:any,orderId:string,customer:any,type:'RETURN'|'DELIVERY',readingKm:number){
- const staff=await h.db.adminUser.findUniqueOrThrow({where:{id:h.maker.id}}),ctx={admin:staff};
- const controller=new WorkflowsController(h.db,{} as any,{} as any);
- const order=await h.db.order.findUniqueOrThrow({where:{id:orderId}});
- const photo=await h.proof(h.maker,'handover',true);
- const event:any=await controller.handover({orderId,type,...(type==='RETURN'?{segmentReturnReason:'CUSTOMER_VOLUNTARY'}:{}),
-  actualAt:new Date().toISOString(),readingKm,fileIds:[photo.id],checklist:[{label:'conditionChecklist',value:'合成月付交还'}],...command(order.revision)},ctx);
- const published:any=await controller.publishHandover(event.id,ctx,command(event.revision));
- const record=published.onlineRecordSnapshot;
- await new FilesController(h.db).customerRead(photo.id,{customer:{id:customer.id}},{setHeader:()=>{},send:()=>{}});
- await controller.confirmHandover(event.id,{...command(published.revision),manifestHash:published.manifestHash,readFileIds:[photo.id],fileIds:[],
-  documentId:record.documentId,termsVersion:record.termsVersion,termsHash:record.termsHash,termsAccepted:true},{customer:{id:customer.id}});
- if(type==='RETURN'){
-  await assert.rejects(controller.complete(event.id,ctx,command(published.revision)),(e:any)=>e.getResponse?.().error?.code==='RETURN_CUSTODY_REQUIRED');
-  const input={...command(),receivedAt:new Date().toISOString(),readingKm,storageLocation:'合成库位',evidenceFileIds:[photo.id],
-    handoverRevision:published.revision,manifestHash:published.manifestHash};
-  const url='/admin/handovers/'+event.id+'/received';
-  const receipt=await h.post(url,input);
-  assert.equal((await h.post(url,input)).id,receipt.id);
- }
- const complete=command(published.revision);
- await controller.complete(event.id,ctx,complete);
- await controller.complete(event.id,ctx,complete);
-}
-async function refreshProof(h:any,orderId:string,customer:any){
- const task=await h.db.electronicSigningTask.findFirstOrThrow({where:{orderId,kind:'SUBSCRIPTION'}});
- const patch={checkedAt:new Date(),certCheckedAt:new Date()};
- await h.db.eSignAccount.update({where:{customerId:customer.id},data:patch});
- await h.db.ownerESignAccount.updateMany({where:{ownerId:{in:[task.ownerId,task.platformSubjectId]}},data:patch});
- await h.db.ownerSeal.updateMany({where:{ownerId:{in:[task.ownerId,task.platformSubjectId]}},data:{checkedAt:new Date()}});
-}
+test('月付主驾首段取消未交车，同日重约仍按首次启用核验可交付档期',{skip:missingDocuments('maincar')||process.env.NODE_ENV!=='test'},async t=>{
+ t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-03T10:00:00+08:00')});
+ await segmentedJourney(t.mock.timers,undefined,async(h,order,customer,vehicle)=>{
+  const path='/customer/luxury/subscriptions/'+order.id,admin='/admin/luxury/subscriptions/'+order.id;
+  t.mock.timers.setTime(Date.parse(earliestSegmentDay(new Date(),false)+'T10:00:00+08:00'));
+  const expiresAt=new Date(Date.now()+370*86400000);
+  await h.db.customerSession.updateMany({where:{customerId:customer.id},data:{expiresAt}});
+  await h.db.adminSession.updateMany({where:{adminId:{in:[h.maker.id,h.reviewer.id]}},data:{expiresAt}});
+  await refreshProof(h,order.id,customer);
+  const deposit=await h.db.bill.findFirstOrThrow({where:{orderId:order.id,type:'DEPOSIT'}});
+  const billing=new BillingService(h.db,h.payment),payer=await h.db.customer.findUniqueOrThrow({where:{id:customer.id}});
+  assert.equal((await publishBillAutomatically(h.db,deposit.id,new Date())).published,true);
+  const payment=await billing.pay(payer,deposit.id,randomUUID());h.payment.capture(payment.paymentId);
+  await billing.settle(payment.paymentId,{...await h.payment.query(payment.paymentId),succeededAt:new Date().toISOString()});
+  const first=await h.get(path,customer),part=first.currentSegment;
+  const requested=await h.post(path+'/segments/'+part.id+'/cancel',{...command(part.revision),reason:'首次交付前行程变动'},customer);
+  await h.post(admin+'/segments/'+part.id+'/cancel',{...command(requested.segments.find((s:any)=>s.id===part.id).revision),reason:'未发生实际用车或额外成本',costAmount:0,evidenceFileIds:[]});
+  const fresh=await h.get(path,customer);
+  assert.equal(fresh.monthlyUse.status,'NOT_STARTED');
+  const date=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+  const input=()=>({...command(fresh.revision),requestedStartDate:date});
+  await h.reject(path+'/segments',{...input(),requestedStartDate:'2026-12-01'},customer,'SEGMENT_NOTICE');
+  await h.db.vehicle.update({where:{id:vehicle.id},data:{catalogPublished:false}});
+  await h.reject(path+'/segments',input(),customer,'MAINCAR_OFFER_UNAVAILABLE');
+  // Cancellation returns the VIN to UNPUBLISHED. Simulate an independent supply review.
+  await h.db.vehicle.update({where:{id:vehicle.id},data:{status:'PUBLISHED',catalogPublished:true}});
+  const next=await h.post(path+'/segments',input(),customer);
+  const pending=next.segments.find((s:any)=>s.status==='REQUESTED');
+  assert.ok(pending);
+  const car=await h.db.vehicle.findUniqueOrThrow({where:{id:vehicle.id}});
+  const confirmed=await h.post(admin+'/segments/'+pending.id+'/confirm',{...command(pending.revision),vehicleId:car.id,vehicleRevision:car.revision});
+  assert.equal(confirmed.currentSegment.id,pending.id);
+  assert.equal(confirmed.monthlyUse.status,'NOT_STARTED');
+  assert.equal(order.finalPlanSnapshot.mainCarSnapshot.initialActivationRule,'AVAILABLE_WINDOW_V1');
+  assert.equal(h.externalCalls+h.realSmsSends,0);
+ },{dailyRent:true,prepaidMonths:3});
+});
 test('六个月档月付主驾按签约费率虚拟签署和首付，实交启动，审批后收车才暂停，重启续用余额',{skip:missingDocuments('maincar')||process.env.NODE_ENV!=='test'},async t=>{
  t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-03T10:00:00+08:00')});
  await segmentedJourney(t.mock.timers,async(h,order,customer,vehicle)=>{
@@ -128,6 +133,7 @@ test('六个月档月付主驾按签约费率虚拟签署和首付，实交启�
   assert.equal((await read()).monthlyPayment.prepaidRemainingMs,20*day);
   assert.equal(await scan(),false);
   assert.equal(await rentCount(),1);
+  await h.reject(path+'/segments',{...command(paused.revision),requestedStartDate:new Date(Date.now()+86400000).toISOString().slice(0,10)},customer,'SEGMENT_NOTICE');
   const requestedStartDate=earliestSegmentDay(new Date(),false);
   await h.reject(path+'/segments',{...command(paused.revision),requestedStartDate,months:1},customer,'VALIDATION');
   const next=await h.post(path+'/segments',{...command(paused.revision),requestedStartDate},customer);

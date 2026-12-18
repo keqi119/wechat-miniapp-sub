@@ -1,5 +1,36 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {subscriptionFinanceView}=require('../src/services/subscriptions');
+test('解除的已用月费、月费退款和保证金分别核对，不重复显示承诺补款',()=>{
+ const amounts={minimumShortfallAmount:7799800,existingDebtAmount:0,compensationAmount:3899900,chargeAmount:3899900,
+  depositAppliedAmount:3899900,additionalPaymentAmount:0,refundAmount:3899900,performedRentAmount:1299967,rentRefundAmount:2599933};
+ const row={orderId:'o',id:'s',kind:'VOLUNTARY_TERMINATION',revision:1,status:'REVIEWED',sourceHash:'a'.repeat(64),amounts};
+ const body={orderId:'o',financials:{paidRentAmount:3899900,paidMonths:1,minimumUnpaidMonths:2,
+  minimumShortfallAmount:7799800,depositAvailableAmount:7799800},settlements:[row],previewBlockers:[]};
+ const view=subscriptionFinanceView(body,'o');
+ assert.equal(view.hasExitRent,true);
+ const adjusted={...amounts,exitMileageAmount:45000,exitMileageAddedKm:30,exitMileagePriceAmount:1500,
+  exitMileageAllowanceKm:667,exitMileageBilledKm:0,exitMileageUsedKm:697,chargeAmount:3944900,
+  depositAppliedAmount:3944900,refundAmount:3854900};
+ const verified={...body,settlements:[{...row,amounts:adjusted}]};
+ const sample=subscriptionFinanceView(verified,'o').settlements[0];
+ assert.equal(sample.amountRows.find(r=>r.label==='末月新增超里程费').value,'¥450.00');
+ assert.match(sample.exitMileageText,/697 公里.*667 公里.*0 公里.*30 公里.*15\.00/);
+ for(const m of [{exitMileageAmount:0},{exitMileageAmount:undefined},{exitMileageAllowanceKm:668},
+  {exitMileageUsedKm:-1},{exitMileageBilledKm:30},{exitMileageAddedKm:30.5},{exitMileagePriceAmount:1501},
+  {chargeAmount:3899900},{performedRentAmount:undefined,rentRefundAmount:undefined}]){
+  assert.throws(()=>subscriptionFinanceView({...body,settlements:[{...row,amounts:{...adjusted,...m}}]},'o'));
+ }
+ const rows=new Map(view.settlements[0].amountRows.map(r=>[r.label,r.value]));
+ assert.equal(rows.get('已用订阅费'),'¥12,999.67');
+ assert.equal(rows.get('应退订阅费'),'¥25,999.33');
+ assert.equal(rows.get('应退保证金余额'),'¥38,999.00');
+ assert.ok(!rows.has('最低承诺尚未付足')&&!rows.has('本次应收'));
+ for(const change of [{rentRefundAmount:0.3},{rentRefundAmount:-1},{performedRentAmount:undefined},{performedRentAmount:2147483648}]){
+  const v={...body,settlements:[{...row,amounts:{...amounts,...change}}]};
+  assert.throws(()=>subscriptionFinanceView(v,'o'));
+ }
+ assert.throws(()=>subscriptionFinanceView({...body,settlements:[{...row,kind:'MATURITY'}]},'o'));
+});
 test('customer settlement facts retain precise order and do not accept fractional cents',()=>{const v={orderId:'o',financials:{paidRentAmount:2000000,paidMonths:1,minimumUnpaidMonths:2,minimumShortfallAmount:4000000,depositAvailableAmount:4000000},settlements:[{id:'s',orderId:'o',revision:1,kind:'MATURITY',status:'REVIEWED',sourceHash:'a'.repeat(64),canConfirm:true,amounts:{minimumShortfallAmount:4000000,compensationAmount:0,chargeAmount:4000000,depositAppliedAmount:4000000,additionalPaymentAmount:0,refundAmount:0,refundWorkingDays:7},deadline:null}],previewBlockers:[]};assert.equal(subscriptionFinanceView(v,'o').settlements[0].amountRows.length,6);assert.throws(()=>subscriptionFinanceView(v,'foreign'));assert.throws(()=>subscriptionFinanceView({...v,settlements:[{...v.settlements[0],orderId:'foreign'}]},'o'));assert.throws(()=>subscriptionFinanceView({...v,financials:{...v.financials,depositAvailableAmount:1.5}},'o'));});
 
 test('confirmation retry freezes hash and performs only readback after accepted receipt',async()=>{

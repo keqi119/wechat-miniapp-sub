@@ -1,4 +1,5 @@
 import {ensure} from '../common/errors';
+import {initialDeliveryAvailable} from './model-supply';
 import {holdLuxuryFirstVehicle} from '../luxury/holds';
 import {validTermMonths} from '../service-calendar/rules';
 import {applicationCooperationEligible} from '../vehicles/application-eligibility';
@@ -52,7 +53,15 @@ export async function eligibleMainCarStock(tx:any,snapshot:MainCarSnapshot,vehic
  const listing=await checkMainCarStockPlan(tx,plan.id,snapshot.productHash);
  const segmented=isSegmentedMainCar(snapshot),months=segmented?requestedMonths??1:snapshot.months;
  ensure(Number.isInteger(months)&&months>=1&&months<=snapshot.months,409,'MAINCAR_SEGMENT_MONTHS_REQUIRED','本次启用月数超出已核定时长');
- await requireMainCarStockAgreement(tx,vehicle.id,startDay,months,segmented,!!snapshot.billingPolicy);
+ const monthly=!!(snapshot.billingPolicy||snapshot.termMonthlyFees);
+ await requireMainCarStockAgreement(tx,vehicle.id,startDay,months,segmented,monthly);
+ if(segmented&&requestedMonths!==undefined){
+  const window=monthly?plannedMonthlyPeriod(startDay,1):{
+   startsAt:new Date(startDay+'T00:00:00+08:00'),
+   endsAt:new Date(+new Date(leaseRange(startDay,months).endDate+'T00:00:00+08:00')+86400000),
+  };
+  ensure(await initialDeliveryAvailable(tx,snapshot,window,vehicle.id),409,'VEHICLE_UNAVAILABLE','所选日期暂无符合条件的可用档期或交付安排，请选择其他日期。');
+ }
  return {vehicle,plan,...listing};
 }
 export const claimMainCarHold=holdLuxuryFirstVehicle;

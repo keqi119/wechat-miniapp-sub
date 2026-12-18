@@ -1,12 +1,46 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {luxuryFinalPlanFields,luxuryFinalPlanBody,preparedPlanBody,luxuryFixedValues} from './luxury-final-plan.ts';
 import {electronicPlanFields} from './electronic-source-model.ts';
-import {finalPlanInitial,type FinalPlanDefaults} from './final-plan-defaults.ts';
+import {finalPlanInitial,loadFinalPlanDefaults,type FinalPlanDefaults} from './final-plan-defaults.ts';
 import {reviewedPrepaidTerms} from './luxury/maincar-prepaid.ts';
 const defaults={applicationId:'a',revision:1,source:{productId:'p',productVersionId:'pv',version:1,name:'季度套餐',hash:'a'.repeat(64)},luxuryPackage:{monthlyFeeAmount:2999900,months:3,depositKind:'FIXED',depositAmount:6000000},values:{monthlyFeeAmount:2999900,months:3,depositKind:'FIXED',depositAmount:6000000,commercialTerms:{},agreedFeeComponents:{baseFeeAmount:2999900,mileageMonthlyFeeAmount:0}},missingFields:[]} as unknown as FinalPlanDefaults;
 const prepaid=(months=6)=>({...defaults,contractMode:'ELECTRONIC',
  luxuryPackage:{...defaults.luxuryPackage!,schema:'LUXURY_MAINCAR_SEGMENTED_V1',billingPolicy:'MAINCAR_30D_PREPAID_V1',months,minimumSegmentMonths:0,firstMonthRentFen:2999900,minimumTermMonths:3,requestedMonths:months,depositKind:'TWO_MONTHS',depositAmount:5999800,termMonthlyFees:{3:2999900+(months-3)*100,6:2999900+(months-6)*100,12:2999900+(months-12)*100}},
  values:{...defaults.values,months,depositKind:'TWO_MONTHS',depositAmount:5999800,agreedFeeComponents:undefined}});
+test('custom deposits follow the selected prepaid term from defaults through the electronic proposal',async()=>{
+ const termMonthlyFees={3:3310425,6:2830100,12:2200000},termDepositAmounts={3:7900023,6:3912356,12:1234488};
+ for(const months of [3,6,12] as const){
+  const base=prepaid(months),monthlyFeeAmount=termMonthlyFees[months],depositAmount=termDepositAmounts[months];
+  const commercialTerms={vehicleIdentification:'合成测试车辆',customerAddress:'测试地址',handoverArrangement:'按测试安排交付'};
+  const mainCarR4={platformContact:'测试联系人',collectionChannel:'合同收款渠道',refundPayer:'退款主体',insuranceDetails:'保险披露详情',insuranceReference:'披露材料编号',explanationReference:'说明编号'};
+  const source={...base.luxuryPackage,documentRelease:'R4',snapshotHash:'1'.repeat(64),monthlyFeeAmount,firstMonthRentFen:monthlyFeeAmount,depositAmount,depositKind:'FIXED',termMonthlyFees,termDepositAmounts};
+  const values={...base.values,monthlyFeeAmount,depositAmount,depositKind:'FIXED',productSourceHash:base.source.hash,mileagePerMonthKm:1500,excessMileagePriceAmount:1200,energyDescription:'测试能源',conditions:'合成资料',benefits:[],commercialTerms};
+  const response={...base,luxuryPackage:source,values};
+  const d=await loadFinalPlanDefaults(async()=>response,'a');
+  const initial=finalPlanInitial({id:'a',luxuryPackage:source,finalPlan:{depositAmount:monthlyFeeAmount*2}},undefined,d);
+  assert.equal(initial.depositKind,'FIXED');assert.equal(initial.depositAmount,depositAmount);
+  const field=luxuryFinalPlanFields([{key:'depositAmount',label:'保证金',creditDerived:true}],d).find(f=>f.key==='depositAmount')!;
+  assert.equal(field.readOnly,true);assert.equal(field.creditDerived,false);assert.equal(field.submit,false);
+  assert.match(String(field.hint),/所选周期/);assert.doesNotMatch(String(field.hint),/两个月|两个锁定/);
+  const body=preparedPlanBody({...commercialTerms,...mainCarR4,months,monthlyFeeAmount,depositAmount:1},d);
+  assert.equal(body.months,months);assert.equal(body.monthlyFeeAmount,monthlyFeeAmount);assert.equal(body.depositAmount,depositAmount);
+  assert.deepEqual(body.commercialTerms,{...commercialTerms,mainCarR4});
+  for(const change of [{depositKind:'TWO_MONTHS'},{depositAmount:monthlyFeeAmount*2},{depositAmount:depositAmount+1},{depositAmount:0}])
+   await assert.rejects(loadFinalPlanDefaults(async()=>({...response,values:{...values,...change}}),'a'));
+  for(const change of [{termDepositAmounts:undefined},{depositKind:'TWO_MONTHS'},{termDepositAmounts:{...termDepositAmounts,[months]:depositAmount+1}},
+   {termDepositAmounts:{...termDepositAmounts,12:0}},{termDepositAmounts:{...termDepositAmounts,3:2147483647}},{billingPolicy:undefined},{requestedMonths:1}])
+   await assert.rejects(loadFinalPlanDefaults(async()=>({...response,luxuryPackage:{...source,...change}}),'a'));
+ }
+});
+test('an explicit deposit equal to twice the rent still keeps its fixed source, legacy keeps its multiplier',()=>{
+ const base=prepaid(6);
+ const d={...base,luxuryPackage:{...base.luxuryPackage,termDepositAmounts:{3:6000000,6:base.luxuryPackage.depositAmount,12:5500000},depositKind:'FIXED'},values:{...base.values,depositKind:'FIXED'}};
+ assert.equal(luxuryFixedValues(d).depositKind,'FIXED');
+ assert.equal(luxuryFixedValues(base).depositKind,'TWO_MONTHS');
+ assert.throws(()=>luxuryFixedValues({...d,values:base.values}));
+ assert.throws(()=>luxuryFixedValues({...base,values:d.values}));
+});
+
 test('monthly prepayment locks the selected total term and quotes one month independently of that duration',()=>{
  for(const months of [3,6,12]){
   const d=prepaid(months),field=luxuryFinalPlanFields([{key:'months',label:'月数'}],d)[0];

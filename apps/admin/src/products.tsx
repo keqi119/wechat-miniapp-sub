@@ -28,7 +28,7 @@ function ProductVersionFacts({version}:{version:Row}){
  const benefits=productBenefitSummary(version);if(benefits)facts.push(['附加服务',benefits]);
  if(kind==='v2')facts.push(['基础使用费',version.baseFeeAmount,'money'],['里程包月费',version.mileageMonthlyFeeAmount,'money'],['合同期赠送换车次数',version.swapPolicy?.includedCount],['额外换车单次服务费',version.swapPolicy?.extraFeeAmount,'money']);
  const maincar=version.businessKind==='LUXURY_MAINCAR',standard=version.businessKind==='STANDARD_SUBSCRIPTION';
- if(maincar)facts.push(['预约分类',version.scarceVehicle===true?'稀缺车型 · 至少提前 7 个自然日':version.scarceVehicle===false?'普通车型 · 至少提前 3 个工作日':'待确认']);
+ if(maincar)facts.push(['首次启用','首次启用时，所选车型在起租日及履约期间有合格档期且可安排交付，可选今天或之后的日期。'],['预约分类',version.scarceVehicle===true?'稀缺车型 · 恢复或换用至少提前 7 个自然日':version.scarceVehicle===false?'普通车型 · 恢复或换用至少提前 3 个工作日':'待确认']);
  return <div className="product-version-facts"><h4>{maincar?'主驾来源产品配置':kind==='v2'?'模块化 v2 配置':kind==='v1'?'历史 v1 配置':'配置版本待核对'}</h4><Facts items={facts}/>{kind==='v1'&&!maincar?<p className="product-module-note">未配置换车政策</p>:null}{standard&&kind!=='v2'?<p className="product-module-note">原条款按原值保留；调整请新增模块化版本，不推定原基础费拆分或换车价格。</p>:null}</div>;
 }
 const warehouseTitles:Record<ProductWarehouseBusiness,string>={STANDARD_SUBSCRIPTION:'产品仓库',LUXURY:'豪车产品仓库',UNCLASSIFIED:'待核验产品'};
