@@ -21,7 +21,7 @@
     <view class="detail-price-band">
       <view class="maincar-price-status">
         <view class="detail-price-line"><text class="detail-amount">{{selectedTerm ? selectedTerm.monthlyFeeText : entry.monthlyFeeText}}</text><text class="detail-unit">/ 月</text></view>
-        <view class="maincar-availability {{entry.canApply && (!entry.segmented || entry.monthlyApplication) ? 'maincar-available' : ''}}">{{previewOnly ? '方案预览' : entry.canApply ? '可申请' : entry.firstUseDateCheck ? '可查档期' : '暂未开放申请'}}</view>
+        <view class="maincar-availability {{!entry.selectionOnly && entry.canApply && (!entry.segmented || entry.monthlyApplication) ? 'maincar-available' : ''}}">{{entry.selectionOnly ? '仅可看车' : entry.directOrder ? '按日期选车' : previewOnly ? '方案预览' : entry.canApply ? '可申请' : entry.firstUseDateCheck ? '可查档期' : '暂未开放申请'}}</view>
       </view>
       <block wx:if="{{selectedTerm}}">
         <view class="term-heading"><text>选择订阅周期</text><text>{{selectedTerm.months * 30}} 天 · 按月预付</text></view>
@@ -46,7 +46,10 @@
       </view>
     </view>
     <view class="detail-body">
-      <view wx:if="{{!entry.canApply || entry.orderReadiness.blockers.length}}" class="detail-notice">
+      <view wx:if="{{entry.selectionOnly}}" class="detail-notice">
+          <view wx:for="{{entry.checkoutBlockers}}" wx:key="code">{{item.message}}</view>
+        </view>
+        <view wx:elif="{{!entry.directOrder && (!entry.canApply || entry.orderReadiness.blockers.length)}}" class="detail-notice">
         <view wx:if="{{entry.firstUseDateCheck && !entry.canApply}}">今天起租暂无合适档期，可查询其他起租日期。</view>
         <block wx:else><view wx:for="{{entry.applicationReadiness.blockers}}" wx:key="code">{{item.message}}</view></block>
         <block wx:if="{{entry.canApply}}">
@@ -96,11 +99,12 @@
         </block>
         <view class="detail-subhead">严重违约责任</view>
         <view class="detail-copy">{{entry.breachText}}</view>
-        <button class="read-notice" bindtap="openNotice"><text>阅读豪车订阅申请须知</text><text aria-hidden="true">›</text></button>
+        <view wx:if="{{entry.directOrder}}" class="detail-copy">确认订阅时选择实车、核对费用和有效须知。首次启用可查询今天及以后的档期。</view>
+        <button wx:else class="read-notice" bindtap="openNotice"><text>阅读豪车订阅申请须知</text><text aria-hidden="true">›</text></button>
       </view>
     </view>
     <view class="detail-action-bar">
-      <button class="detail-action" disabled="{{loading || (!entry.canApply && !entry.firstUseDateCheck && !previewOnly)}}" bindtap="apply">{{previewOnly ? '预览主驾申请' : entry.canApply ? '申请此主驾' : entry.firstUseDateCheck ? '查询起租档期' : '当前未开放申请'}}</button>
+      <button class="detail-action" disabled="{{loading || (!entry.directOrder && !entry.canApply && !entry.firstUseDateCheck && !previewOnly)}}" bindtap="apply">{{entry.selectionOnly ? '查看可选实车' : entry.directOrder ? '确认订阅' : previewOnly ? '预览主驾申请' : entry.canApply ? '申请此主驾' : entry.firstUseDateCheck ? '查询起租档期' : '当前未开放申请'}}</button>
     </view>
   </block>
 </view>

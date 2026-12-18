@@ -7,7 +7,17 @@ import {parseCustomerProfileSnapshot,profileSlots,profileFileMeta,readCustomerPr
 
 async function record(tx:any,resource:string,id:string,actor:ReviewActor){
  ensure(['applications','orders'].includes(resource),404,'NOT_FOUND','记录不存在');await requireRiskOperator(tx,actor);
- const value=await tx[resource==='applications'?'application':'order'].findUnique({where:{id}});ensure(value,404,'NOT_FOUND','记录不存在');
+ const value=await tx[resource==='applications'?'application':'order'].findUnique({where:{id}});
+ // Before approval, the business number is reserved in MainCarCheckout.
+ // Reuse the same scoped reads for current documents, never an arbitrary customer ID.
+ if(!value&&resource==='orders'&&/^MC[0-9]{8}[A-F0-9]{16}$/.test(id)){
+  await requireRiskOperator(tx,actor,'orders');
+  await requireRiskOperator(tx,actor,'luxury');
+  const pending=await tx.mainCarCheckout.findFirst({where:{id,phase:{in:['PENDING_REVIEW','NEEDS_INFO']},orderId:null,expiresAt:{gt:new Date()}},select:{customerId:true}});
+  ensure(pending,404,'NOT_FOUND','审核预留已结束');
+  return {value:pending,snapshot:null};
+ }
+ ensure(value,404,'NOT_FOUND','记录不存在');
  const snapshot=parseCustomerProfileSnapshot(resource==='applications'?value.profile?.customerProfileSnapshot:value.finalPlanSnapshot?.customerProfileSnapshot);
  return{value,snapshot};
 }

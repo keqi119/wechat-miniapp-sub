@@ -56,11 +56,15 @@ test('failed close preserves pending and confirmed close allows next payment',as
   assert.equal((await db.payment.findUniqueOrThrow({where:{id:paymentId}})).status,'CLOSED');
   await assert.rejects(()=>service.close(paymentId,'other-customer'));
 });
+function finance(label:string){
+ const username=label+'-'+customer.id;
+ return db.adminUser.create({data:{username,name:'合成退款经办人',role:'FINANCE',passwordHash:'synthetic-test-only',staffPersonId:username}});
+}
 test('refund request replay retains one approval request and rejects changed payload',async()=>{
   await db.payment.update({where:{id:paymentId},data:{status:'SUCCEEDED'}});
   const controller = new BillingController(db,service,gateway);
   const payload = { paymentId,amount:2000,reason:'相同退款申请',idempotencyKey:'refund-request-recovery-01' };
-  const actor=await db.adminUser.create({data:{username:`admin-${customer.id}`,name:'合成退款申请人',role:'FINANCE',passwordHash:'synthetic-test-only'}});
+  const actor=await finance('request');
   const request = {admin:actor};
   const first = await controller.requestRefund(payload,request);
   const repeat = await controller.requestRefund(payload,request);
@@ -70,8 +74,10 @@ test('refund request replay retains one approval request and rejects changed pay
 });
 test('approved unknown refund retries same id only after NOT_FOUND and sync settles once',async()=>{
   await db.payment.update({where:{id:paymentId},data:{status:'SUCCEEDED'}});
-  const refund=await db.refund.create({data:{paymentId,customerId:customer.id,amount:1000,reason:'恢复测试',requestedBy:'reviewer-a',approvedBy:'reviewer-b',status:'PROCESSING',updatedAt:new Date(Date.now()-60000)}});
-  const result=await service.retryRefund(refund.id,'reviewer-b'); assert.equal(result.id,refund.id); assert.equal(refundCount,1);
+  const [maker,reviewer]=await Promise.all([finance("maker"),finance("reviewer")]);
+  const refund=await db.refund.create({data:{paymentId,customerId:customer.id,amount:1000,reason:'恢复测试',requestedBy:maker.id,approvedBy:reviewer.id,status:'PROCESSING',updatedAt:new Date(Date.now()-60000)}});
+  await assert.rejects(service.retryRefund(refund.id,maker.id,maker));
+  const result=await service.retryRefund(refund.id,reviewer.id,reviewer); assert.equal(result.id,refund.id); assert.equal(refundCount,1);
   refundState='SUCCEEDED'; await service.syncRefund(refund.id); await service.syncRefund(refund.id);
   assert.equal((await db.refund.findUniqueOrThrow({where:{id:refund.id}})).status,'SUCCEEDED'); assert.equal(refundCount,1);
 });

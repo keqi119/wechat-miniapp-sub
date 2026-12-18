@@ -4,9 +4,9 @@ const { load, go, loadSession, sameLoadSession } = require('../../utils/page');
 const {dashboardView}=require('../../utils/maincar');
 Page({
   onLoad:syncDriveInset,onResize:syncDriveInset,
-  data:{rotations:[],expiries:[],rotationFailed:false,segmentedSubscriptions:[],entry:null,subscription:null,bill:null,pending:null,loading:true,error:'',authenticated:false},
+  data:{rotations:[],expiries:[],rotationFailed:false,direct:null,directError:false,segmentedSubscriptions:[],entry:null,subscription:null,bill:null,pending:null,loading:true,error:'',authenticated:false},
   onShow(){return Promise.all([this.reload(),this.refreshRotations()]);},
-  onHide(){this.noticeSeq++;this.noticeOwner=null;this.setData({rotations:[],expiries:[],rotationFailed:false});},
+  onHide(){this.noticeSeq++;this.noticeOwner=null;this.setData({direct:null,directError:false,rotations:[],expiries:[],rotationFailed:false});},
   onUnload(){this._disposed=true;this.noticeSeq++;},
   async refreshRotations(){
     const seq=this.noticeSeq=(this.noticeSeq||0)+1,owner=service.blindBoxRequestOwner?.();
@@ -31,9 +31,11 @@ Page({
   },
   reload(){this.setData({scene:null,pending:null});return load(this,async()=>{
     const authenticated=service.getContext().authenticated;
-    if(!authenticated)return {authenticated,subscription:null,segmentedSubscriptions:[],bill:null,entry:null,pending:null};
+    if(!authenticated)return {authenticated,direct:null,directError:false,subscription:null,segmentedSubscriptions:[],bill:null,entry:null,pending:null};
     const stamp=loadSession();
-    const [dash,first,segmentedSubscriptions]=await Promise.all([service.getDashboard(),service.getMainCarRequests(),service.getLuxurySubscriptions()]);
+    const [dash,first,segmentedSubscriptions,inbox]=await Promise.all([service.getDashboard(),service.getMainCarRequests(),service.getLuxurySubscriptions(),
+      service.getMainCarOrders?.().catch(e=>e?.statusCode===404?null:{failed:true})]);
+    const direct=inbox?.items?.find(r=>!['ACTIVE','PAUSED','REJECTED','CANCELLED','EXPIRED','COMPLETED'].includes(r.phase))||null;
     const sub=dash.subscription,entry=first.items[0]||null;
     const pending=service.mainCarPending('submit');
     let match=null,page=first;
@@ -49,10 +51,11 @@ Page({
       subscription.endDate=scene.serviceEndText;
       if(scene.mainText){subscription.modelText=scene.mainText;subscription.yearsText=scene.effectiveMainCarSnapshot?.conditionStandard||'';}
     }
-    return {authenticated,segmentedSubscriptions,scene,entry:match||entry,pending:pending?{id:pending.body.offerVersionId}:null,subscription:segmentedSubscriptions.some(s=>s.orderId===subscription?.id)?null:subscription,bill:match && dash.bill?.orderId===sub.id?dash.bill:null};
-  },{clearOnError:['subscription','segmentedSubscriptions','entry','bill','pending']});},
+    return {authenticated,direct,directError:!!inbox?.failed,segmentedSubscriptions,scene,entry:match||entry,pending:pending?{id:pending.body.offerVersionId}:null,subscription:segmentedSubscriptions.some(s=>s.orderId===subscription?.id)?null:subscription,bill:match && dash.bill?.orderId===sub.id?dash.bill:null};
+  },{clearOnError:['direct','directError','subscription','segmentedSubscriptions','entry','bill','pending']});},
   openProfile(){go('/pages/profile/index');},
   blindBoxProgress(){go('/pages/blind-box-progress/index');},
+  directProgress(){go('/pages/direct/order/index'+(this.data.direct?'?id='+encodeURIComponent(this.data.direct.id):''));},
   progress(){go('/pages/maincar-progress/index'+(this.data.entry?'?id='+encodeURIComponent(this.data.entry.id):''));},
   resume(){if(this.data.pending)go('/pages/maincar-application/index?id='+encodeURIComponent(this.data.pending.id));},
   order(e){const id=e?.currentTarget?.dataset?.id||this.data.subscription?.id;if(id&&(this.data.subscription?.id===id||this.data.segmentedSubscriptions.some(s=>s.orderId===id)))go('/pages/record/index?type=orders&id='+encodeURIComponent(id));},

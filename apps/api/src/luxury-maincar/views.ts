@@ -31,7 +31,7 @@ export function offerDto(row:any,ready:boolean,staff=false,sourceReady=ready,con
   applicationReadiness:{ready,blockers:ready?[]:[{code:'MAINCAR_OFFER_UNAVAILABLE',message:'当前无可申请的已核定车源'}]},orderReadiness:mainCarOrderReadiness};
  const billingPolicy=snapshot?.termMonthlyFees&&isSegmentedMainCar(snapshot)?monthlyBillingPolicy:null;
  const applicationCheck=staff&&context?{...context,billingPolicy,sourceReady}:undefined;
- return {...base,...(!staff&&billingPolicy?{applicationBillingPolicy:billingPolicy,...(sourceReady?{firstUseDateCheck:true}:{})}:{}),
+ return {...base,...(!staff&&billingPolicy?{applicationBillingPolicy:billingPolicy,checkoutMode:'MAINCAR_ORDER_V1',...(sourceReady?{firstUseDateCheck:true}:{})}:{}),
   ...(applicationCheck?{applicationCheck}:{}),...(snapshot?customerOfferSnapshot(snapshot):{}),
   ...(staff?{productVersionId:row.productVersionId,vehicleIds:row.vehicleIds,policyDraft:row.policyDraft,publishedAt:row.publishedAt}: {})};
 }

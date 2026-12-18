@@ -63,7 +63,7 @@ export async function runScenarioJourney(tctx:TestContext,disposition:'RESTORE_M
     await h.post('/admin/bills/'+bill.id+'/review',{decision:'APPROVED',note:'签署来源及报价核验'},finance);
     await h.post('/admin/bills/'+bill.id+'/publish',{},finance);
     const billing=new BillingService(db,h.payment),payer=await db.customer.findUniqueOrThrow({where:{id:customer.id}});
-    const pay=await billing.pay(payer,bill.id,randomUUID());h.payment.capture(pay.paymentId);
+    const pay=h.payment.identityForApp?await h.post('/customer/bills/'+bill.id+'/pay',{idempotencyKey:randomUUID()},customer):await billing.pay(payer,bill.id,randomUUID());h.payment.capture(pay.paymentId);
     const callback={...await h.payment.query(pay.paymentId),succeededAt:new Date().toISOString()};
     await billing.settle(pay.paymentId,callback);await billing.settle(pay.paymentId,callback);
     assert.equal((await readScenarioLegFunding(db,out.id)).ready,true);

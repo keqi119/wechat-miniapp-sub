@@ -7,6 +7,14 @@ import {ownerCooperationReady} from '../offline-documents/readiness';
 import {platformLegalEntity,NINDA_PLATFORM_LEGAL_ENTITY} from '../common/platform-legal-entity';
 import {hasSimpleAgreementScope,readSimpleAgreementSnapshot} from '../partners/simple-agreements';
 import {assertNotAssetFiles} from '../files/asset-files';
+// Direct orders compare the consent captured before persistence with the
+// approved JSONB snapshot. Only sort nested keys for that new wire format.
+export function checkoutLessorHash(s:any){
+ const stable=(v:unknown)=>v===undefined?v:JSON.parse(JSON.stringify(v,(_,entry)=>
+  entry&&typeof entry==='object'&&!Array.isArray(entry)
+   ?Object.fromEntries(Object.keys(entry).sort().map(k=>[k,entry[k]])):entry));
+ return lessorIdentityHash({...s,luxuryTerm:stable(s.luxuryTerm),authorityPeriod:stable(s.authorityPeriod)});
+}
 export function lessorIdentityHash(s:any){
  if(s.version===4&&s.mode==='SIMPLE_AGREEMENT')return hash({snapshotVersion:4,mode:s.mode,executionMode:s.executionMode,ownerId:s.ownerId,name:s.name,subjectType:s.subjectType,creditCode:s.creditCode,address:s.address,phone:s.phone,profileRevision:s.profileRevision,vehicleId:s.vehicleId,bindingRevision:s.bindingRevision,agreementId:s.agreementId,agreementVersionId:s.agreementVersionId,agreementHash:s.agreementHash,partnerRateBps:s.partnerRateBps,...(s.luxuryTerm?{luxuryTerm:s.luxuryTerm,authorityPeriod:s.authorityPeriod??null}:{}),platformLegalEntityName:s.platformLegalEntityName,leaseRange:{startDate:s.leaseRange?.startDate,endDate:s.leaseRange?.endDate},templateId:s.templateId,templateVersion:s.templateVersion,templateHash:s.templateHash,noticeId:s.sharingNotice?.id,noticeVersion:s.sharingNotice?.version,noticeHash:s.sharingNotice?.contentHash});
  return hash({ownerId:s.ownerId,name:s.name,creditCode:s.creditCode,address:s.address,phone:s.phone,vehicleId:s.vehicleId,bindingId:s.bindingId,bindingRevision:s.bindingRevision,evidenceHash:s.evidenceHash,templateId:s.templateId,templateVersion:s.templateVersion,templateHash:s.templateHash,noticeId:s.sharingNotice?.id,noticeVersion:s.sharingNotice?.version,noticeHash:s.sharingNotice?.contentHash,...(s.executionMode==='OFFLINE'?{platformLegalEntityName:s.platformLegalEntityName,subjectType:s.subjectType,profileRevision:s.profileRevision,verificationId:s.verificationId,verificationRevision:s.verificationRevision,identityBindingId:s.identityBindingId,identityBindingRevision:s.identityBindingRevision,cooperationVersionId:s.cooperationVersionId,leaseRange:{startDate:s.leaseRange?.startDate,endDate:s.leaseRange?.endDate}}:{}),...(s.executionMode==='OFFLINE'&&s.version===3?{snapshotVersion:3,cooperationSubmissionId:s.cooperationSubmissionId,cooperationSubmissionRevision:s.cooperationSubmissionRevision,cooperationSubmissionHash:s.cooperationSubmissionHash}:{})});}

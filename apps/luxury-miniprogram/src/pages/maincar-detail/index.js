@@ -41,9 +41,9 @@ Page({
   openNotice() { go('/pages/legal/index?type=luxury-application'); },
   apply() {
     const {entry, loading, error} = this.data;
-    if (entry?.id === this.id && (entry?.canApply || entry.firstUseDateCheck || this.data.previewOnly) && !loading && !error) {
+    if (entry && entry.id === this.id && (entry.directOrder || entry?.canApply || entry.firstUseDateCheck || this.data.previewOnly) && !loading && !error) {
       const months=this.data.selectedTerm?.months;
-      go('/pages/maincar-application/index?id='+encodeURIComponent(entry.id)+(months?'&months='+months:''));
+      go((entry.directOrder?'/pages/direct/confirm/index?id=':'/pages/maincar-application/index?id=')+encodeURIComponent(entry.id)+(months?'&months='+months:''));
     }
   }
 });

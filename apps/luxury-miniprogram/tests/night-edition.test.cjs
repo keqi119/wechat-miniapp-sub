@@ -62,7 +62,7 @@ test('the shell, shared pages and application progress use dark chrome and usefu
   assert.doesNotMatch(css,/background(-color)?:\s*(?:#fff(?:fff)?|#f5f6f7|#fcc900|white)\b/i,name);
  }
  const w=nightTemplate(read('../miniprogram/src/pages/records/index.wxml'),'records');
- assert.match(w,/暂无账单/);assert.match(w,/暂无订阅与订单/);assert.match(w,/暂无合同文件/);
+ assert.match(w,/暂无账单/);assert.match(w,/暂无生效订阅记录/);assert.match(w,/主驾订单 · 审核与交付/);assert.match(w,/暂无合同文件/);
  assert.doesNotMatch(w,/相关业务发生后/);
  assert.match(read('src/pages/maincar-progress/index.wxml'),/浏览主驾车型/);
  assert.doesNotMatch(read('src/styles/luxury.wxss'),/#f6f4ef/);

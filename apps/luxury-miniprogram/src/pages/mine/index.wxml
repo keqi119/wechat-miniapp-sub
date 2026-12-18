@@ -23,7 +23,7 @@
           <view class="shortcut-icon bills" aria-hidden="true"></view>账单与支付
         </button>
       </view>
-      <button class="drive-link" bindtap="openMainCar">我的主驾申请</button>
+      <button class="drive-link" bindtap="openMainCar">主驾订单</button>
       <button class="drive-link" bindtap="openBlindBox">我的抽卡申请</button>
       <button class="drive-link" bindtap="openProgress">历史套餐申请</button>
       <button class="drive-link" bindtap="openPoints">我的积分</button>

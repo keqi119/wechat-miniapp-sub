@@ -1,0 +1,189 @@
+import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
+import {api,date,money,type Page,type Session} from './core';
+import {ErrorNotice,Loading} from './ui';
+import {MainCarReview,type Execute} from './maincar-order-review';
+import {orderAccess,orderDesk,home,root,deskHref,deliveryCommand,settingPayload,type Access,type DirectOrder,type OrderSettings} from './maincar-order-model.ts';
+import './maincar-order-desk.css';
+
+type Assignee={id:string;name:string;username:string};
+const endStates=['REJECTED','EXPIRED','CANCELLED','COMPLETED'];
+const reservation=['PENDING_REVIEW','NEEDS_INFO','PENDING_SIGNATURE'];
+function useLive<T>(path:string,interval=0){
+ const [request,set]=useState<{path:string;value?:T;error?:unknown}>({path});
+ const [epoch,update]=useState(0);
+ const refresh=useCallback(()=>update(n=>n+1),[]);
+ useEffect(()=>{
+  const controller=new AbortController();let fetching=false;
+  const read=async()=>{
+   if(fetching||controller.signal.aborted)return;
+   fetching=true;
+   try{
+    const value=await api.request<T>(path,{signal:controller.signal});
+    if(!controller.signal.aborted)set({path,value});
+   }catch(error){
+    if(!controller.signal.aborted)set(old=>({path,error,value:old.path===path?old.value:undefined}));
+   }finally{fetching=false;}
+  };
+  const tick=()=>{if(document.visibilityState!=='hidden')void read();};
+  void read();
+  const timer=interval?window.setInterval(tick,interval):undefined;
+  if(interval)document.addEventListener('visibilitychange',tick);
+  return ()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',tick);controller.abort();};
+ },[path,interval,epoch]);
+ const current=request.path===path?request:undefined;
+ return {value:current?.value,error:current?.error,refresh};
+}
+function useCommand(refresh:()=>void){
+ const [busy,setBusy]=useState(false),[error,fail]=useState<unknown>(),[message,say]=useState('');
+ const lock=useRef(false),retry=useRef<{body:string;key:string}|null>(null);
+ const execute:Execute=async(title,description,command)=>{
+  if(lock.current)return;
+  lock.current=true;fail(null);say('');
+  try{
+   const signature=JSON.stringify(command(''));
+   const key=retry.current?.body===signature?retry.current.key:crypto.randomUUID();
+   const {path,body}=command(key);
+   if(!window.confirm(title+'？\n'+description))return;
+   setBusy(true);retry.current={body:signature,key};
+   await api.request(path,{method:'POST',body,permission:'orders.write'});
+   retry.current=null;
+   say(title+'已提交，正在核对最新状态。');
+   refresh();
+  }catch(e){fail(e);refresh();}
+  finally{lock.current=false;setBusy(false);}
+ };
+ return {busy,execute,info:error?<ErrorNotice error={error} retry={refresh}/>:message?<div className="mc-message" role="status">{message}</div>:null};
+}
+function Settings({access}:{access:Access}){
+ const s=useLive<OrderSettings>(root+'/settings');
+ const {busy,execute,info}=useCommand(s.refresh);
+ const c=s.value;
+ const [form,set]=useState<{revision:number;review:string;signing:string}>();
+ if(!c)return s.error?<ErrorNotice error={s.error} retry={s.refresh}/>:<Loading label="正在读取预留设置"/>;
+ const v=form?.revision===c.revision?form:{revision:c.revision,review:String(c.reviewHours),signing:String(c.signingHours)};
+ return <section className="mc-box">
+  <h3>预留设置 <small>{c.ready?'已关联正式须知':'下单条件待核对'}</small></h3>
+  <p className="mc-text">仅影响保存后提交的新订单。补件不延长审核预留。已签或已付的车辆占用不会按此时限直接释放。</p>
+  <div className="mc-line">{c.notice?c.notice.title+' · 第 '+c.notice.version+' 版':'未找到正式下单须知'}
+   <a href="#contract-center">查看文书</a>
+  </div>
+  {!c.compatible&&<div className="mc-alert">当前须知未匹配直接下单及车辆预留规则。请先完成文书核对。</div>}
+  <div className="mc-pair">
+   <label>订单审核预留（小时）<input type="number" min="1" max="720" disabled={!access.configure||busy} value={v.review} onChange={e=>set({...v,review:e.target.value})}/></label>
+   <label>通过后签约预留（小时）<input type="number" min="1" max="720" disabled={!access.configure||busy} value={v.signing} onChange={e=>set({...v,signing:e.target.value})}/></label>
+  </div>
+  {info}
+  {access.configure&&<button className="button primary" disabled={!c.compatible||busy} onClick={()=>void execute('确认保存预留设置','请确认已核对第 '+c.notice?.version+' 版的预留、取消和授权规则。新订单将使用 '+v.review+' 小时审核和 '+v.signing+' 小时签约预留。此操作不会打开全局交易。',key=>({path:root+'/settings',body:settingPayload(c,Number(v.review),Number(v.signing),key)}))}>保存设置并关联当前须知</button>}
+ </section>;
+}
+function List({access,query,search}:{access:Access;query:{q:string;page:number};search:(q:{q:string;page:number})=>void}){
+ const {q,page}=query;
+ const [input,setInput]=useState(q),[settings,toggle]=useState(false);
+ const data=useLive<Page<DirectOrder>>(root+'?page='+page+'&pageSize=20&q='+encodeURIComponent(q),20000);
+ const items=data.value?.items;
+ return <section className="mc-board">
+  <header><h2>主驾订单</h2><div className="mc-actions">
+   <a className="button" href="#luxury-maincar-requests">历史申请</a>
+   <button className="button" onClick={()=>toggle(v=>!v)}>{settings?'收起预留设置':'预留设置'}</button>
+   <button className="button" onClick={data.refresh}>刷新</button>
+  </div></header>
+  {settings&&<Settings access={access}/>}
+  <form className="mc-search" onSubmit={e=>{e.preventDefault();search({q:input.trim(),page:1});}}>
+   <input aria-label="搜索订单号" placeholder="输入订单号或末几位" maxLength={80} value={input} onChange={e=>setInput(e.target.value)}/>
+   <button className="button primary">查询</button><button className="button" type="button" onClick={()=>{setInput('');search({q:'',page:1});}}>重置</button>
+   <span>共 {data.value?.total??'—'} 单</span>
+  </form>
+  {!!data.error&&<ErrorNotice error={data.error} retry={data.refresh}/>}
+  {!items&&!data.error&&<Loading label="正在核对主驾订单"/>}
+  {items&&<div className="mc-grid">
+   <table><thead><tr><th>订单 / 创建时间</th><th>客户</th><th>实车 / 期望起租</th><th>周期</th><th>月费 / 保证金</th><th>首期合计</th><th>进度 / 下一步</th><th>操作</th></tr></thead>
+    <tbody>{items.map(row=><tr key={row.id}>
+     <td><a href={deskHref(row.id)}>{row.number||row.id}</a><small>{date(row.createdAt)}</small></td>
+     <td>{row.customer.name||'待核对'}<small>{row.customer.mobile||'—'}</small></td>
+     <td>{row.vehicle.brand} {row.vehicle.model}<small>{row.vehicle.year} 款 · {row.requestedStartDate}</small></td>
+     <td>{row.subscriptionMonths} 个月</td>
+     <td>{money(row.fees.monthlyFen)}<small>{money(row.fees.depositFen)}</small></td>
+     <td>{money(row.fees.totalFen)}</td>
+     <td><strong>{row.label}</strong><small>{row.issue||row.next}</small></td>
+     <td><a href={deskHref(row.id)}>{access.write&&row.phase==='PENDING_REVIEW'?'审核':'查看'}</a></td>
+    </tr>)}</tbody>
+   </table>
+   {!items.length&&<div className="mc-blank">{q?'未找到对应订单':'暂无主驾直订订单。此前提交的申请可从「历史申请」续办。'}</div>}
+  </div>}
+  <div className="mc-pages"><button className="button" disabled={page===1} onClick={()=>search({q,page:page-1})}>上一页</button>
+   第 {page} 页 <button className="button" disabled={!data.value||page*20>=data.value.total} onClick={()=>search({q,page:page+1})}>下一页</button></div>
+ </section>;
+}
+
+function Assign({row,busy,execute}:{row:DirectOrder;busy:boolean;execute:Execute}){
+ const [staff,select]=useState(''),[note,setNote]=useState(''),[keyword,filter]=useState('');
+ const roster=useLive<Page<Assignee>>('/admin/handover-tasks/assignees?pageSize=50&keyword='+encodeURIComponent(keyword.trim()));
+ return <section className="mc-box">
+  <h3>指派交接人员</h3>
+  {!!roster.error&&<ErrorNotice error={roster.error} retry={roster.refresh}/>}
+  <div className="mc-trio">
+   <label>查找交接人员<input value={keyword} disabled={busy} onChange={e=>{filter(e.target.value);select('');}} placeholder="姓名或账号"/></label>
+   <label>交接人员<select aria-label="交接人员" value={staff} disabled={busy} onChange={e=>select(e.target.value)}>
+    <option value="">{!roster.value?'正在读取':roster.value.total?'选择一名现场人员':'暂无可选人员'}</option>
+    {roster.value?.items.map(a=><option key={a.id} value={a.id}>{a.name} · {a.username}</option>)}
+   </select></label>
+   <label>交接说明<input maxLength={500} value={note} disabled={busy} onChange={e=>setNote(e.target.value)} placeholder="地点、时间和核验事项"/></label>
+  </div>
+  <button className="button primary" disabled={!staff||busy} onClick={()=>void execute('指派交接人员','任务将进入 '+roster.value?.items.find(a=>a.id===staff)?.name+' 的现场交接工作台。',key=>deliveryCommand(row,staff,note,key))}>指派交接</button>
+ </section>;
+}
+
+function Detail({id,access}:{id:string;access:Access}){
+ const live=useLive<DirectOrder>(root+'/'+id,12000);
+ const {value:row}=live,cmd=useCommand(live.refresh);
+ if(!row)return live.error?<ErrorNotice error={live.error} retry={live.refresh}/>:<Loading label="正在读取订单与车辆预留"/>;
+ const review=['PENDING_REVIEW','NEEDS_INFO'].includes(row.phase),v=row.vehicle,d=row.delivery;
+ const locked=cmd.busy||!!live.error;
+ return <section className="mc-board">
+  <header><div className="mc-line"><a href={home}>← 订单列表</a><h2>{row.id}</h2><span className="mc-status">{row.label}</span></div>
+   <button className="button" disabled={cmd.busy} onClick={live.refresh}>重新核对</button></header>
+  {!!live.error&&<ErrorNotice error={live.error} retry={live.refresh}/>}
+  <div className="mc-box">
+   <div className="mc-summary">
+    <div><small>客户</small><strong>{row.customer.name||'姓名待核对'}</strong> · {row.customer.mobile||'—'}</div>
+    <div><small>下单实车</small><strong>{v.brand} {v.model}</strong>　{v.year} 款 · {v.city}</div>
+    <div><small>期望起租 / 周期</small>{row.requestedStartDate} · {row.subscriptionMonths} 个月</div>
+    <div><small>首期合计</small><strong>{money(row.fees.totalFen)}</strong></div>
+   </div>
+   <div className="mc-line mc-meta">
+    <span>月费 {money(row.fees.monthlyFen)}　履约保证金 {money(row.fees.depositFen)}</span>
+    <span>创建于 {date(row.createdAt)}</span>
+    {reservation.includes(row.phase)&&<span>预留至 {date(row.expiresAt)}</span>}
+   </div>
+   <p>{row.next}{row.signingReady===false?' · 正在准备合同，系统将自动更新':''}</p>
+   {row.reason&&<div className="mc-text">处理说明　{row.reason}</div>}
+   {row.supplement&&<div className="mc-text">客户补充　{row.supplement}</div>}
+   {row.issue&&<div className="mc-alert">{row.issue}</div>}
+  </div>
+  {!endStates.includes(row.phase)&&d&&<div className="mc-box">
+    <h3>交车进度</h3>
+    <div className="mc-line">交接人员　{d.assignee||'待指派'}　{d.actualAt&&<>实际交付 {date(d.actualAt)} · {d.readingKm} 公里</>}</div>
+    {row.phase==='CONFIRM_START'&&access.start&&<button className="button primary" disabled={locked}
+      onClick={()=>void cmd.execute('确认起租','客户已确认电子交接单。按实际交付时间 '+date(d.actualAt)+'、里程 '+d.readingKm+' 公里启用权益，确认后开始计时计费。',key=>deliveryCommand(row,'','',key))}>确认起租</button>}
+  </div>}
+  {!!row.bills?.length&&<section className="mc-box"><h3>首期账单</h3>{row.bills.map(b=><div className="mc-line" key={b.type}>{b.type==='DEPOSIT'?'履约保证金':'首月订阅费'}　{money(b.amount)}　{b.status==='PAID'?'已核清':'待核销'}</div>)}</section>}
+  {row.phase==='PENDING_ASSIGNMENT'&&d?.taskId&&access.assign&&<Assign row={row} busy={locked} execute={cmd.execute}/>}
+  {review&&row.checks&&<MainCarReview key={[id,row.revision,row.checks.profileHash].join(':')} row={row} busy={locked} write={access.write} execute={cmd.execute}/>}
+  {row.orderId&&!review&&<div className="mc-actions"><a className="button" href={'#orders?record='+encodeURIComponent(row.orderId)}>履约与账务详情</a></div>}
+  {cmd.info}
+ </section>;
+}
+
+export function OrderHub({hash,user,children}:{hash:string;user:Session['user'];children:ReactNode}){
+ const access=orderAccess(user.role,user.permissions),desk=orderDesk(hash);
+ const [query,search]=useState({q:'',page:1});
+ if(!access.read)return desk?<section className="panel">当前账号没有主驾订单权限。</section>:children;
+ if(!desk&&hash.includes('record='))return children;
+ return <>
+  <nav className="mc-tabs" aria-label="订单业务">
+   <a aria-current={!desk?'page':undefined} href="#orders">订单总览</a>
+   <a aria-current={desk?'page':undefined} href={home}>豪车主驾订阅</a>
+  </nav>
+  {!desk?children:desk.order?<Detail key={desk.order} id={desk.order} access={access}/>:<List access={access} query={query} search={search}/>}
+ </>;
+}

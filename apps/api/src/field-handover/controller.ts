@@ -10,6 +10,7 @@ export class FieldHandoverController {
  @Get('handover-tasks') list(@Query()q:any,@Req()r:any){return this.service.list(q,actor(r));}
  @Post('handover-tasks') create(@Body()b:any,@Req()r:any){return this.service.create(b,actor(r));}
  @Get('handover-tasks/:id') detail(@Param('id')id:string,@Req()r:any){return this.service.detail(id,actor(r));}
+ @Post('handover-tasks/:id/assign') assign(@Param('id')id:string,@Body()b:any,@Req()r:any){return this.service.assign(id,b,actor(r));}
  @Post('handover-tasks/:id/reassign') reassign(@Param('id')id:string,@Body()b:any,@Req()r:any){return this.service.manage(id,b,actor(r));}
  @Post('handover-tasks/:id/cancel') cancel(@Param('id')id:string,@Body()b:any,@Req()r:any){return this.service.manage(id,b,actor(r),true);}
  @Post('handover-tasks/:id/restart') restart(@Param('id')id:string,@Body()b:any,@Req()r:any){return this.service.restart(id,b,actor(r));}

@@ -29,5 +29,10 @@ export async function deliveryReady(tx: any, orderId: string,actualAt?:Date) {
 export async function advanceToHandover(tx: any, orderId: string) {
   const order=await tx.order.findUnique({where:{id:orderId}});
   if(!order||!['AWAITING_SIGNATURE','AWAITING_PAYMENT'].includes(order.status))return;
-  if (await deliveryReady(tx,orderId)) await tx.order.updateMany({where:{id:orderId,status:{in:['AWAITING_SIGNATURE','AWAITING_PAYMENT']}},data:{status:'AWAITING_HANDOVER'}});
+  const ready=await deliveryReady(tx,orderId);
+  if(order.businessKind==='LUXURY_MAINCAR'&&!order.serviceAnchor&&order.status==='AWAITING_PAYMENT'){
+    const assigned=await (await import('../maincar-orders/delivery')).requestAssignment(tx,order,ready);
+    if(assigned===false)return;
+  }
+  if (ready) await tx.order.updateMany({where:{id:orderId,status:{in:['AWAITING_SIGNATURE','AWAITING_PAYMENT']}},data:{status:'AWAITING_HANDOVER'}});
 }

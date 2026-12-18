@@ -302,6 +302,7 @@ model VehicleAssetProfile {
  registeredOwnerName String?
  engineNumber String?
  bodyColor String?
+ interiorColor String?
  initialMileageKm Int?
  purchaseAmount Int?
  purchaserName String?
@@ -834,6 +835,7 @@ model VehicleInspectionFile {
 }
 
 model Application {
+ directCheckout MainCarCheckout?
  blindBoxPackageSnapshot Json?
  blindBoxRequest LuxuryBlindBoxRequest?
  mainCarRequestedMonths Int?
@@ -956,6 +958,7 @@ model CreditVerification {
  @@unique([applicationId,revision])
 }
 model Order {
+ directCheckout MainCarCheckout?
  blindBoxReservations LuxuryBlindBoxReservation[]
  blindBoxAllocations LuxuryBlindBoxAllocation[]
  luxuryCustomerCharges LuxuryCustomerChargeClaim[]
@@ -1104,7 +1107,13 @@ model Payment {
  amount Int
  status PaymentStatus @default(CREATING)
  idempotencyKey String
- providerTransactionId String? @unique
+ // Unique channel trade on the leader. The deposit allocation references
+ // that exact trade through deferred composite FKs (see migration 202612190002).
+ providerTransactionId String?
+ receiptPaymentId String? @unique
+ receiptTotal Int?
+ @@unique([id,customerId,receiptTotal],map:"Payment_receipt_identity")
+ @@unique([id,providerTransactionId],map:"Payment_receipt_trade")
  clientParameters Json?
  requestSnapshot Json?
  createdAt DateTime @default(now())
@@ -2379,6 +2388,8 @@ model UsageSegment {
  @@unique([periodId,assignmentId])
 }
 model VehicleHold {
+ checkoutId String? @unique
+ checkout MainCarCheckout? @relation(fields:[checkoutId],references:[id],onDelete:Restrict,onUpdate:Restrict)
  designationOfferId String?
  designationOffer LuxuryBlindBoxDesignationOffer? @relation(fields:[designationOfferId,orderId],references:[id,orderId],onDelete:Restrict,onUpdate:Restrict,map:"VehicleHold_designation_scope_fkey")
  @@unique([designationOfferId,capacityRole],map:"VehicleHold_designation_role_key")
@@ -3081,8 +3092,8 @@ model FieldHandoverTask {
  orderId String
  order Order @relation(fields:[orderId],references:[id])
  type String
- assigneeId String
- assignee AdminUser @relation(fields:[assigneeId],references:[id])
+ assigneeId String?
+ assignee AdminUser? @relation(fields:[assigneeId],references:[id])
  status String @default("ASSIGNED")
  version Int @default(0)
  note String @default("")
@@ -5828,4 +5839,70 @@ model LuxurySegmentResponsibilitySettlement {
  @@unique([segmentId,orderId,customerId])
  @@unique([id,orderId,customerId])
  @@index([orderId,status])
+}
+
+// The customer's single business number exists before underwriting. On approval
+// the contract-bearing Order uses the same id. It is never a second purchase.
+model MainCarCheckout {
+ application Application? @relation(fields:[applicationId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ order Order? @relation(fields:[orderId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ id String @id
+ customerId String
+ originAppId String
+ vehicleId String
+ offerVersionId String
+ requestedStartDate String
+ subscriptionMonths Int
+ monthlyFen Int
+ depositFen Int
+ offerSnapshot Json
+ vehicleSnapshot Json
+ consents Json
+ ownerSharing Json
+ credit Json
+ selectionHash String
+ settingsRevision Int
+ signingHours Int
+ phase String
+ revision Int @default(0)
+ reason String @default("")
+ supplement String @default("")
+ expiresAt DateTime
+ applicationId String? @unique
+ orderId String? @unique
+ reviewedBy String?
+ reviewedAt DateTime?
+ reviewSnapshot Json?
+ handoverAt DateTime?
+ activatedAt DateTime?
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ hold VehicleHold?
+ @@index([customerId,createdAt])
+ @@index([vehicleId,createdAt])
+ @@index([phase,expiresAt])
+}
+model MainCarOrderSettings {
+ id String @id
+ revision Int
+ reviewHours Int
+ signingHours Int
+ noticeId String
+ noticeHash String
+ updatedBy String
+ updatedAt DateTime @updatedAt
+}
+model MainCarOrderJob {
+ id String @id @default(cuid())
+ checkoutId String
+ action String
+ phase String
+ attempts Int @default(0)
+ runAfter DateTime
+ leaseKey String?
+ lastError String?
+ updatedAt DateTime @updatedAt
+ createdAt DateTime @default(now())
+ @@unique([checkoutId,action])
+ @@index([phase,runAfter])
 }

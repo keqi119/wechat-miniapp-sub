@@ -11,7 +11,7 @@ import {normalizeBatteryCapacity} from '../residual-market/dimensions';
 export const assetVehicleSelect={id:true,title:true,brand:true,model:true,vin:true,plateNumber:true,revision:true,powertrainType:true,modelDefinitionId:true,modelDefinition:{select:{powertrainType:true}}};
 export function assetVehicleView(vehicle:any){return {...Object.fromEntries(['id','title','brand','model','vin','plateNumber'].map(field=>[field,vehicle[field]??null])),powertrainType:effectiveVehiclePowertrain(vehicle)};}
 function inventoryFactsView(profile:any){
- return{engineNumber:profile?.engineNumber??null,bodyColor:profile?.bodyColor??null,initialMileageKm:profile?.initialMileageKm??null,purchaseAmount:profile?.purchaseAmount??null,purchaseDate:profile?.purchaseDate?dateOnly(profile.purchaseDate):null,nextInspectionDate:profile?.nextInspectionDate?dateOnly(profile.nextInspectionDate):null};
+ return{engineNumber:profile?.engineNumber??null,bodyColor:profile?.bodyColor??null,interiorColor:profile?.interiorColor??null,initialMileageKm:profile?.initialMileageKm??null,purchaseAmount:profile?.purchaseAmount??null,purchaseDate:profile?.purchaseDate?dateOnly(profile.purchaseDate):null,nextInspectionDate:profile?.nextInspectionDate?dateOnly(profile.nextInspectionDate):null};
 }
 export class VehicleAssetsService{
  async correctMileage(tx:any,actor:StaffActor,vehicleId:string,raw:unknown){
@@ -58,7 +58,7 @@ export class VehicleAssetsService{
    if(Object.hasOwn(input,'batteryCapacityKwh'))data.batteryCapacityKwh=input.batteryCapacityKwh;
    if(Object.hasOwn(input,'registeredOwnerName'))data.registeredOwnerName=input.registeredOwnerName;
    if(Object.hasOwn(input,'notes'))data.notes=input.notes;
-   for(const field of ['engineNumber','bodyColor','initialMileageKm','purchaseAmount','purchaserName'] as const)if(Object.hasOwn(input,field))data[field]=input[field];
+   for(const field of ['engineNumber','bodyColor','interiorColor','initialMileageKm','purchaseAmount','purchaserName'] as const)if(Object.hasOwn(input,field))data[field]=input[field];
    for(const field of ['purchaseDate','nextInspectionDate'] as const)if(Object.hasOwn(input,field))data[field]=input[field]===null?null:storedDate(input[field]!);
    if(profile){const changed=await tx.vehicleAssetProfile.updateMany({where:{vehicleId,revision:input.revision},data:{...data,revision:{increment:1}}});ensure(changed.count===1,409,'REVISION_CONFLICT','资产资料已变化，请刷新');}
    else await tx.vehicleAssetProfile.create({data:{vehicleId,revision:1,batteryOwnership:'UNKNOWN',firstRegistrationDate:null,notes:'',createdBy:actor.id,...data}});

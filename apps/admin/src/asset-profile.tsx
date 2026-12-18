@@ -7,6 +7,7 @@ import {VehicleOverview} from './vehicle-overview';
 const fields:AssetField[]=[
  {key:'registeredOwnerName',label:'车辆所有人（登记证）',maxLength:200,hint:'按机动车登记证填写，最多200字；留空清除。与合作商及牌照归属人分别记录。'},
  {key:'engineNumber',label:'发动机号',maxLength:200,hint:'按车辆资料填写，最多200字；留空清除。'},
+ {key:'interiorColor',label:'内饰颜色',maxLength:100,hint:'选车时展示，未登记可留空。'},
  {key:'bodyColor',label:'车身颜色',maxLength:100,hint:'最多100字；留空清除。'},
  {key:'batteryOwnership',label:'电池归属',kind:'select',required:true,options:['UNKNOWN','OWNED','BAAS'].map(value=>({value,label:assetLabels[value]}))},
  {key:'batteryCapacityKwh',label:'电池容量（kWh）',hint:'可选，0至99999.999，最多三位小数；留空清除。'},
@@ -44,7 +45,7 @@ function VehicleAssetDetails({vehicle,disabled,writable,refreshKey,onUpdated,com
  const model=vehicle.modelDefinition as {modelYear?:number}|undefined,current=profile?.vehicleId===vehicle.id&&recordSession.current===sessionKey?profile:undefined;
  const inventoryInitial:Record<string,string>={};
  if(current){
-  for(const key of ['engineNumber','bodyColor','initialMileageKm','purchaserName','purchaseDate','nextInspectionDate'] as const){const value=current[key];if(value!==undefined)inventoryInitial[key]=value===null?'':String(value);}
+  for(const key of ['engineNumber','bodyColor','interiorColor','initialMileageKm','purchaserName','purchaseDate','nextInspectionDate'] as const){const value=current[key];if(value!==undefined)inventoryInitial[key]=value===null?'':String(value);}
   if(current.purchaseAmount!==undefined)inventoryInitial.purchaseYuan=current.purchaseAmount===null?'':(current.purchaseAmount/100).toFixed(2);
  }
  const action=current&&writable?<AssetAction label="编辑资产资料" path={'/admin/vehicle-assets/'+encodeURIComponent(vehicle.id)} method="PATCH" permission="vehicle-assets.write" fields={fields} initial={{registeredOwnerName:current.registeredOwnerName??'',batteryOwnership:current.batteryOwnership,batteryCapacityKwh:current.batteryCapacityKwh??'',firstRegistrationDate:current.firstRegistrationDate||'',notes:current.notes||'',...inventoryInitial}} build={values=>assetProfilePayload(values,current)} after={async()=>{await load();onUpdated?.();}} reloadOnConflict={load} disabled={disabled||busy||!!error}/>:current?<p className="muted">当前岗位仅可查看资产事实。</p>:null;
@@ -54,6 +55,7 @@ function VehicleAssetDetails({vehicle,disabled,writable,refreshKey,onUpdated,com
   <h4>车辆身份</h4><dl className="asset-facts">
    {Object.hasOwn(current,'registeredOwnerName')?<div><dt>车辆所有人（登记证）</dt><dd>{current.registeredOwnerName||'未登记'}</dd></div>:null}
    <div><dt>发动机号</dt><dd>{current.engineNumber||'未登记'}</dd></div><div><dt>车身颜色</dt><dd>{current.bodyColor||'未登记'}</dd></div>
+   <div><dt>内饰颜色</dt><dd>{current.interiorColor||'未登记'}</dd></div>
    <div><dt>电池归属</dt><dd>{assetLabels[current.batteryOwnership]}</dd></div><div><dt>电池容量</dt><dd>{current.batteryCapacityKwh!=null?current.batteryCapacityKwh+' kWh':'未登记'}</dd></div>
    <div><dt>资产建档</dt><dd>{current.registered?'已登记':'尚未建档'}</dd></div><div><dt>车型年款</dt><dd>{typeof vehicle.modelYear==='number'?vehicle.modelYear:model?.modelYear??'未登记'}</dd></div><div><dt>车辆上牌年份</dt><dd>{typeof vehicle.year==='number'?vehicle.year:'未登记'}</dd></div>
   </dl>

@@ -1,3 +1,4 @@
+import {checkoutReadiness,orderDocuments} from '../maincar-orders/settings';
 import {hasMainCarBundle} from './document-edition';
 import {luxuryCommercialRevision,mainCarScenePricingRule} from './segmented-policy';
 import {randomUUID} from 'node:crypto';
@@ -300,11 +301,13 @@ export async function listMainCarOffers(tx:any,raw:unknown,staff:boolean){
  const now=new Date(),day=shanghaiDay(now);
  const needsCheck=(row:any)=>row.status==='PUBLISHED'&&row.snapshot?.termMonthlyFees&&state?.(row.id)==='VISIBLE';
  const context=staff&&rows.some(needsCheck)?await readApplicationContext(tx,now):undefined;
+ const direct=!staff&&snapshots.some(s=>s.termMonthlyFees)?await orderDocuments(tx):null;
  const items=await Promise.all(rows.map(async(row:any)=>{
   const availableVehicleIds=staff&&row.status==='PUBLISHED'?[] as string[]:undefined;
   const catalogState=state&&row.status==='PUBLISHED'?state(row.id):undefined;
   const {available,sourceReady}=await assessMainCarOffer(tx,row,day,undefined,false,availableVehicleIds);
   const offer={...offerDto(row,available&&(!staff||catalogState==='VISIBLE'),staff,sourceReady,needsCheck(row)?context:undefined),...(catalogState?{catalogState}:{}),
+    ...(direct&&row.snapshot?.termMonthlyFees?{checkoutReadiness:checkoutReadiness(row.snapshot,direct.ready,sourceReady)}:{}),
     ...(availableVehicleIds?{availableVehicleIds}:{})};
   const terms=published.get(row.id);
   return covers?{...offer,...(terms?{publishedTerms:terms}:{}),...(albums.has(row.id)?{album:albums.get(row.id)}:{}),coverImageUrl:covers.get(row.id)??null}:terms?{...offer,publishedTerms:terms}:offer;

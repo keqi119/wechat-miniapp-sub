@@ -27,6 +27,8 @@ export async function submitMainCarRequest(tx:any,scope:CustomerBusinessScope,ra
  // Serialize competing commands for this customer even when no application exists yet.
  await tx.$executeRaw`UPDATE "Customer" SET id=id WHERE id=${customerId}`;
  return archiveCommand(tx,{id:customerId,role:'CUSTOMER'},'maincar-requests:'+appId,'SUBMIT',input,async()=>{
+  if(await tx.mainCarOrderSettings.findUnique({where:{id:'MAINCAR'},select:{id:true}}))
+    ensure(false,409,'MAINCAR_ORDER_REQUIRED','主驾订阅已升级，请在确认订阅页选择车辆后提交订单');
   ensure(input.requestedStartDate>=shanghaiDay(new Date()),400,'INVALID_START_DATE','申请起租日须为今日或未来日期');
   const offer=await tx.mainCarOfferVersion.findUnique({where:{id:input.offerVersionId}});
   ensure(offer&&(await visibleMainCarVersions(tx)).includes(offer.id),409,'MAINCAR_OFFER_UNAVAILABLE','商品已下架或更新，请重新选择');
@@ -112,7 +114,7 @@ export async function readMainCarRequest(tx:any,id:string,scope?:CustomerBusines
 export async function listMainCarRequests(tx:any,raw:unknown,scope?:CustomerBusinessScope){
  if(scope)requireBusinessKind(scope,'LUXURY_MAINCAR');
  const {page,pageSize,status}=requestQuery.parse(raw);
- const where={...(scope?{customerId:scope.customerId,originAppId:scope.appId}:{}),...(status?{status}:{})};
+ const where={OR:[{applicationId:null},{application:{is:{directCheckout:null}}}],...(scope?{customerId:scope.customerId,originAppId:scope.appId}:{}),...(status?{status}:{})};
  const rows=await tx.mainCarRequest.findMany({where,orderBy:[{createdAt:'desc'},{id:'desc'}],skip:(page-1)*pageSize,take:pageSize});
  return {items:await Promise.all(rows.map((row:any)=>requestDto(tx,row,!scope))),total:await tx.mainCarRequest.count({where}),page,pageSize};
 }

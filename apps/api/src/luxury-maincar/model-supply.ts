@@ -88,6 +88,22 @@ async function inspectCar(tx:Tx,car:StockCar,criteria:MainCarVehicleCriteria,win
 /** Used for first-use selections and for rebooking a never-delivered order.
  * A future appointment or a coverage gap can invalidate an otherwise free VIN.
  * Signed rebookings use the frozen model and lessor, never the latest list price. */
+export async function inspectCheckoutStock(tx:Tx,checkout:{id:string;vehicleId:string;requestedStartDate:string;expiresAt:Date},snapshot:MainCarSnapshot){
+ const car=await tx.vehicle.findUnique({where:{id:checkout.vehicleId},select:fields});
+ const hold=await tx.vehicleHold.findUnique({where:{checkoutId:checkout.id}});
+ if(!car||car.virtualAcceptanceScopeId||car.status!=='PUBLISHED'||!hold||hold.kind!=='MAINCAR_CHECKOUT'||hold.status!=='HELD'
+  ||car.holdId!==hold.id||hold.vehicleId!==car.id||!hold.expiresAt||+hold.expiresAt!==+checkout.expiresAt||+hold.expiresAt<=Date.now()){
+  return {available:false,issues:['该订单的实车预留已变化或到期']};
+ }
+ const window=supplyWindow(checkout.requestedStartDate);
+ const use=await readSceneOccupancy(tx,[car.id],window.startsAt,window.endsAt,[hold.id]);
+ const busy=use.some(slot=>slot.start<window.endsAt&&slot.end>window.startsAt&&slot.holdId!==hold.id);
+ // Only ignore this checkout's verified hold. All other stock, document and policy gates apply.
+ const {blockers,ownerName}=await inspectModelCar(tx,{...car,holdId:null},snapshot,window,busy,new Date());
+ const issues=blockers.map(b=>b.message);
+ if(checkout.requestedStartDate<shanghaiDay(new Date()))issues.push('起租日已过，请核对交付安排');
+ return {available:issues.length===0,issues,ownerName};
+}
 export async function initialDeliveryAvailable(tx:Tx,criteria:MainCarSnapshot,window:Window,onlyVehicle?:string,ownerId?:string){
  const cars=await tx.vehicle.findMany({where:{
   ...(onlyVehicle?{id:onlyVehicle}:ownerId?{}:{id:{in:criteria.vehicleIds}}),

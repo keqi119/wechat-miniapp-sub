@@ -17,7 +17,7 @@ export const profilePatchInput=z.object({
  registeredOwnerName:z.string().trim().min(1).max(200).refine(value=>!value.includes('\u0000'),'登记人不可含空字符').nullable().optional(),
  firstRegistrationDate:dateInput.nullable().optional(),notes:z.string().max(5000).optional(),
  batteryCapacityKwh:z.string().trim().max(100).regex(/^\d+(?:\.\d{1,3})?$/).refine(value=>value.split('.')[0].replace(/^0+/,'').length<=5,'电池容量超出范围').transform(normalizeBatteryCapacity).nullable().optional(),
- engineNumber:inventoryText(200),bodyColor:inventoryText(100),purchaserName:inventoryText(200),
+ engineNumber:inventoryText(200),bodyColor:inventoryText(100),interiorColor:inventoryText(100),purchaserName:inventoryText(200),
  initialMileageKm:inventoryInteger,purchaseAmount:inventoryInteger,
  purchaseDate:dateInput.nullable().optional(),nextInspectionDate:dateInput.nullable().optional(),
-}).strict().refine(value=>['batteryOwnership','firstRegistrationDate','batteryCapacityKwh','registeredOwnerName','notes','engineNumber','bodyColor','initialMileageKm','purchaseAmount','purchaserName','purchaseDate','nextInspectionDate'].some(field=>Object.hasOwn(value,field)),'请提供需要修改的资产资料');
+}).strict().refine(value=>['batteryOwnership','firstRegistrationDate','batteryCapacityKwh','registeredOwnerName','notes','engineNumber','bodyColor','interiorColor','initialMileageKm','purchaseAmount','purchaserName','purchaseDate','nextInspectionDate'].some(field=>Object.hasOwn(value,field)),'请提供需要修改的资产资料');

@@ -1,6 +1,11 @@
+import {Prisma} from '@prisma/client';
+import {archiveCommand} from '../offline-documents/command';
+import {requireCurrentAssignment} from '../maincar-orders/delivery';
 import {currentSwapReceipt} from '../vehicle-changes/swap-receipt';
 import {publicOnlineRecord,publicOnlineConfirmation} from '../operations/online-handover';
-import {Inject,Injectable} from '@nestjs/common';
+import {CustomerESignOnboardingService} from '../esign/customer-esign-onboarding.service';
+import {requireCurrentConsents} from '../auth/consents';
+import {Inject,Injectable,Optional} from '@nestjs/common';
 import {z} from 'zod';
 import {Db} from '../common/db';
 import {ensure} from '../common/errors';
@@ -20,7 +25,8 @@ const safeDraft=draftInput.refine(d=>Object.values(d).every(v=>typeof v==='strin
 const frozen=(b:FieldHandoverBatch)=>({...(b.batchKey.startsWith('DELIVERY:SEGMENT:')?{luxurySegmentId:b.batchKey.slice('DELIVERY:SEGMENT:'.length)}:{}),batchKey:b.batchKey,changeId:b.changeId,quoteId:b.quoteId,termsVersionId:b.termsVersionId,vehicleId:b.vehicleId,vehicleAssignmentId:b.vehicleAssignmentId});
 @Injectable()
 export class FieldHandoverService {
- constructor(@Inject(Db) private db:Db){}
+ constructor(@Inject(Db) private db:Db,
+  @Optional() @Inject(CustomerESignOnboardingService) private accounts?:CustomerESignOnboardingService){}
  private async staff(tx:any,id:string){const u=await tx.adminUser.findUnique({where:{id}});ensure(u?.active&&u.role==='FIELD',403,'FIELD_UNAVAILABLE','现场账号已停用或角色变化');return u;}
  async assigned(tx:any,id:string,actor:FieldActor,write=true){const current=await fieldActor(tx,actor,true,write);const task=await tx.fieldHandoverTask.findFirst({where:{id,assigneeId:current.id,status:'ASSIGNED'}});ensure(task,404,'NOT_FOUND','任务不存在或已改派、取消');return task;}
  private async owned(tx:any,id:string,actor:FieldActor){const current=await fieldActor(tx,actor,true);const task=await lockFieldTask(tx,id);ensure(task.assigneeId===current.id&&task.status==='ASSIGNED',404,'NOT_FOUND','任务不存在或已改派、取消');return{task,current};}
@@ -71,6 +77,22 @@ export class FieldHandoverService {
   const batch=deriveFieldHandoverBatch({orderId:input.orderId,type:input.type,changeId:input.changeId},facts);unoccupiedTaskBatch(batch,facts);if(batch.changeId)await this.guardBatch(tx,batch,order);
   const t=await tx.fieldHandoverTask.create({data:{orderId:input.orderId,type:input.type,assigneeId:input.assigneeId,note:input.note,...frozen(batch),createdBy:current.id,updatedBy:current.id}});await audit(tx,current.id,'ASSIGN','handover-tasks',t.id,{assigneeId:input.assigneeId,orderId:order.id,...frozen(batch)});return this.view(tx,t.id,true);
  });}
+ assign(id:string,body:unknown,actor:FieldActor){
+  fieldId.parse(id);
+  const input=z.object({revision:versionInput,idempotencyKey:key,assigneeId:fieldId,note:fieldNote.default('')}).strict().parse(body);
+  return fieldTaskTransaction(this.db,async tx=>{
+   const current=await fieldActor(tx,actor,false),t=await lockFieldTask(tx,id);
+   return archiveCommand(tx,current,id,'ASSIGN_MAINCAR_DELIVERY',input,async()=>{
+    this.version(t,input.revision);
+    ensure(t.status==='AWAITING_ASSIGNMENT'&&!t.assigneeId&&!t.currentHandoverId&&t.type==='DELIVERY',409,'FIELD_ASSIGNMENT_CHANGED','任务已指派或状态已变化');
+    await this.staff(tx,input.assigneeId);
+    await requireCurrentAssignment(tx,t);
+    await this.update(tx,t,{status:'ASSIGNED',assigneeId:input.assigneeId,note:input.note,updatedBy:current.id});
+    await audit(tx,current.id,'ASSIGN','handover-tasks',id,{orderId:t.orderId,assigneeId:input.assigneeId,batchKey:t.batchKey});
+    return {id,orderId:t.orderId,status:'ASSIGNED',version:t.version+1,assigneeId:input.assigneeId};
+   });
+  });
+ }
  restart(id:string,body:unknown,actor:FieldActor){fieldId.parse(id);const input=z.object({version:versionInput,assigneeId:fieldId,note:fieldNote.min(1),reset:z.literal(true)}).strict().parse(body);return this.db.serial(async tx=>{
   const current=await fieldActor(tx,actor,false),t=await lockFieldTask(tx,id);this.version(t,input.version);ensure(t.status!=='COMPLETED',409,'COMPLETED_TASK','已完成交接不可重启或覆盖');
   const facts=await loadFieldFacts(tx,t.orderId),source=taskSource(t,facts),legacy=!t.batchKey||t.batchKey.startsWith('LEGACY:');
@@ -94,7 +116,25 @@ export class FieldHandoverService {
   ensure(await tx.storedFile.count({where:{fieldTaskId:id,fieldTaskGeneration:t.materialGeneration,id:{in:input.draft.fileIds}}})===new Set(input.draft.fileIds).size,403,'FILE_OWNERSHIP','只能选择本次任务的现场材料');await assertNotAssetFiles(tx,input.draft.fileIds);
   const nextVersion=t.version+1;await this.update(tx,t,{draft:input.draft,updatedBy:current.id});await audit(tx,current.id,'SAVE_DRAFT','handover-tasks',id,{version:nextVersion});return this.view(tx,id);
  });}
- publish(id:string,body:unknown,actor:FieldActor){fieldId.parse(id);const input=z.object({version:versionInput,idempotencyKey:key.refine(v=>!v.includes('\0')),checked:z.literal(true)}).strict().parse(body);return this.db.serial(async tx=>{
+ async publish(id:string,body:unknown,actor:FieldActor){fieldId.parse(id);const input=z.object({version:versionInput,idempotencyKey:key.refine(v=>!v.includes('\0')),checked:z.literal(true)}).strict().parse(body);
+  if(this.accounts){
+   const customerId=await this.db.serial(async tx=>{
+    const task=await this.assigned(tx,id,actor);
+    if(task.type!=='DELIVERY'||task.lastPublishKey===input.idempotencyKey||task.version!==input.version)return;
+    const row=await tx.mainCarCheckout.findFirst({where:{orderId:task.orderId,phase:'APPROVED',order:{is:{status:'AWAITING_HANDOVER',serviceAnchor:{equals:Prisma.DbNull}}}}});
+    if(!row)return;
+    const account=await tx.eSignAccount.findUnique({where:{customerId:row.customerId}});
+    if(account?.realNameStatus!=='VERIFIED'||!account.verifiedAt||!account.checkedAt||+account.checkedAt>Date.now()-86400000)return;
+    publishFacts(safeDraft.parse(task.draft),'现场核验',!!task.currentHandoverId);
+    await requireCurrentConsents(tx,row.customerId,['terms','privacy']);
+    return row.customerId;
+   });
+   if(customerId){
+    try{await this.accounts.refresh(customerId,true);}
+    catch{ensure(false,409,'MAINCAR_IDENTITY_REFRESH_PENDING','实名核验暂未返回，请稍后重试。现场草稿已保留');}
+   }
+  }
+  return this.db.serial(async tx=>{
   const {task:t,current}=await this.owned(tx,id,actor);
   if(t.lastPublishKey===input.idempotencyKey){ensure(t.lastPublishVersion===input.version,409,'IDEMPOTENCY_CONFLICT','发布编号对应的版本不一致');return this.view(tx,id);}
   this.version(t,input.version);const context=await this.editable(tx,t),old=context.handover,facts=publishFacts(safeDraft.parse(t.draft),current.name,!!old);

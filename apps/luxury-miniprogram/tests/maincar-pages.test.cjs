@@ -15,6 +15,9 @@ test('detail selects the term before applying, retains it on return and passes n
  assert.equal(detail.data.selectedTerm.depositAmount,6000001);
  await detail.onShow();detail.apply();
  assert.equal(url,'/pages/maincar-application/index?id=offer&months=6');
+ offer.directOrder=true;await detail.onShow();detail.apply();
+ assert.equal(url,'/pages/direct/confirm/index?id=offer&months=6');
+ delete offer.directOrder;
  const h=form(),p=h.page;
  p.onLoad({id:'offer',months:'6'});h.service.getMainCarOffer=api.getMainCarOffer;await p.onShow();
  assert.equal(p.data.subscriptionMonths,6);assert.equal(p.data.depositFen,6000001);assert.equal(p.data.firstMonthRentFen,4112300);

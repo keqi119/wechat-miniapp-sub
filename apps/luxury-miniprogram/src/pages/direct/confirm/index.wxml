@@ -1,0 +1,83 @@
+<view class="folio">
+  <view wx:if="{{login}}" class="chapter">
+    <view class="heading">选择交付车辆</view><view class="muted">请先登录，再按期望起租日查看可选实车。</view>
+    <button class="solid" bindtap="login">登录并核对个人资料</button>
+  </view>
+  <view wx:elif="{{pending}}" class="chapter">
+    <view class="heading">上次提交结果待确认</view>
+    <view wx:if="{{pendingPeriod}}" class="title">{{pendingPeriod}}</view>
+    <view wx:if="{{pendingElsewhere}}" class="alert">上次选择的车型或版本与当前页面不同。继续核对只处理上次的订单。</view>
+    <view class="muted">先到主驾订单查看进度。找不到该订单时，可使用原选车信息继续核对。</view>
+    <view class="alert">{{error}}</view>
+    <button class="solid" bindtap="orders">查看主驾订单</button>
+    <button class="outline" bindtap="place" loading="{{busy}}" disabled="{{busy}}">核对上次提交</button>
+  </view>
+  <block wx:else>
+    <view wx:if="{{model}}">
+      <view class="eyebrow">主驾订阅</view>
+      <view class="heading">{{model}}</view>
+      <view class="choices">
+        <button class="tile {{months === item.months ? 'on' : ''}}" wx:for="{{options}}" wx:key="months" bindtap="pickMonths" data-months="{{item.months}}" disabled="{{busy}}">
+          <text>{{item.months}} 个月</text><text class="sub">{{item.price}} / 月</text>
+        </button>
+      </view>
+      <picker mode="date" start="{{today}}" value="{{day}}" bindchange="pickDate" disabled="{{busy}}">
+        <view class="line day"><text>期望起租日</text><text>{{day}}　›</text></view>
+      </picker>
+      <view class="muted">首次启用可选今天起的日期。车辆须满足首月完整档期及交付条件。</view>
+    </view>
+    <view wx:if="{{loading}}" class="muted empty">正在查询车辆与档期…</view>
+    <view wx:if="{{error}}" class="alert">
+      {{error}}<button class="outline" bindtap="reload">重新核对</button><button class="link" bindtap="orders">查看主驾订单</button>
+    </view>
+    <block wx:if="{{terms}}">
+      <view class="line top"><text class="title">选择实车</text><text class="muted">{{items.length}} 辆可选</text></view>
+      <view wx:for="{{items}}" wx:key="id" class="car {{selected === item.id ? 'picked' : ''}}" data-id="{{item.id}}" bindtap="choose" role="button" aria-label="{{item.year}}款 {{item.title}} {{selected === item.id ? '已选中' : '可选择'}}">
+        <swiper class="photos" wx:if="{{item.photos.length}}" indicator-dots="{{item.photos.length > 1}}" indicator-color="rgba(255,255,255,0.4)" indicator-active-color="#fff">
+          <swiper-item wx:for="{{item.photos}}" wx:for-item="src" wx:key="*this">
+            <image class="shot" mode="aspectFill" src="{{src}}" data-id="{{item.id}}" data-url="{{src}}" catchtap="photo" />
+          </swiper-item>
+        </swiper>
+        <view class="specs">
+          <view class="line"><text>{{item.year}} 款 · {{item.city}}</text><text class="mark">{{selected === item.id ? '✓ 已选中' : '选择这辆车'}}</text></view>
+          <view class="muted">车身 {{item.bodyColor || '待核实'}}　/　内饰 {{item.interiorColor || '待核实'}}</view>
+          <view class="muted">里程 {{item.odometer}}　·　{{item.availableDate}} 可交付</view>
+          <view wx:if="{{item.conditionDisclosure}}" class="muted">{{item.conditionDisclosure}}</view>
+          <view wx:if="{{!item.photos.length}}" class="muted">实车照片待补充</view>
+        </view>
+      </view>
+      <view wx:for="{{terms.blockers}}" wx:key="*this" class="alert">{{item}}</view>
+      <view wx:if="{{!items.length}}" class="muted">可更换期望起租日，再查该车型档期。</view>
+      <view class="chapter">
+        <view class="title">首期费用</view>
+        <view class="line"><text>首月订阅费</text><text>{{fee.monthly}}</text></view>
+        <view class="line"><text>履约保证金</text><text>{{fee.deposit}}</text></view>
+        <view class="line emph"><text>合计</text><text class="price">{{fee.total}}</text></view>
+        <view class="muted">每月 30 天，按月预付。签约完成后支付首期，后续月份按约定另付。</view>
+      </view>
+      <view wx:if="{{car && terms.canSubmit}}" class="chapter">
+        <view class="title">须知与授权</view>
+        <view class="muted">提交后为您预留 {{terms.reviewHours}} 小时，审核通过转入 {{terms.signingHours}} 小时签约预留。下单不扣款，交付安排以双方确认为准。</view>
+        <view class="ack">
+          <button class="tick" data-key="notice" bindtap="toggle" aria-label="{{notice ? '已同意须知' : '同意须知'}}"><text class="{{notice?'marked':''}}">{{notice?'✓':''}}</text></button>
+          <button class="document" data-kind="notice" bindtap="read">我已阅读并同意《{{terms.notice.title}}》<text>　›</text></button>
+        </view>
+        <view class="ack">
+          <button class="tick" data-key="sharing" bindtap="toggle" aria-label="{{sharing?'已同意信息提供':'同意信息提供'}}"><text class="{{sharing?'marked':''}}">{{sharing?'✓':''}}</text></button>
+          <button class="document" bindtap="read" data-kind="owner">我同意按《{{car.sharing.title}}》向 {{car.sharing.name}} 提供必要信息<text>　{{ownerOpen?'收起':'展开'}}</text></button>
+        </view>
+        <view wx:if="{{ownerOpen}}" class="muted full">{{car.sharing.content}}</view>
+        <button class="document credit" bindtap="read" data-kind="credit">单独阅读《{{terms.credit.title}}》　›</button>
+        <view class="muted">请选择是否授权信用核验。选择不改变本单保证金。</view>
+        <view class="choices">
+          <button class="tile {{credit==='DECLINE'?'on':''}}" bindtap="creditChoice" data-decision="DECLINE">暂不同意</button>
+          <button class="tile {{credit==='ACCEPT'?'on':''}}" bindtap="creditChoice" data-decision="ACCEPT">单独同意</button>
+        </view>
+      </view>
+      <view class="dock">
+        <view class="sum"><text class="sub">{{selected?'首期合计':'请选择实车'}}</text><text class="price">{{fee.total}}</text></view>
+        <button class="solid" bindtap="place" disabled="{{!canPlace || busy}}" loading="{{busy}}">提交订单</button>
+      </view>
+    </block>
+  </block>
+</view>

@@ -37,7 +37,7 @@ export type FirstOrderExample={
  checkpoint?:(step:JourneyStep,ids:Record<string,string>)=>Promise<void>;
 };
 
-export async function segmentedJourney(clock:any,afterDelivery?:(h:any,order:any,customer:any,vehicle:any)=>Promise<void>,beforeDelivery?:(h:any,order:any,customer:any,vehicle:any)=>Promise<void>,options:{example?:FirstOrderExample;signedRevenue?:boolean;prepaidMonths?:3|6|12;matchedStock?:{deposits:{3:number;6:number;12:number}};commercialV2?:boolean;dailyRent?:boolean;useDefaultContactAddress?:boolean;beforeActivation?:(h:any,order:any,customer:any)=>Promise<void>}={}){
+export async function segmentedJourney(clock:any,afterDelivery?:(h:any,order:any,customer:any,vehicle:any)=>Promise<void>,beforeDelivery?:(h:any,order:any,customer:any,vehicle:any)=>Promise<void>,options:{directCheckout?:boolean;example?:FirstOrderExample;signedRevenue?:boolean;prepaidMonths?:3|6|12;matchedStock?:{deposits:{3:number;6:number;12:number}};commercialV2?:boolean;dailyRent?:boolean;useDefaultContactAddress?:boolean;beforeActivation?:(h:any,order:any,customer:any)=>Promise<void>}={}){
  const selected=options.prepaidMonths,matched=options.matchedStock;
  const example=options.example;
  if(matched)assert.ok(selected&&options.dailyRent);
@@ -146,6 +146,20 @@ export async function segmentedJourney(clock:any,afterDelivery?:(h:any,order:any
   const submission={...command(),offerVersionId:live.id,requestedStartDate:start,...(selected?{
    subscriptionMonths:selected,billingPolicy:monthlyBillingPolicy,offerSnapshotHash:(await h.get('/public/luxury/maincar-offers/'+live.id,customer)).snapshotHash
   }:{requestedMonths:2}),consents:[{documentId:h.docs['luxury-application'].id,version:h.docs['luxury-application'].version}]};
+  if(options.directCheckout){
+   assert.ok(example&&afterDelivery&&selected===3);
+   try{
+    const {startDirect}=await import('./direct-field-cases');
+    const {id}=await startDirect(clock,h,customer,submission);
+    const direct=await h.db.order.findUniqueOrThrow({where:{id}});
+    assert.equal(vehicle.id,direct.vehicleId);
+    await checkpoint('DELIVERED',{requestId:id,orderId:id,vehicleId:vehicle.id,applicationId:direct.applicationId});
+    await afterDelivery(h,direct,customer,vehicle);
+    return;
+   }finally{
+    await h.db.mainCarOrderSettings.deleteMany({where:{id:'MAINCAR',noticeId:h.docs['luxury-application'].id}});
+   }
+  }
   const request=example?.submit?await example.submit(h,customer,submission):await h.post('/customer/luxury/maincar-requests',submission,customer);
   assert.equal(request.requestedStartDate,start);
   await checkpoint('RECEIVED',{requestId:request.id,offerVersionId:live.id,noticeId:h.docs['luxury-application'].id});

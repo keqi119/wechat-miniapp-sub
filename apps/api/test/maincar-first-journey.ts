@@ -20,6 +20,7 @@ export type MainCarCheck={
  paidMs:number;remainingMs:number;usedMs:number;receivedFen:number;returnedFen:number;excessFen:number;
 };
 type Observation=Pick<FirstOrderExample,'submit'|'staffAction'|'checkpoint'>&{
+ directCheckout?:boolean;
  inspect?:(state:MainCarCheck)=>Promise<void>;
 };
 
@@ -37,13 +38,27 @@ export async function exerciseFirstOrder(t:TestContext,overLimit:boolean,observe
  const clock=t.mock.timers;
  clock.enable({apis:['Date'],now:new Date('2026-12-17T10:00:00+08:00')});
  await segmentedJourney(clock,async(h,order,customer,main)=>{
-  const db=h.db,where={orderId:order.id},started=Date.now();
+  const db=h.db,where={orderId:order.id},started=observe.directCheckout?+(await db.luxuryServiceSegment.findFirstOrThrow({where})).actualDeliveryAt:Date.now();
   const path='/customer/luxury/subscriptions/'+order.id,admin='/admin/luxury/subscriptions/'+order.id;
   const read=()=>h.get(path,customer);
   const current=()=>db.order.findUniqueOrThrow({where:{id:order.id}});
   const inspect=async(phase:Phase)=>{
    if(!observe.inspect)return;
    const record=await current(),item=await read();
+   if(observe.directCheckout){
+    const buyer=await h.get('/customer/luxury/maincar-orders/'+order.id,customer);
+    const staff=await h.get('/admin/luxury/maincar-orders/'+order.id);
+    assert.equal(buyer.number,order.id);
+    assert.equal(staff.number,order.id);
+    assert.equal(staff.phase,buyer.phase);
+    assert.equal(staff.next,buyer.next);
+    assert.equal(+new Date(buyer.activeSince),started,'换用和暂停不应改变首次起租时点');
+    assert.notEqual(buyer.phase,'EXCEPTION',phase);
+    if(phase==='PAUSED')assert.equal(buyer.phase,'PAUSED');
+    if(phase==='SCENE_BACK'||phase==='MONTH_3')assert.equal(buyer.phase,'ACTIVE');
+    if(phase==='REFUND_READY')assert.equal(buyer.phase,'SETTLING');
+    if(phase==='CLOSED')assert.equal(buyer.phase,'COMPLETED');
+   }
    const assignment=record.currentAssignmentId?await db.vehicleAssignment.findUniqueOrThrow({where:{id:record.currentAssignmentId}}):null;
    const vehicle=assignment?await db.vehicle.findUniqueOrThrow({where:{id:assignment.vehicleId}}):null;
    const gross=await db.payment.aggregate({where:{bill:where,status:'SUCCEEDED'},_sum:{amount:true}});
@@ -88,8 +103,11 @@ export async function exerciseFirstOrder(t:TestContext,overLimit:boolean,observe
    assert.deepEqual([settled.subscriptionMonth,settled.usedBeforeKm,settled.remainingMonthKm],expected.get(usedKm));
   };
   const first=await read(),segment='/segments/'+first.currentSegment.id;
-  assert.equal(first.monthlyPayment.prepaidRemainingMs,30*day);
-  assert.equal(first.monthlyUse.remainingMs,90*day);
+  // The direct branch deliberately confirms twenty minutes after actual delivery.
+  const elapsed=observe.directCheckout?20*60000:0;
+  assert.equal(Date.now()-started,elapsed);
+  assert.equal(first.monthlyPayment.prepaidRemainingMs,30*day-elapsed);
+  assert.equal(first.monthlyUse.remainingMs,90*day-elapsed);
   await fresh(started+8*day);
   const requestedReturnDate=new Date(started+10*day).toISOString().slice(0,10);
   await h.post(path+segment+'/request-return',{...command(first.currentSegment.revision),requestedReturnDate,reason:'合成客户短暂停用'},customer);
@@ -172,7 +190,7 @@ export async function exerciseFirstOrder(t:TestContext,overLimit:boolean,observe
    assert.equal(bill.amount,fee);
    assert.equal(bill.luxurySegmentId,pending.id);
    await inspect(sequence===2?'DUE_2':'DUE_3');
-   const payment=await billing.pay(payer,bill.id,randomUUID());
+   const payment=h.payment.identityForApp?await h.post('/customer/bills/'+bill.id+'/pay',{idempotencyKey:randomUUID()},customer):await billing.pay(payer,bill.id,randomUUID());
    h.payment.capture(payment.paymentId);
    const receipt={...await h.payment.query(payment.paymentId),succeededAt:new Date().toISOString()};
    await billing.settle(payment.paymentId,receipt);
@@ -268,13 +286,13 @@ export async function exerciseFirstOrder(t:TestContext,overLimit:boolean,observe
   assert.equal(dashboard.todos.some((item:any)=>item.url.includes(depositBill.id)),false);
   assert.equal(depositBill.paidAmount,0);
   assert.equal(depositBill.status,'PAID');
-  await db.wechatIdentity.create({data:{customerId:customer.id,appId,openId:'qa-'+randomUUID()}});
+  if(!observe.directCheckout)await db.wechatIdentity.create({data:{customerId:customer.id,appId,openId:'qa-'+randomUUID()}});
   const calls=h.payment.providerCalls;
-  await h.reject('/customer/bills/'+depositBill.id+'/pay',{idempotencyKey:randomUUID()},customer,'BILL_NOT_PAYABLE');
+  await h.reject('/customer/bills/'+depositBill.id+'/pay',{idempotencyKey:randomUUID()},customer,observe.directCheckout?'MAINCAR_INITIAL_PAYMENT_REQUIRED':'BILL_NOT_PAYABLE');
   await inspect('CLOSED');
   assert.equal(h.payment.providerCalls,calls);
   assert.equal(await db.payment.count({where:{billId:depositBill.id}}),1);
 
   assert.equal(h.externalCalls+h.realSmsSends,0);
- },undefined,{...firstMainCar,example});
+ },undefined,{...firstMainCar,example,directCheckout:observe.directCheckout});
 }

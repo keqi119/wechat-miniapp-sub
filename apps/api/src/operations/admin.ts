@@ -92,6 +92,7 @@ export class AdminController {
     if(resource==='legal-documents'&&query.productType!==undefined)where.AND=[legalDocumentProductTypeFilter(query.productType)];
     if(resource==='handovers'&&query.orderId!==undefined)where.orderId=z.string().trim().min(1).max(200).parse(query.orderId);
     if(resource==='payments'&&query.reconciliationRequired!==undefined){ensure(['true','false'].includes(String(query.reconciliationRequired)),400,'VALIDATION','请提供有效对账筛选');where.reconciliationRequired=String(query.reconciliationRequired)==='true';}
+    if(resource==='applications')where.directCheckout=null;
     if(resource==='bills'&&(query.status==='PENDING'||query.status==='PAID'))where.AND=[await billStatusFilter(this.db,query.status)];
     else if (query.status && !['customers','users','audit-logs','model-definitions','notifications','deposits'].includes(resource)) where.status = query.status;
     const searchFields: Record<string,string[]> = { vehicles: ['title','brand','model','vin','plateNumber'], 'model-definitions': ['name','brand'], plans: ['name'], customers: ['name','mobile'], users: ['name','username'], 'legal-documents': ['title'], services: ['description','mobile'], notifications: ['title','content'] };
@@ -176,4 +177,3 @@ export class AdminController {
   @Post('legal-documents/:id/activate') activateLegal(@Param('id') id:string,@Body() body:unknown,@Req() request:any){return this.db.serial(tx=>activateLegalTemplate(tx,id,body,request.admin));}
   @Post('legal-documents/:id/publish') publishLegal(@Param('id') id:string,@Req() request:any){return this.db.serial(tx=>activateLegalTemplate(tx,id,request.body,request.admin));}
 }
-

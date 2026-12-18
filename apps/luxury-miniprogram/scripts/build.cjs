@@ -78,10 +78,10 @@ function build(options={}){
  // Load the common controls once, not once per secondary page.
  const common=path.join(destination,'styles/luxury.wxss');
  fs.appendFileSync(path.join(destination,'app.wxss'),'\n'+fs.readFileSync(common,'utf8'));
- for(const name of ['luxury','product-detail','draw-art','drive','rotation']){
-  const source='styles/'+name+'.wxss';
+ for(const name of ['luxury','product-detail','draw-art','drive','rotation','direct']){
+  const source=name==='direct'?'pages/direct/layout.wxss':'styles/'+name+'.wxss';
   const stylesheet=fs.readFileSync(path.join(destination,source),'utf8');
-  const importLine='@import "../../'+source+'";';
+  const importLine=name==='direct'?'@import "../layout.wxss";':'@import "../../'+source+'";';
   for(const file of sources.filter(file=>file.endsWith('.wxss')&&file!==source)){
    const target=path.join(destination,file),content=fs.readFileSync(target,'utf8');
    if(content.includes(importLine))fs.writeFileSync(target,content.replace(importLine,()=>name==='luxury'?'':stylesheet));

@@ -1,0 +1,24 @@
+page {background:#070809;color:#f6f6f4}
+.folio {min-height:100vh;box-sizing:border-box;padding:48rpx 40rpx calc(222rpx + env(safe-area-inset-bottom));background:#070809;font-size:max(15px,29rpx);line-height:1.58;overflow-wrap:anywhere}
+.folio button {margin:0;padding:0;min-height:44px;display:flex;align-items:center;justify-content:center;white-space:normal;line-height:1.55;font-weight:400;color:#f6f6f4;background:transparent;font-size:inherit;border-radius:0;box-sizing:border-box}
+.folio button::after {border:0}
+.folio .solid,.folio .outline {width:100%;margin:28rpx 0 0;padding:18rpx 26rpx;border-radius:72rpx;min-height:94rpx}
+.folio .solid {background:#f7f7f5;color:#111315;font-weight:500}
+.folio .outline {border:1rpx solid #686c70}
+.folio button[disabled] {opacity:.42}
+.folio .link {width:auto;margin:24rpx auto;color:#ced0d2;font-size:max(14px,27rpx)}
+.folio button:active {opacity:.72}
+.eyebrow {font-size:max(12px,24rpx);letter-spacing:2rpx;color:#c9b599}
+.heading {font:400 clamp(25px,7vw,37px)/1.35 Georgia,"Songti SC",serif;margin:14rpx 0 28rpx}
+.title {font-size:max(18px,34rpx);line-height:1.45;font-weight:500;margin:14rpx 0}
+.muted,.sub,.alert {font-size:max(13px,26rpx);line-height:1.7;color:#b9bec3}
+.sub {font-size:max(12px,23rpx)}
+.alert {color:#e1c39b;padding:18rpx 0}
+.line {display:flex;align-items:center;justify-content:space-between;padding:14rpx 0;gap:22rpx}
+.line text:last-child {text-align:right}
+.line text:first-child {flex-shrink:0}
+.chapter {padding-top:30rpx;margin:44rpx 0 20rpx;border-top:1rpx solid #34383c}
+.emph {margin-top:12rpx;padding-top:25rpx;border-top:1rpx solid #34383c}
+.price {font:400 40rpx/1.28 Georgia,serif;font-variant-numeric:tabular-nums}
+.empty {padding:11vh 0;text-align:center}
+.shot,.photos {width:100%;height:360rpx;display:block;background:#141619}

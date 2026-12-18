@@ -67,6 +67,7 @@ export async function activateElectronicSubscription(tx:any,task:any){
  }
  const ready=await readElectronicSubscriptionReady(tx,order.id);
  ensure(ready.ready&&ready.taskId===task.id&&ready.contractId===task.contractId,409,ready.blockers[0]||'ELECTRONIC_ARCHIVE_REQUIRED','三方签署和完整签后归档尚未核验');
+ const direct=await (await import('../maincar-orders/receivables')).openReceivables(tx,order);
  if(isSegmentedMainCar(order)&&!cancelledBy04){
   const verified=await tx.electronicSigningTask.findUniqueOrThrow({where:{id:ready.taskId},include:{parties:true}});
   await (await import('../luxury-subscription/lifecycle')).initializeSubscription(tx,order,verifiedSubscriptionEffectiveAt(verified));
@@ -94,6 +95,7 @@ export async function activateElectronicSubscription(tx:any,task:any){
   }
  }
  const advanced=await tx.order.updateMany({where:{id:order.id,status:{in:['AWAITING_CONTRACT_REVIEW','AWAITING_SIGNATURE']}},data:{status:'AWAITING_PAYMENT',revision:{increment:1}}});
+ if(direct&&advanced.count)await (await import('../maincar-orders/receivables')).publishInitial(tx,order.id);
  if(advanced.count){
   await audit(tx,'electronic-verified','ELECTRONIC_SUBSCRIPTION_ARCHIVED','orders',order.id,{taskId:task.id,archiveVersionId:ready.versionId,finalFileId:ready.finalFileId},'SYSTEM');
   await notify(tx,order.customerId,'订阅合同已签署归档','三方签署及签后文件已核验，请按账单支付约定押金和首期费用。','orders',order.id);

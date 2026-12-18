@@ -77,6 +77,10 @@ export class ElectronicDocumentService{
     assertBlindBoxSubscriptionArchive(order,current.scope.blindBoxSubscription,version,current.contract);
    }
    if(task.kind==='SUBSCRIPTION'&&mainCarOrder(order)){
+    if(!task.parties.some((p:any)=>p.attemptedAt)){
+     const checkout=await tx.mainCarCheckout.findUnique({where:{id:order.id},select:{expiresAt:true,phase:true}});
+     ensure(!checkout||checkout.phase==='APPROVED'&&checkout.expiresAt>this.now(),409,'MAINCAR_SIGNING_EXPIRED','本单签约预留已到期，无法发起新的签署');
+    }
     await currentMainCarSource(tx,order);
     const contract=await tx.contract.findUnique({where:{id:task.contractId}});
     ensure(contract?.orderId===order.id&&contract.customerId===order.customerId&&contract.documentHash===order.finalPlanSnapshot.commercialHash,409,'MAINCAR_SOURCE_CHANGED','主驾签署任务绑定错误');
