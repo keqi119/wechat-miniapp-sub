@@ -38,6 +38,11 @@
   },
   "subPackages": [
     {
+      "root": "pages/direct",
+      "name": "mainOrders",
+      "pages": ["confirm/index", "order/index"]
+    },
+    {
       "root": "pages/record",
       "name": "recordDetails",
       "pages": ["index"]

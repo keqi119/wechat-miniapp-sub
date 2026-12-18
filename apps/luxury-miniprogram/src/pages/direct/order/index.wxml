@@ -1,0 +1,76 @@
+<view class="folio progress">
+  <view wx:if="{{login}}">
+    <view class="heading">登录后查看订单</view>
+    <button class="solid" bindtap="profile">登录</button>
+  </view>
+  <block wx:else>
+    <view wx:if="{{error}}" class="alert">{{error}}<button class="outline" bindtap="reload">重新读取</button></view>
+    <view wx:if="{{loading && !items.length}}" class="muted empty">正在读取订单…</view>
+    <block wx:if="{{order}}">
+      <view class="eyebrow selectable" user-select="true">{{order.number}}</view>
+      <view class="heading">{{order.label}}</view>
+      <view class="next">{{order.next}}</view>
+      <view wx:if="{{order.deadline}}" class="muted">预留至 {{order.deadline}}（北京时间）</view>
+      <view wx:if="{{order.reason}}" class="alert">{{order.reason}}</view>
+      <view wx:if="{{order.issue}}" class="alert">{{order.issue}}</view>
+      <view wx:if="{{feedback}}" class="alert">{{feedback}}</view>
+      <block wx:if="{{order.phase==='NEEDS_INFO'}}">
+        <button class="outline" bindtap="profile">补充个人资料与证件</button>
+        <textarea maxlength="600" value="{{note}}" bindinput="noteInput" placeholder="说明已补充的资料，请勿在此填写证件号" placeholder-class="muted" />
+        <button class="solid" bindtap="supplement" loading="{{busy}}" disabled="{{busy || !note}}">提交补充说明</button>
+      </block>
+      <block wx:if="{{order.phase==='PENDING_SIGNATURE'}}">
+        <button wx:if="{{order.signingReady}}" class="solid" bindtap="sign">查看并签署合同</button>
+        <view wx:else class="muted">正在准备合同，完成后会自动更新。</view>
+      </block>
+      <block wx:if="{{order.phase==='CONFIRM_HANDOVER' || order.phase==='CONFIRM_START'}}">
+        <view class="line"><text>实际交付</text><text>{{order.deliveryTime}}</text></view>
+        <view class="line"><text>交车里程</text><text>{{order.delivery.readingKm}} 公里</text></view>
+        <button wx:if="{{order.phase==='CONFIRM_HANDOVER'}}" class="solid" bindtap="checkHandover">核对电子交接单</button>
+      </block>
+      <block wx:if="{{order.subscription}}">
+        <view class="muted" wx:if="{{order.start}}">本段自 {{order.start}} 开始</view>
+        <button class="solid" bindtap="drive">查看用车权益</button>
+      </block>
+      <view class="summary">
+        <image wx:if="{{order.vehicle.photos.length}}" mode="aspectFill" src="{{order.vehicle.photos[0]}}" class="shot" />
+        <view class="title">{{order.vehicle.title}}</view>
+        <view class="muted">{{order.vehicle.year}} 款　/　{{order.vehicle.city}}　/　{{order.vehicle.odometer}}</view>
+        <view class="muted">车身 {{order.vehicle.bodyColor || '待核实'}}　·　内饰 {{order.vehicle.interiorColor || '待核实'}}</view>
+        <view class="muted" wx:if="{{order.vehicle.conditionDisclosure}}">{{order.vehicle.conditionDisclosure}}</view>
+      </view>
+      <view class="line"><text>订阅周期</text><text>{{order.subscriptionMonths}} 个月</text></view>
+      <view class="line"><text>期望起租</text><text>{{order.requestedStartDate}}</text></view>
+      <view class="line"><text>首月订阅费</text><text>{{order.fee.monthly}}</text></view>
+      <view class="line"><text>履约保证金</text><text>{{order.fee.deposit}}</text></view>
+      <view class="line emph"><text>首期合计</text><text class="price">{{order.fee.total}}</text></view>
+      <button wx:if="{{order.phase==='PENDING_PAYMENT' && !order.issue}}" class="solid" bindtap="pay" disabled="{{busy}}" loading="{{busy}}">微信支付首期合计</button>
+      <block wx:if="{{order.review}}">
+        <view class="chapter">
+          <view class="title">信用核验</view>
+          <view class="muted">{{order.creditDecision==='ACCEPT'?'已单独授权':order.creditDecision==='WITHDRAW'?'已撤回授权':'尚未授权'}}，保证金保持不变。</view>
+          <button class="document" bindtap="readCredit">{{creditTitle || '阅读信用核验说明'}}　›</button>
+          <button class="outline" bindtap="changeCredit" disabled="{{busy || (order.creditDecision!=='ACCEPT' && !creditTitle)}}">{{order.creditDecision==='ACCEPT'?'撤回授权':'单独同意核验'}}</button>
+        </view>
+      </block>
+      <button wx:if="{{order.orderId && !order.reserved && order.phase!=='PENDING_PAYMENT'}}" class="outline" bindtap="accounts">账单与履约记录</button>
+      <button wx:if="{{order.reserved}}" class="link" disabled="{{busy}}" bindtap="cancel">取消订单</button>
+    </block>
+    <block wx:elif="{{!loading && !error || items.length}}">
+      <view wx:if="{{!items.length}}" class="empty">
+        <view class="heading">还没有主驾订单</view>
+        <button class="solid" bindtap="browse">浏览主驾车型</button>
+      </view>
+      <button wx:for="{{items}}" wx:key="id" class="entry" data-id="{{item.id}}" bindtap="open">
+        <view class="line"><text class="state">{{item.label}}</text><text class="sub">{{item.created}}　›</text></view>
+        <view class="brief">
+          <image wx:if="{{item.vehicle.photos.length}}" mode="aspectFill" src="{{item.vehicle.photos[0]}}" />
+          <view><view class="title">{{item.vehicle.title}}</view><view class="muted">{{item.vehicle.year}} 款 · {{item.subscriptionMonths}} 个月</view></view>
+        </view>
+        <view class="sub">{{item.number}}</view>
+      </button>
+      <button wx:if="{{more}}" class="outline" bindtap="nextPage" loading="{{loading}}">更多订单</button>
+      <button class="link" bindtap="old">查看历史主驾申请　›</button>
+    </block>
+  </block>
+</view>

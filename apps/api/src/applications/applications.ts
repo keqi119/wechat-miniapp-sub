@@ -1,3 +1,7 @@
+import {checkoutLessorHash} from '../owner-signing/lessor';
+import type {Prisma} from '@prisma/client';
+import type {CustomerBusinessScope} from '../business-scope/types';
+import type {StaffActor} from '../auth/staff.types';
 import {hasMainCarBundle} from '../luxury-maincar/document-edition';
 import {mainCarSigningKind} from '../luxury-maincar/segmented-policy';
 import {isSegmentedMainCar,segmentedMainCarSchema} from '../luxury-maincar/segmented-policy';
@@ -148,12 +152,16 @@ export class ApplicationsController {
     });
   }
   @Post('admin/applications/:id/final-plan') async finalPlan(@Param('id') id:string,@Body() body:unknown,@Req() request:any){
+
+    return this.db.serial(tx=>ApplicationsController.createFinalPlan(tx,request.admin,id,body));
+  }
+  // Called by both the legacy quote endpoint and the atomic order review.
+  static async createFinalPlan(tx:Prisma.TransactionClient,admin:StaffActor,id:string,body:unknown){
     const input=finalInput.parse(body);let startDate:Date,firstDueDate:Date;
     try{startDate=dateOnly(input.startDate);firstDueDate=dateOnly(input.firstDueDate??input.startDate);}catch{ensure(false,400,'VALIDATION','起租日或付款日无效');}
-    return this.db.serial(async tx=>{
-      await requireCurrentStaff(tx,request.admin,'applications');
+      await requireCurrentStaff(tx,admin,'applications');
       await tx.$queryRaw`SELECT id FROM "Application" WHERE id = ${id} FOR UPDATE`;
-      return archiveCommand(tx,request.admin,`application:${id}`,'FINAL_PLAN',input,async()=>{
+      return archiveCommand(tx,admin,`application:${id}`,'FINAL_PLAN',input,async()=>{
         const app=await tx.application.findUnique({where:{id}});ensure(app&&app.businessKind!==blindBoxKind,404,'NOT_FOUND','申请不存在');
         ensure(app.subscriptionPlanId,409,'PLAN_UNAVAILABLE','申请套餐来源不完整');
         ensure(!await isVirtualVehicle(tx,app.vehicleId),409,'VIRTUAL_QUOTE_ENTRY_REQUIRED','请从指定测试报价与测试资料确认入口办理');
@@ -166,7 +174,7 @@ export class ApplicationsController {
         assertProductSourceHash(productSnapshot,input.productSourceHash);
         assertLuxuryProduct(app.luxuryPackageSnapshot,productSnapshot);
         await requireCurrentConsents(tx,app.customerId,['terms','privacy']);
-        const credit=await requireCredit(tx,app,input.creditVerificationId),standardDeposit=main?(app.mainCarSnapshot as any).depositAmount:money.parse(input.monthlyFeeAmount*credit.multiplier),pricing=finalPlanPricing(app,input,standardDeposit,request.admin);
+        const credit=await requireCredit(tx,app,input.creditVerificationId),standardDeposit=main?(app.mainCarSnapshot as any).depositAmount:money.parse(input.monthlyFeeAmount*credit.multiplier),pricing=finalPlanPricing(app,input,standardDeposit,admin);
         const {pricingMode,idempotencyKey,productSourceHash,...proposal}=input,usagePolicy=await snapshotApplicationUsagePolicy(tx,productSnapshot,app,input);
 
         const range=leaseRange(startDate,input.months);
@@ -184,17 +192,20 @@ export class ApplicationsController {
         const revision=app.revision+1,commercialHash=hash({...fixed,vehicleId:app.vehicleId,revision});
         await tx.finalPlan.create({data:{...fixed,applicationId:id,revision,commercialHash,startDate,firstDueDate,reviewStatus:contractMode==='ESIGN'?'LEGACY':'DRAFT'}});
         const updated=await tx.application.update({where:{id},data:{revision,status:contractMode==='ESIGN'?'AWAITING_CONFIRMATION':'IN_REVIEW'},include:applicationInclude});
-        await audit(tx,request.admin.id,'FINAL_PLAN','applications',id,{revision,commercialHash,contractMode});
+        await audit(tx,admin.id,'FINAL_PLAN','applications',id,{revision,commercialHash,contractMode});
         if(contractMode==='ESIGN')await notify(tx,app.customerId,'最终方案待确认','请核对车辆、费用、期限和条款。','applications',id);
         return applicationView(updated,true);
       });
-    });
   }
   @Post('customer/applications/:id/confirm') async confirm(@Param('id') id: string, @Body() body: any, @Req() request: any) {
+
+    return this.db.serial(tx=>ApplicationsController.issueOrder(tx,resolveCustomerBusinessScope(request),id,body));
+  }
+  static async issueOrder(tx:Prisma.TransactionClient,scope:CustomerBusinessScope,id:string,body:unknown,
+    checkout?:{id:string;reviewer:string;acceptedAt:string}){
     const input = z.object({ revision: z.number().int().nonnegative(), commercialHash: z.string().length(64), ownerSharing:z.unknown().optional() }).strict().parse(body);
-    return this.db.serial(async tx => {
       await tx.$queryRaw`SELECT id FROM "Application" WHERE id = ${id} FOR UPDATE`;
-      const app = await tx.application.findFirst({ where: { id, customerId: request.customer.id }, include: applicationInclude }); ensure(app&&app.businessKind!==blindBoxKind, 404, 'NOT_FOUND', '申请不存在');
+      const app = await tx.application.findFirst({ where: { id, customerId: scope.customerId }, include: applicationInclude }); ensure(app&&app.businessKind!==blindBoxKind, 404, 'NOT_FOUND', '申请不存在');
       const final = app.finalPlans[0]; ensure(final && input.revision === app.revision && input.commercialHash === final.commercialHash, 409, 'REVISION_CONFLICT', '最终方案已更新，请重新阅读');
       if (app.order && app.status === 'FINAL_PLAN_CONFIRMED') return safeOrderIdentity(app.order);
       ensure(app.status === 'AWAITING_CONFIRMATION', 409, 'STATE_CONFLICT', '当前申请不能确认');
@@ -213,7 +224,7 @@ export class ApplicationsController {
       assertFinalPricing(app,final,final.monthlyFeeAmount*credit.multiplier);}else assertVirtualPrice(final);
       ensure((final.contractMode==='ELECTRONIC'?electronicCommercialTermsInput:commercialTermsInput).safeParse(final.commercialTerms).success, 409, 'COMMERCIAL_TERMS_REQUIRED', '最终方案条款不完整，请后台重新出具完整方案');
       if(!virtual)usagePolicyAppendix(final.usagePolicy);else ensure((final.usagePolicy as any)?.schema==='VIRTUAL_NO_DRIVING_V1'&&(final.usagePolicy as any)?.configurationHash===virtual.configurationHash,409,'VIRTUAL_QUOTE_CHANGED');
-      const ownerDataConsent=final.contractMode==='ELECTRONIC'?await this.confirmElectronicLessor(tx,app,final,input.ownerSharing):final.lessorSnapshot?(final.contractMode==='OFFLINE'?await confirmOfflineLessor(tx,app.customerId,app.vehicleId,final.lessorSnapshot,input.ownerSharing):await confirmLessor(tx,app.customerId,app.vehicleId,final.lessorSnapshot,input.ownerSharing)):null;
+      const ownerDataConsent=final.contractMode==='ELECTRONIC'?await ApplicationsController.confirmElectronicLessor(tx,app,final,input.ownerSharing,checkout?.acceptedAt):final.lessorSnapshot?(final.contractMode==='OFFLINE'?await confirmOfflineLessor(tx,app.customerId,app.vehicleId,final.lessorSnapshot,input.ownerSharing):await confirmLessor(tx,app.customerId,app.vehicleId,final.lessorSnapshot,input.ownerSharing)):null;
       if(!final.lessorSnapshot)ensure(!await tx.ownerVehicle.count({where:{vehicleId:app.vehicleId}})&&process.env.OWNER_CONTRACTS_ENABLED!=='true',409,'OWNER_LESSOR_CHANGED','车辆出租方已变化，请重新出具最终方案');
       const customerProfileSnapshot=virtual?await confirmVirtualProfile(tx,app.customerId,app.vehicleId,(app.profile as any)?.customerProfileSnapshot):await confirmCustomerProfileSnapshot(tx,app.customerId,(app.profile as any)?.customerProfileSnapshot);
       await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id=${app.vehicleId} FOR UPDATE`;
@@ -221,24 +232,40 @@ export class ApplicationsController {
       if(!main){const claim = await tx.vehicle.updateMany({ where: { id: app.vehicleId, reservedOrderId: null, holdId:null, status: virtual?{in:['DRAFT','PUBLISHED']}:'PUBLISHED' }, data: { status: 'RESERVED' } }); ensure(claim.count === 1, 409, 'VEHICLE_UNAVAILABLE', '该车已被其他订单占用');}
       const confirmedCustomer=await tx.customer.findUniqueOrThrow({where:{id:app.customerId}}),offlineLessor=final.lessorSnapshot as any;
       const parties=final.contractMode==='ELECTRONIC'?{platformLegalEntityName:offlineLessor.platformLegalEntityName,partiesSnapshot:[{role:'CUSTOMER',partyId:app.customerId,name:confirmedCustomer.name,subjectType:'INDIVIDUAL'},{role:'OWNER',partyId:offlineLessor.ownerId,name:offlineLessor.name,subjectType:offlineLessor.subjectType},await electronicPlatformParty(tx)]}:final.contractMode==='OFFLINE'?{platformLegalEntityName:offlineLessor.platformLegalEntityName,partiesSnapshot:[{role:'CUSTOMER',partyId:app.customerId,name:confirmedCustomer.name,subjectType:'INDIVIDUAL'},{role:'OWNER',partyId:offlineLessor.ownerId,name:offlineLessor.name,subjectType:offlineLessor.subjectType},{role:'PLATFORM',partyId:offlineLessor.platformLegalEntityName,name:offlineLessor.platformLegalEntityName,subjectType:'ENTERPRISE'}]}:{};
-      const businessKind=await requireApplicationScope(tx,resolveCustomerBusinessScope(request),id);
-      const order = await tx.order.create({ data: { businessKind,originAppId:app.originAppId??(request.miniappAppId||null),applicationId: id, customerId: request.customer.id, vehicleId: app.vehicleId, confirmedMileageKm: app.vehicle.mileageKm,contractMode:final.contractMode,status:final.contractMode==='OFFLINE'?'AWAITING_CONTRACT_REVIEW':'AWAITING_SIGNATURE', finalPlanSnapshot: JSON.parse(JSON.stringify({...final,...(main?{mainCarContractSource:offlineLessor.mainCarContractSource}:{}),...parties,customerProfileSnapshot,...(business?.snapshots?{riskSnapshot:business.snapshots.riskSnapshot}:{}),...(ownerDataConsent?{ownerDataConsent}:{})})) } });
+      const businessKind=await requireApplicationScope(tx,scope,id);
+      if(checkout){
+        const row=await tx.mainCarCheckout.findUniqueOrThrow({where:{id:checkout.id}});
+        ensure(main&&businessKind==='LUXURY_MAINCAR'&&row.phase==='PENDING_REVIEW'&&row.expiresAt>new Date()
+          &&row.customerId===scope.customerId&&row.originAppId===scope.appId&&row.vehicleId===app.vehicleId
+          &&row.monthlyFen===final.monthlyFeeAmount&&row.depositFen===final.depositAmount&&row.subscriptionMonths===final.months
+          &&!!await tx.mainCarRequest.findFirst({where:{id:checkout.id,applicationId:id}})
+          &&canonicalHash(row.offerSnapshot)===canonicalHash(app.mainCarSnapshot)&&canonicalHash(row.ownerSharing)===canonicalHash(input.ownerSharing),
+          409,'MAINCAR_ORDER_CHANGED','订单已变化，不能按不同车辆、版本或价格出单');
+      }
+      const order = await tx.order.create({ data: { ...(checkout?{id:checkout.id}:{}),businessKind,originAppId:app.originAppId??(scope.appId||null),applicationId: id, customerId: scope.customerId, vehicleId: app.vehicleId, confirmedMileageKm: app.vehicle.mileageKm,contractMode:final.contractMode,status:final.contractMode==='OFFLINE'?'AWAITING_CONTRACT_REVIEW':'AWAITING_SIGNATURE', finalPlanSnapshot: JSON.parse(JSON.stringify({...final,...(main?{mainCarContractSource:offlineLessor.mainCarContractSource}:{}),...parties,customerProfileSnapshot,...(business?.snapshots?{riskSnapshot:business.snapshots.riskSnapshot}:{}),...(ownerDataConsent?{ownerDataConsent}:{})})) } });
       if(main)await consumeMainCarHold(tx,app,order.id);
       else await tx.vehicle.update({ where: { id: app.vehicleId }, data: { reservedOrderId: order.id } });
       if(virtual){const binding=await tx.virtualAcceptanceScope.updateMany({where:{id:virtual.id,applicationId:app.id,orderId:null,status:'READY'},data:{orderId:order.id}});ensure(binding.count===1,409,'VIRTUAL_ORDER_MISMATCH','测试订单已绑定');}
       await tx.application.update({ where: { id }, data: { status: 'FINAL_PLAN_CONFIRMED' } });
       await tx.contract.create({ data: { orderId: order.id, customerId: order.customerId,executionMode:final.contractMode, documentHash: final.commercialHash, ...(final.lessorSnapshot?{documentId:(final.lessorSnapshot as any).templateId,templateVersion:(final.lessorSnapshot as any).templateVersion}:{}) } });
+      if(!checkout){
       const schedule = initialSubscriptionBills(final);
       await tx.bill.createMany({ data: schedule.map(b => ({ orderId: order.id, customerId: order.customerId, type: 'SUBSCRIPTION', ...(final.contractMode==='ELECTRONIC'?{description:(app.mainCarSnapshot as any)?.billingPolicy?'首月订阅费（30 天，交付前预付）':isSegmentedMainCar(app)?`首段第${b.sequence}月订阅费（本段交付前全部付清）`:'首期订阅预付款（实际服务期间待交付确定）'}:{}), sequence: b.sequence, amount: b.amount, dueDate: dateOnly(isSegmentedMainCar(app)?final.firstDueDate.toISOString().slice(0,10):b.dueDate) })) });
       if (final.depositAmount > 0) await tx.bill.create({ data: { orderId: order.id, customerId: order.customerId, type: 'DEPOSIT', sequence: 0, amount: final.depositAmount, dueDate: final.firstDueDate } });
+      }
       await new EntitlementService().freeze(tx,order.id);
       if(final.contractMode==='OFFLINE'){const range=leaseRange(final.startDate,final.months);await createLeaseRenewalReminders(tx,app.vehicleId,new Date(range.endDate+'T16:00:00.000Z'),new Date());}
+
+      if(checkout){
+        await audit(tx,checkout.reviewer,'APPROVE_ORDER','orders',order.id,{applicationId:id,commercialHash:input.commercialHash});
+        await notify(tx,order.customerId,'主驾订单审核通过','正在准备本单电子合同，请在订单详情查看签约进度。','orders',order.id);
+      }else{
       await audit(tx, order.customerId, 'CONFIRM', 'applications', id, { orderId: order.id, revision: input.revision, commercialHash: input.commercialHash }, 'CUSTOMER');
       await notify(tx, order.customerId, '方案已确认', '订单已建立，请等待合同准备。', 'orders', order.id);
+      }
       return safeOrderIdentity(order);
-    });
   }
-  private async confirmElectronicLessor(tx:any,app:any,final:any,raw:any){const s=final.lessorSnapshot as any;await requireCurrentElectronicLessor(tx,app.vehicleId,s,mainCarSigningKind(app));ensure(raw?.accepted===true&&raw.lessorHash===lessorIdentityHash(s)&&raw.noticeHash===s.sharingNotice.contentHash,409,'OWNER_SHARING_CONSENT','须确认当前实际出租方资料告知');return{ownerId:s.ownerId,customerId:app.customerId,acceptedAt:new Date().toISOString(),lessorHash:raw.lessorHash,notice:s.sharingNotice};}
+  private static async confirmElectronicLessor(tx:any,app:any,final:any,raw:any,acceptedAt?:string){const s=final.lessorSnapshot as any;await requireCurrentElectronicLessor(tx,app.vehicleId,s,mainCarSigningKind(app));ensure(raw?.accepted===true&&raw.lessorHash===(acceptedAt?checkoutLessorHash(s):lessorIdentityHash(s))&&raw.noticeHash===s.sharingNotice.contentHash,409,'OWNER_SHARING_CONSENT','须确认当前实际出租方资料告知');return{ownerId:s.ownerId,customerId:app.customerId,acceptedAt:acceptedAt??new Date().toISOString(),lessorHash:raw.lessorHash,notice:s.sharingNotice};}
   @Post('customer/applications/:id/cancel') cancel(@Param('id') id: string, @Body() body: any, @Req() request: any) { return this.close(id, body, request, false); }
   @Post('customer/applications/:id/reject') reject(@Param('id') id: string, @Body() body: any, @Req() request: any) { return this.close(id, body, request, true); }
   private async close(id: string, body: any, request: any, reject: boolean) {

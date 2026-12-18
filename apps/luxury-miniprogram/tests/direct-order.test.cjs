@@ -1,0 +1,153 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const {createMainCarOrdersApi}=require('../src/services/maincar-orders');
+const base='https://test.invalid',root='/customer/luxury/maincar-orders',session={token:'own',customer:{id:'c1'},expiresAt:'2100-01-01T00:00:00Z'};
+const config={storageKey:'qa',apiBase:base};
+const hash='a'.repeat(64),offer={id:'o1',snapshotHash:hash,modelText:'法拉利 488 Spider',directOrder:true,termPrices:[
+ {months:3,monthlyFeeAmount:3899900,depositAmount:7799800},{months:6,monthlyFeeAmount:3599900,depositAmount:7199800}]};
+const fees={monthlyFen:3899900,depositFen:7799800,totalFen:11699700},id='MC20261218AABBCC0011223344';
+const notice={id:'notice',version:2,title:'主驾订阅须知',contentHash:hash},credit={...notice,id:'credit',title:'信用核验说明'};
+const document=(ref,type)=>({...ref,content:'合成文本',confirmedAt:'2026-12-18T03:00:00Z',status:'PUBLISHED',type});
+const car={id:'c1',brand:'法拉利',model:'488 Spider',year:2018,bodyColor:'黄色',interiorColor:'深棕',city:'上海',
+ mileageKm:23000,photos:['/api/public/media/file-01','https://other.invalid/private'],availableDate:'2099-01-02',selectionHash:hash,
+ sharing:{title:'告知',name:'出租人',content:'合成告知',noticeHash:hash,lessorHash:hash}};
+const view={notice,credit,fees,reviewHours:24,signingHours:24,requestedStartDate:'2099-01-02',subscriptionMonths:3,items:[car],canSubmit:true,blockers:[]};
+const receipt={id,number:id,phase:'PENDING_REVIEW',label:'待审核',revision:0,expiresAt:'2099-01-03T00:00:00Z'};
+const order={...receipt,vehicle:car,requestedStartDate:view.requestedStartDate,subscriptionMonths:3,fees,credit:{documentId:'credit',version:2},creditDecision:'DECLINE'};
+function setup(send){
+ const requests=[],native=[],cache={qa:session},platform={getStorageSync:k=>cache[k],removeStorageSync:k=>delete cache[k],setStorageSync:(k,v)=>cache[k]=v,
+ requestPayment:opts=>{native.push(opts);opts.success({errMsg:'ok'});}};
+ const api=createMainCarOrdersApi(config,r=>{requests.push(r);send(r,cache);},platform);
+ return {api,cache,native,requests};
+}
+const ok=(r,data)=>r.success({statusCode:200,data});
+test('真实车辆与所选档位完全相符才可勾选，照片限定在已核准公开媒体，换账号丢弃在途结果',async()=>{
+ const {api,requests}=setup(r=>ok(r,view));
+ const result=await api.mainCarVehicles(offer,3,view.requestedStartDate);
+ assert.deepEqual(result.items[0].photos,[base+'/api/public/media/file-01']);
+ assert.equal(result.items[0].interiorColor,'深棕');
+ assert.equal(requests[0].header.Authorization,'Bearer own');
+ assert.ok(requests[0].url.includes(root+'/vehicles?offerVersionId=o1'));
+ await assert.rejects(api.mainCarVehicles(offer,6,view.requestedStartDate));
+ await assert.rejects(api.mainCarVehicles(offer,3,'2099-01-03'));
+ const stale=setup((r,cache)=>{cache.qa={...session,token:'other'};ok(r,view);});
+ await assert.rejects(stale.api.mainCarVehicles(offer,3,view.requestedStartDate),{code:'SESSION_CHANGED'});
+ const mismatch=setup(r=>ok(r,{...view,fees:{...fees,totalFen:3899900}}));
+ await assert.rejects(mismatch.api.mainCarVehicles(offer,3,view.requestedStartDate));
+});
+test('下单授权独立，网络错误只能重放原命令，不接收前端拼出的价格，不把证件姓名写入重试信息',async()=>{
+ let n=0;
+ const {api,cache,requests}=setup(r=>++n===1?r.fail({}):ok(r,receipt));
+ const args=[offer,view,car.id,{notice:true,sharing:true,credit:'DECLINE'}];
+ await assert.rejects(api.placeMainCarOrder(...args.slice(0,3),{notice:true,sharing:false,credit:'ACCEPT'}));
+ assert.equal(n,0);
+ await assert.rejects(api.placeMainCarOrder(...args),{code:'NETWORK'});
+ assert.ok(api.pendingMainCarOrder());
+ assert.doesNotMatch(JSON.stringify(cache['qa:main-orders']),/出租人|深棕|合成告知|3899900/);
+ await assert.rejects(api.placeMainCarOrder(...args));
+ assert.equal(n,1);
+ assert.equal((await api.retryMainCarOrder()).number,id);
+ assert.deepEqual(requests[0].data,requests[1].data);
+ const body=requests[1].data;
+ assert.equal(body.vehicleId,'c1');
+ assert.equal(body.subscriptionMonths,3);
+ assert.equal(body.credit.decision,'DECLINE');
+ assert.ok(body.ownerSharing.accepted);
+ assert.equal(body.consents[0].documentId,'notice');
+ assert.equal(api.pendingMainCarOrder(),null);
+});
+test('微信成功提示不能自行当成到账，须查询服务器，原账号切换不能继续唤起支付',async()=>{
+ const ticket={paymentId:'paid01',timeStamp:'1',signType:'RSA',nonceStr:'rnd',package:'prepay_id=TEST',paySign:'test-only'};
+ const ready={...order,phase:'PENDING_PAYMENT',orderId:id};
+ const {api,native,requests}=setup(r=>ok(r,r.method==='POST'?ticket:{id:'paid01',status:'PENDING'}));
+ const result=await api.payMainCarInitial(ready);
+ assert.equal(result.status,'PENDING');assert.equal(requests[0].data.totalFen,11699700);
+ assert.ok(requests[1].url.endsWith('/customer/payments/paid01'));assert.equal(native.length,1);
+ const stale=setup((r,c)=>{c.qa=null;ok(r,ticket);});
+ await assert.rejects(stale.api.payMainCarInitial(ready));
+ assert.equal(stale.native.length,0);
+ await assert.rejects(api.payMainCarInitial(order));
+});
+function screen(name,service){
+ let page,visited=[];
+ const stamp={token:'customer-A',customerId:'C'};
+ const wx={redirectTo:({url})=>visited.push(url),showToast:()=>{},showModal:o=>o.success({confirm:true})};
+ const utils={go:url=>visited.push(url),loadSession:()=>({...stamp}),sameLoadSession:(a,b)=>!!a&&a.token===b.token&&a.customerId===b.customerId,
+  confirm:async()=>true,toastError:()=>{}};
+ const file=path.join(__dirname,'../src/pages/direct',name,'index.js');
+ vm.runInNewContext(fs.readFileSync(file,'utf8'),{wx,Page:p=>page=p,require:id=>id.endsWith('/services/index')?service:id.endsWith('/utils/page')?utils:require(path.resolve(path.dirname(file),id)),setTimeout:()=>0,clearTimeout(){}});
+ page.setData=values=>Object.assign(page.data,values);
+ return {page,visited,stamp};
+}
+const tap=(key,value)=>({currentTarget:{dataset:{[key]:value}}});
+test('确认订阅 • 单车明确选中，多车不代选，日期查车防乱序，须知返回保留选择并防止二次提交',async()=>{
+ const docs={'luxury-application':document(notice,'luxury-application'),'luxury-credit-verification':document(credit,'luxury-credit-verification')};
+ let submit=0;
+ const service={getContext:()=>({authenticated:true}),getMainCarOffer:async()=>offer,getLegal:async type=>docs[type],
+  pendingMainCarOrder:()=>null,previewLegalDocument:()=>'/pages/legal/index?preview=doc',mainCarVehicles:async()=>view,
+  placeMainCarOrder:async(o,v,carId,choice)=>{submit++;assert.equal(carId,'c1');assert.equal(choice.credit,'DECLINE');return receipt;}};
+ const {page:p,visited}=screen('confirm',service);
+ p.onLoad({id:'o1',months:'3'});await p.onShow();
+ const day=value=>p.pickDate({detail:{value}});
+ await day('2099-01-02');
+ assert.equal(p.data.selected,'c1');
+ assert.equal(p.data.canPlace,false);
+ let resolve;
+ service.mainCarVehicles=async(o,m,d)=>d==='2099-01-03'?new Promise(r=>resolve=r):{...view,requestedStartDate:d,items:[car,{...car,id:'c2'}].map(v=>({...v,availableDate:d}))};
+ const slow=day('2099-01-03');await day('2099-01-04');resolve(view);await slow;
+ assert.equal(p.data.day,'2099-01-04');assert.equal(p.data.selected,'');
+ p.choose(tap('id','c1'));
+ p.read(tap('kind','notice'));
+ assert.ok(visited.at(-1).startsWith('/pages/legal/'));
+ p.onHide?.();await p.onShow();
+ assert.equal(p.data.selected,'c1');
+ p.toggle(tap('key','notice'));p.toggle(tap('key','sharing'));
+ assert.equal(p.data.canPlace,false);
+ p.creditChoice(tap('decision','DECLINE'));assert.equal(p.data.canPlace,true);
+ p.choose(tap('id','c2'));assert.equal(p.data.canPlace,false);
+ p.choose(tap('id','c1'));
+ if(!p.data.notice)p.toggle(tap('key','notice'));
+ if(!p.data.sharing)p.toggle(tap('key','sharing'));
+ p.creditChoice(tap('decision','DECLINE'));
+ await Promise.all([p.place(),p.place()]);
+ assert.equal(submit,1);
+ assert.equal(visited.at(-1),'/pages/direct/order/index?id='+id);
+});
+test('订单进度 • 补件不重建订单，交接和签约去往同一订单，切换账号清空上客数据',async()=>{
+ let current={...order,phase:'NEEDS_INFO',reason:'请核对证件'};
+ const updates=[],service={getContext:()=>({authenticated:true}),getMainCarOrder:async()=>current,
+  updateMainCarOrder:async(r,name,data)=>{updates.push([r.id,name,data]);current={...r,phase:'PENDING_REVIEW'};return current;}};
+ const {page:p,visited,stamp}=screen('order',service);p.onLoad({id});await p.onShow();
+ p.noteInput({detail:{value:'已补交副页'}});await p.supplement();
+ assert.deepEqual(JSON.parse(JSON.stringify(updates)),[[id,'resubmit',{note:'已补交副页'}]]);
+ current={...order,orderId:id,phase:'PENDING_SIGNATURE',signingReady:true};await p.onShow();p.sign();
+ assert.equal(visited.at(-1),'/pages/electronic-contracts/index?orderId='+id);
+ current={...current,phase:'CONFIRM_HANDOVER',delivery:{handoverId:'h1'}};await p.onShow();p.checkHandover();
+ assert.equal(visited.at(-1),'/pages/handover/index?id=h1');
+ stamp.token=null;await p.onShow();
+ assert.equal(p.data.order,null);
+});
+test('独立账单入口仅将主驾首月费与保证金引回同单，其余账单和旧单保留原路',()=>{
+ const {directNavigation}=require('../scripts/night-edition.cjs');
+ const source=f=>fs.readFileSync(path.resolve(__dirname,'../../miniprogram/src/pages/'+f+'/index.js'),'utf8');
+ const page=directNavigation(source('record'),'record'),list=directNavigation(source('records'),'records');
+ assert.match(list,/directOrders\(\).*direct\/order\/index/);
+ assert.match(page,/首期合计支付/);
+ const predicate=page.match(/function directInitial\(row\)\{([\s\S]*?)\n\}/);
+ const testBill=Function('row',predicate[1]);
+ for(const [billType,sequence,yes] of [['DEPOSIT',0,true],['SUBSCRIPTION',1,true],['SUBSCRIPTION',2,false],['DEPOSIT',1,false],['OTHER',1,false]]){
+   assert.equal(testBill({orderId:id,billType,sequence}),yes);
+   assert.equal(testBill({orderId:'legacy',billType,sequence}),false);
+ }
+ assert.equal(source('record').includes('directInitial'),false);
+});
+
+test('重试明确显示待核对的原订单期限和起租日，不带入当前打开的其他车型',async()=>{
+ const prior={vehicleId:'other',offerVersionId:'previous',subscriptionMonths:6,requestedStartDate:'2099-01-18'};
+ const {page:p}=screen('confirm',{pendingMainCarOrder:()=>prior});
+ p.onLoad({id:'o1',months:'3'});await p.onShow();
+ assert.equal(p.data.pending,true);
+ assert.equal(p.data.pendingPeriod,'2099-01-18 起租 · 6 个月');
+ assert.equal(p.data.pendingElsewhere,true);
+ assert.equal(p.data.canPlace,false);
+ p.onUnload();
+});

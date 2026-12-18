@@ -1,3 +1,4 @@
+const { createMainCarOrdersApi } = require('./maincar-orders');
 const config = require('../config');
 const { createApi } = require('./api');
 const { createTransport, createLuxuryApi } = require('./luxury');
@@ -38,6 +39,7 @@ function clearJournals(key){
   scenes.clearSceneSecrets();
   responsibility.clearResponsibilitySecrets();
   wx.removeStorageSync(key+':maincar');
+  wx.removeStorageSync(key+':main-orders');
   wx.removeStorageSync(key+':scenes');
   wx.removeStorageSync(key+':subscriptions');
   wx.removeStorageSync(key+':customer-charges');
@@ -58,5 +60,6 @@ module.exports = {
   ...createDisclosureApi(config,transport.request,platform),
   ...createApi(config,transport.request,platform),
   ...createLuxuryApi(config,transport.request,platform),
+  ...createMainCarOrdersApi(config,transport.request,platform),
   ...createMainCarApi(config,transport.request,platform)
 };

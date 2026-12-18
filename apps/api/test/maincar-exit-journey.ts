@@ -9,11 +9,11 @@ const day=86400000;
 const fee=3899900,deposit=7799800;
 
 type ExitCause='PERSONAL'|'STATUTORY'|'EXPIRED';
-export async function exerciseCustomerExit(t:TestContext,cause:ExitCause,km:number){
+export async function exerciseCustomerExit(t:TestContext,cause:ExitCause,km:number,directCheckout=false){
  const clock=t.mock.timers;
  clock.enable({apis:['Date'],now:new Date('2026-12-17T10:00:00+08:00')});
  await segmentedJourney(clock,async(h,order,customer,main)=>{
-  const db=h.db,where={orderId:order.id},started=Date.now();
+  const db=h.db,where={orderId:order.id},started=directCheckout?+(await db.luxuryServiceSegment.findFirstOrThrow({where})).actualDeliveryAt:Date.now();
   const path='/customer/luxury/subscriptions/'+order.id,admin='/admin/luxury/subscriptions/'+order.id;
   const read=()=>h.get(path,customer);
   const current=()=>db.order.findUniqueOrThrow({where:{id:order.id}});
@@ -28,8 +28,11 @@ export async function exerciseCustomerExit(t:TestContext,cause:ExitCause,km:numb
    await refreshProof(h,order.id,customer);
   };
   const first=await read(),segment='/segments/'+first.currentSegment.id;
-  assert.equal(first.monthlyPayment.prepaidRemainingMs,30*day);
-  assert.equal(first.monthlyUse.remainingMs,90*day);
+  // The direct branch deliberately confirms twenty minutes after actual delivery.
+  const elapsed=directCheckout?20*60000:0;
+  assert.equal(Date.now()-started,elapsed);
+  assert.equal(first.monthlyPayment.prepaidRemainingMs,30*day-elapsed);
+  assert.equal(first.monthlyUse.remainingMs,90*day-elapsed);
   await fresh(started+8*day);
   const requestedReturnDate=new Date(started+10*day).toISOString().slice(0,10);
   await h.post(path+segment+'/request-return',{...command(first.currentSegment.revision),requestedReturnDate,reason:'合成客户短暂停用'},customer);
@@ -161,5 +164,5 @@ export async function exerciseCustomerExit(t:TestContext,cause:ExitCause,km:numb
    await shortMonth();
   }
   assert.equal(h.externalCalls+h.esignCalls+h.realSmsSends,0);
- },undefined,firstMainCar);
+ },undefined,{...firstMainCar,directCheckout});
 }

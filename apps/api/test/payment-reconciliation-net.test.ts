@@ -69,10 +69,10 @@ test('special benefit and adjustment bills cannot be falsely completed by APPLY'
   const f=reviewFixture(type);assert.throws(()=>validateReconciliationResolution(f.payment,f.payment.bill,'APPLY_TO_BILL'),(error:any)=>error.getResponse().error.code==='RECONCILIATION_APPLY_UNSUPPORTED');
   await assert.rejects(review(f),(error:any)=>error.getResponse().error.code==='RECONCILIATION_APPLY_UNSUPPORTED');assert.equal(f.mutations(),0);assert.equal(f.payment.reconciliationRequired,true);
   f.payment.refunds=fullRefund();assert.doesNotThrow(()=>validateReconciliationResolution(f.payment,f.payment.bill,'REFUNDED'));
-  assert.deepEqual((await new PaymentReconciliationService().list(f.tx,reviewer,'current')).allowedResolutions,['REFUNDED']);
+  assert.deepEqual((await new PaymentReconciliationService().list(f.tx,reviewer,'current')).allowedResolutions,['REFUNDED','REFUND_ONLY']);
  }
  for(const type of ['DEPOSIT','SUBSCRIPTION']){
   const f=reviewFixture(type);assert.doesNotThrow(()=>validateReconciliationResolution(f.payment,f.payment.bill,'APPLY_TO_BILL'));
-  assert.deepEqual((await new PaymentReconciliationService().list(f.tx,reviewer,'current')).allowedResolutions,['APPLY_TO_BILL','REFUNDED']);
+  assert.deepEqual((await new PaymentReconciliationService().list(f.tx,reviewer,'current')).allowedResolutions,['APPLY_TO_BILL','REFUNDED','REFUND_ONLY']);
  }
 });

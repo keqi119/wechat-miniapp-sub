@@ -11,7 +11,7 @@ Page({
     this.setData({authenticated,profile:authenticated?{name:profile?.name||'',mobile}:{}});
   },
   openProfile(){go('/pages/profile/index');},
-  openMainCar(){go('/pages/maincar-progress/index');},
+  openMainCar(){go('/pages/direct/order/index');},
   openBlindBox(){go('/pages/blind-box-progress/index');},
   openProgress(){go('/pages/luxury-progress/index');},
   openOrders(){go('/pages/records/index?type=orders');},

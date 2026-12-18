@@ -41,7 +41,7 @@ Page({
     return stamp;
   },
   reload(){
-    this.syncOwner();this._check=null;
+    const stamp=this.syncOwner();this._check=null;
     const today=shanghaiToday();
     if(this.data.today!==today){
       const expired=this.data.requestedStartDate&&!this.data.pending&&this.data.requestedStartDate<today;
@@ -53,6 +53,11 @@ Page({
       if(pending && pending.phase!=='refresh')return {pending,authenticated,requestedStartDate:pending.body.requestedStartDate,subscriptionMonths:pending.body.subscriptionMonths||3};
       const id=pending?.body.offerVersionId||this.id;
       const [entry,legal]=await Promise.all([service.getMainCarOffer(id),disclosure.getNotice(service)]);
+      if(entry.directOrder){
+        const months=choice(entry,this.data.subscriptionMonths).subscriptionMonths;
+        if(!this._disposed&&sameLoadSession(stamp,loadSession()))wx.redirectTo({url:'/pages/direct/confirm/index?id='+encodeURIComponent(id)+'&months='+months});
+        return {entry:null,pending:null,accepted:false,legal:null};
+      }
       const dateStatus=await firstUseStatus(entry,this.data.requestedStartDate);
       return {entry,legal,authenticated,dateStatus,...choice(entry,this.data.subscriptionMonths),pending:null,accepted:this.data.accepted && this.data.entry?.snapshotHash===entry.snapshotHash && this.data.entry?.monthlyApplication===entry.monthlyApplication && disclosure.unchanged(this.data.legal,legal)};
     },{clearOnError:['entry','legal']});

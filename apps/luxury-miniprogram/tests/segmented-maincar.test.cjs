@@ -30,6 +30,12 @@ test('GT live tiers retain the starting price label and expose exact fees withou
 test('showroom pricing only accepts complete decreasing periods and uses the lowest tier for display',()=>{
  const current={...offer,months:3,applicationBillingPolicy:'MAINCAR_30D_PREPAID_V1',termMonthlyFees:{3:2000000,6:1900000,12:1800000}};
  const v=offerView(current);
+ const direct={...current,checkoutMode:'MAINCAR_ORDER_V1'};
+ const blocker={code:'MAINCAR_ORDER_NOTICE',message:'当前仅可查看实车，暂不能下单。'};
+ assert.equal(offerView({...direct,checkoutReadiness:{ready:false,blockers:[blocker]}}).selectionOnly,true);
+ assert.equal(offerView({...direct,checkoutReadiness:ready}).selectionOnly,false);
+ assert.equal(offerView(direct).selectionOnly,true);
+ assert.throws(()=>offerView({...direct,checkoutReadiness:{ready:true,blockers:[blocker]}}));
  assert.equal(v.lowestMonthlyFeeText,'¥18,000.00');
  assert.equal(v.termPrices[1].monthlyFeeText,'¥19,000.00');assert.equal(v.monthlyApplication,true);
  assert.throws(()=>offerView({...current,termMonthlyFees:{3:2000000,6:1900000,12:1900000}}));

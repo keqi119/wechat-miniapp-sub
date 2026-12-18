@@ -1,3 +1,4 @@
+import {initialItems,InitialAttempt,settleInitial,tradeId,tradeAmount} from './maincar-receipt';
 import {serialRefundNotification} from './refund-notifications';
 import {designationBillType} from '../luxury-blindbox/designation-checkout-policy';
 import {guardDesignationBill,recordDesignationReceipt} from '../luxury-blindbox/designation-checkout';
@@ -117,7 +118,7 @@ export class BillingService {
       if(reference)await lockOrder(tx,reference.payment.bill.orderId);
       if(reference?.payment.bill.type==='SWAP_CREDIT')await tx.order.update({where:{id:reference.payment.bill.orderId},data:{revision:{increment:1}}});
       const refund = reference?await tx.refund.findUnique({where:{id:refundId},include:{payment:{include:{bill:true}}}}):null;
-      ensure(refund && refund.paymentId === event.paymentId && refund.amount === event.amount && refund.payment.amount === event.totalAmount, 409, 'REFUND_MISMATCH', '退款归属或金额不匹配');
+      ensure(refund && tradeId(refund.payment) === event.paymentId && refund.amount === event.amount && tradeAmount(refund.payment) === event.totalAmount, 409, 'REFUND_MISMATCH', '退款归属或金额不匹配');
       assertRefundMerchant(refund.payment,event,this.gateway);
       if(refund.method==='MANUAL_BANK'){
         ensure(!(refund.channelEvidence as any)?.providerRefundId||event.providerRefundId===((refund.channelEvidence as any)?.providerRefundId),409,'REFUND_MISMATCH');
@@ -171,7 +172,8 @@ export class BillingService {
       if(reference)await lockOrder(tx,reference.bill.orderId);
       const payment = reference?await tx.payment.findUnique({where:{id:paymentId},include:{bill:true}}):null; ensure(payment, 404, 'NOT_FOUND', '支付记录不存在');
       assertPaymentIdentity(payment,event,this.gateway);
-      ensure(event.amount === payment.amount, 409, 'PAYMENT_MISMATCH', '支付金额不匹配');
+      ensure(!payment.receiptPaymentId && event.amount === tradeAmount(payment), 409, 'PAYMENT_MISMATCH', '支付金额或渠道单号不匹配');
+      if(payment.receiptTotal)return settleInitial(tx,payment,event,this.gateway,this.paymentGuards.bind(this),this.clock());
       const confirmedAt=this.clock(),channelSuccessAt=event.status==='SUCCEEDED'?parsePaymentSuccessTime(event.succeededAt,confirmedAt):undefined;
       if (payment.status === 'SUCCEEDED') {
         ensure(event.status !== 'SUCCEEDED' || event.transactionId === payment.providerTransactionId, 409, 'PAYMENT_MISMATCH', '支付交易号不匹配');
@@ -259,7 +261,7 @@ export class BillingService {
     }
     return result;
   }
-  async pay(customer: any, billId: string, idempotencyKey: string) {
+  async pay(customer: any, billId: string, idempotencyKey: string, attempt?:InitialAttempt) {
     ensure(customer.openId, 409, 'WECHAT_REQUIRED', '支付前请绑定当前小程序微信身份');
     const selected=this.gateway.identityForApp?.(customer.appId);
     const claim = await this.db.serial(async tx => {
@@ -267,11 +269,21 @@ export class BillingService {
       const bill=await tx.bill.findUniqueOrThrow({where:{id:billId}}),order=await tx.order.findUniqueOrThrow({where:{id:bill.orderId}});
       if(bill.type===designationBillType||bill.type===drawMinimumBill||advanceBill(bill,order))ensure(selected&&selected.appId===customer.appId&&order.originAppId===customer.appId&&selected.merchantId,
         409,'PAYMENT_APP_MISMATCH','请从本单原小程序支付并核对收款商户');
-      await this.paymentGuards(tx,bill,order);
+      const pair=await initialItems(tx,bill,order,this.paymentGuards.bind(this),attempt);
+      if(!pair)await this.paymentGuards(tx,bill,order);
+      const joint=!!pair?.deposit;
+      if(pair){
+        ensure(!(await tx.payment.count({where:{bill:{orderId:order.id},OR:[{reconciliationRequired:true},{status:'SUCCEEDED',billId:{in:[bill.id,...(joint?[pair.deposit.id]:[])]}}]}})),409,'MAINCAR_RECEIPT_REVIEW','首期款项已到账或正在核对，请勿再付');
+      }
       const existing = await tx.payment.findUnique({ where: { customerId_idempotencyKey: { customerId: customer.id, idempotencyKey } } });
       if (existing) ensure(existing.billId === billId, 409, 'IDEMPOTENCY_CONFLICT', '请求编号已用于其他账单');
       const payment = existing || await tx.payment.findFirst({ where: { billId, status: { in: ['CREATING','PENDING'] } }, orderBy: { createdAt: 'asc' } });
       if (payment) {
+        ensure((joint?payment.receiptTotal===pair?.total:!payment.receiptTotal)&&!payment.receiptPaymentId,409,'PAYMENT_AMOUNT_CHANGED','请核对原支付请求');
+        if(joint){
+          const linked=await tx.payment.findUnique({where:{receiptPaymentId:payment.id}});
+          ensure(linked&&linked.billId===pair!.deposit.id&&linked.amount===pair!.deposit.amount&&linked.status===payment.status&&payment.payerOpenId===customer.openId,409,'PAYMENT_MISMATCH','合计支付记录已变化');
+        }
         const original=paymentIdentity(payment,this.gateway);
         ensure(!selected || original?.appId===selected.appId,409,'PAYMENT_APP_MISMATCH','请回原小程序处理已有支付请求');
         ensure(payment.amount===await remainingBillPayment(tx,bill,order),409,'PAYMENT_AMOUNT_CHANGED','待收金额已变化，请先查询或关闭原支付请求');
@@ -280,11 +292,15 @@ export class BillingService {
         ensure(payment.updatedAt.getTime() <= Date.now() - 45000, 409, 'PAYMENT_RECOVERING', '支付处理中，请45秒后查询或重试');
         ensure(payment.requestSnapshot, 409, 'PAYMENT_RECOVERY_REVIEW', '原支付请求资料不完整，请联系后台关闭后重试');
         const claimed = await tx.payment.update({ where: { id: payment.id }, data: { status: 'CREATING', updatedAt: new Date() } });
+        if(joint)await tx.payment.update({where:{receiptPaymentId:payment.id},data:{status:'CREATING'}});
         return { payment: claimed, mode: 'RECOVER' as const };
       }
       const identity=selected?{...selected,payerOpenId:customer.openId as string}:{};
-      const snapshot = { amount: await remainingBillPayment(tx,bill,order), openId: customer.openId, description: '宁达汽车订阅账单',...identity };
-      const created = await tx.payment.create({ data: { billId, customerId: customer.id, amount: snapshot.amount, idempotencyKey, requestSnapshot: snapshot,...identity } });
+      const snapshot = { amount: pair?.total??await remainingBillPayment(tx,bill,order), openId: customer.openId, description: pair?'宁达主驾订阅首期':'宁达汽车订阅账单',...identity };
+      if(pair)ensure(selected?.appId===customer.appId&&selected?.merchantId,409,'PAYMENT_IDENTITY_MISMATCH','请使用当前豪车小程序的已验证微信身份');
+      const created = await tx.payment.create({ data: { billId, customerId: customer.id, amount: joint?bill.amount:snapshot.amount, idempotencyKey, requestSnapshot: snapshot,...identity,...(joint?{receiptTotal:snapshot.amount}:{}) } });
+      if(joint)await tx.payment.create({data:{id:'dep_'+created.id,billId:pair!.deposit.id,customerId:customer.id,amount:pair!.deposit.amount,
+        receiptPaymentId:created.id,receiptTotal:snapshot.amount,idempotencyKey:'deposit:'+created.id,requestSnapshot:snapshot,...identity}});
       return { payment: created, mode: 'NEW' as const };
     });
     const payment = claim.payment;
@@ -293,7 +309,7 @@ export class BillingService {
       try {
         const result = await this.gateway.query(payment.id,paymentIdentity(payment,this.gateway));
         assertPaymentIdentity(payment,result,this.gateway);
-        ensure(result.amount === payment.amount, 409, 'PAYMENT_MISMATCH', '支付金额不匹配');
+        ensure(result.amount === tradeAmount(payment), 409, 'PAYMENT_MISMATCH', '支付金额不匹配');
         if (result.status !== 'PENDING') { await this.settle(payment.id, result); ensure(false, 409, 'PAYMENT_TERMINAL', '支付状态已更新，请刷新账单'); }
       } catch (error) { if (this.code(error) !== 'PAYMENT_ORDER_NOT_EXIST') throw error; }
     }
@@ -308,18 +324,20 @@ export class BillingService {
       // Persist the provider request for reconciliation even if the gate changed
       // while the network call was in flight; do not return unusable parameters.
       const updated=await tx.payment.updateMany({where:{id:payment.id,status:'CREATING'},data:{status:'PENDING',clientParameters:parameters}});
+      if(updated.count&&payment.receiptTotal)await tx.payment.update({where:{receiptPaymentId:payment.id},data:{status:'PENDING'}});
       const order=await tx.order.findUniqueOrThrow({where:{id:bill.orderId}});
       let blocker:string|undefined|null;
-      try{await this.paymentGuards(tx,bill,order);ensure(payment.amount===await remainingBillPayment(tx,bill,order),409,'PAYMENT_AMOUNT_CHANGED','待收金额已变化，请核对原支付请求');blocker=(bill.serviceStageId||bill.type==='SWAP_ADJUSTMENT')?await stagePaymentBlocker(tx,bill):null;}
+      try{if(attempt)await initialItems(tx,bill,order,this.paymentGuards.bind(this),attempt);else await this.paymentGuards(tx,bill,order);ensure(payment.amount===await remainingBillPayment(tx,bill,order),409,'PAYMENT_AMOUNT_CHANGED','待收金额已变化，请核对原支付请求');blocker=(bill.serviceStageId||bill.type==='SWAP_ADJUSTMENT')?await stagePaymentBlocker(tx,bill):null;}
       catch(e){if(!(e instanceof HttpException))throw e;blocker=this.code(e)||'PAYMENT_TERMINAL';}
       return {ready:updated.count===1&&!blocker,code:blocker||'PAYMENT_TERMINAL'};
     });
     ensure(ready.ready,409,ready.code,'付款条件已变化，请刷新账单后联系平台核对');
     return { paymentId: payment.id, ...parameters };
   }
-  async sync(paymentId: string) { const payment=await this.db.payment.findUniqueOrThrow({where:{id:paymentId}});return this.settle(paymentId, await this.gateway.query(paymentId,paymentIdentity(payment,this.gateway))); }
-  async close(paymentId: string, customerId?: string) {
+  async sync(paymentId: string) { const payment=await this.db.payment.findUniqueOrThrow({where:{id:paymentId}});const result=await this.settle(tradeId(payment), await this.gateway.query(tradeId(payment),paymentIdentity(payment,this.gateway)));return payment.receiptPaymentId?this.db.payment.findUniqueOrThrow({where:{id:paymentId}}):result; }
+  async close(paymentId: string, customerId?: string):Promise<any> {
     const payment = await this.db.payment.findFirst({ where: { id: paymentId, ...(customerId ? { customerId } : {}) } }); ensure(payment, 404, 'NOT_FOUND', '支付记录不存在');
+    if(payment.receiptPaymentId){ await this.close(payment.receiptPaymentId,customerId);return this.db.payment.findUniqueOrThrow({where:{id:paymentId}}); }
     if (payment.status === 'CLOSED') return payment;
     ensure(['CREATING','PENDING'].includes(payment.status), 409, 'PAYMENT_STATE', '当前支付不可关闭');
     ensure(payment.status !== 'CREATING' || payment.updatedAt.getTime() <= Date.now() - 45000, 409, 'PAYMENT_RECOVERING', '支付请求处理中，请稍后关闭');
@@ -327,16 +345,16 @@ export class BillingService {
     const state = await this.gateway.query(paymentId,identity);
     assertPaymentIdentity(payment,state,this.gateway);
     if (state.status !== 'PENDING') return this.settle(paymentId, state);
-    ensure(state.amount === payment.amount, 409, 'PAYMENT_MISMATCH', '支付金额不匹配');
+    ensure(state.amount === tradeAmount(payment), 409, 'PAYMENT_MISMATCH', '支付金额不匹配');
     try { await this.gateway.close(paymentId,identity); } catch (error) { if (this.code(error) !== 'PAYMENT_ALREADY_CLOSED') throw error; }
-    return this.settle(paymentId, { status: 'CLOSED', amount: payment.amount,...identity });
+    return this.settle(paymentId, { status: 'CLOSED', amount: tradeAmount(payment),...identity });
   }
   async dispatchRefund(refund:any){
     try {
-      const result=await this.gateway.refund({refundId:refund.id,paymentId:refund.paymentId,amount:refund.amount,totalAmount:refund.payment.amount,reason:refund.reason,...paymentIdentity(refund.payment,this.gateway)});
-      return this.settleRefund(refund.id,{...result,paymentId:refund.paymentId,amount:refund.amount,totalAmount:refund.payment.amount});
+      const result=await this.gateway.refund({refundId:refund.id,paymentId:tradeId(refund.payment),amount:refund.amount,totalAmount:tradeAmount(refund.payment),reason:refund.reason,...paymentIdentity(refund.payment,this.gateway)});
+      return this.settleRefund(refund.id,{...result,paymentId:tradeId(refund.payment),amount:refund.amount,totalAmount:tradeAmount(refund.payment)});
     }catch(error){
-      await this.db.serial(async tx=>{const current=await lockRefund(tx,refund.id);if(current.status==='PROCESSING'&&!current.acceptedAt)await tx.refund.update({where:{id:refund.id},data:{channelState:this.code(error)==='REFUND_USER_ACCOUNT_ABNORMAL'?'REJECTED_USER_ACCOUNT':'UNKNOWN',failureCode:this.code(error)||'CHANNEL_UNKNOWN',...(this.code(error)==='REFUND_USER_ACCOUNT_ABNORMAL'?{channelEvidence:{refundId:refund.id,paymentId:refund.paymentId,amount:refund.amount,totalAmount:refund.payment.amount,code:'USER_ACCOUNT_ABNORMAL',evidenceSource:'SIGNED_REQUEST_REJECTION'}}:{})}});});throw error;
+      await this.db.serial(async tx=>{const current=await lockRefund(tx,refund.id);if(current.status==='PROCESSING'&&!current.acceptedAt)await tx.refund.update({where:{id:refund.id},data:{channelState:this.code(error)==='REFUND_USER_ACCOUNT_ABNORMAL'?'REJECTED_USER_ACCOUNT':'UNKNOWN',failureCode:this.code(error)||'CHANNEL_UNKNOWN',...(this.code(error)==='REFUND_USER_ACCOUNT_ABNORMAL'?{channelEvidence:{refundId:refund.id,paymentId:tradeId(refund.payment),amount:refund.amount,totalAmount:tradeAmount(refund.payment),code:'USER_ACCOUNT_ABNORMAL',evidenceSource:'SIGNED_REQUEST_REJECTION'}}:{})}});});throw error;
     }
   }
   async syncRefund(refundId: string) {

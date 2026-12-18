@@ -1,3 +1,4 @@
+import {checkoutReadiness,orderDocuments} from '../maincar-orders/settings';
 import {Body,Controller,Get,Header,Inject,Param,Post,Query,Req,Res,UploadedFile,UseInterceptors} from '@nestjs/common';
 import {FileInterceptor} from '@nestjs/platform-express';
 import {streamFile} from '../files/storage';
@@ -172,7 +173,8 @@ export class MainCarController{
    if(!req)ensure(catalogState==='VISIBLE',404,'NOT_FOUND','商品不存在');
    const context=req&&catalogState==='VISIBLE'&&catalogSnapshot(row)?.termMonthlyFees?await readApplicationContext(tx):undefined;
    const check=catalogState==='VISIBLE'?await assessMainCarOffer(tx,row,context?.asOfDate):null;
-   const offer=offerDto(row,check?.available??false,!!req,check?.sourceReady??false,context);
+   const offer={...offerDto(row,check?.available??false,!!req,check?.sourceReady??false,context),
+    ...(!req&&catalogSnapshot(row)?.termMonthlyFees?{checkoutReadiness:checkoutReadiness(row.snapshot,(await orderDocuments(tx)).ready,!!check?.sourceReady)}:{})};
    const publishedTerms=(await publishedTermMap(tx,[row])).get(row.id);
    if(req)return {...offer,...(catalogState?{catalogState}:{}),...(publishedTerms?{publishedTerms}:{})};
    const snapshot=catalogSnapshot(row);

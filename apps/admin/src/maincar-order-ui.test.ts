@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
+import {mkdir} from 'node:fs/promises';
+import {build} from 'vite';
+import {chromium,expect} from '@playwright/test';
+import {fields} from './maincar-order-model.ts';
+
+test('运营后台 • 订单列表、预留、审核、指派交接及按实交起租在同一编号办理',async t=>{
+ const root=fileURLToPath(new URL('..',import.meta.url));
+ const result=await build({configFile:false,root,logLevel:'silent',define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api')},
+  build:{write:false,minify:false,target:'es2022'}});
+ const bundle=(Array.isArray(result)?result[0]:result) as {output:{fileName:string;code?:string;source?:string}[]};
+ const browser=await chromium.launch({headless:true}).catch((e:Error)=>{if(!e.message.includes("Executable doesn't exist"))throw e;return chromium.launch({channel:'chrome',headless:true});});
+ t.after(()=>browser.close());
+ const p=await browser.newPage({viewport:{width:1470,height:1000},serviceWorkers:'block'});p.setDefaultTimeout(5500);
+ const base='/api/admin/luxury/maincar-orders',id='MC20261217AABBCC0011223344';
+ const row:any={id,number:id,phase:'PENDING_REVIEW',revision:4,label:'待审核',next:'运营核对资料、车辆及保险',customer:{id:'person',name:'测试客户',mobile:'合成号码'},
+  vehicle:{id:'car',brand:'法拉利',model:'488 Spider',year:2018,city:'上海',mileageKm:12500},fees:{monthlyFen:3899900,depositFen:7799800,totalFen:11699700},
+  subscriptionMonths:3,createdAt:'2026-12-18T02:00:00Z',expiresAt:'2026-12-19T02:00:00Z',requestedStartDate:'2026-12-20',
+  checks:{profileHash:'b'.repeat(64),realName:true,transactions:false,noticeValid:true,qualified:true,documents:{},contactAddress:'合成测试地址',
+   drivingYears:6,credit:{authorized:true,version:2},insurance:{covered:true,policies:[{id:'test',policyType:'COMMERCIAL',insurerSnapshot:'测试承保机构',policyNumberSnapshot:'测试商业险',startAt:'2026-09-01',endAt:'2027-09-01'}]},
+   stock:{ownerName:'合成出租人',plateNumber:'测试车牌',available:true,issues:[],city:'上海',year:2018,mileageKm:12500}}};
+ const posted:{path:string;body:any}[]=[],errors:string[]=[];
+ p.on('pageerror',e=>errors.push(e.message));
+ p.on('dialog',d=>void d.accept());
+ await p.route('**/*',route=>{
+  const request=route.request(),url=new URL(request.url()),path=url.pathname;
+  const json=(data:unknown)=>route.fulfill({json:data});
+  if(url.origin!=='https://desk.invalid')return route.abort();
+  const asset=bundle.output.find(item=>item.fileName===(path==='/'?'index.html':path.slice(1)));
+  if(asset)return route.fulfill({body:asset.code||asset.source,contentType:path==='/'?'text/html':path.endsWith('.css')?'text/css':'application/javascript'});
+  if(request.method()==='POST'){
+   assert.equal(request.headers()['x-csrf-token'],'local-only');
+   const body=request.postDataJSON();posted.push({path,body});
+   if(path===base+'/'+id+'/review'){
+    if(body.decision==='NEEDS_INFO')Object.assign(row,{phase:'NEEDS_INFO',revision:5,label:'待补充资料',reason:body.reason});
+    else Object.assign(row,{phase:'PENDING_SIGNATURE',revision:7,label:'待签约',orderId:id,next:'合同准备中'});
+   }else if(path==='/api/admin/handover-tasks/task/assign')Object.assign(row,{phase:'HANDOVER',label:'待交车',delivery:{assignee:'交接甲'}});
+   else if(path==='/api/admin/handovers/handover/complete')Object.assign(row,{phase:'ACTIVE',label:'订阅中',next:'按实际交车时间起算'});
+   else throw Error('意外请求 '+path);
+   return json(row);
+  }
+  if(path==='/api/admin/auth/me')return json({user:{id:'operator',role:'ADMIN',permissions:['*'],username:'演练账号'},csrfToken:'local-only'});
+  if(path===base+'/settings')return json({revision:0,reviewHours:24,signingHours:24,ready:false,compatible:false});
+  if(path===base)return json({items:[row],total:1,page:1,pageSize:20});
+  if(path===base+'/'+id)return json(row);
+  if(path==='/api/admin/handover-tasks/assignees')return json({items:[{id:'staff',name:'交接甲',username:'test'}],total:1});
+  if(path.endsWith('customer-profile'))return route.fulfill({status:409,json:{error:{code:'QA',message:'测试资料暂不可读'}}});
+  return json({items:[],total:0,page:1,pageSize:20});
+ });
+ const btn=(name:string)=>p.getByRole('button',{name,exact:true});
+ const screen=async(name:string)=>{
+  if(process.env.ND_QA_SCREENSHOTS==='1'){
+   const dir=root+'/.runtime/maincar-screens';await mkdir(dir,{recursive:true});
+   await p.screenshot({path:dir+'/'+name+'.png'});
+  }
+ };
+ await p.goto('https://desk.invalid/#orders');
+ await p.getByRole('link',{name:'豪车主驾订阅',exact:true}).click();
+ await expect(p.getByRole('link',{name:id})).toBeVisible();
+ await btn('预留设置').click();await expect(btn('保存设置并关联当前须知')).toBeDisabled();
+ await btn('收起预留设置').click();await screen('list');
+ await p.getByRole('link',{name:'审核',exact:true}).click();
+ const state=p.locator('.mc-status');
+ await expect(state).toHaveText('待审核');
+ await expect(btn('审核通过并发起签约')).toBeDisabled();
+ assert.equal(posted.length,0);
+ await p.getByPlaceholder(/通过时留空/).fill('请补充驾驶证副页');
+ await btn('退回补充资料').click();
+ await expect(state).toHaveText('待补充资料');
+ assert.equal(posted[0].body.decision,'NEEDS_INFO');
+ Object.assign(row,{phase:'PENDING_REVIEW',revision:6,label:'待审核',reason:'',supplement:'已补交副页'});
+ row.checks.transactions=true;
+ await btn('重新核对').click();await expect(state).toHaveText('待审核');
+ await screen('review');
+ for(const [width,height] of [[1280,800],[950,760],[390,844]]){
+  await p.setViewportSize({width,height});
+  assert.equal(await p.locator('.mc-board').evaluate(el=>el.scrollWidth<=el.clientWidth+2),true,'订单详情横向溢出 '+width);
+ }
+ await p.setViewportSize({width:1470,height:1000});
+ await p.locator('.mc-board select').selectOption('GE750');
+ for(const check of await p.locator('.mc-check input').all())await check.check();
+ for(const [,label] of fields)await p.getByLabel(label,{exact:true}).fill('合成'+label);
+ await p.getByLabel('约定交付安排').fill('上海合成交付中心');
+ await btn('审核通过并发起签约').click();await expect(state).toHaveText('待签约');
+ assert.equal(posted[1].body.revision,6);assert.equal(posted[1].body.decision,'APPROVED');
+ Object.assign(row,{phase:'PENDING_ASSIGNMENT',label:'待安排交付',delivery:{taskId:'task',taskVersion:8}});
+ await btn('重新核对').click();await expect(state).toHaveText('待安排交付');
+ await p.getByLabel('交接人员',{exact:true}).selectOption('staff');await btn('指派交接').click();await expect(state).toHaveText('待交车');
+ Object.assign(row,{phase:'CONFIRM_START',label:'待起租确认',delivery:{actualAt:'2026-12-20T06:35:00Z',readingKm:12506,handoverId:'handover',revision:3}});
+ await btn('重新核对').click();await expect(state).toHaveText('待起租确认');await btn('确认起租').click();await expect(state).toHaveText('订阅中');
+ assert.equal(posted.length,4);assert.deepEqual(Object.keys(posted[3].body).sort(),['idempotencyKey','revision']);
+ assert.equal(posted[3].body.revision,3);assert.deepEqual(errors,[]);
+});

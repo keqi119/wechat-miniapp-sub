@@ -52,7 +52,10 @@ export async function evaluateBillAutoPublication(tx:any,bill:any,now:Date):Prom
   ensure(!sequence||sequence<=(last._max.sequence||0),409,'RETURN_FUTURE_BILL','车辆已交还，未来未履约月份须先结算，不可发布');
  }
  const publishOn=billAutoPublishOn(bill.dueDate);
- ensure(publishOn<=shanghaiDay(now),409,'BILL_AUTO_PUBLICATION_NOT_DUE','尚未到达约定自动发布日期');
+ const initial=publishOn>shanghaiDay(now)&&order.businessKind==='LUXURY_MAINCAR'&&order.status==='AWAITING_PAYMENT'&&
+  ((bill.type==='SUBSCRIPTION'&&bill.sequence===1)||(bill.type==='DEPOSIT'&&bill.sequence===0))&&
+  !!await tx.mainCarCheckout.findFirst({where:{id:order.id,orderId:order.id,phase:'APPROVED'}});
+ ensure(initial||publishOn<=shanghaiDay(now),409,'BILL_AUTO_PUBLICATION_NOT_DUE','尚未到达约定自动发布日期');
  return{publishOn};
 }
 
@@ -64,6 +67,12 @@ export async function publishBillAutomatically(db:Pick<Db,'serial'>,billId:strin
   const bill=await tx.bill.findUnique({where:{id:billId}});
   // Another scheduler or a cancellation may already have consumed the draft.
   if(!bill||bill.status!=='DRAFT')return{published:false};
+  return publishInitialBill(tx,bill,now);
+ });
+}
+// The caller must own the order lock and have read the current bill.
+export async function publishInitialBill(tx:any,bill:any,now:Date){
+  const billId=bill.id;
   const evaluation=await evaluateBillAutoPublication(tx,bill,now);
   const {readBillBalance}=await import('./bill-balance');
   const balance=await readBillBalance(tx,bill.id);
@@ -72,7 +81,6 @@ export async function publishBillAutomatically(db:Pick<Db,'serial'>,billId:strin
   await audit(tx,'billing-scheduler','AUTO_PUBLISH','bills',bill.id,{scheduledOn:evaluation.publishOn,dueDate:bill.dueDate.toISOString().slice(0,10),publishedAt:now.toISOString(),leadDays:3},'SYSTEM');
   await notify(tx,bill.customerId,'新账单待支付','请核对账单并主动支付。','bills',bill.id);
   return{published:true};
- });
 }
 
 export type AutomaticBillScan={scanned:number;published:number;blocked:number;failed:number};

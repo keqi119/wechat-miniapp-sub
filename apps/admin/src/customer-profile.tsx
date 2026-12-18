@@ -10,10 +10,10 @@ import './customer-profile.css';
 const fields=[['identityFront','身份证人像面'],['identityBack','身份证国徽面'],['drivingLicense','驾驶证']] as const;
 const missingNames:Record<string,string>={name:'姓名',mobile:'已验证手机号',drivingYears:'驾龄',identityFrontFileId:'身份证人像面',identityBackFileId:'身份证国徽面',drivingLicenseFileId:'驾驶证'};
 
-export function CustomerProfilePanel({resource,recordId,refreshKey,onQualificationSaved,disabled=false}:{resource:CustomerResource;recordId:string;refreshKey?:unknown;onQualificationSaved?:()=>void;disabled?:boolean}){
- return canReadCustomerProfile(api.session?.user.role)?<ReviewerProfile key={`${resource}:${recordId}:${api.session?.user.id}`} resource={resource} recordId={recordId} refreshKey={refreshKey} onQualificationSaved={onQualificationSaved} disabled={disabled}/>:null;
+export function CustomerProfilePanel({resource,recordId,refreshKey,onQualificationSaved,disabled=false,inspectOnly=false}:{resource:CustomerResource;recordId:string;refreshKey?:unknown;onQualificationSaved?:()=>void;disabled?:boolean;inspectOnly?:boolean}){
+ return canReadCustomerProfile(api.session?.user.role)?<ReviewerProfile key={`${resource}:${recordId}:${api.session?.user.id}`} resource={resource} recordId={recordId} refreshKey={refreshKey} onQualificationSaved={onQualificationSaved} disabled={disabled} inspectOnly={inspectOnly}/>:null;
 }
-function ReviewerProfile({resource,recordId,refreshKey,onQualificationSaved,disabled=false}:{resource:CustomerResource;recordId:string;refreshKey?:unknown;onQualificationSaved?:()=>void;disabled?:boolean}){
+function ReviewerProfile({resource,recordId,refreshKey,onQualificationSaved,disabled=false,inspectOnly=false}:{resource:CustomerResource;recordId:string;refreshKey?:unknown;onQualificationSaved?:()=>void;disabled?:boolean;inspectOnly?:boolean}){
  const session=api.session,[refresh,setRefresh]=useState(0),[result,setResult]=useState<{session:Session|null;path:string;data:CustomerDossier}>(),[error,setError]=useState<unknown>(),[loading,setLoading]=useState(true),[profileChanged,setProfileChanged]=useState(false),[previewGeneration,setPreviewGeneration]=useState(0);
  const previousHash=useRef<string|undefined>(undefined);
  const path=`/admin/${resource}/${encodeURIComponent(recordId)}/customer-profile`;
@@ -46,7 +46,7 @@ function ReviewerProfile({resource,recordId,refreshKey,onQualificationSaved,disa
    {data.files.current.legacy.length?<section className="customer-legacy-files"><h5>未分类历史附件</h5><p>这些附件没有可信证件分类，不能按排列顺序认定为身份证或驾驶证。</p><div className="customer-document-grid">{data.files.current.legacy.map((file,index)=><PrivateDocument key={`${previewGeneration}:${file.id}`} resource={resource} recordId={recordId} file={file} label={`未分类历史附件 ${index+1}`}/>)}</div></section>:null}
    {current.readiness.missingFields.length?<p className="customer-evidence-notice">当前待补齐：{current.readiness.missingFields.map(field=>missingNames[field]||'其他资料').join('、')}</p>:null}
    {current.readiness.blockers.length?<div className="customer-evidence-notice"><h5>当前资料待处理事项</h5>{current.readiness.blockers.map((block,index)=><ProseText key={`${block.code}-${index}`} text={block.message}/>)}</div>:null}
-   {evidence?<CustomerQualificationFromProfile key={evidence.profileHash} customerId={data.customerId} evidence={evidence} after={retry} onCommitted={onQualificationSaved} disabled={disabled||loading||!!error} refreshKey={data}/>:<p className="customer-evidence-source">补齐明确分类的证件后，可沿用已上传证件提交人工资格资料。</p>}
+   {inspectOnly?null:evidence?<CustomerQualificationFromProfile key={evidence.profileHash} customerId={data.customerId} evidence={evidence} after={retry} onCommitted={onQualificationSaved} disabled={disabled||loading||!!error} refreshKey={data}/>:<p className="customer-evidence-source">补齐明确分类的证件后，可沿用已上传证件提交人工资格资料。</p>}
   </section>
  </div>;
 }

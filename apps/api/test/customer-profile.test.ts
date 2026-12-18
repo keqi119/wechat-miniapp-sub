@@ -13,6 +13,7 @@ const encryptionKey=Buffer.alloc(32,23).toString('base64');
 async function profileModule(){const m:any=await import('../src/customers/profile').catch(()=>({}));assert.equal(typeof m.captureCustomerProfileSnapshot,'function','profile snapshot implementation is required');return m;}
 function fixture(){
  const customer:any={id:'customer',name:'合成客户',mobile:'13900000001',drivingYears:2,profile:{fileIds:['legacy']},legalIdentityFileId:null};
+ const plan={id:'plan',vehicleId:'vehicle',active:true,productVersionId:'current',productVersion:{id:'current',businessKind:'STANDARD_SUBSCRIPTION'}};
  const files:any[]=['front','back','license','legacy'].map((id,i)=>({id,customerId:customer.id,name:id+'.png',purpose:'identity',mimeType:'image/png',size:10,sha256:String(i+1).repeat(64),storagePath:'private-synthetic'}));
  let account:any=null;const commands:any[]=[],audits:any[]=[],applications:any[]=[],locks:string[]=[];
  const tx:any={
@@ -23,15 +24,18 @@ function fixture(){
   storedFile:{findMany:async({where}:any)=>files.filter(f=>(!where?.id?.in||where.id.in.includes(f.id))&&(!where.customerId||where.customerId===f.customerId)),findUnique:async({where}:any)=>files.find(f=>f.id===where.id),count:async({where}:any)=>files.filter(f=>where.id.in.includes(f.id)&&f.customerId===where.customerId).length},
   archiveCommand:{findUnique:async({where}:any)=>commands.find(c=>Object.entries(where.actorId_resourceId_action_key).every(([k,v])=>c[k]===v)),create:async({data}:any)=>{commands.push(data);return data;}},
   auditLog:{create:async({data}:any)=>{audits.push(data);return data;},findFirst:async({where}:any)=>audits.find(a=>a.resourceId===where.resourceId&&a.action===where.action&&a.data.idempotencyKey===where.data.equals)},notification:{create:async({data}:any)=>data},
-  vehicle:{findUnique:async()=>({id:'vehicle',status:'PUBLISHED'})},subscriptionPlan:{findFirst:async()=>({id:'plan',vehicleId:'vehicle'})},
+  vehicle:{findUnique:async()=>({id:'vehicle',status:'PUBLISHED',catalogPublished:true})},
+  vehicleOperationalRestriction:{count:async()=>0},luxuryPackageVersion:{findMany:async()=>[]},
+  subscriptionPlan:{findFirst:async()=>plan},
   legalDocument:{findFirst:async({where}:any)=>({id:where.type,type:where.type,version:1,status:'PUBLISHED',confirmedAt:new Date()})},customerConsent:{count:async()=>1,createMany:async()=>({count:1}),findMany:async()=>[]},
-  application:{findUnique:async({where}:any)=>where.id?applications.find(a=>a.id===where.id):applications.find(a=>a.idempotencyKey===where.customerId_idempotencyKey.idempotencyKey),count:async()=>0,create:async({data}:any)=>{const app={id:'application',status:'SUBMITTED',revision:0,...data};applications.push(app);return app;},findFirst:async({where}:any)=>applications.find(a=>a.id===where.id&&(!where.customerId||a.customerId===where.customerId)),update:async({where,data}:any)=>{const index=applications.findIndex(a=>a.id===where.id);applications[index]={...applications[index],...data};return applications[index];}},
+  application:{findMany:async()=>applications,findUnique:async({where}:any)=>where.id?applications.find(a=>a.id===where.id):applications.find(a=>a.idempotencyKey===where.customerId_idempotencyKey.idempotencyKey),count:async()=>0,create:async({data}:any)=>{const app={id:'application',status:'SUBMITTED',revision:0,subscriptionPlan:plan,...data};applications.push(app);return app;},findFirst:async({where}:any)=>applications.find(a=>a.id===where.id&&(!where.customerId||a.customerId===where.customerId)),update:async({where,data}:any)=>{const index=applications.findIndex(a=>a.id===where.id);applications[index]={...applications[index],...data};return applications[index];}},
   order:{findUnique:async()=>null},adminUser:{findUnique:async({where}:any)=>({id:where.id,role:where.id==='finance'?'FINANCE':'OPERATIONS',active:true,authVersion:1})},customerQualificationVersion:{findFirst:async()=>null}
  };
  const db:any={...tx,serial:(fn:any)=>fn(tx)};
  const complete=()=>{customer.profile={...customer.profile,revision:1,identityFrontFileId:'front',identityBackFileId:'back',drivingLicenseFileId:'license'};process.env.ESIGN_IDENTITY_ENCRYPTION_KEY=encryptionKey;const cipher=encryptIdentity({name:customer.name,idCardNo:'110101199001010000'},customer.id,encryptionKey);account={customerId:customer.id,identityCiphertext:cipher,verifiedIdentityHash:createHash('sha256').update(cipher).digest('hex'),identityVersion:1,realNameStatus:'VERIFIED',registrationStatus:'REGISTERED',providerCustomerId:'provider',verifiedSerialNo:'serial',verificationTransactionNo:'transaction',verificationSource:'QUERY',verifiedAt:new Date()};};
  return{db,tx,customer,files,applications,commands,audits,locks,complete,setAccount:(value:any)=>account=value};
 }
+const fromStandardApp=(f:ReturnType<typeof fixture>)=>({customer:f.customer,session:{appId:'test-standard',customerId:f.customer.id},miniappAppId:'test-standard'});
 const submission=()=>({vehicleId:'vehicle',subscriptionPlanId:'plan',profile:{name:'伪造客户端姓名',fileIds:[]},consents:[{documentId:'application',version:1}],idempotencyKey:randomUUID()});
 
 test('profile read preserves unclassified legacy files and does not satisfy typed document slots',async()=>{
@@ -54,17 +58,17 @@ test('profile typed slots reject another customer, wrong purpose and duplicated 
 });
 
 test('actual submit refuses incomplete current profile even when client supplied a name',async()=>{
- const old=process.env.NEW_ORDER_CONTRACT_MODE;process.env.NEW_ORDER_CONTRACT_MODE='ESIGN';try{const f=fixture();await assert.rejects(new ApplicationsController(f.db).submit(submission(),{customer:f.customer}),error('CUSTOMER_PROFILE_REQUIRED'));assert.equal(f.applications.length,0);}finally{if(old===undefined)delete process.env.NEW_ORDER_CONTRACT_MODE;else process.env.NEW_ORDER_CONTRACT_MODE=old;}
+ const old=process.env.NEW_ORDER_CONTRACT_MODE;process.env.NEW_ORDER_CONTRACT_MODE='ESIGN';try{const f=fixture();await assert.rejects(new ApplicationsController(f.db).submit(submission(),fromStandardApp(f)),error('CUSTOMER_PROFILE_REQUIRED'));assert.equal(f.applications.length,0);}finally{if(old===undefined)delete process.env.NEW_ORDER_CONTRACT_MODE;else process.env.NEW_ORDER_CONTRACT_MODE=old;}
 });
 
 test('actual submit refuses a complete profile with no trusted realname result',async()=>{
- const old=process.env.NEW_ORDER_CONTRACT_MODE;process.env.NEW_ORDER_CONTRACT_MODE='ESIGN';try{const f=fixture();f.complete();f.setAccount(null);await assert.rejects(new ApplicationsController(f.db).submit(submission(),{customer:f.customer}),error('IDENTITY_REQUIRED'));assert.equal(f.applications.length,0);}finally{if(old===undefined)delete process.env.NEW_ORDER_CONTRACT_MODE;else process.env.NEW_ORDER_CONTRACT_MODE=old;}
+ const old=process.env.NEW_ORDER_CONTRACT_MODE;process.env.NEW_ORDER_CONTRACT_MODE='ESIGN';try{const f=fixture();f.complete();f.setAccount(null);await assert.rejects(new ApplicationsController(f.db).submit(submission(),fromStandardApp(f)),error('IDENTITY_REQUIRED'));assert.equal(f.applications.length,0);}finally{if(old===undefined)delete process.env.NEW_ORDER_CONTRACT_MODE;else process.env.NEW_ORDER_CONTRACT_MODE=old;}
 });
 
 test('actual submit freezes server profile and replays original application after current profile changes',async()=>{
- const old=process.env.NEW_ORDER_CONTRACT_MODE;process.env.NEW_ORDER_CONTRACT_MODE='ESIGN';try{const f=fixture();f.complete();const body=submission(),controller=new ApplicationsController(f.db),result:any=await controller.submit(body,{customer:f.customer});
+ const old=process.env.NEW_ORDER_CONTRACT_MODE;process.env.NEW_ORDER_CONTRACT_MODE='ESIGN';try{const f=fixture();f.complete();const body=submission(),controller=new ApplicationsController(f.db),result:any=await controller.submit(body,fromStandardApp(f));
  assert.equal(result.profile.name,'合成客户');const snap=f.applications[0].profile.customerProfileSnapshot;assert.equal(snap.captureStage,'APPLICATION_SUBMISSION');assert.equal(snap.identity.provider,'FADADA');assert.deepEqual(snap.documents.identityFront,{id:'front',sha256:f.files[0].sha256});assert.ok(f.locks.some(s=>s.includes('Customer')));assert.ok(f.locks.some(s=>s.includes('ESignAccount')));
- f.customer.name='之后修改';assert.deepEqual(await controller.submit(body,{customer:f.customer}),result);assert.equal(f.applications[0].profile.customerProfileSnapshot.name,'合成客户');
+ f.customer.name='之后修改';assert.deepEqual(await controller.submit(body,fromStandardApp(f)),result);assert.equal(f.applications[0].profile.customerProfileSnapshot.name,'合成客户');
  }finally{if(old===undefined)delete process.env.NEW_ORDER_CONTRACT_MODE;else process.env.NEW_ORDER_CONTRACT_MODE=old;}
 });
 
@@ -100,7 +104,7 @@ test('profile changes have an explicit path to amend the same awaiting applicati
 
 test('existing confirmed order retry never captures new customer facts',async()=>{
  const f=fixture(),order={id:'order',applicationId:'application',status:'ACTIVE',contractMode:'OFFLINE',createdAt:new Date()},commercialHash='a'.repeat(64);f.applications.push({id:'application',customerId:f.customer.id,status:'FINAL_PLAN_CONFIRMED',revision:1,profile:{},order,finalPlans:[{commercialHash}]});
- const result=await new ApplicationsController(f.db).confirm('application',{revision:1,commercialHash},{customer:f.customer});assert.equal(result.id,order.id);assert.ok(!f.locks.some(s=>s.includes('ESignAccount')));assert.equal(f.applications[0].profile.customerProfileSnapshot,undefined);
+ const result=await new ApplicationsController(f.db).confirm('application',{revision:1,commercialHash},fromStandardApp(f));assert.equal(result.id,order.id);assert.ok(!f.locks.some(s=>s.includes('ESignAccount')));assert.equal(f.applications[0].profile.customerProfileSnapshot,undefined);
 });
 
 test('generic finance detail strips new identity and document snapshots recursively',async()=>{
@@ -153,7 +157,7 @@ test('manual policy submits classified documents without provider evidence and f
  try{const f=fixture();f.complete();f.setAccount(null);allowPersistedIdentityRead(f);
  const profile=await new CustomerController(f.db).getProfile({customer:f.customer});
  assert.equal(profile.readiness.identityPolicy,'MANUAL_REVIEW');assert.equal(profile.readiness.realNameVerified,false);assert.equal(profile.readiness.readyForApplication,true);
- const app:any=await new ApplicationsController(f.db).submit(submission(),{customer:f.customer}),snapshot=app.profile.customerProfileSnapshot;
+ const app:any=await new ApplicationsController(f.db).submit(submission(),fromStandardApp(f)),snapshot=app.profile.customerProfileSnapshot;
  assert.equal(app.status,'SUBMITTED');assert.equal(snapshot.version,2);assert.equal(snapshot.identityPolicy,'MANUAL_REVIEW');assert.equal(snapshot.identity,null);
  assert.equal(snapshot.documents.identityFront.id,'front');assert.equal(f.applications.length,1);
  await assert.rejects(requireCurrentQualification(f.tx,f.customer.id),error('CUSTOMER_QUALIFICATION_REQUIRED'));

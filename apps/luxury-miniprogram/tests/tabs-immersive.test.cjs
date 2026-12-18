@@ -43,7 +43,7 @@ test('个人页登录状态变化清空资料，主驾、抽卡、订单、账�
  const {page,visited}=tab('mine',{}, {getContext:()=>({authenticated:signedIn,profile:{name:'示例昵称',mobile:'1'+'3'.repeat(10),privateValue:'unrelated'}})});
  page.onShow();assert.equal(page.data.profile.name,'示例昵称');
  assert.equal(page.data.profile.mobile,'133****3333');assert.equal(page.data.profile.privateValue,undefined);
- const routes={openProfile:'profile/index',openMainCar:'maincar-progress/index',openBlindBox:'blind-box-progress/index',
+ const routes={openProfile:'profile/index',openMainCar:'direct/order/index',openBlindBox:'blind-box-progress/index',
   openProgress:'luxury-progress/index',openOrders:'records/index?type=orders',openContracts:'records/index?type=contracts',
   openBills:'records/index?type=bills',openPoints:'points/index',openSettings:'settings/index'};
  for(const [action,url] of Object.entries(routes)){

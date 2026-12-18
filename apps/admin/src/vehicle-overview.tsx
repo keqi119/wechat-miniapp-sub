@@ -28,7 +28,7 @@ export function VehicleOverview({vehicle,profile,action,notice,onSectionChange}:
     ['VIN',text(vehicle.vin)],['品牌 / 车型',[vehicle.brand,vehicle.model].filter(value=>typeof value==='string'&&value).join(' / ')||'未登记'],
     ['车型年款',text(vehicle.modelYear??model?.modelYear)],['上牌年份',text(vehicle.registrationYear??vehicle.year)],
     ...profile?[
-     ['车辆所有人（登记证）',text(profile.registeredOwnerName)],['首次登记日期',text(profile.firstRegistrationDate)],['发动机号',text(profile.engineNumber)],['车身颜色',text(profile.bodyColor)],['下次年检日期',text(profile.nextInspectionDate)],
+     ['车辆所有人（登记证）',text(profile.registeredOwnerName)],['首次登记日期',text(profile.firstRegistrationDate)],['发动机号',text(profile.engineNumber)],['车身颜色',text(profile.bodyColor)],['内饰颜色',text(profile.interiorColor)],['下次年检日期',text(profile.nextInspectionDate)],
     ] as [string,ReactNode][]:[],
    ])}</section>
    <section className="vehicle-overview-group" data-vehicle-fact-card><h2>电池与使用</h2>{facts([

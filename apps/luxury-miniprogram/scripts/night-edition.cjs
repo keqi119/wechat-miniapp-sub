@@ -84,13 +84,14 @@ function nightTemplate(s,name){
   s=replaceOnce(s,'<view class="eyebrow">{{type === \'addons\' ? \'订阅加购\' : \'我的记录\'}}</view>','');
   s=replaceOnce(s,'<view class="title">{{title}}</view>',`<view class="record-lead {{items.length || type === 'addons' || usage || swap ? 'compact' : ''}}">
     ${head("{{type === 'contracts' ? '/assets/drive/stitch.jpg' : type === 'bills' ? '/assets/drive/cabin.jpg' : '/assets/drive/pass.jpg'}}")}
+    <button wx:if="{{type === 'orders'}}" class="signing-link" bindtap="directOrders"><text>主驾订单 · 审核与交付</text><text aria-hidden="true">↗</text></button>
     <button wx:if="{{type === 'contracts'}}" class="signing-link" bindtap="openElectronicContracts"><text>电子合同 · 签署与历史</text><text aria-hidden="true">↗</text></button>
   </view>`);
   s=replaceOnce(s,`<view class="section-title">暂无{{title}}</view>
     <view class="muted">相关业务发生后，记录会出现在这里。</view>
     <button class="secondary" bindtap="openMine">返回我的</button>`,`<view class="ledger-empty">
-      <view class="ledger-title">{{type === 'orders' ? '暂无订阅与订单' : type === 'contracts' ? '暂无合同文件' : type === 'bills' ? '暂无账单' : '暂无' + title}}</view>
-      <view class="muted">{{type === 'orders' ? '订阅确认后，可在这里查看订单和交车安排。' : type === 'contracts' ? '合同归档后可在这里查看。待签文件请前往电子合同。' : type === 'bills' ? '出账后，可在这里核对费用和付款状态。' : '有新记录时，会显示在这里。'}}</view>
+      <view class="ledger-title">{{type === 'orders' ? '暂无生效订阅记录' : type === 'contracts' ? '暂无合同文件' : type === 'bills' ? '暂无账单' : '暂无' + title}}</view>
+      <view class="muted">{{type === 'orders' ? '待审核、补件和签约进度请在「主驾订单」查看。' : type === 'contracts' ? '合同归档后可在这里查看。待签文件请前往电子合同。' : type === 'bills' ? '出账后，可在这里核对费用和付款状态。' : '有新记录时，会显示在这里。'}}</view>
       <button class="secondary" bindtap="openMine">返回我的</button>
     </view>`);
  }
@@ -125,14 +126,42 @@ function nightStyles(source,name){
  const extra=['profile','records'].includes(name)?fs.readFileSync(path.join(__dirname,'night-'+name+'.wxss'),'utf8'):'';
  return css+'\n'+extra;
 }
+// The three subscriptions share history templates. Only the luxury bundle
+// routes a direct order's first two receivables to the joint payment screen.
+function directNavigation(source,name){
+ let s=source.replace(/\r\n/g,'\n');
+ const orderId=/^MC[0-9]{8}[A-F0-9]{16}$/;
+ if(name==='records'){
+  return replaceOnce(s,'  openRecord(e) {',`  directOrders(){go('/pages/direct/order/index');},
+  openRecord(e) {
+    const key=e.currentTarget.dataset.id;
+    if(this.data.type==='orders'&&${orderId}.test(key))return go('/pages/direct/order/index?id='+encodeURIComponent(key));`);
+ }
+ if(name==='record'){
+  const predicate=`function directInitial(row){
+  return ${orderId}.test(row.orderId)&&((row.billType==='SUBSCRIPTION'&&row.sequence===1)||(row.billType==='DEPOSIT'&&row.sequence===0));
+}
+`;
+  s=replaceOnce(s,"if(this.data.type==='bills')record.billDetails=billDetails(record);",`if(this.data.type==='bills'){
+        record.billDetails=billDetails(record);
+        if(directInitial(record))record.actions=(record.actions||[]).map(a=>a.id==='pay'?{...a,label:'首期合计支付'}:a);
+      }`);
+  return predicate+replaceOnce(s,'    if(!same()){clear();return;}\n    this.setData({ busy: true, message: \'\' });',`    if(!same()){clear();return;}
+    if(action.id==='pay'&&recordType==='bills'&&directInitial(this.data.record))
+      return go('/pages/direct/order/index?id='+encodeURIComponent(this.data.record.orderId));
+    this.setData({ busy: true, message: '' });`);
+ }
+ return s;
+}
 function applyNight(root,pages){
  const apply=(file,fn)=>{const f=path.join(root,file);fs.writeFileSync(f,fn(fs.readFileSync(f,'utf8')))};
  apply('app.wxss',s=>nightStyles(s,'app')+fs.readFileSync(path.join(__dirname,'night-shared.wxss'),'utf8'));
  for(const name of pages){
   const file='pages/'+name+'/index.';
+  if(['record','records'].includes(name))apply(file+'js',s=>directNavigation(s,name));
   if(name==='profile')apply(file+'js',profileController);
   apply(file+'wxss',s=>nightStyles(s,name));
   apply(file+'wxml',s=>nightTemplate(s,name));
  }
 }
-module.exports={applyNight,nightStyles,nightTemplate,configureGallery,omitSourcePlate,profileController};
+module.exports={directNavigation,applyNight,nightStyles,nightTemplate,configureGallery,omitSourcePlate,profileController};

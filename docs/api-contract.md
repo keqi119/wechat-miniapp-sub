@@ -1458,3 +1458,25 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - `GET /public/luxury/maincar-offers` 和对应单项响应可含独立的 `album`，只下发线上版。内置图在小程序包内，上传图为 `GET /public/luxury/album-images/:imageId`，只有当前已发布商品引用的已发布图片可读取。图册不改变定价、库存、车况或签约快照。
 - `POST /admin/luxury/application-notices/drafts` 仅接收 `idempotencyKey`，要求豪车读取及法务文书写权限。分别登记或复用 `luxury-application` 与 `luxury-credit-verification`，返回 `items`。该命令不会发布，逐份使用现有文书启用流程核对正文摘要和活动版本。
 - `GET /public/legal/:type` 按上述类型读取已确认的有效版本。新豪车申请只接受专用申请须知，信用核验须另行授权。后台核验对豪车返回 `depositPolicy=CONTRACT_FIXED, depositMultiplier=null`。申请提交、授权和审核均校验原有归属及版本。历史申请按保存的文书引用核对，不更改已签约内容。普通电车继续使用原文书及押金规则。
+
+## 1.5.1 主驾直接下单与首期交接
+
+仅适用于豪车主驾直订单。所有路径均相对 /api，金额为整数分，业务日按上海时区解释。既有申请、签约快照、电车及抽卡保留原接口。公开主驾目录的旧版申请标识不能用于判断直订是否开放，直订须检查 checkoutMode、checkoutReadiness 和所选日期的实车复核结果。
+
+### 客户接口
+
+路径前缀为 /customer/luxury/maincar-orders。使用豪车小程序身份及当前客户会话，服务端从会话取归属。写操作须有 idempotencyKey。除首期支付外，写操作带当前 revision，创建为 0。重复提交同一请求返回原结果，版本冲突时重新读取并核对，不能换键盲重试。
+
+- GET /vehicles 传 offerVersionId、offerSnapshotHash、requestedStartDate 和 subscriptionMonths（3、6、12）。查询实际年款、内外色、实拍、里程及交付条件，仅列完整首月可用且授权、保险、车况等合格的候选。一次查询不形成占用。首次启用可选有合格档期的当日或之后日期，恢复与换用沿用各自提前量。
+- POST 根路径携带同一组选择、vehicleId、selectionHash、consents 中唯一的当前主驾须知、ownerSharing 的 accepted、lessorHash、noticeHash 和独立的 credit 选择（documentId、version、decision）。服务端重算档位、车源和文书，事务内创建业务订单、冻结费用与首月占用。费用含月费、履约保证金与合计。返回的 MC 业务订单号贯穿后续流程。
+- GET 根路径与 GET /:id 分别返回本人订单列表和详情。POST /:id/cancel 取消，POST /:id/resubmit 带 note 在原单补件，POST /:id/credit 带 credit 单独记录 ACCEPT、DECLINE 或 WITHDRAW。退补不会增加预留时长。拒绝、取消和超时按状态释放，已签、已付及外部签署结果未决的占用不得直接删除。
+- POST /:id/initial-payment 传 idempotencyKey 和 totalFen。须核验合同归档、两项首期账单及金额后拉起一次微信支付。验签和到账核对后按账单分别记账，关联同一笔渠道交易。金额异常进入核对，重复通知不重复入账。退款以原渠道交易和各自可退余额校验。
+
+### 运营接口及状态
+
+路径前缀为 /admin/luxury/maincar-orders。沿用后台会话、当前岗位及写入保护，按动作复核权限并记录审计。
+
+- GET 根路径与 GET /:id 分别读取订单列表和审核详情。POST /:id/review 带 revision、idempotencyKey。NEEDS_INFO 和 REJECTED 必填 reason。APPROVED 需提供实名、驾驶和保险核对结果、经单独授权的信用档位、profileHash、qualificationRevision、必要的资格材料、客户地址、交接安排和披露。重新核对客户、授权、档期、商品、交易开关与合同条件，信用核验不改变保证金。
+- GET /settings 读取当前预留配置与文书匹配结果。管理员 POST /settings 传 revision、idempotencyKey、reviewHours、signingHours、noticeId、noticeHash。两个时长分别为 1 至 720 的整数小时，初始均为 24。下单时快照化。只有已发布且确认的当前文书可以绑定，旧版不预留须知不可复用。保存配置并不启用交易。
+- 审核通过后同号创建履约记录并排队发起签约，自动重试可恢复的错误。签约预留过期要先核实签署状态。合同齐签核验归档后自动生成首月费与保证金应收，两项核清且满足交付条件后自动建待指派任务。
+- POST /admin/handover-tasks/:id/assign 使用任务版本作为 revision，传 assigneeId、note 和 idempotencyKey。受派人员在 Handover Field 采集现场证据。客户确认交接后 POST /admin/handovers/:id/complete 使用交接记录 revision 与 idempotencyKey。起租、时长、里程及权益以已确认的实际交接时点为准，保留后台确认时间以供审计。

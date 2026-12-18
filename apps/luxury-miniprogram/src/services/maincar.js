@@ -86,6 +86,7 @@ function displayName(model){
 function offerView(row, apiBase) {
   const {album:source,...terms}=snapshot(row);
   ready(row.applicationReadiness);ready(row.orderReadiness);
+  if(row.checkoutMode==='MAINCAR_ORDER_V1'&&row.checkoutReadiness!==undefined)ready(row.checkoutReadiness);
   check(row.status==='PUBLISHED' && row.id===row.offerVersionId && revision(row.revision) && row.canApply===row.applicationReadiness.ready);
   const covers=row.sceneModelCoverImages;
   const sceneModelCards=(terms.sceneModels||[]).map(model=>{
@@ -108,7 +109,9 @@ function offerView(row, apiBase) {
   const breachText='经核实违约事实并履行合同约定的程序，认定构成严重违约的，按合同载明的金额一次性扣收全部履约保证金，不予返还。同一损失或同一未履行部分不重复收取。';
   const monthlyApplication=terms.segmented&&terms.termPrices.length===3&&row.applicationBillingPolicy===monthlyPolicy;
   const termPrices=displayPrices(row,terms),lowest=termPrices[termPrices.length-1];
-  return {...terms,termPrices,hasPriceRange:termPrices.length>1,lowestFeeFen:lowest?.monthlyFeeAmount??terms.monthlyFeeAmount,lowestMonthlyFeeText:lowest?.monthlyFeeText??terms.monthlyFeeText,title,breachText,modelText:first.brand+' '+label,sceneScopeText,...(album?{album}:{}),monthlyApplication,firstUseDateCheck:monthlyApplication&&row.firstUseDateCheck===true,applicationReadiness:customerReadiness(row.applicationReadiness),orderReadiness:customerReadiness(row.orderReadiness),
+  return {...terms,termPrices,hasPriceRange:termPrices.length>1,lowestFeeFen:lowest?.monthlyFeeAmount??terms.monthlyFeeAmount,lowestMonthlyFeeText:lowest?.monthlyFeeText??terms.monthlyFeeText,title,breachText,modelText:first.brand+' '+label,sceneScopeText,...(album?{album}:{}),monthlyApplication,directOrder:monthlyApplication&&row.checkoutMode==='MAINCAR_ORDER_V1',
+    selectionOnly:monthlyApplication&&row.checkoutMode==='MAINCAR_ORDER_V1'&&row.checkoutReadiness?.ready!==true,
+    checkoutBlockers:row.checkoutReadiness?.blockers||[{code:'CHECK',message:'请在选车页查看当前订阅条件。'}],firstUseDateCheck:monthlyApplication&&row.firstUseDateCheck===true,applicationReadiness:customerReadiness(row.applicationReadiness),orderReadiness:customerReadiness(row.orderReadiness),
     coverImageUrl:catalogCoverUrl(row.coverImageUrl,apiBase),sceneDailyRentText:row.sceneDailyRentFen==null?'':money(row.sceneDailyRentFen),sceneModelCards};
 }
 function requestView(row) {

@@ -1,0 +1,21 @@
+@import "../layout.wxss";
+.choices {display:flex;gap:10rpx;margin:24rpx 0}
+.folio .tile {min-width:0;flex:1;display:flex;flex-direction:column;border:1rpx solid #40454a;padding:22rpx 2rpx;border-radius:10rpx;color:#d6d8d9;background:#111316}
+.folio .tile.on {border-color:#f0f1f2;color:white;background:#24272a}
+.day {padding:25rpx 0;margin-bottom:18rpx;border-bottom:1rpx solid #383a3c}
+.top {margin-top:30rpx}
+.car {border:1rpx solid #393b3d;border-radius:10rpx;margin:0 0 26rpx;overflow:hidden}
+.picked {border-color:#f1f2f2;background:#121417}
+.specs {padding:15rpx 26rpx 24rpx}
+.mark {font-size:max(13px,26rpx);color:#d4c0a4}
+.ack {display:flex;align-items:flex-start;gap:4rpx;margin-left:-16rpx;margin-top:18rpx}
+.folio .tick {width:44px;flex-shrink:0}
+.tick text {width:19px;height:19px;line-height:19px;border:1px solid #999;border-radius:50%;font-size:13px}
+.tick .marked {color:#111;background:#eee;border-color:#eee}
+.folio .document {flex:1;text-align:left;display:block;padding:10px 0;font-size:max(14px,27rpx)}
+.document text,.credit {color:#dcc8af}
+.full {white-space:pre-wrap;margin:14rpx 0;padding:22rpx;background:#151719}
+.folio .credit {border-top:1rpx solid #36383a;margin-top:20rpx;padding-top:26rpx;width:100%}
+.dock {position:fixed;left:0;right:0;bottom:0;background:#0b0d0f;border-top:1rpx solid #2c3033;z-index:2;display:flex;align-items:center;justify-content:space-between;padding:22rpx 40rpx calc(env(safe-area-inset-bottom) + 22rpx);gap:16rpx}
+.sum {display:flex;flex-direction:column;min-width:0}
+.dock .solid {width:42%;margin:0}

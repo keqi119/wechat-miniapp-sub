@@ -53,6 +53,7 @@ async function checkFiles(tx:any,ids:string[],customerId:string,fieldTaskId?:str
 export async function createHandoverRecord(tx:any,input:any,actorId:string,fieldTaskId?:string) {
  const order=await tx.order.findUnique({where:{id:input.orderId}});ensure(order,404,'NOT_FOUND','订单不存在');
  await guardHandoverOrder(tx,order,input.type,input.readingKm,true);
+ if(input.type==='DELIVERY')await(await import('../maincar-orders/delivery')).directFieldEvidence(tx,order,fieldTaskId,new Date(input.actualAt));
  const segment=isSegmentedOrder(order)?await currentSegment(tx,order.id,input.type):null;
  if(isSegmentedOrder(order))ensure(segment,409,'SEGMENT_HANDOVER_REQUIRED','须先确认本次启用或在用车辆');
  ensure(!await tx.handover.count({where:{orderId:order.id,type:input.type,...(segment?{luxurySegmentId:segment.id}:{}),status:{not:'SUPERSEDED'}}}),409,'HANDOVER_EXISTS','已有进行中的交接单');
@@ -69,6 +70,7 @@ export async function reviseHandoverRecord(tx:any,id:string,input:any,actorId:st
  const old=await tx.handover.findUnique({where:{id},include:{order:true}});ensure(old?.status==='OBJECTION_SUBMITTED',409,'STATE_CONFLICT','仅异议交接单可修订');
  await assertNotAssetFiles(tx,handoverFileIds(old));
  const sceneRevision=old.changeId&&old.executionMode==='ELECTRONIC'&&(await tx.orderChange.findUnique({where:{id:old.changeId},select:{kind:true}}))?.kind==='LUXURY_SCENE';
+ if(old.type==='DELIVERY')await(await import('../maincar-orders/delivery')).directFieldEvidence(tx,old.order,requiredFieldTaskId,new Date(input.actualAt));
  const swapRevision=old.changeId&&old.executionMode==='OFFLINE'?await offlineSwapRevisionFacts(tx,old,input,requiredFieldTaskId):sceneRevision?await electronicSceneRevisionFacts(tx,old,input,requiredFieldTaskId):null;
  if(!swapRevision){if(old.changeId)await guardSwapHandover(tx,{...old,...input,actualAt:new Date(input.actualAt)});else await guardHandoverOrder(tx,old.order,old.type,input.readingKm,true);}
  await checkFiles(tx,input.fileIds,old.customerId,requiredFieldTaskId);

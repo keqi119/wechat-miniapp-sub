@@ -36,7 +36,7 @@ export async function requireCurrentRisk(tx:any,applicationId:string,planRevisio
  return{reviewId:r.id,applicationId,customerId:app.customerId,qualificationId:q.id,qualificationRevision:q.revision,planId:plan.id,planRevision,commercialHash:plan.commercialHash,creditConsentId:consent.id,creditVerificationId:verification.id,reviewedAt:r.reviewedAt};
 }
 export class RiskReviewService {
- async assess(tx:any,ctx:ReviewActor,applicationId:string,body:unknown):Promise<RiskReviewView>{
+ async assess(tx:any,ctx:ReviewActor,applicationId:string,body:unknown,orderReview=false):Promise<RiskReviewView>{
   const input=riskReviewInput.parse(body);await requireRiskOperator(tx,ctx,'applications');
   await tx.$queryRaw`SELECT id FROM "Application" WHERE id = ${applicationId} FOR UPDATE`;
   return archiveCommand(tx,ctx,`application-risk:${applicationId}`,'ASSESS',input,async()=>{
@@ -57,7 +57,7 @@ export class RiskReviewService {
    await tx.finalPlan.update({where:{id:plan.id},data:{reviewStatus:input.decision}});
    if(input.decision==='REJECTED')await releaseLuxuryFirstVehicle(tx,app);
    await tx.application.update({where:{id:applicationId},data:{status:input.decision==='APPROVED'?'AWAITING_CONFIRMATION':input.decision,note:input.decision==='NEEDS_INFO'?input.supplementaryInstructions:input.decision==='REJECTED'?'本次申请未通过审核，请联系运营了解处理结果。':''}});
-   if(app.businessKind!=='LUXURY_BLIND_BOX'&&plan.contractMode==='ELECTRONIC'&&input.decision==='APPROVED')await notify(tx,app.customerId,'最终方案待确认','请核对已批准的车辆、价费组成、期限和计划交付事实。','applications',applicationId);
+   if(!orderReview&&app.businessKind!=='LUXURY_BLIND_BOX'&&plan.contractMode==='ELECTRONIC'&&input.decision==='APPROVED')await notify(tx,app.customerId,'最终方案待确认','请核对已批准的车辆、价费组成、期限和计划交付事实。','applications',applicationId);
    await audit(tx,ctx.id,'APPLICATION_RISK_REVIEWED','applications',applicationId,{reviewId:record.id,revision:record.revision,planRevision:plan.revision,decision:input.decision,reasonCodes:input.reasonCodes});return riskView(record);
   });
  }

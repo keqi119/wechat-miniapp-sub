@@ -103,6 +103,7 @@ export class WorkflowsController {
        await tx.luxuryBlindBoxDesignationTransfer.findUnique({where:{handoverId:id}}))
        return (await import('../luxury-blindbox/designation-transfer-service')).completeDesignationDelivery(tx,item,request.admin.id);
       ensure(!hasR4CustodyTerms(item.order),409,'BLIND_BOX_HANDOVER_REQUIRED','请在随机抽卡订单的实际配车单下办理交接');
+      const firstCheckout=item.type==='DELIVERY'&&await(await import('../maincar-orders/delivery')).directFieldEvidence(tx,item.order,item.fieldTaskId??undefined,item.actualAt!);
       if(item.changeId)return completeSwapHandover(tx,item,request.admin.id);
       if(item.executionMode==='ELECTRONIC'){ensure(isOnlineHandover(item)&&item.status==='CUSTOMER_CONFIRMED',409,'HANDOVER_NOT_READY','须完成本版线上交接确认');await requireOnlineConfirmation(tx,item);await requireElectronicCustomerIdentity(tx,item.customerId);}
       else if(item.executionMode==='OFFLINE')await requireOfflineHandoverReady(tx,item);
@@ -115,6 +116,10 @@ export class WorkflowsController {
       const segmented=isSegmentedOrder(item.order);
       if(item.type==='DELIVERY'){if(item.executionMode==='ELECTRONIC')await activateInitialService(tx,item.orderId,item.id);else await initializeUsage(tx,item.order,item);}else if(segmented)await completeSegmentReturn(tx,item.order,item);else await recordUsageReturn(tx,item.order,item);
       const completedAt=new Date();await archiveOnlineCompletion(tx,item,request.admin.id,completedAt);
+      if(firstCheckout)await tx.mainCarCheckout.update({
+        where:{id:item.orderId,orderId:item.orderId,phase:'APPROVED',handoverAt:null,activatedAt:null},
+        data:{handoverAt:item.actualAt!,activatedAt:completedAt,revision:{increment:1}},
+      });
       const updated=await tx.handover.update({where:{id},data:{status:'COMPLETED',completedAt}});
       await tx.order.update({where:{id:item.orderId},data:{status:item.type==='DELIVERY'||segmented?'ACTIVE':'SETTLING',confirmedMileageKm:item.readingKm}});
       const keepHeld=item.executionMode==='OFFLINE'&&item.type==='RETURN';
