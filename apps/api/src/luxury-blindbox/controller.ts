@@ -4,7 +4,7 @@ import {Db} from '../common/db';
 import {ensure} from '../common/errors';
 import {customerScope} from '../luxury-maincar/controller';
 import {confirmAllocation,drawAllocation,drawCommand,drawRound,publicCandidates} from './draw';
-import {BLIND_BOX_POINTS,blindBoxDrawStore,type BlindBoxPoints} from './store';
+import {BLIND_BOX_POINTS,blindBoxDrawStore,retryDrawClockConflict,type BlindBoxPoints} from './store';
 import {acknowledgeDisclosure,allocationDisclosure,presentDisclosure} from './allocation-disclosure';
 import {streamFile} from '../files/storage';
 import {audit} from '../common/data';
@@ -58,7 +58,8 @@ export class LuxuryBlindBoxController{
  draw(@Param('id') id:string,@Body() body:unknown,@Req() request:unknown){
   requireBlindBoxDrawEnabled();
   const input=drawCommand.parse(body);
-  return this.db.serial(async tx=>drawAllocation(blindBoxDrawStore(tx,this.points),await customerScope(tx,request),id,input,new Date()));
+  return retryDrawClockConflict(()=>this.db.serial(async tx=>
+   drawAllocation(blindBoxDrawStore(tx,this.points),await customerScope(tx,request),id,input,new Date())));
  }
 
  @Post(':id/confirm')

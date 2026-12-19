@@ -1,3 +1,4 @@
+import {checkRecoveredBill,type BillCollision} from './billing-conflict';
 import type {Bill,Order,Prisma} from '@prisma/client';
 import {z} from 'zod';
 import {audit,key} from '../common/data';
@@ -100,7 +101,7 @@ export async function advanceView(tx:Tx,orderId:string,customer?:Customer){
 }
 
 const result=(row:{billId:string;amountFen:number;sequence:number})=>({billId:row.billId,amountFen:row.amountFen,sequence:row.sequence});
-export async function requestAdvance(tx:Tx,orderId:string,customer:Customer,raw:unknown){
+export async function requestAdvance(tx:Tx,orderId:string,customer:Customer,raw:unknown,race?:BillCollision){
  requireAdvance();
  const input=submit.parse(raw);
  await lockOrder(tx,orderId);
@@ -109,8 +110,14 @@ export async function requestAdvance(tx:Tx,orderId:string,customer:Customer,raw:
  if(seen){
   ensure(seen.orderId===orderId&&seen.sequence===input.sequence&&seen.sourceHash===input.sourceHash,
    409,'IDEMPOTENCY_CONFLICT','本次续月请求与前次不一致');
+  if(race){
+   verifiedIntent(await verifiedDrawUse(tx,orderId,new Date(),customer),seen);
+   await checkRecoveredBill(tx,race,{id:seen.billId,orderId,customerId:customer.customerId,type:'SUBSCRIPTION',
+    amount:seen.amountFen,sequence:seen.sequence,idempotencyKey:'draw-month:'+seen.sequence});
+  }
   return result(seen);
  }
+ if(race)throw race;
  const at=new Date(),{intent}=await current(tx,orderId,at,customer);
  ensure(intent,409,'DRAW_ADVANCE_NOT_DUE','请核对已付余额、还车状态及后续用车安排');
  ensure(input.sourceHash===intent.sourceHash&&input.sequence===intent.sequence,409,'DRAW_ADVANCE_CHANGED','续月方案已变化，请刷新核对');

@@ -1480,3 +1480,13 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - GET /settings 读取当前预留配置与文书匹配结果。管理员 POST /settings 传 revision、idempotencyKey、reviewHours、signingHours、noticeId、noticeHash。两个时长分别为 1 至 720 的整数小时，初始均为 24。下单时快照化。只有已发布且确认的当前文书可以绑定，旧版不预留须知不可复用。保存配置并不启用交易。
 - 审核通过后同号创建履约记录并排队发起签约，自动重试可恢复的错误。签约预留过期要先核实签署状态。合同齐签核验归档后自动生成首月费与保证金应收，两项核清且满足交付条件后自动建待指派任务。
 - POST /admin/handover-tasks/:id/assign 使用任务版本作为 revision，传 assigneeId、note 和 idempotencyKey。受派人员在 Handover Field 采集现场证据。客户确认交接后 POST /admin/handovers/:id/complete 使用交接记录 revision 与 idempotencyKey。起租、时长、里程及权益以已确认的实际交接时点为准，保留后台确认时间以供审计。
+
+## 1.6.0 抽卡月付与客户结清
+
+仅按签约时冻结的 `BLIND_BOX_FLEX_30D_V1` 快照启用 R5 规则。历史 R4、主驾直订和普通电车订阅继续使用各自的规则和入口。请求路径相对 /api。金额使用整数分，时长核算以实际交付和实际收车为节点。
+
+- 客户端从 `GET /public/luxury/blind-box/packages` 读取可见套餐，须知为 `GET /public/legal/luxury-draw-application`。未发布套餐不作为库存或下单来源。管理端的价格预览按合同月费计算 3、6、12 个月三个档位，不将总月数乘入首期应收。
+- 客户查询 `GET /customer/luxury/blind-box/orders/:id/segments` 核对实际使用、暂停和余量。相同订单下 `flex-pause`、`flex-resume`、`advance`、`flex-stay` 分别提供对应读写，续付前复核原付费月和状态。普通轮换不重复收取订阅月费，不重置已用里程。恢复时保留同一订阅月余额。
+- `GET /customer/luxury/blind-box/rotation-notices` 与 `GET /admin/luxury/blind-box/rotation-tasks` 区分客户本人及运营权限。通知、选择、实际交还和分配分别记录。指定换车按签约来源及实际交接结算。仅以相同单据、科目、期间及幂等来源恢复重试，冲突不能吞掉无关的唯一性错误。
+- 同一实车共用车辆占用约束。迁移保留直订已存在的占用来源，指定换车和直订来源互斥。旧快照与已签文书不回写。末月已核实退租须核对期次、金额、结清凭证与原付款归属，保证金使用独立退款凭证。
+- 验收顺序见[抽卡订阅 1.6.0 验收清单](operations/luxury-1.6.0-draw.md)。

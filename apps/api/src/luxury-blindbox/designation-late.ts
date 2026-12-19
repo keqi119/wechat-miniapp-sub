@@ -1,3 +1,4 @@
+import {checkRecoveredBill,type BillCollision} from './billing-conflict';
 import type {Prisma,LuxuryBlindBoxDesignationLate} from '@prisma/client';
 import {ensure} from '../common/errors';
 import {audit,notify} from '../common/data';
@@ -67,7 +68,7 @@ export async function readDesignationLate(tx:Tx,v:Settlement,usage:Usage,now:Dat
  return {status:'PENDING' as const,dueAt:v.d.endsAt.toISOString(),returnedAt:usage.facts.returnedAt,
   authority:lateAuthorization(v.f),dailyFen:100000};
 }
-export async function reviewDesignationLate(tx:Tx,scope:Scope,actor:string,raw:unknown,confirm:boolean,now:Date){
+export async function reviewDesignationLate(tx:Tx,scope:Scope,actor:string,raw:unknown,confirm:boolean,now:Date,race?:BillCollision){
  const command=confirm?lateConfirm.parse(raw):lateInput.parse(raw);
  const {orderId}=scope;
  await lockOrder(tx,orderId);
@@ -77,8 +78,12 @@ export async function reviewDesignationLate(tx:Tx,scope:Scope,actor:string,raw:u
  if(prior){
   valid(confirm&&'sourceHash' in command&&command.sourceHash===prior.sourceHash&&prior.reviewedBy===actor&&
    canonicalHash(stored(prior).intervals)===canonicalHash(command.intervals));
-  return verify(tx,v,usage,prior,now);
+  const response=await verify(tx,v,usage,prior,now);
+  if(race&&prior.billId)await checkRecoveredBill(tx,race,{id:prior.billId,orderId,customerId:prior.customerId,
+   amount:prior.amountFen,type:lateBillType,idempotencyKey:'b08:designated-late:'+prior.returnId});
+  return response;
  }
+ if(race)throw race;
  const source=await assess(tx,v,usage,actor,command.intervals,now);
  if(!confirm)return result(source,'PREVIEW',null,now);
  const sourceHash=canonicalHash(source);

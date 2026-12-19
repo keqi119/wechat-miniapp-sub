@@ -59,4 +59,34 @@ export async function checkDrawMonth(page:Page,view:Locator,out:string,width:num
  }
  assert.equal(n,4);
  await page.unroute(path);
+ // The same screen also serves an R5 subscription after a real handback.
+ const flex={rule:'R5_DRAW_30D',gapMs:0,billingMs:30*day};
+ const full={...a,...flex,billId:'BILL-R5-0001'};
+ const partial={...pending,...flex,billId:'BILL-R5-0002',usedMs:2*h,to:at('07-01T11:00')};
+ const resumed={...c,...flex,billId:'BILL-R5-0002',gapMs:15*day,usedMs:30*day,coveredMs:30*day,
+  from:at('10-06T12:30'),to:at('11-20T12:30'),basisFen:310000,partnerFen:242575,
+  lines:[{...c.lines[0],basisFen:310000,partnerFen:242575,platformFen:67425}]};
+ const monthly=designated?[[resumed],[{...resumed,gapMs:0}],[{...resumed,lines:[{...resumed.lines[0],vehicleId:'v3'}]}],
+  [{...resumed,usedMs:29*day}],[{...resumed,depositFen:1,cashFen:3099999}]]:
+  [[full,partial],[full,b],[full,{...partial,gapMs:-1}],[{...full,billingMs:31*day,from:at('05-31T09:00')}]];
+ let j=0;
+ await page.route(path,route=>route.fulfill({json:{...focus,months:monthly[j++]}}));
+ await load();await expect(region).toContainText('累计用车 30 天');
+ await expect(region).not.toContainText('保证金核销');
+ await expect(region).not.toContainText('原签服务月');
+ if(designated){
+  for(const s of ['¥2,425.75','¥3,100.00','2026-10-06','2026-11-20','交还至再交付间隔 15 天不计时'])await expect(region).toContainText(s);
+  await shot('draw-flex');
+ }else{
+  await expect(region).toContainText('已用 2 小时');
+  await expect(region).toContainText('未满 30 天');
+  await expect(region).toContainText('¥24,257.50');
+  await shot('draw-partial');
+ }
+ for(let k=1;k<monthly.length;k++){
+  await load();await expect(region.getByRole('alert')).toContainText('归集');
+  await expect(region).not.toContainText('¥');
+ }
+ assert.equal(j,monthly.length);
+ await page.unroute(path);
 }

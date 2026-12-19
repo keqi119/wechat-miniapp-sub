@@ -168,7 +168,7 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
   }
   if(url.pathname===packageBase)return list([{key:'PERFORMANCE',draft:packageVersion?.status==='PUBLISHED'?null:packageVersion,published:packageVersion?.status==='PUBLISHED'?packageVersion:null}]);
   if(url.pathname===packageBase+'/PERFORMANCE')return route.fulfill({json:{
-   key:'PERFORMANCE',name:'性能超跑',launch:{models:[packageModel]},
+   key:'PERFORMANCE',name:'性能超跑',launch:{models:[packageModel],monthlyFen:3523400,kilometersPerMonth:1500},
    salesVersionId:options.packageHistory?.find(v=>['PUBLISHED','SUSPENDED'].includes(v.status))?.id??null,
    selectedVersion:packageVersion?.id===url.searchParams.get('versionId')?packageVersion:
     options.packageHistory?.find(v=>v.id===url.searchParams.get('versionId'))??packageVersion,
@@ -1033,6 +1033,37 @@ test('抽卡商品图册单独保存、预览、发布和撤回，保留未保�
   assert.deepEqual(packageWrites,[]);
  }finally{await page.close();}
 });
+test('抽卡三档费用按月预付，草稿与合同差异在定价及预览同时提示',async()=>{
+ const packageHistory=[{id:'box1',packageKey:'PERFORMANCE',version:1,revision:0,status:'DRAFT',name:'性能超跑',configuration:{name:'性能超跑',monthlyFen:3523400,kilometersPerMonth:1500,ruleVersionId:'BLIND_BOX_FLEX_30D_V1',poolMappings:[],designatedModelIds:[],documents:{}}}];
+ const page=await fixture('#luxury-draw-workbench?center=1&package=PERFORMANCE',undefined,{packageHistory});
+ try{
+  const nav=page.getByRole('navigation',{name:'套餐详情'});
+  const table=page.getByRole('table',{name:'抽卡订阅周期与首期费用'});
+  await expect(table).toBeVisible();
+  const rows=table.locator('tbody tr');
+  await expect(rows).toHaveCount(3);
+  for(const [i,n] of [3,6,12].entries()){
+   await expect(rows.nth(i).locator('th,td')).toHaveText([n+' 个月',n*30+' 天',(n===12?15:12)+' 个月','¥35,234.00','¥70,468.00','¥105,702.00']);
+  }
+  const warning=page.getByText(/与 R5 文书不一致/);
+  await expect(warning).toHaveCount(0);
+  await page.getByLabel('月费（元）',{exact:true}).fill('31789.09');
+  await expect(warning).toContainText('¥35,234.00');
+  await expect(rows.first()).toContainText('¥95,367.27');
+  await page.getByLabel('每月里程（公里）',{exact:true}).fill('1600');
+  await nav.getByText('预览与发布').click();
+  await expect(warning).toContainText('1,500 公里');
+  await expect(rows.nth(2)).toContainText('¥63,578.18');
+  await expect(page.getByRole('button',{name:'发布新版',exact:true})).toBeDisabled();
+  await nav.getByText('定价与里程').click();
+  await page.getByLabel('月费（元）',{exact:true}).fill('');
+  await expect(rows.first().locator('td').last()).toHaveText('待核对');
+  await page.getByLabel('月费（元）',{exact:true}).fill('35234');
+  await page.getByLabel('每月里程（公里）',{exact:true}).fill('1500');
+  await expect(warning).toHaveCount(0);
+  await page.screenshot({path:'.artifacts/center/draw-tiers.png'});
+ }finally{await page.close();}
+});
 test('center package detail keeps draw rules and independent designation options when switching sections',async()=>{
  const pool={rows:[{year:2018,modelId:'m1',random:true,designated:false}],choices:[{modelId:'m1',brand:'兰博基尼',name:'Urus',year:2018,groupKey:'URUS',registered:1,available:1,designatedEligible:true}],templates:[],randomAvailable:1,checkedAt:'2026-12-15T10:00:00Z',through:'2027-01-14T10:00:00Z',otherDraft:null};
  const packageWrites:any[]=[];
@@ -1441,7 +1472,7 @@ test('managed pool edits one archived year, adds a new model, and keeps paid-onl
  ],templates:[template],randomAvailable:0,checkedAt:'2026-12-15T10:00:00Z',through:'2027-01-14T10:00:00Z',otherDraft:null};
  const packageWrites:any[]=[];
  const packageHistory=[{id:'box1',packageKey:'PERFORMANCE',version:1,revision:0,status:'DRAFT',name:'性能超跑',configuration:{
-  name:'性能超跑',monthlyFen:3699900,kilometersPerMonth:1500,ruleVersionId:'BLIND_BOX_FLEX_30D_V1',poolMappings:[],designatedModelIds:[],documents:{}}}];
+  name:'性能超跑',monthlyFen:3523400,kilometersPerMonth:1500,ruleVersionId:'BLIND_BOX_FLEX_30D_V1',poolMappings:[],designatedModelIds:[],documents:{}}}];
  const page=await fixture('#luxury-product-workbench?line=blind-box',undefined,{packageWrites,packageHistory,pool});try{
   await page.getByRole('button',{name:'性能超跑车池管理'}).click();
   await page.getByLabel('法拉利 488 Spider 2019 款 · 选择档案').selectOption('sp18');

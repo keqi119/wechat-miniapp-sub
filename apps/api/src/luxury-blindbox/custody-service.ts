@@ -67,12 +67,13 @@ export async function reconcileBlindBoxHandover(tx:Tx,orderId:string,handoverId:
  ensure(allocation&&allocation.currentHoldId&&(resumed||returning||allocation.sourceKey.startsWith('rotation:')||reservation.allocationId===allocation.id),
   409,'BLIND_BOX_CONFIRMED_ALLOCATION_REQUIRED','实际交付前须已确认本车对应的配车单与档期');
  ensure(event.blindBoxLeg==='DELIVERY'&&event.blindBoxAllocationId===allocation.id,409,'BLIND_BOX_HANDOVER_SOURCE_CHANGED','交接记录须关联本次确认的配车单');
- const documents=await (await import('./allocation-signing')).requireBlindBoxDeliveryDocuments(tx,allocation.id,orderId,event.vehicleId,at);
+ // Recheck the return after assignment, independent of the pre-delivery check.
+ const restored=returning?await (await import('./designation-recovery')).verifyRecoveryDelivery(tx,allocation,at,now):null;
+ const documents=await (await import('./allocation-signing')).requireBlindBoxDeliveryDocuments(tx,allocation.id,orderId,event.vehicleId,at,restored?.forDocument);
  const check=event.checklist as {label:string;value:string}[];
  ensure(check.some(row=>row.label==='车辆确认单档案版本'&&row.value===documents.allocation.archiveVersionId)&&
   (!documents.crossLessor||check.some(row=>row.label==='跨出租方确认单档案版本'&&row.value===documents.crossLessor!.archiveVersionId)),
   409,'BLIND_BOX_HANDOVER_SOURCE_CHANGED','客户已确认交接凭据中的签署档案与本车不符');
- const restored=returning?await (await import('./designation-recovery')).verifyRecoveryDelivery(tx,allocation,at,now):null;
  const restart=resumed?await (await import('./flex-resume-events')).resumeEvidence(tx,allocation,previous):null;
  assertPriorCustody(previous,event.vehicleId,reservation.id,allocation.sourceKey,at,restored?.bridge??restart?.exchange?.head,restart?.bridge);
  const receipt=await tx.luxuryBlindBoxDraw.findFirst({where:{allocationId:allocation.id,holdId:allocation.currentHoldId,

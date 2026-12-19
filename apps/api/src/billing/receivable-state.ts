@@ -29,7 +29,7 @@ async function hasLuxuryBalance(tx:any,bill:any,order:any){
  return (bill.credits?.length??await tx.billCredit.count({where:{billId:bill.id}}))>0||(bill.adjustments?.length??await tx.billAdjustment.count({where:{billId:bill.id}}))>0;
 }
 export async function remainingBillPayment(tx:any,bill:any,order:any){
- const drawMinimum=bill.type==='BLIND_BOX_MINIMUM';
+ const drawMinimum=bill.type==='BLIND_BOX_MINIMUM'||bill.type==='BLIND_BOX_TERMINATION';
  if(drawMinimum)ensure(order?.businessKind==='LUXURY_BLIND_BOX'&&order.status==='SETTLING'&&
   bill.orderId===order.id&&bill.customerId===order.customerId,409,'DRAW_MINIMUM_ORDER');
  const managed=drawMinimum||await hasLuxuryBalance(tx,bill,order);
@@ -44,9 +44,14 @@ export async function remainingBillPayment(tx:any,bill:any,order:any){
 export async function reconcileOrdinaryReceivable(tx:any,billId:string,actorId='payment-provider',actorType='PROVIDER'){
  const reference=await tx.bill.findUniqueOrThrow({where:{id:billId}});await lockOrder(tx,reference.orderId);
  const bill=await tx.bill.findUniqueOrThrow({where:{id:billId},include:billBalanceInclude}),order=await tx.order.findUniqueOrThrow({where:{id:bill.orderId}});
- if(!await hasLuxuryBalance(tx,bill,order)&&!await ordinaryReceivableScope(tx,bill,order))return{changed:false,reason:'MANAGED_OBLIGATION'};
+ const returnedRent=order.businessKind==='LUXURY_BLIND_BOX'&&order.customerId===bill.customerId&&
+  ['SETTLING','COMPLETED'].includes(order.status)&&bill.type==='SUBSCRIPTION'&&bill.status==='PAID'&&
+  bill.payments.some((p:any)=>p.refunds.some((r:any)=>r.status==='SUCCEEDED'&&r.obligation?.sourceKind==='DRAW_EXIT_RENT'));
+ if(!returnedRent&&!await hasLuxuryBalance(tx,bill,order)&&!await ordinaryReceivableScope(tx,bill,order))return{changed:false,reason:'MANAGED_OBLIGATION'};
  const cash=receivableCash(bill);if(!cash.valid)return{changed:false,reason:'MONEY_REVIEW_REQUIRED'};
  const balance=balanceFromBill(bill),status=balance.payableAmount===0?'PAID':'PENDING',before={status:bill.status,paidAmount:bill.paidAmount},after={status,paidAmount:cash.net};
+ if(returnedRent)ensure(balance.serviceReductionAmount===cash.returned&&balance.payableAmount===0&&
+   !balance.cashRefundDueAmount,409,'BILL_FUNDS_REVIEW','请核对末月已退租金与实际入账金额');
  let changed=false;
  if(before.status!==after.status||before.paidAmount!==after.paidAmount){
   ensure((await tx.bill.updateMany({where:{id:bill.id,status:bill.status,paidAmount:bill.paidAmount,amount:bill.amount},data:after})).count===1,409,'BILL_CHANGED','账单已变化，请刷新');

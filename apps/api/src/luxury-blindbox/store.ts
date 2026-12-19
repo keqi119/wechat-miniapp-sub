@@ -1,4 +1,5 @@
 import type {Prisma} from '@prisma/client';
+import {HttpException} from '@nestjs/common';
 import {z} from 'zod';
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
@@ -23,6 +24,20 @@ export interface BlindBoxRedemption{allocationId:string;orderId:string;drawId:st
 export interface BlindBoxPoints{
  lockAvailable(tx:Tx,customerId:string,at:Date):Promise<number>;
  spend(tx:Tx,customerId:string,source:BlindBoxRedemption,at:Date):Promise<void>;
+}
+
+// CURRENT_TIMESTAMP is anchored at transaction start. A clock step backwards must
+// never commit an unusable draw, a hold or the cost of a redraw.
+class DrawClockConflict extends HttpException{
+ constructor(){super({error:{code:'BLIND_BOX_DRAW_TIME_CONFLICT',message:'抽取记录时间异常，本次未抽取或扣分，请稍后重试'}},409);}
+}
+
+export async function retryDrawClockConflict<T>(transaction:()=>Promise<T>):Promise<T>{
+ try{return await transaction();}
+ catch(err){
+  if(!(err instanceof DrawClockConflict))throw err;
+  return transaction(); // one new transaction with the original idempotency key
+ }
 }
 
 const states=z.enum(['READY','DRAWN','CONFIRMED','CANCELLED']);
@@ -204,10 +219,13 @@ export function blindBoxDrawStore(tx:Tx,points?:BlindBoxPoints):DrawStore{
    await points.spend(tx,allocation.customerId,{allocationId:allocation.id,orderId:allocation.orderId,drawId},at);
   },
   async persistDraw(allocation,receipt,current){
+   let presentedAt:Date|undefined;
    if(isDrawRule(allocation.ruleVersionId)){
     const displayed=await tx.auditLog.findFirst({where:{actorType:'CUSTOMER',actorId:allocation.customerId,action:'BLIND_BOX_DRAW_DISCLOSED',
-     resourceId:allocation.id,resourceType:'luxury-blind-box-allocations',data:{path:['fingerprint'],equals:receipt.candidateSnapshot.fingerprint}}});
+     resourceId:allocation.id,resourceType:'luxury-blind-box-allocations',data:{path:['fingerprint'],equals:receipt.candidateSnapshot.fingerprint}},
+     orderBy:{createdAt:'asc'},select:{createdAt:true}});
     ensure(displayed,409,'BLIND_BOX_DRAW_DISCLOSURE_REQUIRED','请阅读本次抽取所列候选车型、年款及概率');
+    presentedAt=displayed.createdAt;
    }
    const moved=await tx.luxuryBlindBoxAllocation.updateMany({
     where:{id:allocation.id,status:allocation.status,revision:allocation.revision},
@@ -215,12 +233,13 @@ export function blindBoxDrawStore(tx:Tx,points?:BlindBoxPoints):DrawStore{
      currentVehicleId:current.vehicleId,currentHoldId:current.holdId,currentModelKey:receipt.modelKey},
    });
    ensure(moved.count===1,409,'REVISION_CONFLICT','配车单已更新，请刷新后重试');
-   await tx.luxuryBlindBoxDraw.create({data:{
+   const draw=await tx.luxuryBlindBoxDraw.create({select:{createdAt:true},data:{
     id:receipt.id,allocationId:allocation.id,revision:receipt.revision,round:receipt.round,idempotencyKey:receipt.idempotencyKey,
     requestHash:receipt.requestHash,pointsSpent:receipt.pointsSpent,vehicleId:receipt.vehicleId,holdId:receipt.holdId,
     vehicleModelId:receipt.vehicleModelId,modelKey:receipt.modelKey,modelYear:receipt.modelYear,agreementVersionId:receipt.agreementVersionId,
     candidateSnapshot:receipt.candidateSnapshot,
    }});
+   if(presentedAt&&draw.createdAt<presentedAt)throw new DrawClockConflict();
   },
   async confirm(allocation){
    if(isDrawRule(allocation.ruleVersionId)){

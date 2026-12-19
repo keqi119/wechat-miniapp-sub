@@ -40,7 +40,7 @@ type Summary={id:string;version:number;revision:number;status:'DRAFT'|'PUBLISHED
 export type PackageDetail={
  salesVersionId?:string|null;
  pool?:PoolView;
- key:PackageKey;name:string;launch:{models:{reference:number;brand:string;label:string;year:number;scarce:boolean}[]};
+ key:PackageKey;name:string;launch:{monthlyFen?:number;kilometersPerMonth?:number;models:{reference:number;brand:string;label:string;year:number;scarce:boolean}[]};
  selectedVersion:(Summary&{configuration:PackageConfiguration})|null;versions:Summary[];
  modelOptions:{reference:number;options:{modelId:string;brand:string;name:string;year:number}[]}[];
  designatedOptions:{modelId:string;year:number;label:string}[];

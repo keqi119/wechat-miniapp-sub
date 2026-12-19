@@ -27,11 +27,11 @@ export async function refundObligationGuard(tx:any,payment:any,amount:number,obl
  const depositApplied=await readPaymentDepositApplied(tx,payment.id);
  if(depositApplied){const refunds=await tx.refund.findMany({where:{paymentId:payment.id,id:{not:excludeId??''}}});ensure(amount<=payment.amount-refundCashState(refunds).reserved-depositApplied,409,'REFUND_DEPOSIT_APPLIED','保证金已用于本单债务，不可重复退还');}
  if(!obligationId){
-  if(bill.type==='DEPOSIT'&&bill.order?.businessKind==='LUXURY_BLIND_BOX'){
+  if(['DEPOSIT','SUBSCRIPTION'].includes(bill.type)&&bill.order?.businessKind==='LUXURY_BLIND_BOX'){
    const posted=await tx.luxurySubscriptionSettlement.findFirst({where:{orderId:bill.orderId,kind:'DRAW_MATURITY'},select:{id:true}});
-   ensure(!posted,409,'REFUND_OBLIGATION_REQUIRED','请从本单已核对的抽卡保证金待退记录发起退款');
+   ensure(!posted,409,'REFUND_OBLIGATION_REQUIRED','请从本单已核对的抽卡待退记录发起退款');
   }
-  const reserved=await tx.refundObligation.findMany({where:{paymentId:payment.id,sourceKind:{in:['LUXURY_REDUCTION','SEGMENT_REDUCTION','SUBSCRIPTION_DEPOSIT','SCENE_EARLY_RETURN']}}});
+  const reserved=await tx.refundObligation.findMany({where:{paymentId:payment.id,sourceKind:{in:['LUXURY_REDUCTION','SEGMENT_REDUCTION','SUBSCRIPTION_DEPOSIT','DRAW_EXIT_RENT','SCENE_EARLY_RETURN']}}});
   if(reserved.length){
    const refunds=await tx.refund.findMany({where:{paymentId:payment.id,id:{not:excludeId??''}}});
    const unused=reserved.reduce((n:number,o:any)=>n+Math.max(0,o.amount-refundCashState(refunds.filter((r:any)=>r.obligationId===o.id)).reserved),0);
@@ -61,6 +61,14 @@ export async function refundObligationGuard(tx:any,payment:any,amount:number,obl
    ensure(bill.order.businessKind==='LUXURY_MAINCAR'&&bill.type==='SUBSCRIPTION'&&o.source.billId===bill.id&&
     verifiedExitReduction(row,reduction,payment),409,'REFUND_OBLIGATION_SOURCE');
   }
+ }
+ if(o.sourceKind==='DRAW_EXIT_RENT'){
+  const {drawPosting,checkDrawRefund}=await import('../luxury-blindbox/maturity-receipt');
+  const post=await drawPosting(tx,bill.orderId);
+  ensure(post&&bill.type==='SUBSCRIPTION'&&bill.order?.businessKind==='LUXURY_BLIND_BOX'&&
+   post.row.id===o.sourceId&&o.source.billId===bill.id&&bill.sequence===post.source.amounts.paidMonths&&
+   bill.amount===post.source.amounts.monthlyFen&&payment.appId===post.source.appId,409,'REFUND_OBLIGATION_SOURCE');
+  checkDrawRefund(post,o);
  }
  if(o.sourceKind==='SUBSCRIPTION_DEPOSIT'){
   const settlement=await tx.luxurySubscriptionSettlement.findUnique({where:{id:o.sourceId}});

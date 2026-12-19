@@ -1,6 +1,6 @@
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
-import {depositReturnSelect,returnedDepositForBill} from './deposit-returns';
+import {depositReturnSelect,returnedDepositForBill,returnedRentForBill} from './deposit-returns';
 import {receivableCash} from './receivable-cash';
 import {appliedDepositForBill,depositApplicationInclude} from './deposit-applications';
 
@@ -48,7 +48,7 @@ export function balanceFromBill(bill:any){
   ensure(r.billId===bill.id&&r.orderId===bill.orderId&&r.customerId===bill.customerId&&Number.isSafeInteger(r.amount)&&r.amount>0,409,'BILL_FUNDS_REVIEW');
   return n+r.amount;
  },0);
- const reduction=designationReduction(bill)+sum(bill.adjustments)+sum(bill.segmentReductions??[])-2*sum(bill.adjustments.filter((a:any)=>a.direction===-1)),credit=sum(bill.credits)-bill.credits.reduce((n:number,c:any)=>{
+ const reduction=returnedRentForBill(bill)+designationReduction(bill)+sum(bill.adjustments)+sum(bill.segmentReductions??[])-2*sum(bill.adjustments.filter((a:any)=>a.direction===-1)),credit=sum(bill.credits)-bill.credits.reduce((n:number,c:any)=>{
   const released=(c.releases??[]).reduce((s:number,r:any)=>{ensure(r.creditId===c.id&&r.orderId===bill.orderId&&r.customerId===bill.customerId&&Number.isSafeInteger(r.amount)&&r.amount>0,409,'BILL_FUNDS_REVIEW');return s+r.amount;},0);
   ensure(released<=c.amount,409,'BILL_FUNDS_REVIEW');return n+released;
  },0);

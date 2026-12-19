@@ -18,7 +18,7 @@ export async function terminalCash(tx:Tx,post:Posted){
  const blockers=new Set<string>();
  const receipt=await drawPostingBalances(tx,post);
  if(receipt.unpaidFen)blockers.add('UNPAID');
- if(receipt.refundPendingFen)blockers.add('REFUND_PENDING');
+ if(receipt.refundPendingFen||receipt.rentPendingFen)blockers.add('REFUND_PENDING');
  const obligations=await tx.refundObligation.findMany({where:{orderId},orderBy:{id:'asc'}});
  for(const o of obligations){
   // A legacy reservation without traceable refund references cannot be

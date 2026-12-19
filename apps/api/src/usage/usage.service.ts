@@ -154,7 +154,14 @@ export class UsageService {
      }
     }
     const changing=await tx.orderChange.findFirst({where:{orderId:p.orderId,kind:'VEHICLE_CHANGE',status:{notIn:['APPLIED','CANCELLED','REJECTED']}}});if(changing?.activeQuoteId){const q=await tx.delayQuote.findUniqueOrThrow({where:{id:changing.activeQuoteId}});ensure(day(p.endDate)<=shanghaiDay(new Date((q.snapshot as any).plannedReturnAt)),409,'SWAP_USAGE_PENDING','本月换车尚未完成，分段用量未固定');}
-    const gap=await noVehicleUsage(tx,p);ensure(['ACTIVE','SETTLING'].includes(p.account.order.status)&&p.status==='READY'&&p.revision===input.revision&&(p.endReadingKm!==null||gap)&&periodDue(p,this.clock()),409,'PERIOD_NOT_READY','须有当前月界确认读数及最新版本');
+    const gap=await noVehicleUsage(tx,p);
+    // Final partial R5 periods keep their original timestamp. A verified
+    // posting and the signed last return replace the ordinary due boundary.
+    const normal=p.status==='READY'&&(p.endReadingKm!==null||gap)&&periodDue(p,this.clock());
+    const terminal=!normal&&pricing.policyVersion===flexRule&&p.account.order.status==='SETTLING'&&
+     ['AWAITING_READING','OPEN','READY'].includes(p.status)&&!p.billId&&!p.settlementKey&&!p.settledAt&&
+     process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED==='true';
+    ensure(['ACTIVE','SETTLING'].includes(p.account.order.status)&&p.revision===input.revision&&(normal||terminal),409,'PERIOD_NOT_READY','须有当前月界确认读数及最新版本');
     ensure(!await tx.usagePeriod.count({where:{orderId:p.orderId,sequence:{lt:p.sequence},status:{notIn:['SETTLED','CANCELLED']}}}),409,'MISSING_PRIOR_READING','之前月份尚未结算，不可跨月估算');
     const previous=p.sequence>1?await tx.usagePeriod.findFirst({where:{orderId:p.orderId,accountId:account.id,sequence:{lt:p.sequence},status:{not:'CANCELLED'}},orderBy:{sequence:'desc'}}):null;
     // An approved month-boundary pause can separate two paid months by
@@ -165,7 +172,7 @@ export class UsageService {
       409,'USAGE_PERIOD_CONTINUITY','须先核对上一订阅月结算和实际重新交车时间');
     }else if(p.sequence>1)ensure(!previous&&pricing.policyVersion===segmentedMonthlyVersion&&p.segmentSequence===1||previous&&previous.status==='SETTLED'&&(pricing.policyVersion===segmentedMonthlyVersion&&previous.luxurySegmentId!==p.luxurySegmentId||previous.endDate.getTime()===p.startDate.getTime()&&previous.effectiveEndDate.getTime()===previous.endDate.getTime()),409,'USAGE_PERIOD_CONTINUITY','前一实际服务月与本月日期不连续，请先核对已生效租期');
     const drawAllowance=isDrawRule(pricing.policyVersion)?
-     await (await import('../luxury-blindbox/usage-guards')).verifyDrawMonth(tx,p,this.clock()):undefined;
+     await (await import('../luxury-blindbox/usage-guards')).verifyDrawMonth(tx,p,this.clock(),terminal):undefined;
     const segmented=(await segmentUsage(tx,p,previous))||gap,start=segmented?segmented.start:previous?.endReadingKm??p.startReadingKm;ensure(segmented||start!==null&&p.endReadingKm!==null&&p.endReadingKm>=start,409,'MILEAGE_REGRESSION','月界读数不完整或倒退');
     ensure(!await tx.mileagePurchase.count({where:{accountId:account.id,status:'REFUND_PENDING'}}),409,'PACK_REFUND_PENDING','里程包退款待核实，额度已冻结，请先核对渠道退款结果');
     await voidUnpaidQuotes(tx,account.id,account.returnedOn?undefined:p.sequence);
@@ -199,4 +206,3 @@ export async function reviewUsageReading(tx:Prisma.TransactionClient,item:any,in
   await tx.usagePeriod.update({where:{id:p.id},data:{status:input.decision==='APPROVED'?'READY':'AWAITING_READING',...(input.decision==='APPROVED'?{endReadingKm:item.readingKm}:{}),reviewNote:input.note,revision:{increment:1}}});
   const row=await tx.mileage.update({where:{id:item.id},data:{status:input.decision,note:input.note,reviewedBy:actorId}});await audit(tx,actorId,'REVIEW_MONTHLY_READING','usage-periods',p.id,{mileageId:item.id,decision:input.decision,boundaryConfirmed:input.boundaryConfirmed===true});return row;
 }
-

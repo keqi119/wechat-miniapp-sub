@@ -9,6 +9,8 @@ import {EntitlementService} from '../entitlements/service';
 import {shanghaiDay} from '../usage/rules';
 import {drawPosting} from './maturity-receipt';
 import {verifyMaturityEvidence} from './maturity-service';
+import {pendingWork} from './terminal-work';
+import {closureMeters} from './terminal-meter';
 import {terminalCash} from './maturity-cash';
 import {verifiedDrawUse} from './segment-source';
 import {flexAccount} from './flex-account';
@@ -24,18 +26,6 @@ const input=z.object({revision:z.number().int().nonnegative(),sourceHash:z.strin
 const enabled=()=>process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED==='true';
 const finance=(staff:Staff)=>staff.role==='ADMIN'||staff.role==='FINANCE';
 
-async function pendingWork(tx:Tx,orderId:string){
- const blockers=[];
- if(await tx.luxuryCustomerChargeClaim.count({where:{orderId,status:{notIn:['EXECUTED','REJECTED']}}})||
-    await tx.compensationPayout.count({where:{orderId,status:{notIn:['CONFIRMED','CANCELLED']}}}))blockers.push('CLAIM_PENDING');
- if(await tx.orderChange.count({where:{orderId,status:{notIn:['APPLIED','CANCELLED','REJECTED']}}})||
-    await tx.luxuryBlindBoxDesignation.count({where:{orderId,status:{in:['REQUESTED','CONFIRMED']}}})||
-    await tx.vehicleHold.count({where:{orderId,status:'HELD'}})||
-    await tx.luxuryBlindBoxAllocation.count({where:{orderId,status:{in:['READY','DRAWN']}}}))blockers.push('CHANGE_PENDING');
- if(await tx.serviceRequest.count({where:{orderId,status:{notIn:['COMPLETED','CANCELLED']}}})||
-    await tx.entitlementReservation.count({where:{orderId,status:'RESERVED'}}))blockers.push('SERVICE_PENDING');
- return blockers;
-}
 
 async function inspect(tx:Tx,orderId:string,staff:Staff){
  const post=await drawPosting(tx,orderId,{staff});
@@ -45,14 +35,14 @@ async function inspect(tx:Tx,orderId:string,staff:Staff){
  const {basis}=post.ctx;
  const last=assignments.at(-1);
  const log=await pauseLog(tx,proof);
- const {balance:b}=await flexAccount(tx,proof,at,false,log);
+ const ledger=await flexAccount(tx,proof,at,false,log),b=ledger.balance;
  const receipts=assignments.map(a=>({id:a.id,start:+a.startAt,end:a.endAt?+a.endAt:null,
   delivered:a.deliveryHandoverId,received:a.returnHandoverId}));
  const account=await tx.usageAccount.findUnique({where:{orderId}});
  ensure(['SETTLING','COMPLETED'].includes(order.status)&&!order.currentAssignmentId&&
   account&&account.policyVersion===flexRule&&account.customerId===order.customerId&&
   signed.contractId===basis.contractId&&signed.packageHash===basis.packageHash&&signed.ruleVersionId===flexRule&&
-  ['EXPIRED','USED'].includes(b.state)&&b.usedMs===basis.facts.usedMs&&b.paidMonths===basis.facts.paidMonths&&
+  (post.source.amounts.termination?b.state==='TERMINATED':['EXPIRED','USED'].includes(b.state))&&b.usedMs===basis.facts.usedMs&&b.paidMonths===basis.facts.paidMonths&&
   b.firstAt===basis.firstAt&&b.expiresAt===basis.expiresAt&&(log.last?.eventHash??null)===basis.pauseHash&&
   last?.endAt&&last.endReadingKm!==null&&last.endAt<=at&&assignments.every(a=>a.endAt&&a.returnHandoverId)&&
   canonicalHash(receipts)===canonicalHash(basis.receipts),409,'DRAW_CLOSURE_CHANGED','请核对签约版本、实际收车和结算依据');
@@ -73,7 +63,11 @@ async function inspect(tx:Tx,orderId:string,staff:Staff){
    if(review.events.length&&!review.settled)pending.add('ROTATION_PENDING');
   }
  }
- const blockers=[...pending].sort(),completed=order.status==='COMPLETED';
+ // Do not reopen or reprice historical finalizations.
+ const completed=order.status==='COMPLETED';
+ const meter=completed?null:await closureMeters(tx,proof,ledger,post);
+ if(meter?.reason)pending.add(meter.reason);
+ const blockers=[...pending].sort();
  ensure(!completed||!blockers.length,409,'DRAW_CLOSURE_CHANGED','已完成订单的结算依据有变化，请复核');
  // The only values changed by finalization are the order and usage revisions
  // and the terminal state. Keep the immutable evidence read under the lock,
@@ -81,9 +75,10 @@ async function inspect(tx:Tx,orderId:string,staff:Staff){
  const snapshot=(revision:number,usage:number,done:boolean)=>{
   const status=done?'COMPLETED':blockers.length?'WAITING':'READY';
   const sourceHash=canonicalHash({orderId,revision,status,posting:post.row.sourceHash,receipt:post.h.last!.eventHash,
-   usage,cash:cash.hash,blockers});
+   usage,cash:cash.hash,blockers,...(!done&&meter?{meterHash:meter.hash}:{})});
   const canFinalize=status==='READY'&&finance(staff)&&enabled();
-  return {orderId,revision,status,sourceHash,blockers,canFinalize};
+  return {orderId,revision,status,sourceHash,blockers,canFinalize,...(!done&&meter?.pendingMonth?{pendingMonth:meter.pendingMonth}:{}),
+   ...(!done&&meter?.meterReview&&finance(staff)&&enabled()?{meterReview:meter.meterReview}:{})};
  };
  return {view:snapshot(order.revision,account.revision,completed),snapshot,post,account,last};
 }

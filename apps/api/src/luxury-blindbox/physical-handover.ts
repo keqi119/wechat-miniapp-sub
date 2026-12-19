@@ -37,15 +37,18 @@ async function deliverySource(tx:Tx,orderId:string,allocationId:string,at:Date){
  const initial=row.sourceKey.startsWith('reservation:');
  const returning=row.sourceKey.startsWith('recovery:');
  const resumed=row.sourceKey.startsWith('resume:');
+ let checkedReturn:Parameters<typeof requireBlindBoxDeliveryDocuments>[5];
+ let continued:Awaited<ReturnType<typeof fundedDelivery>>|null=null;
  if(resumed){
   const proof=await (await import('./flex-resume-events')).resumeEvidence(tx,row,previous);
   ensure(!order.currentAssignmentId&&order.status==='ACTIVE'&&at.getTime()>=proof.bridge.from,
    409,'DRAW_RESUME_STATE','请核对恢复用车时间与上一台实车的交还凭据');
  }else if(returning){
-  const {source}=await (await import('./designation-recovery')).verifyRecoveryDelivery(tx,row,at,new Date());
+  const {source,forDocument}=await (await import('./designation-recovery')).verifyRecoveryDelivery(tx,row,at,new Date());
+  checkedReturn=forDocument;
   ensure(!order.currentAssignmentId&&order.status==='ACTIVE'&&previous?.id===source.s.custody.id,
    409,'BLIND_BOX_RECOVERY_RECEIPT','请核对当前订单的指定车实际归还凭据');
-  await (await import('./designation-recovery')).requireLiveRecovery(tx,source);
+  continued=await (await import('./designation-recovery')).requireLiveRecovery(tx,source,at);
  }else ensure(!order.currentAssignmentId&&(initial?order.status==='AWAITING_HANDOVER'&&!previous:order.status==='ACTIVE'&&previous?.returnKind==='ROTATION'&&
   previous.returnedAt&&previous.returnedAt<=at&&row.sourceKey==='rotation:'+previous.id&&previous.vehicleId!==row.currentVehicleId),
   409,'BLIND_BOX_PREVIOUS_RETURN_REQUIRED','请核对订单当前车辆及原车实际归还');
@@ -64,7 +67,7 @@ async function deliverySource(tx:Tx,orderId:string,allocationId:string,at:Date){
  ensure(draw,409,'BLIND_BOX_DRAW_SOURCE_INVALID','缺少当前版本抽取结果');
  await requireVehicleUnrestricted(tx,vehicleId,'DELIVERY');
  const day=shanghaiDay(contract.effectiveAt),expiry=+contract.effectiveAt+(+periods(day,12).at(-1)!.endDate-Date.parse(day));
- const continued=contract.ruleVersionId===flexRule&&!initial?await fundedDelivery(tx,orderId,at,resumed):null;
+ if(!continued&&contract.ruleVersionId===flexRule&&!initial)continued=await fundedDelivery(tx,orderId,at,resumed);
  const segmentEnd=new Date(continued?Math.min(+at+continued.balance.totalLeftMs,continued.balance.expiresAt!):
   contract.ruleVersionId===flexRule?+at+flexMillis.period:Math.min(+reservation.endsAt,expiry));
  ensure(at<segmentEnd,409,'BLIND_BOX_ACTIVE_SEGMENT_REQUIRED','交付时本段或合同已届满');
@@ -73,7 +76,7 @@ async function deliverySource(tx:Tx,orderId:string,allocationId:string,at:Date){
   {vehicleId,ownHold:{id:hold.id,vehicleId},requireInsurance:true});
  const current=stock.find(v=>v.id===vehicleId&&v.modelId===draw.vehicleModelId&&v.agreementVersionId===draw.agreementVersionId);
  ensure(current,409,'BLIND_BOX_DELIVERY_SUPPLY_CHANGED','请核对实际交付期间的车辆库存、保险和合作协议');
- const docs=await requireBlindBoxDeliveryDocuments(tx,allocationId,orderId,vehicleId,at);
+ const docs=await requireBlindBoxDeliveryDocuments(tx,allocationId,orderId,vehicleId,at,checkedReturn);
  deliveryPartyScope(current.lessorId,reservation.supplySnapshot.lessorId,docs);
  return {order,row,vehicle,vehicleId,hold,reservation,contract,docs,current,initial,continued};
 }

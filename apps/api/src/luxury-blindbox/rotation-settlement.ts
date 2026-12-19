@@ -146,17 +146,23 @@ export async function previewRotationReview(tx:Tx,orderId:string,custodyId:strin
  return view(source,sourceHash);
 }
 
-export async function settleRotationReview(tx:Tx,orderId:string,custodyId:string,reviewer:string,now:Date,body:unknown){
+export async function settleRotationReview(tx:Tx,orderId:string,custodyId:string,reviewer:string,now:Date,body:unknown,
+ race?:Prisma.PrismaClientKnownRequestError){
  const input=submit.parse(body);
  await lockOrder(tx,orderId);
  const {source,sourceHash}=await assess(tx,orderId,custodyId,reviewer,input.intervals,now);
  ensure(sourceHash===input.sourceHash,409,changed,stale);
- const prior=await tx.luxuryBlindBoxRotationSettlement.findUnique({where:{custodyId}});
+ const prior=await tx.luxuryBlindBoxRotationSettlement.findUnique({where:{custodyId},include:{
+  bill:{select:{orderId:true,customerId:true,type:true,amount:true,idempotencyKey:true}}}});
  if(prior){
   readStored(prior);
   ensure(prior.sourceHash===sourceHash&&prior.orderId===orderId,409,changed,'本车本次轮换已结算，请核对原始记录');
+  const bill=prior.bill;
+  ensure(prior.amount===0?!prior.billId:bill&&bill.orderId===orderId&&bill.customerId===source.customerId&&
+   bill.type===rotationOverdueType&&bill.amount===prior.amount&&bill.idempotencyKey==='b08:'+custodyId,409,changed,stale);
   return view(source,sourceHash,prior.billId);
  }
+ if(race)throw race;
  ensure(source.events.length,409,'BLIND_BOX_ROTATION_ON_TIME','未发生轮换期限届满后占用，无须核定超期费用');
  const {amountFen:amount,customerId}=source;
  let billId=null;
