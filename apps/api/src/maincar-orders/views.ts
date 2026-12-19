@@ -1,3 +1,4 @@
+import {signingProgress} from './signing-progress';
 import {initialStatus} from './initial-status';
 import {gallery} from './vehicles';
 import {reviewChecks} from './checks';
@@ -60,11 +61,7 @@ async function committedStatus(tx:any,row:any,staff:boolean,compact:boolean){
   return {phase,readingKm:current?.startReadingKm};
  }
  if(phase==='PENDING_PAYMENT')return initialStatus(tx,row,staff,compact);
- if(phase==='PENDING_SIGNATURE'){
-  if(row.reason&&row.expiresAt<=new Date())return {phase:'EXCEPTION',reason:'',issue:row.reason};
-  const job=await tx.mainCarOrderJob.findUnique({where:{checkoutId_action:{checkoutId:row.id,action:'START_SIGNATURE'}}});
-  return {phase,signingReady:job?.phase==='DONE',...(job?.lastError?{issue:staff?job.lastError:'合同准备中，系统将自动重试'}:{})};
- }
+ if(phase==='PENDING_SIGNATURE')return signingProgress(tx,row,staff,compact);
  return {phase};
 }
 export async function readOrder(tx:any,id:string,scope?:{customerId:string;appId:string}){

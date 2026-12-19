@@ -33,8 +33,9 @@ function useLive<T>(path:string,interval=0){
  const current=request.path===path?request:undefined;
  return {value:current?.value,error:current?.error,refresh};
 }
-function useCommand(refresh:()=>void){
+function useCommand(refresh:()=>void,order?:DirectOrder){
  const [busy,setBusy]=useState(false),[error,fail]=useState<unknown>(),[message,say]=useState('');
+ useEffect(()=>{say('');},[order]);
  const lock=useRef(false),retry=useRef<{body:string;key:string}|null>(null);
  const execute:Execute=async(title,description,command)=>{
   if(lock.current)return;
@@ -47,7 +48,7 @@ function useCommand(refresh:()=>void){
    setBusy(true);retry.current={body:signature,key};
    await api.request(path,{method:'POST',body,permission:'orders.write'});
    retry.current=null;
-   say(title+'已提交，正在核对最新状态。');
+   say(title+'已提交。');
    refresh();
   }catch(e){fail(e);refresh();}
   finally{lock.current=false;setBusy(false);}
@@ -135,7 +136,7 @@ function Assign({row,busy,execute}:{row:DirectOrder;busy:boolean;execute:Execute
 
 function Detail({id,access}:{id:string;access:Access}){
  const live=useLive<DirectOrder>(root+'/'+id,12000);
- const {value:row}=live,cmd=useCommand(live.refresh);
+ const {value:row}=live,cmd=useCommand(live.refresh,row);
  if(!row)return live.error?<ErrorNotice error={live.error} retry={live.refresh}/>:<Loading label="正在读取订单与车辆预留"/>;
  const review=['PENDING_REVIEW','NEEDS_INFO'].includes(row.phase),v=row.vehicle,d=row.delivery;
  const locked=cmd.busy||!!live.error;
@@ -155,7 +156,7 @@ function Detail({id,access}:{id:string;access:Access}){
     <span>创建于 {date(row.createdAt)}</span>
     {reservation.includes(row.phase)&&<span>预留至 {date(row.expiresAt)}</span>}
    </div>
-   <p>{row.next}{row.signingReady===false?' · 正在准备合同，系统将自动更新':''}</p>
+   <p>{row.next}{row.phase==='PENDING_SIGNATURE'&&!row.signingStep&&row.signingReady===false?' · 正在准备合同，系统将自动更新':''}</p>
    {row.reason&&<div className="mc-text">处理说明　{row.reason}</div>}
    {row.supplement&&<div className="mc-text">客户补充　{row.supplement}</div>}
    {row.issue&&<div className="mc-alert">{row.issue}</div>}

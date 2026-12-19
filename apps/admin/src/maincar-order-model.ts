@@ -30,7 +30,7 @@ export type DirectOrder={
  fees:{monthlyFen:number;depositFen:number;totalFen:number};
  vehicle:{id:string;model:string;brand:string;city:string;year:number;mileageKm:number;bodyColor?:string;interiorColor?:string;conditionDisclosure?:string;photos:string[]};
  delivery?:{handoverId?:string;taskId?:string;taskVersion?:number;assignee?:string;revision?:number;actualAt?:string;readingKm?:number;status?:string};
- creditDecision:string;checks?:Checks;activeSince?:string;readingKm?:number;signingReady?:boolean;
+ creditDecision:string;checks?:Checks;activeSince?:string;readingKm?:number;signingReady?:boolean;signingStep?:string;
  bills?:{type:string;amount:number;status:string}[];
 };
 export type Decision='APPROVED'|'NEEDS_INFO'|'REJECTED';

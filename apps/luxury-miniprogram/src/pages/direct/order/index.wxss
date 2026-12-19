@@ -1,5 +1,6 @@
 @import "../layout.wxss";
 .progress {padding-bottom:calc(96rpx + env(safe-area-inset-bottom))}
+.folio.progress .solid, .folio.progress .outline {min-height:max(44px,94rpx)}
 .next {margin-bottom:10rpx}
 .summary {margin:38rpx 0 24rpx;padding-bottom:26rpx;border-bottom:1rpx solid #34383c}
 .summary image {margin-bottom:26rpx}

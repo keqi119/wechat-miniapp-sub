@@ -221,3 +221,59 @@ test('首期待核对或已核清待交付时显示原单进度，不发起支�
  assert.match(wxml,/wx:if="\{\{order\.phase==='PENDING_PAYMENT' && !order\.issue\}\}"[^>]*bindtap="pay"/);
  assert.match(wxml,/\{\{order\.issue\}\}/);
 });
+
+test('签约进度随原单更新，待他方签署或归档不显示重复签约或取消入口',async()=>{
+ let current={...order,orderId:id,phase:'PENDING_SIGNATURE',label:'待本人签署',signingStep:'CUSTOMER',signingReady:true,canCancel:true};
+ const {api,requests}=setup(r=>ok(r,current));
+ const {page,visited}=screen('order',api);
+ page.onLoad({id});await page.onShow();
+ assert.equal(page.data.order.canCancel,true);
+ current={...current,signingStep:'RESUME',canCancel:false};await page.reload();page.sign();
+ assert.equal(visited[0],'/pages/electronic-contracts/index?orderId='+id);
+ await page.cancel();
+ assert.ok(requests.every(r=>r.method==='GET'),'签署进行中不能直接取消');
+ for(const signingStep of ['CHECKING','OWNER','PLATFORM','ARCHIVING']){
+  page.setData({feedback:'原页面提示'});
+  current={...current,signingStep,signingReady:false};
+  await page.reload();page.sign();await page.cancel();await page.pay();
+  assert.equal(page.data.feedback,'');
+  assert.equal(page.data.order.canCancel,false);
+  assert.equal(page.data.order.signingStep,signingStep);
+  assert.ok(requests.every(r=>r.method==='GET'));
+  assert.equal(visited.length,1);
+ }
+ current={...order,orderId:id,phase:'PENDING_SIGNATURE',signingReady:true};
+ await page.reload();page.sign();
+ assert.equal(visited.length,2,'兼容旧版订单返回');
+ const source=fs.readFileSync(path.join(__dirname,'../src/pages/direct/order/index.wxml'),'utf8');
+ assert.match(source,/wx:if="\{\{order\.canCancel\}\}"[^>]*bindtap="cancel"/);
+ assert.match(source,/继续签署原合同/);
+ assert.doesNotMatch(source,/wx:else class="muted">正在准备合同/);
+});
+
+test('从签署页返回核对原单期间与读取失败后，不使用旧的签约或取消按钮',async()=>{
+ let deliver,current={...order,orderId:id,phase:'PENDING_SIGNATURE',signingStep:'CUSTOMER',signingReady:true,canCancel:true};
+ const updates=[];
+ const service={getMainCarOrder:async()=>current,updateMainCarOrder:async()=>updates.push('post')};
+ const {page,visited}=screen('order',service);
+ page.onLoad({id});await page.onShow();page.onHide();
+ service.getMainCarOrder=()=>new Promise((_ok,reject)=>{deliver=reject;});
+ const pending=page.onShow();
+ service.getMainCarOrder=async()=>current;
+ page.sign();assert.deepEqual(visited,[],'核对期间不使用旧签署入口');
+ await page.cancel();assert.deepEqual(updates,[],'核对期间不沿用旧取消权限');
+ deliver(Error('合成读取失败'));await pending;
+ assert.ok(page.data.error);
+ page.sign();await page.cancel();
+ assert.deepEqual(visited,[]);assert.deepEqual(updates,[]);
+ service.getMainCarOrder=async()=>({...current,signingStep:'RESUME',canCancel:false});
+ await page.reload();page.sign();assert.equal(visited.length,1);
+});
+
+test('主驾订单 · 320 像素窄屏仍保留至少 44 像素高的签署和查看按钮',()=>{
+ const styles=fs.readFileSync(path.join(__dirname,'../src/pages/direct/order/index.wxss'),'utf8').replace(/\s+/g,'');
+ for(const kind of ['.solid','.outline']){
+  const rule=styles.split('}').find(item=>item.split('{')[0].includes('.folio.progress'+kind));
+  assert.ok(rule&&rule.includes('min-height:max(44px,94rpx)'),kind);
+ }
+});
