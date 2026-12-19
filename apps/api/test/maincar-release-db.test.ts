@@ -4,6 +4,41 @@ import {currentMonthlyMainCarDocumentType,currentSceneDocumentType} from '../src
 import {appId,mainCarCustomer,mainCarSources} from './maincar-request-fixture';
 import {command,JourneyHarness} from './seven-module-journey-fixtures';
 
+import {missingDocuments} from './private-documents';
+import {legalContentHash} from '../src/operations/legal-template';
+
+async function createV2Offer(h:JourneyHarness){
+ const {vehicle,offer}=await mainCarSources(h);
+ const previous=await h.db.productVersion.findUniqueOrThrow({where:{id:offer.productVersionId}});
+ const productPath='/admin/products/'+previous.productId;
+ const family=await h.get(productPath);
+ const rates={3:4099900,6:3899900,12:3699900};
+ const draft={
+  businessKind:'LUXURY_MAINCAR',configurationVersion:3,months:3,minimumTermMonths:3,
+  name:'GT 月付测试',monthlyFeeAmount:rates[3],mileagePerMonthKm:1500,excessMileagePriceAmount:1500,
+  energyDescription:'能源自付',conditions:'合成主驾测试',vehicleIds:[],modelDefinitionIds:offer.modelDefinitionIds,
+  scarceVehicle:true,items:[{kind:'BASE_SUBSCRIPTION'}],
+ };
+ const versions=productPath+'/versions';
+ const termDepositAmounts={3:7500000,6:6300001,12:5800000};
+ const created=await h.post(versions,{...command(family.revision),...draft,termMonthlyFees:rates,termDepositAmounts});
+ await h.post(productPath+'/publish',{...command(created.revision),versionId:created.id});
+ const stored=await h.db.productVersion.findUniqueOrThrow({where:{id:created.id}});
+ await h.publishGoods(vehicle.id,stored.id);
+ const {quarterPolicyDocumentId,scenePolicyDocumentId,...policy}=offer.policyDraft;
+ for(const [id,type] of [[quarterPolicyDocumentId,currentMonthlyMainCarDocumentType],[scenePolicyDocumentId,currentSceneDocumentType]]){
+  const latest=await h.db.legalDocument.aggregate({where:{type},_max:{version:true}});
+  await h.db.legalDocument.update({where:{id},data:{type,version:(latest._max.version??0)+1}});
+ }
+ const admin='/admin/luxury/maincar-offers';
+ const candidate=await h.post(admin,{...command(),...offer,productVersionId:stored.id,
+  policyDraft:{...policy,monthlyPolicyDocumentId:quarterPolicyDocumentId,scenePolicyDocumentId,sceneModelDefinitionIds:[]}});
+ const live=await h.post(admin+'/'+candidate.id+'/publish',command(candidate.revision),h.reviewer);
+ const customer=await mainCarCustomer(h,'月付主驾');
+ const publicPath='/public/luxury/maincar-offers/',releases='/admin/luxury/maincar-releases/';
+ return {vehicle,offer,productPath,rates,draft,versions,termDepositAmounts,stored,quarterPolicyDocumentId,scenePolicyDocumentId,policy,admin,live,customer,publicPath,releases};
+}
+
 test('三档改价发布与履约绑定整单生效，手工开关、历史记录及权限独立',
  {skip:process.env.NODE_ENV!=='test'},async()=>{
  const h=new JourneyHarness();
@@ -18,34 +53,7 @@ test('三档改价发布与履约绑定整单生效，手工开关、历史记�
   process.env.LUXURY_MAINCAR_TRANSACTIONS_ENABLED='false';
   // JourneyHarness checks the dedicated loopback test database before any writes.
   await h.start();
-  const {vehicle,offer}=await mainCarSources(h);
-  const previous=await h.db.productVersion.findUniqueOrThrow({where:{id:offer.productVersionId}});
-  const productPath='/admin/products/'+previous.productId;
-  const family=await h.get(productPath);
-  const rates={3:4099900,6:3899900,12:3699900};
-  const draft={
-   businessKind:'LUXURY_MAINCAR',configurationVersion:3,months:3,minimumTermMonths:3,
-   name:'GT 月付测试',monthlyFeeAmount:rates[3],mileagePerMonthKm:1500,excessMileagePriceAmount:1500,
-   energyDescription:'能源自付',conditions:'合成主驾测试',vehicleIds:[],modelDefinitionIds:offer.modelDefinitionIds,
-   scarceVehicle:true,items:[{kind:'BASE_SUBSCRIPTION'}],
-  };
-  const versions=productPath+'/versions';
-  const termDepositAmounts={3:7500000,6:6300001,12:5800000};
-  const created=await h.post(versions,{...command(family.revision),...draft,termMonthlyFees:rates,termDepositAmounts});
-  await h.post(productPath+'/publish',{...command(created.revision),versionId:created.id});
-  const stored=await h.db.productVersion.findUniqueOrThrow({where:{id:created.id}});
-  await h.publishGoods(vehicle.id,stored.id);
-  const {quarterPolicyDocumentId,scenePolicyDocumentId,...policy}=offer.policyDraft;
-  for(const [id,type] of [[quarterPolicyDocumentId,currentMonthlyMainCarDocumentType],[scenePolicyDocumentId,currentSceneDocumentType]]){
-   const latest=await h.db.legalDocument.aggregate({where:{type},_max:{version:true}});
-   await h.db.legalDocument.update({where:{id},data:{type,version:(latest._max.version??0)+1}});
-  }
-  const admin='/admin/luxury/maincar-offers';
-  const candidate=await h.post(admin,{...command(),...offer,productVersionId:stored.id,
-   policyDraft:{...policy,monthlyPolicyDocumentId:quarterPolicyDocumentId,scenePolicyDocumentId,sceneModelDefinitionIds:[]}});
-  const live=await h.post(admin+'/'+candidate.id+'/publish',command(candidate.revision),h.reviewer);
-  const customer=await mainCarCustomer(h,'月付主驾');
-  const publicPath='/public/luxury/maincar-offers/',releases='/admin/luxury/maincar-releases/';
+  const {vehicle,offer,productPath,rates,draft,versions,termDepositAmounts,stored,quarterPolicyDocumentId,scenePolicyDocumentId,policy,admin,live,customer,publicPath,releases}=await createV2Offer(h);
   const nextRates={3:4050000,6:3800000,12:3600000};
   const append=async()=>h.post(versions,{...command((await h.get(productPath)).revision),...draft,monthlyFeeAmount:nextRates[3],termMonthlyFees:nextRates,termDepositAmounts});
   const next=await append(),url=releases+next.id;
@@ -295,5 +303,76 @@ test('三档改价发布与履约绑定整单生效，手工开关、历史记�
  }finally{
   await h.close();
   for(const [key,value] of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
+ }
+});
+
+test('文书换版 • 原三档 V2 商品只追加 R8，定价、共享库存、换用范围、下架和历史均不改',
+ {skip:process.env.NODE_ENV!=='test'||missingDocuments('maincar','maincarR7','maincarR8')},async()=>{
+ const h=new JourneyHarness();
+ const saved=process.env.LUXURY_MAINCAR_TRANSACTIONS_ENABLED;
+ try{
+  process.env.LUXURY_MAINCAR_TRANSACTIONS_ENABLED='false';
+  await h.start();
+  const {vehicle,stored,live,admin,rates,releases,termDepositAmounts}=await createV2Offer(h);
+  const {sceneInsurance}=await import('./luxury-scenario-fixture');
+  await sceneInsurance(h,vehicle.id);
+  const before=await h.db.mainCarOfferVersion.findUniqueOrThrow({where:{id:live.id}});
+  const inventory=()=>h.db.vehicleListing.findMany({where:{vehicleId:vehicle.id},orderBy:{id:'asc'}});
+  const prices=()=>h.db.productVersion.findMany({where:{productId:stored.productId},orderBy:{id:'asc'}});
+  const frozen=await inventory(),unchanged=await prices();
+  const url=releases+stored.id,selection={r8FromOfferVersionId:before.id};
+  const preview=()=>h.get(url+'?'+new URLSearchParams(selection));
+  const request=(p:any)=>({...command(p.revision),...selection,stockMode:p.stockMode,planHash:p.planHash});
+  const draft=await h.post('/admin/luxury/maincar/r8/document-drafts',{idempotencyKey:command().idempotencyKey},h.reviewer);
+  for(const {id,status} of draft.items){
+   if(status==='PUBLISHED')continue;
+   const row=await h.db.legalDocument.findUniqueOrThrow({where:{id}});
+   await h.post('/admin/legal-documents/'+id+'/activate',{idempotencyKey:command().idempotencyKey,confirmed:true,
+    expectedVersion:row.version,expectedContentHash:legalContentHash(row)},h.reviewer);
+  }
+  const initial=await preview();
+  assert.equal(initial.r8FromOfferVersionId,live.id);
+  assert.equal(initial.stockMode,'SELECTED');
+  assert.equal(initial.documentRelease,'R8');
+  assert.equal(initial.canPublish,true,JSON.stringify(initial.blockers));
+  assert.equal(initial.append,true);
+  assert.deepEqual(initial.termMonthlyFees,rates);
+  assert.deepEqual(initial.termDepositAmounts,termDepositAmounts);
+  assert.deepEqual(initial.sceneModelDefinitionIds,[]);
+  assert.equal(initial.vehicles.length,1);
+  assert.equal(initial.vehicles[0].action,'KEEP');
+  assert.equal(initial.vehicles[0].id,vehicle.id);
+  assert.equal((await h.get(admin+'/'+live.id)).documentRelease,null);
+  await h.reject(url,undefined,h.maker,'REVISION_CONFLICT');
+  await h.reject(url,request(initial),h.finance,'FORBIDDEN');
+  await h.reject(url,{...request(initial),stockMode:'MODEL'},h.maker,'REVISION_CONFLICT');
+  await h.reject(url,{...request(initial),r8FromOfferVersionId:'another-offer'},h.maker,'REVISION_CONFLICT');
+  await h.post('/admin/luxury/catalog-settings',{...command(),line:'MAINCAR',subjectId:stored.productId,versionId:live.id,
+   visible:false,recommended:true,sortOrder:7});
+  await h.reject(url,request(initial),h.maker,'REVISION_CONFLICT');
+  const hidden=await preview(),data=request(hidden);
+  assert.equal(hidden.visible,false);
+  const receipt=await h.post(url,data,h.maker);
+  assert.equal(receipt.documentRelease,'R8');
+  assert.equal(receipt.visible,false);
+  assert.deepEqual(await h.post(url,data,h.maker),receipt);
+  const next=await h.db.mainCarOfferVersion.findUniqueOrThrow({where:{id:receipt.id}});
+  assert.equal(next.offerId,before.offerId);
+  assert.equal(next.version,before.version+1);
+  assert.equal((next.snapshot as any).documentRelease,'R8');
+  assert.equal((await h.get(admin+'/'+receipt.id)).documentRelease,'R8');
+  for(const key of ['productVersionId','title','description','vehicleIds','yearMin','yearMax','modelDefinitionIds','conditionStandard'] as const)
+   assert.deepEqual(next[key],before[key],key);
+  for(const key of ['sceneModelDefinitionIds','conditionLimits','stockMode','specialRestrictions','scarce'])
+   assert.deepEqual((next.policyDraft as any)[key],(before.policyDraft as any)[key],key);
+  assert.deepEqual(await h.db.mainCarOfferVersion.findUniqueOrThrow({where:{id:before.id}}),before);
+  assert.deepEqual(await prices(),unchanged);
+  assert.deepEqual(await inventory(),frozen);
+  await h.reject(url+'?r8FromOfferVersionId='+next.id,undefined,h.maker,'REVISION_CONFLICT');
+  assert.equal(h.externalCalls+h.payment.providerCalls+h.esignCalls+h.realSmsSends,0);
+ }finally{
+  await h.close();
+  if(saved===undefined)delete process.env.LUXURY_MAINCAR_TRANSACTIONS_ENABLED;
+  else process.env.LUXURY_MAINCAR_TRANSACTIONS_ENABLED=saved;
  }
 });

@@ -23,10 +23,13 @@ export type Desk={
  documents?:WorkbenchDocument[];
 };
 
-export function RuleLedger({offer,documents}:{offer?:Offer;documents?:WorkbenchDocument[]}){
+export function RuleLedger({offer,documents,upgrade}:{offer?:Offer;documents?:WorkbenchDocument[];upgrade?:ReactNode}){
  const policy=offer?.policyDraft;
  return <div className="lc-review">
-  <h3>适用文书</h3>
+  <div className="lc-row"><h3>适用文书</h3><span>
+      {offer?.status==='PUBLISHED'&&offer.documentRelease!==undefined&&(
+        offer.documentRelease==='R8'?'主驾合同 R8 · 直订':offer.documentRelease?'主驾合同 '+offer.documentRelease+' · 历史规则':'旧版商品 · 尚未匹配 R8')}
+    </span>{upgrade}</div>
   <p><GuidanceLink href={documentGroupHref('maincar')}>在合同中心核对主驾合同</GuidanceLink>
   　<GuidanceLink href={documentGroupHref('notice')}>在合同中心核对下单须知</GuidanceLink></p>
   <p>{offer?'主驾商品第 '+offer.version+' 版 · '+(offer.status==='PUBLISHED'?'已发布':'草稿'):'待关联商品'}。更换引用前请核对生效版本。历史订单沿用签约时的文本。</p>

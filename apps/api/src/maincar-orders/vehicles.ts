@@ -50,7 +50,8 @@ export async function sharingFacts(tx:any,vehicleId:string,snapshot:MainCarSnaps
  return {name:lessor.name,lessorHash:checkoutLessorHash(lessor),noticeHash:lessor.sharingNotice.contentHash,
   title:lessor.sharingNotice.title,content:lessor.sharingNotice.content,version:lessor.sharingNotice.version};
 }
-export async function vehicleChoices(tx:any,input:Pick,customerId:string,onlyId?:string){
+// Both views must use the same day, period, owner and insurance checks.
+async function eligibleChoices(tx:any,input:Pick,onlyId?:string){
  const day=input.requestedStartDate;
  ensure(day>=shanghaiDay(new Date()),400,'INVALID_START_DATE','起租日须为今天或以后的日期');
  const source=await tx.mainCarOfferVersion.findUnique({where:{id:input.offerVersionId}});
@@ -60,31 +61,51 @@ export async function vehicleChoices(tx:any,input:Pick,customerId:string,onlyId?
  const docs=await orderDocuments(tx);
  const ids:string[]=[],proof=new Map<string,string[]>();
  const eligible=await assessMainCarOffer(tx,source,day,1,false,ids,proof);
- const blockers=checkoutReadiness(snapshot,docs.ready,eligible.sourceReady).blockers.map(b=>b.message);
+ const gate=checkoutReadiness(snapshot,docs.ready,eligible.sourceReady);
+ const blockers=gate.blockers.map(b=>b.message);
  const available=eligible.available?[...new Set(ids)].filter(v=>!onlyId||onlyId===v):[];
  const cars=available.length?await tx.vehicle.findMany({where:{id:{in:available},virtualAcceptanceScopeId:null},
   include:{assetProfile:true,modelDefinition:{select:{brand:true,name:true}}},orderBy:[{year:'desc'},{mileageKm:'asc'},{id:'asc'}]}):[];
  const insuranceFor=await checkoutCoverage(tx,cars.map((c:any)=>c.id),day,proof);
- const items=[];
+ const choices=[];
  let missingSource=false;
  for(const car of cars){
   try{
    const insurance=insuranceFor(car.id);
    if(!insurance)continue;
    const sharing=await sharingFacts(tx,car.id,snapshot,day);
-   const facts={id:car.id,insurance,brand:car.modelDefinition?.brand??car.brand,model:car.modelDefinition?.name??car.model,
-    year:car.year,mileageKm:car.mileageKm,city:car.city,bodyColor:car.assetProfile?.bodyColor||null,
-    interiorColor:car.assetProfile?.interiorColor||null,conditionDisclosure:car.conditionDisclosure??null,availableDate:day,
-    photos:await gallery(tx,[car.coverFileId,...car.mediaFileIds])};
-   const selectionHash=canonicalHash({customerId,facts,coverage:proof.get(car.id),vehicleRevision:car.revision,documentRevision:car.documentRevision,
-    snapshot:snapshot.snapshotHash,lessor:sharing.lessorHash,settings:docs.settings?.revision??0});
-   items.push({...facts,selectionHash,sharing});
+   choices.push({car,insurance,sharing});
   }catch(e){
    if(!(e instanceof HttpException&&[400,404,409].includes(e.getStatus())))throw e;
    missingSource=true;
   }
  }
- if(!items.length)blockers.push(missingSource?'出租方授权或合同材料尚未齐备':'所选日期暂无满足首月完整档期、保险及交付条件的车辆');
+ if(!choices.length)blockers.push(missingSource?'出租方授权或合同材料尚未齐备':'所选日期暂无满足首月完整档期、保险及交付条件的车辆');
+ return {day,docs,snapshot,proof,choices,blockers,sourceReady:eligible.sourceReady,
+  contractReady:!gate.blockers.some(b=>b.code==='MAINCAR_ORDER_PRODUCT')};
+}
+
+// An operator can check a date and price tier without impersonating a
+// customer, generating selection tokens, or receiving insurance / lessor data.
+export async function checkOrderEntry(tx:any,input:Pick){
+ const {docs,snapshot,choices,blockers,sourceReady,contractReady}=await eligibleChoices(tx,input);
+ return {...input,fees:fees(snapshot),availableCount:choices.length,canSubmit:!blockers.length,blockers,
+  noticeVersion:docs.notice?.version??null,noticeReady:docs.compatible,noticeBound:docs.bound,creditReady:!!docs.credit,
+  sourceReady,contractReady};
+}
+
+export async function vehicleChoices(tx:any,input:Pick,customerId:string,onlyId?:string){
+ const {day,docs,snapshot,proof,choices,blockers}=await eligibleChoices(tx,input,onlyId);
+ const items=[];
+ for(const {car,insurance,sharing} of choices){
+  const facts={id:car.id,insurance,brand:car.modelDefinition?.brand??car.brand,model:car.modelDefinition?.name??car.model,
+   year:car.year,mileageKm:car.mileageKm,city:car.city,bodyColor:car.assetProfile?.bodyColor||null,
+   interiorColor:car.assetProfile?.interiorColor||null,conditionDisclosure:car.conditionDisclosure??null,availableDate:day,
+   photos:await gallery(tx,[car.coverFileId,...car.mediaFileIds])};
+  const selectionHash=canonicalHash({customerId,facts,coverage:proof.get(car.id),vehicleRevision:car.revision,documentRevision:car.documentRevision,
+   snapshot:snapshot.snapshotHash,lessor:sharing.lessorHash,settings:docs.settings?.revision??0});
+  items.push({...facts,selectionHash,sharing});
+ }
  const view={items,fees:fees(snapshot),minimumFeeFen:snapshot.monthlyFeeAmount*3,
   firstMonthKm:snapshot.mileagePolicy.monthlyAllowanceKm,excessKmFen:snapshot.excessMileagePriceAmount,
   notice:docs.notice?noticeRef(docs.notice):null,credit:docs.credit?noticeRef(docs.credit):null,

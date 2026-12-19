@@ -4,13 +4,13 @@ import {BillingService} from '../billing/billing';
 import {key} from '../common/data';
 import {ensure} from '../common/errors';
 import {z} from 'zod';
-import {Body,Controller,Get,Inject,Param,Post,Query,Req} from '@nestjs/common';
+import {Body,Controller,Get,Header,Inject,Param,Post,Query,Req} from '@nestjs/common';
 import {approveOrder} from './approval';
 import {Db} from '../common/db';
 import {customerScope,staffActor} from '../luxury-maincar/controller';
 import {updateCredit,orderOperator,customerAction,placeOrder,reviewPending} from './commands';
 import {readOrderSettings,writeOrderSettings} from './settings';
-import {vehicleChoices,vehicleQuery} from './vehicles';
+import {checkOrderEntry,vehicleChoices,vehicleQuery} from './vehicles';
 import {listOrders,readOrder} from './views';
 
 const root='customer/luxury/maincar-orders',ops='admin/luxury/maincar-orders';
@@ -60,6 +60,11 @@ export class MainCarOrdersController{
  }
  @Post(root+'/:id/resubmit') supplement(@Param('id') id:string,@Body() input:any,@Req() r:any){
   return this.db.serial(async tx=>customerAction(tx,await customerScope(tx,r),id,input,'RESUBMIT'));
+ }
+ @Get(ops+'/vehicle-check')
+ @Header('Cache-Control','no-store')
+ vehicleCheck(@Query() q:any,@Req() r:any){
+  return this.operator(r,false,tx=>checkOrderEntry(tx,vehicleQuery.parse(q)));
  }
  @Get(ops+'/settings') settings(@Req() r:any){
   return this.operator(r,false,readOrderSettings);
