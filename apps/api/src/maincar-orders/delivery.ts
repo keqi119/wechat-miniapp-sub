@@ -1,3 +1,4 @@
+import {MainCarJobBatch} from './job-batch';
 import {refreshPaidCustomer,type Accounts} from './identity';
 import {HttpException} from '@nestjs/common';
 import {audit} from '../common/data';
@@ -39,11 +40,12 @@ export async function requestAssignment(tx:any,order:any,ready:boolean){
   runAfter:new Date(+now+Math.min(900,15*2**Math.min(job.attempts,6))*1000)}});
  return done;
 }
-export async function retryAssignments(db:any,only?:string,accounts?:Accounts){
- const batch=await db.mainCarOrderJob.findMany({where:{...(only?{checkoutId:only}:{}),action,phase:pending,runAfter:{lte:new Date()}},
-  orderBy:[{runAfter:'asc'},{id:'asc'}],take:10});
- const {advanceToHandover}=await import('../orders/readiness');
- for(const job of batch){
+export async function retryAssignments(db:any,only?:string,accounts?:Accounts,batch=new MainCarJobBatch()){
+ await batch.run<{id:string;checkoutId:string}>('assignment',10,page=>db.mainCarOrderJob.findMany({
+  where:{...(only?{checkoutId:only}:{}),action,phase:pending,runAfter:{lte:new Date()}},
+  orderBy:[{runAfter:'asc'},{id:'asc'}],...page
+ }),async job=>{
+  const {advanceToHandover}=await import('../orders/readiness');
   if(accounts){
    // A provider outage must not roll back receipts or prevent unrelated
    // orders from progressing. The transaction below reschedules on failure.
@@ -51,14 +53,14 @@ export async function retryAssignments(db:any,only?:string,accounts?:Accounts){
    catch{ /* Re-evaluate the stored evidence and all delivery gates. */ }
   }
   await db.serial(async(tx:any)=>{
-  await lockOrder(tx,job.checkoutId);
-  const current=await tx.mainCarOrderJob.findFirst({where:{id:job.id,phase:pending,runAfter:{lte:new Date()}}});
-  if(!current)return;
-  const order=await tx.order.findUniqueOrThrow({where:{id:job.checkoutId}});
-  if(order.status==='AWAITING_PAYMENT'&&!order.serviceAnchor)return advanceToHandover(tx,order.id);
-  await tx.mainCarOrderJob.update({where:{id:job.id},data:{phase:'DONE',lastError:null}});
+   await lockOrder(tx,job.checkoutId);
+   const current=await tx.mainCarOrderJob.findFirst({where:{id:job.id,phase:pending,runAfter:{lte:new Date()}}});
+   if(!current)return;
+   const order=await tx.order.findUniqueOrThrow({where:{id:job.checkoutId}});
+   if(order.status==='AWAITING_PAYMENT'&&!order.serviceAnchor)return advanceToHandover(tx,order.id);
+   await tx.mainCarOrderJob.update({where:{id:job.id},data:{phase:'DONE',lastError:null}});
   });
- }
+ });
 }
 export async function requireCurrentAssignment(tx:any,task:any){
  const facts=await loadFieldFacts(tx,task.orderId),source=taskSource(task,facts);

@@ -7,7 +7,8 @@ import {Db} from '../common/db';
 import {audit,hash} from '../common/data';
 import {ensure} from '../common/errors';
 import {ElectronicDocumentService} from '../electronic-documents/service';
-import {lockCheckout,expirePending} from './reservations';
+import {lockCheckout,expireOne,pending} from './reservations';
+import {MainCarJobBatch,type JobCursors} from './job-batch';
 import {withdrawDirect} from './signing-expiry';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {requireMainCarTransactions} from '../luxury-maincar/readiness';
@@ -69,25 +70,32 @@ async function startSignature(db:Db,signing:Signing,reference:{id:string;checkou
  });
 }
 
-export async function runMainCarJobs(db:Db,signing?:Signing,opts:{only?:string;accounts?:Accounts}={}){
+export async function runMainCarJobs(db:Db,signing?:Signing,opts:{only?:string;accounts?:Accounts;cursors?:JobCursors}={}){
  const scope=opts.only?{id:opts.only}:{};
- const now=new Date();
- await db.serial(tx=>expirePending(tx,scope,now));
- await retryAssignments(db,opts.only,opts.accounts);
- const rows=await db.mainCarCheckout.findMany({where:{...scope,phase:'APPROVED',reason:'',expiresAt:{lte:now},
-  order:{is:{status:'AWAITING_SIGNATURE'}}},orderBy:[{expiresAt:'asc'},{id:'asc'}],select:{id:true},take:40});
- for(const row of rows)await db.serial(async tx=>{
+ const now=new Date(),batch=new MainCarJobBatch(opts.only?undefined:opts.cursors??{});
+ await batch.run('review',30,page=>db.mainCarCheckout.findMany({
+  where:{...scope,phase:{in:pending},expiresAt:{lte:now}},orderBy:[{expiresAt:'asc'},{id:'asc'}],select:{id:true},...page
+ }),row=>db.serial(async tx=>expireOne(tx,await lockCheckout(tx,row.id),now)));
+ await retryAssignments(db,opts.only,opts.accounts,batch);
+ await batch.run('unsigned',40,page=>db.mainCarCheckout.findMany({
+  where:{...scope,phase:'APPROVED',reason:'',expiresAt:{lte:now},order:{is:{status:'AWAITING_SIGNATURE'}}},
+  orderBy:[{expiresAt:'asc'},{id:'asc'}],select:{id:true},...page
+ }),row=>db.serial(async tx=>{
   const current=await lockCheckout(tx,row.id);
   if(current.phase==='APPROVED')await withdrawDirect(tx,current,now);
- });
- if(!signing||process.env.LUXURY_MAINCAR_TRANSACTIONS_ENABLED!=='true')return;
- const batch=await db.mainCarOrderJob.findMany({where:{...(opts.only?{checkoutId:opts.only}:{}),
-  phase:{in:runStates},action:'START_SIGNATURE',runAfter:{lte:now}},orderBy:[{runAfter:'asc'},{id:'asc'}],take:8});
- for(const item of batch)await startSignature(db,signing,item);
+ }));
+ if(signing&&process.env.LUXURY_MAINCAR_TRANSACTIONS_ENABLED==='true'){
+  await batch.run<{id:string;checkoutId:string}>('signature',8,page=>db.mainCarOrderJob.findMany({
+   where:{...(opts.only?{checkoutId:opts.only}:{}),phase:{in:runStates},action:'START_SIGNATURE',runAfter:{lte:now}},
+   orderBy:[{runAfter:'asc'},{id:'asc'}],select:{id:true,checkoutId:true},...page
+  }),item=>startSignature(db,signing,item));
+ }
+ batch.finish();
 }
 
 @Injectable()
 export class MainCarOrderScheduler implements OnModuleInit,OnModuleDestroy {
+ private readonly cursors:JobCursors={};
  private pending?:Promise<void>;
  private timer?:NodeJS.Timeout;
  constructor(@Inject(Db) private readonly db:Db,@Inject(ElectronicDocumentService) private readonly signing:ElectronicDocumentService,
@@ -96,7 +104,7 @@ export class MainCarOrderScheduler implements OnModuleInit,OnModuleDestroy {
   if(process.env.NODE_ENV==='test')return;
   const run=()=>{
    if(this.pending)return;
-   this.pending=runMainCarJobs(this.db,this.signing,{accounts:this.accounts}).catch(()=>{console.error('主驾订单任务未全部完成，将自动重试');}).finally(()=>{this.pending=undefined;});
+   this.pending=runMainCarJobs(this.db,this.signing,{accounts:this.accounts,cursors:this.cursors}).catch(()=>{console.error('主驾订单任务未全部完成，将自动重试');}).finally(()=>{this.pending=undefined;});
   };
   this.timer=setInterval(run,15000);this.timer.unref();run();
  }

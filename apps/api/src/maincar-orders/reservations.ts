@@ -20,20 +20,34 @@ export async function reserveVehicle(tx:any,row:any){
  ensure(saved.count===1,409,'VEHICLE_UNAVAILABLE','所选车辆已被占用，请重新核对档期');
  return hold;
 }
-export async function releasePending(tx:any,row:any,now:Date){
+// A mismatch can be displayed only before anything has changed. Once the
+// vehicle is cleared, any failure must escape and roll back the transaction.
+async function releaseIfCurrent(tx:any,row:any,now:Date){
  currentOrder(row,row.revision);
  await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id=${row.vehicleId} FOR UPDATE`;
  const hold=await tx.vehicleHold.findUnique({where:{checkoutId:row.id}});
- ensure(hold&&hold.vehicleId===row.vehicleId&&hold.kind==='MAINCAR_CHECKOUT'&&hold.status==='HELD'
-  &&!hold.orderId&&!hold.applicationId&&+hold.expiresAt===+row.expiresAt,409,'MAINCAR_HOLD_MISMATCH','预留来源已变化，请人工核对');
+ if(!hold)return '缺少本单的车辆预留记录，请核对';
+ if(hold.vehicleId!==row.vehicleId||hold.kind!=='MAINCAR_CHECKOUT'||hold.orderId||hold.applicationId)
+  return '预留来源与本单不一致，请人工核对';
+ if(hold.status!=='HELD')return '车辆预留状态已变化，请人工核对';
+ if(+hold.expiresAt!==+row.expiresAt)return '订单与车辆预留的截止时间不一致，请核对';
  const vehicle=await tx.vehicle.updateMany({where:{id:row.vehicleId,holdId:hold.id,reservedOrderId:null},
   data:{holdId:null,revision:{increment:1}}});
+ if(vehicle.count===0)return '实车占用与本单预留不一致，请人工核对';
  ensure(vehicle.count===1,409,'MAINCAR_HOLD_MISMATCH','实车占用已变化，不能释放其他订单的车辆');
  await tx.vehicleHold.update({where:{id:hold.id,status:'HELD'},data:{status:'RELEASED',releasedAt:now}});
 }
-export async function expireOne(tx:any,row:any,now=new Date()){
+export async function releasePending(tx:any,row:any,now:Date){
+ const issue=await releaseIfCurrent(tx,row,now);
+ if(issue)ensure(false,409,'MAINCAR_HOLD_MISMATCH',issue);
+}
+export async function expireOne(tx:any,row:any,now=new Date(),mode:'STRICT'|'DISPLAY'='STRICT'){
  if(!pending.includes(row.phase)||row.expiresAt>now)return row;
- await releasePending(tx,row,now);
+ const issue=await releaseIfCurrent(tx,row,now);
+ if(issue){
+  ensure(mode==='DISPLAY',409,'MAINCAR_HOLD_MISMATCH',issue);
+  return {...row,releaseReview:issue};
+ }
  const expired=await tx.mainCarCheckout.update({where:{id:row.id,revision:row.revision},
   data:{phase:'EXPIRED',revision:{increment:1},reason:'审核预留已到期，车辆已释放'}});
  await audit(tx,'SYSTEM','EXPIRE','maincar-orders',row.id,{expiresAt:row.expiresAt,revision:row.revision},'SYSTEM');
