@@ -1,7 +1,7 @@
 import {initialStatus} from './initial-status';
 import {gallery} from './vehicles';
 import {reviewChecks} from './checks';
-import {expireOne,lockCheckout,expirePending} from './reservations';
+import {expireOne,lockCheckout,pending} from './reservations';
 import {z} from 'zod';
 
 export const stages:Record<string,readonly [string,string]>={
@@ -28,9 +28,12 @@ export async function orderView(tx:any,row:any,staff=false,compact=false){
   credit:{documentId:row.credit.documentId,version:row.credit.version},creditDecision:row.credit.decision,offerVersionId:row.offerVersionId,orderId:row.orderId,applicationId:row.applicationId};
  if(!staff)return view;
  const customer=await tx.customer.findUniqueOrThrow({where:{id:row.customerId},select:{id:true,name:true,mobile:true}});
- return {...view,customer,...(!compact&&['PENDING_REVIEW','NEEDS_INFO'].includes(row.phase)?{checks:await reviewChecks(tx,row)}:{})};
+ return {...view,customer,...(!compact&&['PENDING_REVIEW','NEEDS_INFO'].includes(progress.phase)?{checks:await reviewChecks(tx,row)}:{})};
 }
 async function committedStatus(tx:any,row:any,staff:boolean,compact:boolean){
+ if(row.releaseReview)return {phase:'EXCEPTION',label:'预留待核对',reason:'',
+  next:staff?'请核对本单预留和实车占用':'请等待平台核对原订单',
+  issue:staff?'审核预留已到期，'+row.releaseReview:'车辆预留已到期，平台正在核对，请勿重复下单'};
  if(row.phase!=='APPROVED')return {phase:row.phase};
  const order=await tx.order.findFirstOrThrow({where:{id:row.id,customerId:row.customerId,applicationId:row.applicationId},select:{status:true}});
  const phases:Record<string,string>={AWAITING_SIGNATURE:'PENDING_SIGNATURE',AWAITING_PAYMENT:'PENDING_PAYMENT',AWAITING_HANDOVER:'PENDING_ASSIGNMENT',
@@ -66,16 +69,24 @@ async function committedStatus(tx:any,row:any,staff:boolean,compact:boolean){
 }
 export async function readOrder(tx:any,id:string,scope?:{customerId:string;appId:string}){
  const row=await lockCheckout(tx,id,scope?.customerId,scope?.appId);
- return orderView(tx,await expireOne(tx,row),!scope);
+ return orderView(tx,await expireOne(tx,row,new Date(),'DISPLAY'),!scope);
 }
 const query=z.object({q:z.string().trim().max(80).optional(),page:z.coerce.number().int().positive().max(50000).default(1),
  pageSize:z.coerce.number().int().positive().max(100).default(20)}).strict();
 export async function listOrders(tx:any,raw:unknown,scope?:{customerId:string;appId:string}){
  const {page,pageSize,q}=query.parse(raw);
  const owner=scope?{customerId:scope.customerId,originAppId:scope.appId}:{};
- await expirePending(tx,owner);
+ const now=new Date();
  const where={...owner,...(q?{id:{contains:q}}:{})};
  const rows=await tx.mainCarCheckout.findMany({where,orderBy:[{createdAt:'desc'},{id:'desc'}],skip:(page-1)*pageSize,take:pageSize});
- const items=await Promise.all(rows.map((row:any)=>orderView(tx,row,!scope,true)));
+ // Only touch the requested page. Keep the same lock order as checkout expiry.
+ const due=rows.filter((r:any)=>pending.includes(r.phase)&&r.expiresAt<=now)
+  .sort((a:any,b:any)=>+a.expiresAt-+b.expiresAt||a.id.localeCompare(b.id));
+ const refreshed=new Map();
+ for(const item of due){
+  const current=await lockCheckout(tx,item.id,scope?.customerId,scope?.appId);
+  refreshed.set(item.id,await expireOne(tx,current,now,'DISPLAY'));
+ }
+ const items=await Promise.all(rows.map((row:any)=>orderView(tx,refreshed.get(row.id)??row,!scope,true)));
  return {page,pageSize,items,total:await tx.mainCarCheckout.count({where})};
 }
