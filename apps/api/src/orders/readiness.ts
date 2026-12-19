@@ -1,6 +1,7 @@
 import {billBalanceInclude} from '../billing/bill-balance';
 import {isSegmentedOrder} from '../luxury-subscription/rules';
 import {readSegmentFunding} from '../luxury-subscription/read';
+import {ensure} from '../common/errors';
 import {deliveryBusinessReady} from './business-gates';
 import {isVirtualVehicle} from '../virtual-acceptance/scope';
 import {contractReady} from '../offline-documents/readiness';
@@ -14,13 +15,24 @@ export async function readDeliveryFunding(tx:any,order:any){
  const firstReady=order.effectiveTermsVersionId?!!first&&first.allocations.reduce((n:number,a:any)=>n+a.amount,0)===first.amount&&first.allocations.every((a:any)=>{const funds=receiptState(a.payment);return a.payment.status==='SUCCEEDED'&&!a.payment.reconciliationRequired&&funds.valid&&!funds.pending&&funds.retained>=a.amount;}):bills.some((b:any)=>b.type==='SUBSCRIPTION')&&bills.filter((b:any)=>b.type==='SUBSCRIPTION').every(billFundsReady);
  return{ready:firstReady&&bills.filter((b:any)=>b.type==='DEPOSIT').every(billFundsReady),firstReady,first,bills};
 }
-export async function deliveryReady(tx: any, orderId: string,actualAt?:Date) {
+export async function deliveryReady(tx: any, orderId: string,actualAt?:Date,diagnostics?:'STAFF') {
   if(await tx.orderChange.count({where:{orderId,status:{notIn:['APPLIED','CANCELLED','REJECTED']}}}))return false;
   const order=await tx.order.findUnique({where:{id:orderId}});
   if(order?.businessKind==='LUXURY_BLIND_BOX')return false;
   if(order&&await isVirtualVehicle(tx,order.vehicleId))return false;
   if(['OFFLINE','ELECTRONIC'].includes(order?.contractMode) && !(await contractReady(tx,orderId,'DELIVERY')).ready)return false;
-  if(['OFFLINE','ELECTRONIC'].includes(order?.contractMode)&&!(await deliveryBusinessReady(tx,orderId,actualAt)).ready)return false;
+  if(['OFFLINE','ELECTRONIC'].includes(order?.contractMode)){
+  const gate=await deliveryBusinessReady(tx,orderId,actualAt);
+  if(!gate.ready){
+   // A failed staff check can name the evidence to complete. Automatic
+   // payment processing must still book receipts and retry assignment later.
+   if(diagnostics==='STAFF'&&order.businessKind==='LUXURY_MAINCAR'){
+    const issues=gate.blockers.filter(b=>/^(?:DELIVERY_)?INSURANCE_/.test(b.code));
+    if(issues.length)ensure(false,409,issues[0].code,issues.map(b=>b.label).join('。'));
+   }
+   return false;
+  }
+ }
   if(order?.effectiveTermsVersionId||isSegmentedOrder(order))return (await readDeliveryFunding(tx,order)).ready;
   const signed = ['OFFLINE','ELECTRONIC'].includes(order?.contractMode) ? 1 : await tx.contract.count({ where: { orderId, kind: 'SUBSCRIPTION', status: 'SIGNED' } });
   const bills = await tx.bill.findMany({ where: { orderId, OR: [{type:'DEPOSIT'}, {type:'SUBSCRIPTION',sequence:1}] }, include:billBalanceInclude });

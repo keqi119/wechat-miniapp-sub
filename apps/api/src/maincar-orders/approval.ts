@@ -65,11 +65,11 @@ async function bindOrder(tx:Tx,row:any,actor:StaffActor,now:Date){
  const request=await tx.mainCarRequest.create({data:{id,customerId,originAppId,requestedStartDate,offerVersionId,
   offerSnapshot:snapshot,consents,status:'IN_REVIEW',requestedMonths:row.subscriptionMonths,createdAt:row.createdAt}});
  const vehicle=await tx.vehicle.findUniqueOrThrow({where:{id:vehicleId}});
- const pick=snapshot.stockMode==='MODEL'?(await availableModelChoices(tx,snapshot,requestedStartDate,vehicleId))[0]:null;
+ const pick=snapshot.stockMode==='MODEL'?(await availableModelChoices(tx,snapshot,requestedStartDate,vehicleId,undefined,now))[0]:null;
  if(snapshot.stockMode==='MODEL')ensure(pick,409,'VEHICLE_UNAVAILABLE','首月车辆档期或授权材料已变化');
  const selected=pick?{stockHash:pick.stockHash}:{subscriptionPlanId:(await requireMainCarStockPlan(tx,vehicleId,snapshot.productVersionId)).id};
  const result=await confirmMainCarVehicle(tx,actor,id,{revision:request.revision,idempotencyKey:tag(id,'bind'),
-  vehicleId,vehicleRevision:vehicle.revision,...selected});
+  vehicleId,vehicleRevision:vehicle.revision,...selected},now);
  ensure(result.applicationId,409,'MAINCAR_APPLICATION_REQUIRED','未能确认实车');
  return result.applicationId;
 }
@@ -98,12 +98,12 @@ export async function approveOrder(tx:Tx,actor:StaffActor,id:string,raw:unknown,
   const {customerId,originAppId:appId,vehicleId}=row;
   await tx.$queryRaw`SELECT id FROM "Customer" WHERE id=${customerId} FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id=${vehicleId} FOR UPDATE`;
-  const checks=await reviewChecks(tx,row);
+  const checks=await reviewChecks(tx,row,now);
   ensure(checks.noticeValid,409,'CONSENT_VERSION','下单须知已变更，请由客户重新核对');
   ensure(checks.credit.authorized,409,'CREDIT_CONSENT_REQUIRED','须先取得本单客户单独同意的有效信用核验授权');
   await requireCurrentConsents(tx,customerId,['terms','privacy',luxuryApplicationType]);
   ensure(checks.realName,409,'CUSTOMER_IDENTITY_REQUIRED','请客户完成实名认证');
-  ensure(checks.insurance.covered,409,'MAINCAR_ORDER_INSURANCE','实车保险或披露材料未覆盖首月');
+  ensure(checks.insurance.covered,409,'MAINCAR_ORDER_INSURANCE',checks.insurance.issues.map(i=>i.message).join('。')||'首月保险与披露证据未核实');
   ensure(checks.stock.available,409,'VEHICLE_UNAVAILABLE',checks.stock.issues.join('。'));
   const sharing=await sharingFacts(tx,vehicleId,row.offerSnapshot,row.requestedStartDate);
   ensure(sharing.lessorHash===row.ownerSharing.lessorHash&&sharing.noticeHash===row.ownerSharing.noticeHash,409,'OWNER_LESSOR_CHANGED','出租方授权或告知已变化，请由客户重新确认');

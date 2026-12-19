@@ -44,6 +44,8 @@ test('自动匹配只绑定已授权合格实车，首次联合发布按确认�
   const admin='/admin/luxury/maincar-offers';
   const candidate=await h.post(admin,{...command(),...offer,productVersionId:stored.id,
    policyDraft:{...policy,monthlyPolicyDocumentId:quarterPolicyDocumentId,scenePolicyDocumentId,sceneModelDefinitionIds:[]}});
+  const {sceneInsurance,alternateMainCar}=await import('./luxury-scenario-fixture');
+  await sceneInsurance(h,vehicle.id);
   const live=await h.post(admin+'/'+candidate.id+'/publish',command(candidate.revision),h.reviewer);
 
   const publicPath='/public/luxury/maincar-offers/',releases='/admin/luxury/maincar-releases/';
@@ -52,7 +54,7 @@ test('自动匹配只绑定已授权合格实车，首次联合发布按确认�
   const next=await append(),url=releases+next.id;
   const modelStock=url+'?stockMode=MODEL';
   const plan=()=>h.get(modelStock);
-  const {sceneInsurance,alternateMainCar}=await import('./luxury-scenario-fixture');
+
   const {ownerId}=await h.db.partnerAgreementVehicle.findUniqueOrThrow({where:{vehicleId:vehicle.id}});
   const add=async()=>{
    const car=await alternateMainCar(h,vehicle,ownerId);
@@ -60,7 +62,7 @@ test('自动匹配只绑定已授权合格实车，首次联合发布按确认�
    await h.db.vehicle.update({where:{id:car.id},data:{coverFileId:file.id,mediaFileIds:[file.id]}});
    return car.id;
   };
-  await sceneInsurance(h,vehicle.id);
+
   const others=await Promise.all([add(),add(),add(),add()]);
   const [excluded,off,stopped]=[await add(),await add(),await add()];
   // Give the selected cars distinct multi-image galleries. Binding checks must

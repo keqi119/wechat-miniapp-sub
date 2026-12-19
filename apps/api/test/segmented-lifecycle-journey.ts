@@ -127,13 +127,13 @@ export async function segmentedJourney(clock:any,afterDelivery?:(h:any,order:any
   const draft=await h.post('/admin/luxury/maincar-offers',{...command(),...offer,policyDraft:{...offer.policyDraft,...(sceneModel?{sceneModelDefinitionIds:[sceneModel.id]}:{})}});
   // Explicit historical fixture: current create API always writes the new revision. Seed an unsigned legacy draft for retained V0.3 regressions.
   if(!currentCommercialRules)await h.db.mainCarOfferVersion.update({where:{id:draft.id},data:{policyDraft:offer.policyDraft}});
-  let live=matched?undefined:await h.post('/admin/luxury/maincar-offers/'+draft.id+'/publish',command(),h.reviewer);
   const writer=new ContractPdfArtifactWriterService(h.db);
   const policy=await h.db.insurancePolicy.create({data:{insurer:'合成保险',policyNumber:randomUUID(),createdBy:h.maker.id}});
   const proof=await writer.persistPdf(Buffer.from('%PDF-1.7\nSynthetic local insurance original '+randomUUID()+'\n%%EOF'),{customerId:null,name:'合成保险原件.pdf',purpose:'insurance'});
   await h.db.storedFile.update({where:{id:proof.id},data:{adminId:h.maker.id}});
   await h.db.insurancePolicyFile.create({data:{policyId:policy.id,fileId:proof.id,uploadedBy:h.maker.id,vehicleIds:[vehicle.id]}});
   await h.db.insurancePolicyVersion.create({data:{policyId:policy.id,version:1,status:'APPROVED',effectiveAt:new Date(Date.now()-86400000),startAt:new Date(Date.now()-86400000),endAt:new Date(Date.now()+366*86400000),policyholder:'合成',insuredParty:'合成',vehicleIds:[vehicle.id],coverageItems:['COMPULSORY_TRAFFIC','COMMERCIAL'].map(code=>({code,label:code,amount:100000000,deductible:'无',terms:'合成保险'})),terms:'合成保险',fileIds:[proof.id],requirementVersionIds:[],reviewChecks:[{vehicleId:vehicle.id,fileId:proof.id,confirmed:true,note:'合成凭据'}],createdBy:h.maker.id,reviewedBy:h.reviewer.id,reviewedAt:new Date()}});
+  let live=matched?undefined:await h.post('/admin/luxury/maincar-offers/'+draft.id+'/publish',command(),h.reviewer);
   if(matched){
    const release='/admin/luxury/maincar-releases/'+version.id;
    await options.beforeMatchedRelease?.(h,release);

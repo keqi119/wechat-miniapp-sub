@@ -74,6 +74,7 @@ Page({
         car=items.length===1?items[0]:null;
       const {notice,credit,reviewHours,signingHours,blockers,canSubmit}=view;
       this.setData({loading:false,fee:fees(view.fees),items,terms:{notice,credit,reviewHours,signingHours,blockers,canSubmit,
+        coveragePeriod:view.coveragePeriod||'',signingClosed:view.transactionsEnabled===false,
           km:view.firstMonthKm,extra:Number.isSafeInteger(view.excessKmFen)?yuan(view.excessKmFen):'',
           minimum:Number.isSafeInteger(view.minimumFeeFen)?yuan(view.minimumFeeFen):''},
         selected:car?.id||'',car});

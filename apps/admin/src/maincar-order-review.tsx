@@ -1,5 +1,6 @@
 import {useState} from 'react';
-import {date} from './core';
+import {beijingSecond,coverageRange} from './luxury/stock-status';
+import {resourceHref} from './modules/navigation';
 import {CustomerProfilePanel} from './customer-profile';
 import {qualificationValidityLabel} from './qualification-validity';
 import {bands,fields,initialReview,needsDocuments,reviewProblems,reviewPayload,root,type DirectOrder,type Review,type Decision} from './maincar-order-model.ts';
@@ -59,10 +60,13 @@ export function MainCarReview({row,busy,write,execute}:{row:DirectOrder;busy:boo
     <h3>实车与履约 <small>{car.available?'首月可履约':'待核实'}</small></h3>
     <div className="mc-line"><a href={'#vehicles?record='+encodeURIComponent(row.vehicle.id)}>{car.plateNumber||'车辆档案'}</a><span>{car.city} · {car.year} 款 · {car.mileageKm.toLocaleString()} 公里</span></div>
     <div className="mc-line">供车方　{car.ownerName||'待核实'}</div>
-    <h3>保险与披露 <small>{c.insurance.covered?'覆盖首月':'待补齐'}</small></h3>
+    <h3>保险与披露 <small>{c.insurance.checked===false?'未核实':c.insurance.covered?'覆盖首月':'待核对'}</small></h3>
+    {c.insurance.currentValid===true&&<div className="mc-line">当前保险有效</div>}
+    {c.insurance.startsAt&&<div className="mc-text">首月核验　{coverageRange(c.insurance)}</div>}
+    {!c.insurance.covered&&<a href={resourceHref('vehicles',row.vehicle.id,'insurance')}>核对保单与披露附件</a>}
     {c.insurance.policies.map(policy=><div key={policy.id} className="mc-policy">
      <strong>{policyTypes[policy.policyType]||'车辆保险'} · {policy.insurerSnapshot}</strong>　{policy.policyNumberSnapshot}
-     <div>{date(policy.startAt)} 至 {date(policy.endAt)}</div>
+     <div>{beijingSecond(policy.startAt)} 至 {beijingSecond(policy.endAt)}（北京时，截止时刻不含）</div>
     </div>)}
     <fieldset disabled={busy||!write||waiting}>
      {fields.slice(3).map(([k,label])=><label key={k}>{label}<input maxLength={500} value={form[k]} onChange={e=>change({[k]:e.target.value})}/></label>)}

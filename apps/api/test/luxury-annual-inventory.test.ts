@@ -69,6 +69,9 @@ test('annual endpoint rejects expired and forbidden staff before reading any inv
  const tx={adminUser:{findUnique:async()=>actor},adminSession:{findUnique:async()=>session},mainCarOfferVersion:{findMany:async()=>{inventoryReads++;return [];}}};
  const controller=new LuxuryAnnualInventoryController({serial:async(fn:any)=>fn(tx)} as any);
  assert.equal(Reflect.getMetadata(PATH_METADATA,controller.inventory),'admin/luxury/inventory');
+ assert.equal(Reflect.getMetadata(PATH_METADATA,controller.firstMonth),'admin/luxury/inventory/vehicles/:id/first-month');
+ await assert.rejects(controller.firstMonth('vehicle',{admin:actor},{startDate:'2026-12-19'}),(e:any)=>e.getStatus()===401);
+ await assert.rejects(controller.firstMonth('vehicle',{admin:{...actor,role:'FIELD'},session},{startDate:'2026-12-19'}),(e:any)=>e.getStatus()===403);
  await assert.rejects(controller.inventory({admin:actor},{year:'2026'}),(e:any)=>e.getStatus()===401);
  await assert.rejects(controller.inventory({admin:{...actor,role:'FIELD'},session},{year:'2026'}),(e:any)=>e.getStatus()===403);
  session.expiresAt=new Date('2000-01-01');

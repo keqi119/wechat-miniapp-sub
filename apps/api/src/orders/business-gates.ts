@@ -28,7 +28,7 @@ import {isMonthlyMainCar} from '../luxury-subscription/monthly-policy';
 import {snapshotRevenueRule} from '../partners/revenue-rules';
 import {approvedPartner} from '../partners/types';
 import {ownerCooperationReady,readOwnerCooperationReady,lockOrder} from '../offline-documents/readiness';
-import {deliveryCoverageAt} from '../insurance/delivery-coverage';
+import {deliveryCoverageAt,firstDeliveryCoverageAt} from '../insurance/delivery-coverage';
 import {periods} from '../usage/rules';
 import {requireFrozenSimpleAgreement} from '../partners/simple-agreements';
 import {requireVehicleUnrestricted} from '../vehicles/operational-restrictions';
@@ -90,12 +90,12 @@ export async function quoteReady(tx:any,applicationId:string,planRevision:number
  return blockers.length||!riskSnapshot||!productSnapshot||!lessorSnapshot||!revenueRuleSnapshot?{ready:false,blockers}:{ready:true,blockers:[],snapshots:{riskSnapshot,productSnapshot,lessorSnapshot,revenueRuleSnapshot}};
 }
 /** Separate from contract/payment/inspection gates; call all gates in the same delivery transaction. */
-export async function deliveryBusinessReady(tx:any,orderId:string,at:Date=new Date()):Promise<DeliveryBusinessGate>{
+export async function deliveryBusinessReady(tx:any,orderId:string,at?:Date):Promise<DeliveryBusinessGate>{
  await lockOrder(tx,orderId);return inspectDeliveryBusiness(tx,orderId,at,true);
 }
 /** Same checks as the command guard, without acquiring write locks. */
-export async function readDeliveryBusinessReady(tx:any,orderId:string,at:Date=new Date()):Promise<DeliveryBusinessGate>{return inspectDeliveryBusiness(tx,orderId,at,false);}
-async function inspectDeliveryBusiness(tx:any,orderId:string,at:Date,locking:boolean):Promise<DeliveryBusinessGate>{
+export async function readDeliveryBusinessReady(tx:any,orderId:string,at?:Date,now=new Date()):Promise<DeliveryBusinessGate>{return inspectDeliveryBusiness(tx,orderId,at,false,now);}
+async function inspectDeliveryBusiness(tx:any,orderId:string,actualAt:Date|undefined,locking:boolean,now=new Date()):Promise<DeliveryBusinessGate>{
  const order=await tx.order.findUnique({where:{id:orderId}});
  ensure(order,404,'NOT_FOUND','订单不存在');
  if(await (await import('../virtual-acceptance/scope')).isVirtualVehicle(tx,order.vehicleId))return{ready:false,blockers:[{code:'VIRTUAL_DELIVERY_FORBIDDEN',label:'本测试到此结束，无需车辆交付',resourceType:'orders',resourceId:order.id}]};
@@ -108,6 +108,11 @@ async function inspectDeliveryBusiness(tx:any,orderId:string,at:Date,locking:boo
  const original=obj(order.finalPlanSnapshot);let terms=original,currentTerms:any=null;
  if(order.effectiveTermsVersionId){const current=await tx.orderTermsVersion.findUnique({where:{id:order.effectiveTermsVersionId}});if(!current||current.orderId!==order.id)return{ready:false,blockers:[{code:'TERMS_MISSING',label:'当前有效条款缺失或归属不符',resourceType:'orders',resourceId:orderId}]};terms=obj(current.snapshot);currentTerms=current;}
  const segment=isSegmentedOrder(order)?await currentSegment(tx,orderId,'DELIVERY'):null;
+ const initial=segment&&segment.snapshot.validUntil===null&&isMonthlyMainCar(order);
+ // Before handover the contract records a day, not an instant. Do not require
+ // assurance for unused time before that day. Always prefer the recorded event.
+ const plannedDay=initial&&!actualAt?dayValue(segment.startDate):null;
+ const at=actualAt??(plannedDay&&plannedDay>shanghaiDay(now)?new Date(plannedDay+'T00:00:00+08:00'):now);
  if(segment)terms={...original,months:segment.months,startDate:dayValue(segment.startDate),lessorSnapshot:segment.snapshot.lessorSnapshot,revenueRuleSnapshot:segment.snapshot.revenueRuleSnapshot,commercialTerms:segment.snapshot.commercialTerms??original.commercialTerms};
  const swapped=Object.hasOwn(terms,'currentVehicleProductSnapshot'),risk=obj(terms.riskSnapshot),lessor=obj(terms.lessorSnapshot);let product=swapped?{}:obj(terms.productSnapshot),currentRange:{startDate:string;endDate:string}|null=segment?{startDate:dayValue(segment.startDate),endDate:new Date(+segment.endDate-86400000).toISOString().slice(0,10)}:null;
  try{
@@ -150,7 +155,8 @@ async function inspectDeliveryBusiness(tx:any,orderId:string,at:Date,locking:boo
  }catch(error){blockers.push(gateError(error,'partners',lessor.ownerId||order.vehicleId));}
  let coverageEvidence:DeliveryBusinessGate['coverageEvidence'];
  if(hasText(product.productVersionId)){
-  const coverage=await deliveryCoverageAt(tx,order.vehicleId,product.productVersionId,at);blockers.push(...coverage.blockers);
+  const coverage=await (initial?firstDeliveryCoverageAt:deliveryCoverageAt)(tx,order.vehicleId,product.productVersionId,at);
+  blockers.push(...coverage.blockers);
   if(coverage.ready)coverageEvidence={checkedAt:at.toISOString(),vehicleId:order.vehicleId,productVersionId:product.productVersionId,policyVersionIds:coverage.policyVersionIds,requirementIds:coverage.requirementIds};
  }
  return{ready:blockers.length===0,blockers,...(coverageEvidence?{coverageEvidence}:{})};

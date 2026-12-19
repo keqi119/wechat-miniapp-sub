@@ -35,7 +35,28 @@ test('one model, five eligible vehicles, independent authorization and availabil
   assert.equal(first.productVersionId,productVersionId);
   assert.equal(first.offerVersionId,draft.id);
   assert.equal(first.total,5);
-  assert.ok(entry(first,vehicle.id).blockers.some((b:any)=>b.code==='INSURANCE'));
+  const calendar=(id:string)=>'/admin/luxury/inventory/vehicles/'+encodeURIComponent(id)+'/first-month?startDate='+date;
+  assert.equal((await h.raw(calendar(vehicle.id),undefined,h.finance)).status,403);
+  assert.equal((await h.raw(calendar(vehicle.id)+'&skipInsurance=true')).status,400);
+  const initialDay=await h.get(calendar(vehicle.id),h.maker);
+ const nextDay=shanghaiDay(new Date(Date.parse(date+'T00:00:00+08:00')+86400000));
+ const future=calendar(vehicle.id).replace(date,nextDay);
+ assert.equal((await h.raw(future+'&deliveryTime=24:00:00',undefined,h.maker)).status,400);
+ assert.equal((await h.raw(calendar(vehicle.id)+'&deliveryTime=00:00:00',undefined,h.maker)).status,400);
+ const planned=await h.get(future+'&deliveryTime=13:05:26',h.maker);
+ assert.equal(planned.startsAt,new Date(nextDay+'T13:05:26+08:00').toISOString());
+ assert.equal(Date.parse(planned.endsAt)-Date.parse(planned.startsAt),720*3600000);
+ assert.equal((await h.get(future,h.maker)).startsAt,new Date(nextDay+'T00:00:00+08:00').toISOString());
+ assert.equal((await h.raw(url+'&deliveryTime=13:05:26',undefined,h.maker)).status,400);
+  assert.equal(initialDay.occupancy,'FREE');assert.equal(initialDay.currentValid,false);
+  assert.deepEqual(initialDay.blockers.filter((b:any)=>b.target==='insurance').map((b:any)=>b.code).sort(),
+   ['INSURANCE_COMMERCIAL_GAP','INSURANCE_COMPULSORY_TRAFFIC_GAP']);
+  assert.doesNotMatch(JSON.stringify(initialDay),/policyId|proof|ownerName|customerId|holdId|agreementId|fileId|vin":/i);
+  const uninsured=entry(first,vehicle.id);
+  assert.equal(uninsured.occupancy,'FREE');assert.equal(uninsured.currentValid,false);
+  assert.deepEqual(uninsured.blockers.filter((b:any)=>b.reason==='GAP').map((b:any)=>b.insuranceType).sort(),['COMMERCIAL','COMPULSORY_TRAFFIC']);
+  assert.equal(Date.parse(first.endsAt)-Date.parse(first.startsAt),720*3600000);
+  assert.equal(first.checkedAt,first.startsAt);
   await sceneInsurance(h,vehicle.id);
   const clean=await review();
   assert.deepEqual(clean.items.filter((r:any)=>!r.blockers.length).map((r:any)=>r.vehicleId).sort(),[...cars].sort(),
@@ -43,7 +64,8 @@ test('one model, five eligible vehicles, independent authorization and availabil
   assert.equal(clean.items.filter((i:any)=>i.associated).length,1);
   assert.equal(clean.items.filter((i:any)=>i.link==='MISSING').length,4);
   assert.equal(clean.items.every((i:any)=>i.ownerName&&i.year===2024),true);
-  assert.equal(Date.parse(clean.throughDate)-Date.parse(date),29*86400000);
+  assert.equal(clean.throughDate,shanghaiDay(new Date(Date.parse(clean.endsAt)-1)));
+  assert.equal(Date.parse(clean.endsAt)-Date.parse(clean.startsAt),30*86400000);
   assert.equal((await h.get(url+'&page=2&pageSize=3')).items.length,2);
   await h.db.vehicle.update({where:{id:cars[1]},data:{catalogPublished:false}});
   const supply='/admin/luxury/inventory/vehicles/'+cars[2]+'/supply';
@@ -51,6 +73,12 @@ test('one model, five eligible vehicles, independent authorization and availabil
   await h.post(supply,{vehicleRevision:control.vehicleRevision,revision:control.revision,excluded:true,idempotencyKey:randomUUID(),reason:'运营留车'});
   await h.db.vehicleConditionAssessment.update({where:{vehicleId:cars[3]},data:{fireDamage:true}});
   await h.db.vehicle.update({where:{id:cars[4]},data:{status:'RESERVED'}});
+  const nowFree=await h.get(calendar(vehicle.id),h.maker);
+  assert.equal(nowFree.currentValid,true);
+  assert.equal(Date.parse(nowFree.endsAt)-Date.parse(nowFree.startsAt),720*3600000);
+  const reserved=await h.get(calendar(cars[4]),h.maker);
+  assert.equal(reserved.occupancy,'OCCUPIED');
+  assert.equal(reserved.blockers.some((r:any)=>r.code==='OCCUPIED'),true);
   const changed=await review();
   for(const [i,code] of ['SHARED_OFF','EXCLUDED','CONDITION','OCCUPIED'].entries()){
    assert.ok(entry(changed,cars[i+1]).blockers.some((b:any)=>b.code===code),code);

@@ -36,7 +36,7 @@ export async function loadOrderProcessFacts(tx:any,order:any,actor:any,now=new D
  const funding=await readDeliveryFunding(tx,order);
  let business:any={ready:false,blockers:[]};
  if(!['CANCELLED','COMPLETED'].includes(order.status)){
-  try{const actual=order.contractMode==='ELECTRONIC'?handovers.find((h:any)=>h.type==='DELIVERY'&&!['SUPERSEDED','COMPLETED'].includes(h.status))?.actualAt:null;business=await readDeliveryBusinessReady(tx,id,actual??now);}catch(e){
+  try{const actual=order.contractMode==='ELECTRONIC'?handovers.find((h:any)=>h.type==='DELIVERY'&&!['SUPERSEDED','COMPLETED'].includes(h.status))?.actualAt:null;business=await readDeliveryBusinessReady(tx,id,actual??undefined,now);}catch(e){
    if(!(e instanceof HttpException)||![400,403,404,409].includes(e.getStatus()))throw e;
    const error=(e.getResponse() as any).error||{};business={ready:false,blockers:[{code:error.code||'DELIVERY_CHECK_REQUIRED',label:error.message||'交付资料待核对',resourceType:'orders',resourceId:id}]};
   }

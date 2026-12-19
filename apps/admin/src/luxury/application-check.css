@@ -19,3 +19,6 @@
  .lc-intake-head input,.lc-intake-head select{min-width:0;flex:1}
  .lc-intake-facts{grid-template-columns:repeat(auto-fit,minmax(min(100%,123px),1fr))}
 }
+
+.lc-intake-issues{margin:8px 0 0;padding:0;list-style:none;line-height:1.6;overflow-wrap:anywhere}
+.lc-intake-issues li{border-left:2px solid #c7d6e8;padding-left:9px;margin-block:5px}

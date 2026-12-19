@@ -8,7 +8,7 @@ export type OfferPublishChecks={
  canPublish?:boolean;
  independentReviewer?:boolean;
  sourceBlockers:PublishBlocker[];
- vehicles:{id:string;blockers:PublishBlocker[]}[];
+ vehicles:({id:string;blockers:PublishBlocker[]}&import('./stock-status.ts').VehicleStatus)[];
 };
 
 export function verifyOfferPublishChecks(result:OfferPublishChecks,offerId:string,vehicleIds:string[]){
@@ -27,8 +27,9 @@ export function verifyOfferPublishChecks(result:OfferPublishChecks,offerId:strin
 
 import {supplyHref} from '../vehicle-supply-model';
 export function vehicleBlockerLink(vehicleId:string,productVersionId:string,blocker:PublishBlocker,ownerId?:string){
- if(blocker.code==='INSURANCE')return {href:resourceHref('vehicles',vehicleId,'insurance'),action:'核对保险'};
- if(blocker.code==='OCCUPIED'||blocker.code==='RESTRICTED')return {href:'#luxury-inventory?'+new URLSearchParams({vehicleId}),action:'核对档期'};
+ if(/^INSURANCE(?:_|$)/.test(blocker.code))return {href:resourceHref('vehicles',vehicleId,'insurance'),
+  action:blocker.code.endsWith('_DISCLOSURE')?'补单车披露附件':blocker.code.endsWith('_ORIGINAL')?'核对保单原件':'核对保险'};
+ if(['OCCUPIED','VEHICLE_UNAVAILABLE','MAINTENANCE','RESTRICTED'].includes(blocker.code))return {href:'#luxury-inventory?'+new URLSearchParams({vehicleId}),action:'核对档期'};
  if(['EXCLUDED','LUXURY_SUPPLY_EXCLUDED','MAINCAR_STOCK_EXCLUDED','PLAN_STOPPED','SHARED_OFF'].includes(blocker.code))
   return {href:supplyHref(vehicleId,'LUXURY_MAINCAR',productVersionId),action:'核对供车状态'};
  if(blocker.code==='PARTNER_INFO')return {href:resourceHref('vehicles',vehicleId,'documents'),action:'核对合作方资料'};

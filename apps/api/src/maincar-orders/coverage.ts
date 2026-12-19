@@ -5,8 +5,8 @@ import {shanghaiDay} from '../usage/rules';
 
 // Reuse evidence from this transaction's model-stock check. Individually
 // linked inventory must pass the same full-window test before disclosure.
-export async function checkoutCoverage(tx:Prisma.TransactionClient,carIds:string[],day:string,proof:CoverageProof){
- const {startsAt,endsAt}=supplyWindow(day);
+export async function checkoutCoverage(tx:Prisma.TransactionClient,carIds:string[],day:string,proof:CoverageProof,now=new Date()){
+ const {startsAt,endsAt}=supplyWindow(day,now);
  const ids=new Set<string>();
  for(const id of carIds){
   const versions=proof.get(id)??await customerInsuredVersions(tx,id,startsAt,endsAt);
@@ -28,6 +28,8 @@ export async function checkoutCoverage(tx:Prisma.TransactionClient,carIds:string
    if(!item||!item.kinds.length)return null;
    lines.push(item);
   }
-  return {startDay:day,throughDay:shanghaiDay(new Date(+endsAt-1)),lines};
+  // The legacy date pair labels 30 billing days. Precise start/end instants travel
+  // outside the selection fingerprint and are rechecked on every command.
+  return {startDay:day,throughDay:shanghaiDay(new Date(Date.parse(day+'T00:00:00+08:00')+30*86400000-1)),lines};
  };
 }

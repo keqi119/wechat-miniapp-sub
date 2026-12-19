@@ -9,6 +9,7 @@ import {productWarehouseHref} from '../product-business';
 import {directory,Gate,Pager,ReadState,StatusFilter,useQueue,useRead,type Execute} from './workspace';
 import {offerReviewGaps,mainCarRights,modelLabel,carLabel,itemPath,offersPath,statusNames,type Offer,type Model,type Car,type Document} from './models';
 import {mainCarProductVersions,OfferEditor,SourceEditor,type SourceVersion} from './editors';
+import {vehicleStatus} from './stock-status';
 import {verifyOfferPublishChecks,vehicleBlockerLink,type OfferPublishChecks} from './offer-publish-checks';
 import {dailyRentDescription,mainCarR4Documents,workbenchRuleHref} from '../luxury-product-workbench-model';
 import {GuidanceLink} from '../guidance-link';
@@ -283,7 +284,8 @@ function OfferApproval({row,execute,writable,locked,newVersion,refresh}:{
    const ownerId=car?.cooperationOwner?.id||(owners?.length===1?owners[0].id:undefined);
    const stock=plan?.vehicles.find(item=>item.id===vehicle.id);
    return <li key={vehicle.id}><strong>{car?carLabel(car):'未找到车辆 · '+vehicle.id}</strong> <span>{vehicle.blockers.length?'待补齐':stock?actions[stock.action]:'已通过当前核对'}</span>
-    {vehicle.blockers.length>0&&<ul>{vehicle.blockers.map((blocker,index)=>{
+    {vehicle.occupancy&&<div>{vehicleStatus(vehicle)}</div>}
+      {vehicle.blockers.length>0&&<ul>{vehicle.blockers.map((blocker,index)=>{
      const link=vehicleBlockerLink(vehicle.id,row.productVersionId,blocker,ownerId);
      return <li key={blocker.code+':'+index}><span>{blocker.message}</span> <GuidanceLink href={link.href}>{link.action}</GuidanceLink></li>;
     })}</ul>}

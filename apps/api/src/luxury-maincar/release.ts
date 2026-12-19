@@ -7,7 +7,8 @@ import {audit,hash} from '../common/data';
 import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {archiveCommand} from '../offline-documents/command';
-import {matchModelStock,checkSelectedStock} from './model-supply';
+import {shanghaiDay} from '../usage/rules';
+import {matchModelStock,checkSelectedStock,supplyWindow} from './model-supply';
 import {releaseStockAction} from './stock-link';
 import {GoodsService} from '../goods/service';
 import {PublicationReview} from '../vehicles/publish-readiness';
@@ -69,8 +70,8 @@ async function prepare(tx:Tx,actor:StaffActor,id:string,{stockMode:mode,r8FromOf
  const scope={modelDefinitionIds,yearMin,yearMax,conditionLimits:terms.conditionLimits,vehicleIds:base.vehicleIds};
  const review=new PublicationReview(tx);
  const refreshPool=matched&&!r8FromOfferVersionId;
- const {vehicleIds,skipped}=refreshPool?await matchModelStock(tx,price,scope,now,review):{vehicleIds:base.vehicleIds,skipped:[]};
- const selected=refreshPool?[]:await checkSelectedStock(tx,price,scope,now,previous,review);
+ const {vehicleIds,skipped,selected}=refreshPool?await matchModelStock(tx,price,scope,now,review):
+  {vehicleIds:base.vehicleIds,skipped:[],selected:await checkSelectedStock(tx,price,scope,now,previous,review)};
  const rules={...terms,...(matched?{stockMode:'MODEL' as const}:{})};
  // Never overwrite a reviewed draft or a signed source with an expanded VIN list.
  const sameMatched=matched&&sourceMode==='MODEL'&&vehicleIds.length===base.vehicleIds.length&&
@@ -105,16 +106,14 @@ async function prepare(tx:Tx,actor:StaffActor,id:string,{stockMode:mode,r8FromOf
   blockers.push({code:'MAINCAR_MODEL_REQUIRED',message:'商品约定车型年款与本次定价不一致'});
  const items=links.map(({slot,...link})=>{
   const reasons=checks.vehicles.find(v=>v.id===link.id)?.blockers??[];
-  if(!refreshPool){
-   const reviewed=selected.find(car=>car.vehicleId===link.id);
-   if(!reviewed)reasons.push({code:'MAINCAR_STOCK_MISSING',message:'请重新核对所选实车档案'});
-   for(const {code,message} of reviewed?.blockers??[]){
-    if(!reasons.some(item=>item.code===code||item.message===message))reasons.push({code,message});
-   }
+  const reviewed=selected.find(car=>car.vehicleId===link.id);
+  if(!reviewed)reasons.push({code:'MAINCAR_STOCK_MISSING',message:'请重新核对所选实车档案'});
+  for(const issue of reviewed?.blockers??[]){
+   if(!reasons.some(item=>item.code===issue.code&&item.message===issue.message))reasons.push(issue);
   }
   if(link.action==='BLOCKED'&&!reasons.some(item=>item.code==='MAINCAR_STOCK_DISABLED'))
    reasons.push({code:'MAINCAR_STOCK_EXCLUDED',message:'该车未参与履约或方案已停用，请在履约与换用核对'});
-  return {...link,blockers:reasons};
+  return {...link,...(reviewed?{occupancy:reviewed.occupancy,currentValid:reviewed.currentValid,currentTypes:reviewed.currentTypes}:{}),blockers:reasons};
  });
  const sceneIds=projected.policyDraft.sceneModelDefinitionIds??[];
  const documentIds=[projected.policyDraft.monthlyPolicyDocumentId,projected.policyDraft.scenePolicyDocumentId].filter((value):value is string=>!!value);
@@ -134,9 +133,18 @@ async function prepare(tx:Tx,actor:StaffActor,id:string,{stockMode:mode,r8FromOf
    !blockers.length&&items.length>0&&items.every(row=>!row.blockers.length)};
  // M03 and M04 are shared across editions. Pin every reviewed document,
  // including the main contract and delivery forms, across preview and publish.
- const planHash=canonicalHash({view,projected,documentSetHash:checks.documentSetHash??null,source:versionSnapshot(price),baseRevision:base.revision,
+ const {startsAt,endsAt}=supplyWindow(shanghaiDay(now),now);
+ // The review clock moves on every request. Bind the business decision and
+ // any non-clipped boundaries, never the formatted, clock-dependent label.
+ const comparison=(car:{blockers:{code:string;message:string;reason?:string;from?:string;until?:string}[]})=>({
+  ...car,blockers:car.blockers.map(issue=>!issue.from||!issue.until?issue:{
+   ...issue,message:issue.code,from:issue.from===startsAt.toISOString()?'START':issue.from,
+   until:issue.until===endsAt.toISOString()?'END':issue.until,
+  }),
+ });
+ const planHash=canonicalHash({view:{...view,vehicles:items.map(comparison),skipped:skipped.map(comparison)},projected,documentSetHash:checks.documentSetHash??null,source:versionSnapshot(price),baseRevision:base.revision,
   settingsRevision:setting?.revision??0,vehicles,listings,selectedChecks:selected.map(car=>car.selectionHash),policies:policies.map(row=>hash(row))});
- return {preview:{...view,planHash},base,links,projected,review};
+ return {preview:{...view,startsAt,endsAt,planHash},base,links,projected,review,now};
 }
 
 export async function previewMainCarRelease(tx:Tx,actor:StaffActor,id:string,raw:unknown={}){
@@ -150,7 +158,7 @@ export async function releaseMainCar(tx:Tx,actor:StaffActor,id:string,raw:unknow
  await authorize(tx,actor,true);
  await tx.$queryRaw`SELECT id FROM "ProductVersion" WHERE id=${id} FOR UPDATE`;
  return archiveCommand(tx,actor,'maincar-release:'+id,'RELEASE',input,async()=>{
-  const {preview,base,links,projected,review}=await prepare(tx,actor,id,input);
+  const {preview,base,links,projected,review,now}=await prepare(tx,actor,id,input);
   ensure(input.revision===preview.revision&&input.planHash===preview.planHash,409,'REVISION_CONFLICT','定价、商品、文书或车源状态已变化，请重新预览');
   ensure(preview.canPublish,409,'MAINCAR_RELEASE_BLOCKED','尚有项目阻止发布，请先核对车源和文书');
   const key=(step:string,item='')=>hash(['maincar-release',actor.id,id,input.idempotencyKey,step,item]);
@@ -169,7 +177,7 @@ export async function releaseMainCar(tx:Tx,actor:StaffActor,id:string,raw:unknow
   const offer=preview.append?await createMainCarDraft(tx,actor,{
    ...projected,previousVersionId:base.id,revision:base.revision,idempotencyKey:key('draft'),
   },preview.stockMode==='MODEL'):base;
-  const result=await publishMainCarOffer(tx,actor,{offerVersionId:offer.id,revision:offer.revision,idempotencyKey:key('offer')},review);
+  const result=await publishMainCarOffer(tx,actor,{offerVersionId:offer.id,revision:offer.revision,idempotencyKey:key('offer')},review,now);
   const receipt={id:result.id,productId:preview.productId,productVersionId:id,version:result.version,
    visible:preview.visible,stockCount:links.length,stockMode:preview.stockMode,...(input.r8FromOfferVersionId?{r8FromOfferVersionId:input.r8FromOfferVersionId}:{}),...(preview.documentRelease?{documentRelease:preview.documentRelease}:{}),planHash:input.planHash};
   await audit(tx,actor.id,'RELEASE','maincar-release',result.id,receipt);

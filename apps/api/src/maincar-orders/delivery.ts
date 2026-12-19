@@ -64,7 +64,7 @@ export async function requireCurrentAssignment(tx:any,task:any){
  const facts=await loadFieldFacts(tx,task.orderId),source=taskSource(task,facts);
  const {deliveryReady}=await import('../orders/readiness');
  ensure(!source.contextChanged&&source.batch?.vehicleId===task.vehicleId&&(facts.order as any).status==='AWAITING_HANDOVER'
-  &&await deliveryReady(tx,task.orderId),409,'MAINCAR_DELIVERY_CHANGED','交付资料、车辆或款项状态已变化，请重新核对');
+  &&await deliveryReady(tx,task.orderId,undefined,'STAFF'),409,'MAINCAR_DELIVERY_CHANGED','交付资料、车辆或款项状态已变化，请重新核对');
 }
 export async function directFieldEvidence(tx:any,order:any,taskId:string|undefined,actualAt:Date){
  if(order.businessKind!=='LUXURY_MAINCAR'||order.serviceAnchor||!await tx.mainCarCheckout.count({where:{id:order.id,orderId:order.id}}))return;

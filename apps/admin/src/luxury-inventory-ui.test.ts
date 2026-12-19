@@ -40,6 +40,10 @@ test('annual fleet narrows by model and opens real appointment details and an in
     {orderId:'blind-order',custodyId:'test-custody',plateNumber:'合成牌D',title:'合成跑车',vin:'SYNTHETICVIN',state:'AWAITING_RECEIPT',risk:'DUE_SOON',
      issuedAt:'2026-12-08T00:00:00Z',noticeDueAt:'2026-12-08T12:00:00Z',deadlineAt:'2026-12-11T12:00:00Z',exchangeAt:'2026-12-11T10:00:00Z',receivedAt:null}]);
    if(path==='/api/admin/luxury/blind-box/orders/blind-order/custody')return route.fulfill({json:{items:[],confirmed:[]}});
+   if(/^\/api\/admin\/luxury\/inventory\/vehicles\/vehicle-[ab]\/first-month$/.test(path)){
+    assert.match(url.searchParams.get('startDate')||'',/^202[67]-\d{2}-\d{2}$/);
+    return route.fulfill({status:503,json:{error:{message:'合成保险核验暂不可用'}}});
+   }
    if(path==='/api/admin/luxury/inventory'){
     windows.push(url.search);
     const throughDate=url.searchParams.get('throughDate')||undefined;
@@ -76,6 +80,7 @@ test('annual fleet narrows by model and opens real appointment details and an in
   const holdPanel=page.getByRole('dialog');
   await expect(holdPanel.getByText('待抽卡',{exact:true})).toHaveCount(1);
   await expect(holdPanel.getByText('2026-12-10 09:00',{exact:true})).toBeVisible();
+  await expect(holdPanel.getByRole('region',{name:'主驾首月核验'})).toContainText('首月条件未核实');
   await expect(holdPanel.getByText('2027-01-09 09:00',{exact:true})).toBeVisible();
   await expect(holdPanel.getByText(/归还指定车后/)).toBeVisible();
   await expect(page.getByRole('dialog').getByRole('link',{name:'查看关联订单'})).toHaveAttribute('href',/#orders\?record=blind-order/);

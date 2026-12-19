@@ -49,10 +49,12 @@
       <view wx:if="{{car && car.insurance}}" class="chapter">
         <view class="title">首月保险</view>
         <view class="coverage">{{car.coverage}}</view>
-        <view class="muted">已核对 {{car.insurance.startDay}} 至 {{car.insurance.throughDay}} 的保障。实际保障范围及免赔约定，请在签署前核对本车保险资料。</view>
+        <view wx:if="{{terms.coveragePeriod}}" class="muted">核验时段（北京时间）</view>
+        <view wx:if="{{terms.coveragePeriod}}" class="coverage">{{terms.coveragePeriod}}</view>
+        <view class="muted">已核对首月连续 30 天的保障，截止时刻不含。交车时按实际交付时间复核。请在签署前核对本车保障范围和免赔约定。</view>
       </view>
       <view wx:for="{{terms.blockers}}" wx:key="*this" class="alert">{{item}}</view>
-      <view wx:if="{{!items.length}}" class="muted">可更换期望起租日，再查该车型档期。</view>
+      <view wx:if="{{terms.signingClosed}}" class="muted">签约暂未开放。{{terms.canSubmit ? '可提交订单，签约开放后才能审核通过并发起签约。' : ''}}</view>
       <view class="chapter">
         <view class="title">首期费用</view>
         <view class="line"><text>首月订阅费</text><text>{{fee.monthly}}</text></view>

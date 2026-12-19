@@ -184,9 +184,10 @@ export class MainCarController{
    ensure(row,404,'NOT_FOUND','商品不存在');
    const catalogState=row.status==='PUBLISHED'?(await mainCarCatalogState(tx))(row.id):undefined;
    if(!req)ensure(catalogState==='VISIBLE',404,'NOT_FOUND','商品不存在');
-   const context=req&&catalogState==='VISIBLE'&&catalogSnapshot(row)?.termMonthlyFees?await readApplicationContext(tx):undefined;
-   const check=catalogState==='VISIBLE'?await assessMainCarOffer(tx,row,context?.asOfDate):null;
-   const offer={...offerDto(row,check?.available??false,!!req,check?.sourceReady??false,context),
+   const now=new Date();
+   const context=req&&catalogState==='VISIBLE'&&catalogSnapshot(row)?.termMonthlyFees?await readApplicationContext(tx,now):undefined;
+   const check=catalogState==='VISIBLE'?await assessMainCarOffer(tx,row,context?.asOfDate,undefined,false,undefined,undefined,now,!!req):null;
+   const offer={...offerDto(row,check?.available??false,!!req,check?.sourceReady??false,context,check?.stockReview),
     ...(catalogState==='VISIBLE'&&catalogSnapshot(row)?.termMonthlyFees?{checkoutMode:'MAINCAR_ORDER_V1',checkoutReadiness:checkoutReadiness(row.snapshot,(await orderDocuments(tx)).ready,!!check?.sourceReady)}:{})};
    const publishedTerms=(await publishedTermMap(tx,[row])).get(row.id);
    if(req)return {...offer,...(catalogState?{catalogState}:{}),...(publishedTerms?{publishedTerms}:{})};

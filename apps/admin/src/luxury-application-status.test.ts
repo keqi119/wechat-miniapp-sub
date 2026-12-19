@@ -12,7 +12,11 @@ test('monthly intake and opening a real order are independent',()=>{
   const o={...row,applicationCheck:{...check,...patch,transactionsEnabled:true}};
   assert.equal(applicationStatus(o).ready,false);
  }
- assert.match(applicationStatus({...row,canApply:false}).detail,/档期/);
+ const unknown=applicationStatus({...row,canApply:false});
+ assert.match(unknown.detail,/未核实/);
+ assert.doesNotMatch(unknown.detail,/档期|占用|保险/);
+ const busy=applicationStatus({...row,canApply:false,stockReview:{checked:1,free:0,occupied:1,maintenance:0,currentValid:1,issues:[]}});
+ assert.match(busy.detail,/车辆已占用/);
  assert.match(applicationStatus({...row,applicationCheck:{...check,sourceReady:false}}).detail,/版本|来源/);
  assert.match(applicationStatus({...row,applicationCheck:{...check,noticeVersion:null}}).detail,/须知/);
  assert.match(applicationStatus({...row,applicationCheck:undefined}).label,/待核实/);
