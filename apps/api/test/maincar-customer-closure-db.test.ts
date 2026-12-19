@@ -8,7 +8,7 @@ for(const overLimit of [false,true]){
  test('主驾客户结算独立验收 · '+(overLimit?'换回后同月只计新增超里程':'首单到原路退回保证金，无需合作商月结'),
   {skip:process.env.NODE_ENV!=='test'||missingDocuments('maincar','maincarR7')},async t=>{
    const trace:MainCarCheck[]=[];
-   await exerciseFirstOrder(t,overLimit,{async inspect(s){trace.push(s);}});
+   await exerciseFirstOrder(t,overLimit,{through:'CUSTOMER_CLOSED',async inspect(s){trace.push(s);}});
    const stages=['PAUSE_APPROVED','PAUSED','RESERVED','RESUMED','SCENE_OUT','SCENE_BACK','DUE_2','MONTH_2'];
    if(!overLimit)stages.push('DUE_3','MONTH_3','RETURNED','MATURITY','REFUND_READY','CLOSED');
    assert.deepEqual(trace.map(s=>s.phase),stages);

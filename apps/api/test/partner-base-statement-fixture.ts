@@ -30,7 +30,7 @@ export async function team(db:Db,ownerId:string){
   status:'APPROVED',createdBy:a.admin.id,reviewedBy:b.admin.id,reviewedAt:new Date(),evidenceFileIds:[await file('ACCOUNT')]}});
  return {db,controller,a,b,c,d,none,limited,file,account};
 }
-async function paySynthetic(t:Awaited<ReturnType<typeof team>>,detail:any,entry:any,amountFen:number,partial=false){
+export async function paySynthetic(t:Awaited<ReturnType<typeof team>>,detail:any,entry:any,amountFen:number,partial=false){
  const {controller,b,c,d,file}=t,{id}=detail;
  const review=(revision:number)=>({...key(revision),decision:'APPROVE',reason:'合成无争议部分'});
  const proof={...key(1),statementHash:detail.c04.statementHash,documentNumber:'S-'+randomUUID(),
@@ -50,12 +50,57 @@ async function paySynthetic(t:Awaited<ReturnType<typeof team>>,detail:any,entry:
  const finished=await controller.detail(b,id);
  assert.equal(finished.status,partial?'APPROVED':'PAID');assert.equal(finished.c04.balance.paidFen,amountFen);
  assert.equal(finished.payments.length,1);assert.equal(finished.c04.balance.unpaidFen,detail.payableAmount-amountFen);
+ if(entry.sourceType==='C02_FIXED'){
+  const {rentReader}=await import('./partner-statement-portal-fixture');
+  const {portal,viewer,grant}=await rentReader(t.db,detail.ownerId,b.admin.id);
+  try{
+   const result=await portal.settlement(viewer,detail.ownerId,id);
+   assert.equal(result.status,'PAID');assert.equal(result.lines.length,1);
+   const exposed:any=result.lines[0];
+   assert.equal(exposed.id,entry.id);assert.equal(exposed.payableAmount,amountFen);
+   assert.equal(exposed.summary.kind,'FIXED');
+   assert.equal(exposed.summary.month,entry.sourceSnapshot.preview.facts.month);
+   assert.equal(exposed.summary.balance.paidFen,amountFen);
+   assert.equal(exposed.summary.balance.unpaidFen,0);
+   for(const k of [entry.sourceSnapshot.preview.agreement.vin,'assignmentId','sourceSnapshot','orderId','00000000000000'])
+    assert.ok(k&&!JSON.stringify(result).includes(k));
+  }finally{
+   await t.db.partnerPortalSession.delete({where:{id:viewer.partnerPortalSession.id}});
+   await t.db.partnerPortalAccess.delete({where:{id:grant.id}});
+  }
+  return;
+ }
  const view=await ownerRentLine(t.db,b.admin.id,finished);
  const preview=entry.sourceSnapshot.preview;
  assert.equal(view.kind,preview.scene?.kind??preview.kind??'BASE');
  if(preview.scene){assert.equal(view.chargedDays,preview.scene.chargedDays);assert.equal(view.reductionFen,preview.scene.reductionFen);}
  if(view.kind==='BASE')assert.equal(view.serviceMonth,preview.month.month);
  if(view.kind==='RETENTION')assert.equal(view.minutes,preview.additional.minutes);
+}
+
+/** Settle each service month once per supplying VIN using its signed mandate. */
+export async function payBaseMonths(t:Awaited<ReturnType<typeof team>>,report:any){
+ const {controller,a,b,account}=t;
+ const {ownerId,vehicleId,agreementVersionId}=report;
+ const results=[];
+ for(const m of report.months){
+  assert.equal(m.state,'READY');
+  assert.equal(m.posting.state,'ELIGIBLE');
+  const claim={vehicleId,agreementVersionId,assignmentId:m.lines[0].assignmentId,month:m.month,sourceHash:m.sourceHash};
+  const create=()=>controller.baseDraft(a,ownerId,{...key(),items:[claim],accountVersionId:account.id});
+  const {id}=await create();
+  const detail=await controller.detail(b,id),[entry]=detail.lines;
+  assert.equal(detail.lines.length,1);
+  assert.equal(entry.sourceType,'C03_BASE');
+  assert.equal(entry.sourceSnapshot.preview.month.billId,m.billId);
+  assert.equal(entry.sourceShareAmount,m.basisFen);
+  assert.equal(detail.payableAmount,m.partnerFen);
+  await controller.submit(a,id,key());
+  await paySynthetic(t,detail,entry,m.partnerFen);
+  await assert.rejects(create(),check('C04_DUPLICATE'));
+  results.push({id,billId:m.billId,basisFen:m.basisFen,partnerFen:m.partnerFen,vehicleMs:m.vehicleMs});
+ }
+ return results;
 }
 
 export async function exerciseBaseStatement(db:Db,ready:any,confirm=true){

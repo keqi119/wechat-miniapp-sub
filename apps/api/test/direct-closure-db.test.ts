@@ -6,7 +6,7 @@ import {missingDocuments} from './private-documents';
 const skip=process.env.NODE_ENV!=='test'||missingDocuments('maincar');
 test('直订同单 • 从选车到原路退还保证金，所有里程、暂停和换用按实交时刻计算',{skip},async t=>{
  const trace:MainCarCheck[]=[];
- await exerciseFirstOrder(t,false,{directCheckout:true,async inspect(row){trace.push(row);}});
+ await exerciseFirstOrder(t,false,{through:'CUSTOMER_CLOSED',directCheckout:true,async inspect(row){trace.push(row);}});
  assert.deepEqual(trace.map(s=>s.phase),['PAUSE_APPROVED','PAUSED','RESERVED','RESUMED','SCENE_OUT','SCENE_BACK','DUE_2','MONTH_2','DUE_3','MONTH_3','RETURNED','MATURITY','REFUND_READY','CLOSED']);
  assert.equal(new Set(trace.map(s=>s.orderId)).size,1);
  assert.match(trace[0].orderId,/^MC[0-9]{8}[A-F0-9]{16}$/);
@@ -22,5 +22,5 @@ test('直订同单 • 从选车到原路退还保证金，所有里程、暂停
  assert.equal(trace[13].receivedFen-trace[13].returnedFen,12019709);
 });
 for(const reason of ['PERSONAL','STATUTORY','EXPIRED'] as const){
- test('直订同单 • 10 天 697 公里，退出及退款 '+reason,{skip},t=>exerciseCustomerExit(t,reason,697,true));
+ test('直订同单 • 10 天 697 公里，退出及退款 '+reason,{skip},t=>exerciseCustomerExit(t,reason,697,'CUSTOMER',true));
 }

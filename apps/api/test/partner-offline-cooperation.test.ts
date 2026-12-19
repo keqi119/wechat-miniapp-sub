@@ -5,6 +5,7 @@ import {PartnerAdmissionService} from '../src/partners/admission';
 import {approvedPartner} from '../src/partners/types';
 import {lessorIdentityHash} from '../src/owner-signing/lessor';
 import {Db} from '../src/common/db';
+import {platformLegalEntity} from '../src/common/platform-legal-entity';
 import {ArchiveService} from '../src/offline-documents/archive.service';
 import {ArchiveContextService} from '../src/offline-documents/context';
 import {RevenueRuleService} from '../src/partners/revenue-rules';
@@ -60,15 +61,27 @@ test('database complete paper batch independently reviews actual domains without
  const db=new Db({datasourceUrl:process.env.TEST_DATABASE_URL}),service=new PartnerAdmissionService(),seed=randomUUID();
  try{
   const capabilities=['partner.cooperation.read','partner.cooperation.write','partner.cooperation.review','partner.rules.read','partner.rules.write','partner.rules.review'];
-  const staff=await Promise.all(['maker','reviewer','earlier-editor'].map(name=>db.adminUser.create({data:{username:`paper-${name}-${seed}`,name,role:'ADMIN',passwordHash:'synthetic-unused',staffPersonId:`person-${name}-${seed}`,partnerCapabilities:capabilities}} as any))),actor=(i:number)=>({id:staff[i].id,role:staff[i].role,authVersion:staff[i].authVersion}),customerCount=await db.customer.count();
+  const staff=await Promise.all(['maker','reviewer','earlier-editor'].map(name=>db.adminUser.create({data:{username:`paper-${name}-${seed}`,name,role:name==='earlier-editor'?'OPERATIONS':'ADMIN',passwordHash:'synthetic-unused',staffPersonId:`person-${name}-${seed}`,partnerCapabilities:capabilities}} as any))),actor=(i:number)=>({id:staff[i].id,role:staff[i].role,authVersion:staff[i].authVersion}),customerCount=await db.customer.count();
   const owner=await db.serial(tx=>service.create(tx,actor(0),{profile:{subjectType:'INDIVIDUAL',name:'合成纸质合作个人',address:'合成地址',contactPhone:'13800000000'},idempotencyKey:randomUUID()}));
   const v=await db.vehicle.create({data:{title:'合成纸质合作车',brand:'Synthetic',model:'Test',year:2026,city:'上海',mileageKm:0}}),evidence=await db.storedFile.create({data:{adminId:staff[0].id,name:'合成出租权限.pdf',purpose:'evidence',mimeType:'application/pdf',size:10,sha256:'b'.repeat(64),storagePath:'synthetic-no-real-document'}});
   const basic=await db.serial(tx=>service.saveDraft(tx,actor(2),owner.id,{revision:0,idempotencyKey:'prepare-'+seed+'x'.repeat(128-8-seed.length),patch:{representatives:[{name:owner.name,role:'SELF',authorizationEvidenceFileIds:[]}],subjectEvidenceFileIds:[evidence.id],vehicles:[{vehicleId:v.id,evidenceFileIds:[evidence.id]}]}}));
   assert.equal(await db.ownerVehicle.count({where:{vehicleId:v.id}}),0);
   const template=await db.legalDocument.create({data:{type:'OFFLINE_OWNER_COOPERATION',version:Math.floor(Math.random()*1e9),title:'合成线下合作原件',content:'合成原件核验模板',status:'PUBLISHED',confirmedBy:staff[1].id,confirmedAt:new Date()}}),archives=new ArchiveService(db,new ArchiveContextService());
   const a=await archives.create({subjectType:'OWNER',subjectId:owner.id,kind:'OWNER_COOPERATION',templateId:template.id,scope:{vehicleIds:[v.id],validFrom:'2026-10-28',validUntil:'2031-10-27'},revision:0,idempotencyKey:randomUUID()},actor(0));
-  const upload=await archives.upload(a.archiveId,a.versionId,{position:1,revision:0,idempotencyKey:randomUUID()},{buffer:Buffer.from('%PDF-synthetic-paper-cooperation-'+seed),mimetype:'application/pdf',originalname:'signed-synthetic.pdf'} as any,actor(0));
-  await archives.patch(a.archiveId,a.versionId,{revision:upload.revision,idempotencyKey:randomUUID(),signedOn:'2026-10-28',contractNumber:'SYNTH-'+seed,originalCustodian:'合成保管',originalLocation:'合成柜',declaredPages:1},actor(0));
+  const details=await archives.patch(a.archiveId,a.versionId,{revision:0,idempotencyKey:randomUUID(),contractNumber:'SYNTH-'+seed,partyDetails:{
+  verified:true,verificationNote:'隔离测试的合成签署主体',parties:[{role:'OWNER',partyId:owner.id,identityNumber:'0'.repeat(18)},{role:'PLATFORM',partyId:platformLegalEntity(),creditCode:'Q'.repeat(18)}]
+ }},actor(0));
+ const prepared=await archives.prepare(a.archiveId,a.versionId,{revision:details.revision,idempotencyKey:randomUUID()},actor(0));
+ const printed=await archives.confirmPrint(a.archiveId,a.versionId,{revision:prepared.revision,idempotencyKey:randomUUID()},actor(0));
+ const upload=await archives.upload(a.archiveId,a.versionId,{position:1,revision:printed.revision,idempotencyKey:randomUUID()},{buffer:Buffer.from('%PDF-synthetic-paper-cooperation-'+seed),mimetype:'application/pdf',originalname:'signed-synthetic.pdf'} as any,actor(0));
+  const signed=await archives.patch(a.archiveId,a.versionId,{revision:upload.revision,idempotencyKey:randomUUID(),signedOn:'2026-10-28',originalCustodian:'合成保管',originalLocation:'合成柜',declaredPages:1},actor(0));
+  // The manual archive is independently confirmed before it can back an approved revenue rule.
+  const paper=await archives.submit(a.archiveId,{versionId:a.versionId,revision:signed.revision,idempotencyKey:randomUUID()},actor(0));
+  const signers:any=await db.archiveVersion.findUniqueOrThrow({where:{id:a.versionId}});
+  const reviewed=await archives.review(a.archiveId,{versionId:a.versionId,revision:paper.revision,idempotencyKey:randomUUID(),decision:'APPROVE',reason:'合成纸质原件复核',
+   checklist:{partiesComplete:true,authorityChecked:true,pagesComplete:true,vehicleMatches:true,termsMatch:true,annexesComplete:true,legible:true,originalRecorded:true},
+   partyChecks:signers.partiesSnapshot.map((p:any)=>({role:p.role,partyId:p.partyId,signerName:'合成签署人',signedOn:'2026-10-28',signaturePageRefs:[{fileId:upload.id,page:1}],passed:true}))},actor(1));
+  await archives.archive(a.archiveId,{versionId:a.versionId,revision:reviewed.revision,idempotencyKey:randomUUID()},actor(1));
   const financial=await db.storedFile.create({data:{adminId:staff[0].id,name:'合成分润.pdf',purpose:'partner-settlement',mimeType:'application/pdf',size:10,sha256:'c'.repeat(64),storagePath:'synthetic-no-real-document'}});await db.partnerSettlementFile.create({data:{ownerId:owner.id,fileId:financial.id,uploadedBy:staff[0].id,kind:'RULE'}});
   const rules=new RevenueRuleService(),terms={cooperationVersionId:a.versionId,vehicleIds:[v.id],validFrom:'2026-10-28',validUntil:'2031-10-27',method:'RATE',rateBps:2000,fixedMonthlyAmount:null,customAgreement:null,basis:'实收租金',deductions:'已确认退款',refundRule:'实际退款扣回',cycle:'每月人工核对',expenseResponsibility:'纸质约定'};
   const blank=await db.serial(tx=>rules.create(tx,actor(0),owner.id,{revision:0,idempotencyKey:randomUUID(),terms:{...terms,basis:null},evidenceFileIds:[financial.id]}));

@@ -1,3 +1,4 @@
+import {TerminalFigures} from './service-terminal';
 import {RentalEvidence} from './partner-rental-evidence';
 import type {Row} from './domain-ui';
 import {beijingTime,exactTime,yuan} from './partner-fixed-rent-model';
@@ -6,9 +7,10 @@ const service:Record<string,string>={MAIN:'主驾',RESTORE:'恢复主驾',SCENE:
 type Props={line:Row;payment?:Row;paper:boolean};
 export function BaseRentLine({line,paper,payment}:Props){
  const {orderId,agreement:a,month:m}=line.sourceSnapshot.preview;
- const isDraw=m.rule==='R4_DRAW_CALENDAR';
+ const flex=m.rule==='R5_DRAW_30D',isDraw=flex||m.rule==='R4_DRAW_CALENDAR';
  const references=<RentalEvidence line={line}>
   <p>已排除指定及留用附加租金、换用服务及运输费、未用月份最低承诺租金、超期责任款与赔偿。</p>
+  {m.terminal&&<p>末月结算摘要　<code>{m.terminal.postHash}</code></p>}
   <p>归集依据摘要　<code>{m.sourceHash}</code></p>
  </RentalEvidence>;
  return <section className="c04-line c03-rent">
@@ -23,8 +25,10 @@ export function BaseRentLine({line,paper,payment}:Props){
    <div>合作商比例<strong>{a.partnerRateBps/100}%</strong></div>
    <div>平台留存<strong>{yuan(line.sourceShareAmount-line.payableAmount)}</strong></div>
   </div>
-  {isDraw&&<p>原签服务月　{beijingTime(m.from)} 至 {beijingTime(m.to)}　·　{exactTime(m.billingMs)}</p>}
-  <p>原签月费 {yuan(m.grossFen)}　·　实收租金 {yuan(m.cashFen)}{m.depositFen>0&&'　·　已核销保证金 '+yuan(m.depositFen)}</p>
+  {isDraw&&<p>{m.terminal?'末月实际履约':flex?'累计用车 30 天':'原签服务月'}　{beijingTime(m.from)} 至 {beijingTime(m.to)}
+   {flex?(m.gapMs>0&&'　·　交还至再交付间隔 '+exactTime(m.gapMs)+'不计时'):'　·　'+exactTime(m.billingMs)}</p>}
+  <p>原签月费 {yuan(m.grossFen)}　·　{m.terminal?'原收订阅费':'实收租金'} {yuan(m.cashFen)}{m.depositFen>0&&'　·　已核销保证金 '+yuan(m.depositFen)}</p>
+  {m.terminal&&<TerminalFigures t={m.terminal} usedMs={m.usedMs}/>}
   <div className="c03-periods">
    {m.lines.map((r:Row,i:number)=><div key={r.assignmentId}>
     <strong>{i+1}　{service[r.source]}　·　{exactTime(r.durationMs)}</strong>

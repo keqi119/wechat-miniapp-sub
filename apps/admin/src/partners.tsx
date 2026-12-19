@@ -15,6 +15,7 @@ const profileFields:BusinessField[]=[{key:'subjectType',label:'主体类型',kin
 const profile=(v:Record<string,unknown>)=>({profile:{...v,...(!v.contactPhone?{contactPhone:undefined}:{}),...(v.subjectType==='INDIVIDUAL'?{creditCode:null}:{})}});
 export function PartnersPage({view}:{view:string}){
  if(view==='partner-settlements'&&new URLSearchParams(window.location.hash.split('?')[1]).get('view')==='accounts'){const id=new URLSearchParams(window.location.hash.split('?')[1]).get('record');return id?<CollectionAccount key={id} ownerId={id}/>:<p>请从合同来源选择具体出租方账户。</p>;}
+ if(view==='partner-settlements')return <PartnerFinance rules={false}/>;
  if(view==='partners')return <SimplePartnersPage/>;
  return <div className="panel" style={{padding:24}}><h2>历史合作财务记录</h2><p>分润规则和人工结算为历史流程。日常合作登记与租金分润已集中到合作商详情。</p><a className="button" href="#partners">进入合作商档案</a></div>;
 }

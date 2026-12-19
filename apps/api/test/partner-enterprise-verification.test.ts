@@ -25,7 +25,7 @@ function fixture(rows=[evidence()],role='OPERATIONS'){
  const db:any={adminUser:model({findUnique:async()=>staff}),vehicleOwner:model({
   findMany:async(input:any)=>{reads.push(input);const matches=rows.filter(row=>!input.where?.id?.in||input.where.id.in.includes(row.id));return matches.map(row=>input.select?select(row,input.select):scalarOwner(row));},
   findUnique:async({where}:any)=>{const row=rows.find(owner=>owner.id===where.id);return row?scalarOwner(row):null;},
- }),partnerAgreementVehicle:model({findMany:async()=>[]}),partnerAgreement:model({findMany:async()=>[],count:async()=>0}),ownerVehicle:model({findMany:async()=>[]}),auditLog:model({}),providerEvent:model({})};
+ }),vehicle:model({findMany:async()=>[]}),partnerAgreementVersion:model({findMany:async()=>[]}),partnerAgreementVehicle:model({findMany:async()=>[]}),partnerAgreement:model({findMany:async()=>[],count:async()=>0}),ownerVehicle:model({findMany:async()=>[]}),auditLog:model({}),providerEvent:model({})};
  db.serial=(work:any)=>work(db);
  return{controller:new PartnerAdminController(db),request:{admin:{id:staff.id,role,authVersion:1}},reads,writes,rows,db};
 }

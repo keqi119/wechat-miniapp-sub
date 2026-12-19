@@ -65,6 +65,7 @@ export async function verifyRecovery(db:Db,ctrl:PartnerSettlementController,redu
  assert.equal(start.targets[0].availableFen,100000);
  const original=raised.payments[0];
  const from=start.returns.find((s:any)=>s.paymentId===original.id);
+ assert.ok(from,'退款必须指向原收款行');
  assert.equal(from.availableFen,100000);assert.equal(from.paymentLineId,raised.lines[0].id);
  assert.equal(from.reference,original.reference);assert.equal(from.settlementId,raised.id);
  assert.ok(!JSON.stringify(start).includes('accountNumber'));

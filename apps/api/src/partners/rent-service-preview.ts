@@ -8,6 +8,7 @@ import {subscriptionSource} from '../luxury-subscription/read';
 import {rentEvidence} from './rent-drive-evidence';
 import {monthSource} from './rent-service-funds';
 import {reviewedSupplies,verifyReceiptSources,type Verified,type Reader} from './rent-service-source';
+import {mainTerminalRent} from './rent-main-terminal';
 import {drawRentSource} from './rent-draw-preview';
 import {postingMonth,baseClaimKey} from './rent-base-claim';
 import {projectServiceMonth,paidBaseRent,segmentClock,serviceMonthsTouched,serviceSlots} from './rent-service-month';
@@ -42,8 +43,10 @@ export async function orderRentSource(tx:Tx,reader:Reader,orderId:string,now:Dat
   for(const month of months){
    const bill=live[month-1];
    ensure(bill,409,'C03_MONTH_BILL','请核对该服务月的有效租金账单');
-   const funds=await verifyReceiptSources(tx,orderId,bill,paidBaseRent(bill,orderId,order.customerId,s.monthlyFeeAmount,+now));
-   const data=projectServiceMonth({orderId,customerId:order.customerId,subscriptionId:s.id,month,clock,funds,supplies});
+   const final=await mainTerminalRent(tx,order,s,bill,month,balance.usedMs,now);
+   const original=final?.original??bill;
+   const funds=await verifyReceiptSources(tx,orderId,original,paidBaseRent(original,orderId,order.customerId,s.monthlyFeeAmount,+now));
+   const data=projectServiceMonth({orderId,customerId:order.customerId,subscriptionId:s.id,month,clock,funds,supplies,terminal:final?.terminal});
    result.push({data,payments:funds.payments});
   }
   return result;

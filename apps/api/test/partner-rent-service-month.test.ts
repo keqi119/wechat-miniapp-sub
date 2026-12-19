@@ -105,3 +105,100 @@ test('实收租金和保证金实际核销只合并一次，存在被释放记�
  for(const d of [{sourceHash:'changed'},{targetBillId:'other'},{releases:[{}]},{createdAt:new Date(now+1)}])
   assert.equal(project({funds:money({...paid,depositApplications:[{...a,...d}]})}).state,'FUNDS');
 });
+
+const tail={kind:'EXIT',usedMs:10*day,returnedFen:2466600,postHash:'a'.repeat(64),proofHash:'b'.repeat(64)};
+function draw(id:string,vehicle:string,from:number,to:number,fixed=false):ServiceSupply{
+ const s=drive(id,id,vehicle,from,to,fixed);
+ return {...s,drive:{...s.drive,source:'DRAW'}};
+}
+const last=draw('tail','B',0,10);
+const returned={clock:clock(seg('tail',0,10)),supplies:[last]};
+test('R5 末月只在已确认结清时按实际交付归集，原收、退回和未履约不能重复计入',()=>{
+ assert.equal(project(returned).state,'INCOMPLETE');
+ const result=project({...returned,terminal:tail});
+ assert.equal(result.state,'READY');
+ assert.equal(result.usedMs,10*day);assert.equal(result.coveredMs,10*day);
+ assert.equal(result.grossFen,3699900);assert.equal(result.cashFen,3699900);
+ assert.equal(result.lines[0].basisFen,1233300);assert.equal(result.lines[0].partnerFen,924975);
+ assert.equal(result.terminal?.eligibleFen,1233300);
+ assert.equal(result.terminal?.netFen,1233300);assert.equal(result.terminal?.excludedFen,0);
+ const lapse=project({...returned,terminal:{...tail,kind:'EXPIRED',returnedFen:0}});
+ assert.equal(lapse.state,'READY');assert.equal(lapse.terminal?.eligibleFen,1233300);
+ assert.equal(lapse.terminal?.netFen,3699900);assert.equal(lapse.terminal?.excludedFen,2466600);
+ assert.notEqual(lapse.sourceHash,result.sourceHash);
+ for(const prop of ['postHash','proofHash']){
+  assert.notEqual(project({...returned,terminal:{...tail,[prop]:'9'.repeat(64)}}).sourceHash,result.sourceHash);
+ }
+});
+test('R5 末月保底车辆只分配基数，未供车余量独立保留，跨车减免不擅自分配',()=>{
+ const events={clock:clock(seg('a',0,4),seg('b',11,17)),
+  supplies:[draw('a','A',0,4),draw('b','B',11,17,true)]};
+ const result=project({...events,terminal:tail});
+ assert.equal(result.state,'READY');
+ assert.deepEqual(result.lines.map(l=>[l.basisFen,l.partnerFen]),[[493320,369990],[739980,0]]);
+ const deducted={...tail,returnedFen:2499900};
+ assert.equal(project({...events,terminal:deducted}).state,'PARTIAL');
+ assert.equal(project({...returned,terminal:deducted}).lines[0].basisFen,1200000);
+ assert.equal(project({...returned,terminal:deducted,supplies:[{...last,partialReceipt:'AS_SIGNED'}]}).state,'PARTIAL');
+ assert.equal(project({...returned,terminal:tail,supplies:[{...last,rounding:'AS_SIGNED'}]}).state,'AGREEMENT');
+ assert.equal(project({...returned,terminal:tail,supplies:[]}).state,'HANDOVER');
+ assert.equal(project({...returned,terminal:tail,funds:money({paidAmount:0,payments:[]})}).state,'FUNDS');
+});
+test('主驾提前解除和自然到期均按服务月内实际用车归集，不能复用抽卡凭据',()=>{
+ const terminal={...tail,line:'MAINCAR' as const};
+ const m=drive('main','tail','A',0,8),s=drive('scene','tail','B',8,9),r=drive('restore','tail','A',9,10);
+ s.drive.source='SCENE';r.drive.source='RESTORE';
+ const end={...returned,terminal,supplies:[m,s,r]};
+ const value=project(end);
+ assert.equal(value.state,'READY');
+ assert.equal(value.terminal?.eligibleFen,1233300);
+ assert.equal(value.terminal?.excludedFen,0);
+ assert.deepEqual(value.lines.map(l=>l.basisFen),[986640,123330,123330]);
+ assert.equal(project({...end,terminal:{...terminal,kind:'EXPIRED',returnedFen:0}}).terminal?.excludedFen,2466600);
+ assert.throws(()=>project({...returned,terminal}),invalid);
+ assert.throws(()=>project({...end,terminal:tail}),invalid);
+ assert.throws(()=>project({...end,terminal:{...terminal,line:'OTHER'}}),invalid);
+ assert.throws(()=>project({...end,terminal:{...terminal,returnedFen:100}}),invalid);
+});
+test('提前结算凭据不得改变主驾或自然月算法，也不能覆盖未交还、时钟错位或错误退款',()=>{
+ const end={...returned,terminal:tail};
+ for(const patch of [{usedMs:day},{usedMs:0},{postHash:'x'},{proofHash:''},{kind:'EXPIRED'},{kind:'OTHER'},
+  {returnedFen:3699901},{returnedFen:-1},{returnedFen:0.5}])
+  assert.throws(()=>project({...end,terminal:{...tail,...patch}}),invalid);
+ assert.throws(()=>project({...end,clock:clock(seg('tail',0,null))}),invalid);
+ assert.throws(()=>project({...end,supplies:[drive('tail','tail','B',0,10)]}),invalid);
+ assert.throws(()=>projectServiceMonth({orderId,customerId,month:1,subscriptionId:'s',...end,funds:money()} as any,
+   {offset:0,basis:{rule:'R4_DRAW_CALENDAR',from:new Date(start).toISOString(),to:new Date(start+30*day).toISOString(),billingMs:30*day}}),invalid);
+});
+test('主驾退清未用租金后跨车分摊以已核净额为准，不能把一分尾差当作短收或未履约金额',()=>{
+ const fee=3899900;
+ const funds=paidBaseRent({...bill,amount:fee,paidAmount:fee,payments:[{...bill.payments[0],amount:fee}]} as any,orderId,customerId,fee,now);
+ const a=drive('leg-a','a','A',0,1),b=drive('leg-b','b','B',10,11);
+ const data={funds,clock:clock(seg('a',0,1),seg('b',10,11)),supplies:[a,b],
+  terminal:{...tail,line:'MAINCAR',usedMs:day*2,returnedFen:3639907}};
+ const r=project(data);
+ assert.equal(r.state,'READY');
+ assert.equal(r.terminal?.netFen,259993);assert.equal(r.terminal?.eligibleFen,259993);
+ assert.equal(r.terminal?.excludedFen,0);
+ assert.deepEqual(r.lines.map(l=>[l.vehicleId,l.basisFen]),[['A',129997],['B',129996]]);
+ assert.equal(project({...data,supplies:[b,a]}).sourceHash,r.sourceHash);
+ const fixed=project({...data,supplies:[a,drive('leg-b','b','B',10,11,true)]});
+ assert.equal(fixed.state,'READY');assert.equal(fixed.lines[1].partnerFen,0);
+ assert.equal(fixed.lines[1].basisFen,129996);
+ assert.throws(()=>project({...data,terminal:{...data.terminal,returnedFen:3639906}}),invalid);
+ assert.equal(project({...data,terminal:{...data.terminal,line:undefined},supplies:[draw('a','A',0,1),draw('b','B',10,11)]}).state,'PARTIAL');
+});
+test('主驾末月按真实分钟分段，核销完毕的实收余额不能再被空置行占一分',()=>{
+ const fee=3899900,minute=60000;
+ const funds=paidBaseRent({...bill,amount:fee,paidAmount:fee,payments:[{...bill.payments[0],amount:fee}]} as any,orderId,customerId,fee,now);
+ const a=drive('leg-a','a','A',0,1),b=drive('leg-b','b','B',10,11);
+ a.drive.endAt+=2*minute;b.drive.endAt+=6*minute;
+ const data={funds,clock:clock({...seg('a',0,1),returnedAt:new Date(a.drive.endAt)},{...seg('b',10,11),returnedAt:new Date(b.drive.endAt)}),
+  supplies:[a,b],terminal:{...tail,line:'MAINCAR',usedMs:2888*minute,returnedFen:3639184}};
+ const r=project(data);
+ assert.equal(r.state,'READY');
+ assert.equal(r.terminal?.netFen,260716);
+ assert.equal(r.terminal?.excludedFen,0);
+ assert.equal(r.lines.reduce((s,l)=>s+l.basisFen,0),260716);
+ assert.deepEqual(r.lines.map(l=>l.basisFen),[130177,130539]);
+});
