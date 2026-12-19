@@ -1,4 +1,5 @@
 import {useCallback,type ReactNode} from 'react';
+import {home} from '../maincar-order-model';
 import {applicationStatus,availableProductCount} from './application-status';
 import {api} from '../core';
 import {GuidanceLink} from '../guidance-link';
@@ -49,6 +50,7 @@ export function WorkbenchAdmission({offers,products,scenes,refreshVersion,locked
   return [{productId:price.productId,preview,detail:state.detail,ready:readyVersions.has(o.id)&&state.ready}];
  }):undefined;
  const previewOnly=new Set(entries?.filter(row=>row.preview).map(row=>row.productId)).size;
+ const direct=offers?.some(o=>o.status==='PUBLISHED'&&o.checkoutMode);
  const applicable=entries?availableProductCount(entries):undefined;
  const attention=[...new Set(entries?.filter(row=>!row.ready&&!row.preview).map(row=>row.detail))].join('、');
  const bookable=scenes?.filter(item=>item.availableActions.includes('REQUEST_SCENE')).length;
@@ -60,13 +62,13 @@ export function WorkbenchAdmission({offers,products,scenes,refreshVersion,locked
    reason={reasons(sourceIssues)||reasons(catalog.blockers)||'已发布 '+catalog.publishedVersions+' 个商品，按最新版本核对。'}>
    {go(showProducts,'核对商品')}
   </State>
-  <State title="主驾申请" ready={applicable===undefined?undefined:applicable>0} value={applicable===undefined?'待核实':'可申请 '+applicable+' 个'}
-   reason={applicable===undefined?'等待商品列表。':previewOnly?previewOnly+' 个分档商品仅供预览，须先发布统一定价和关联商品。':attention|| (applicable?'按今日起租核对，提交时复核所选日期。':'请到商品列表逐款核对申请条件。')}>
-   {applicable?<GuidanceLink href="#luxury-maincar-requests">查看申请</GuidanceLink>:<GuidanceLink href="#luxury-maincar-catalog">核对商品申请</GuidanceLink>}
+  <State title={direct?'主驾直订':'主驾申请'} ready={applicable===undefined?undefined:applicable>0} value={applicable===undefined?'待核实':(direct?'直订入口就绪 ':'可申请 ')+applicable+' 个'}
+   reason={applicable===undefined?'等待商品列表。':previewOnly?previewOnly+' 个分档商品仅供预览，须先发布统一定价和关联商品。':attention|| (direct?'按商品核对直订入口，所选档位、实车及首月档期需另外核对。':applicable?'按今日起租核对，提交时复核所选日期。':'请到商品列表逐款核对申请条件。')}>
+   {direct?<GuidanceLink href="#luxury-maincar-catalog">核对下单条件</GuidanceLink>:applicable?<GuidanceLink href="#luxury-maincar-requests">查看申请</GuidanceLink>:<GuidanceLink href="#luxury-maincar-catalog">核对商品申请</GuidanceLink>}
   </State>
-  <State title="正式建单" ready={main.enabled&&main.ready} value={!main.enabled?'未开放':main.ready?'平台已就绪':'待核对'}
-   reason={reasons(main.blockers)||'仍须核对首车、风控、报价及签约主体。'}>
-   {!main.enabled?<small>请平台管理员开启主驾新交易</small>:main.ready?<GuidanceLink href="#applications">办理申请与报价</GuidanceLink>:go(showRules,'核对规则与文书')}
+  <State title={direct?'审核与签约':'正式建单'} ready={main.enabled&&main.ready} value={!main.enabled?'未开放':main.ready?'平台已就绪':'待核对'}
+   reason={reasons(main.blockers)||(direct?'客户提交后生成订单并预留车辆。审核通过后方可发起签约。':'仍须核对首车、风控、报价及签约主体。')}>
+   {direct?<GuidanceLink href={home}>查看主驾订单</GuidanceLink>:!main.enabled?<small>请平台管理员开启主驾新交易</small>:main.ready?<GuidanceLink href="#applications">办理申请与报价</GuidanceLink>:go(showRules,'核对规则与文书')}
   </State>
   <State title="场景换用" ready={!scene.enabled||!scene.ready?false:bookable===undefined?undefined:bookable>0}
    value={!scene.enabled?'未开放':!scene.ready?'待核对':bookable===undefined?'待核实':'可预约 '+bookable+' 个'}

@@ -33,7 +33,7 @@ function CatalogFilter({count,unit,unknown=false,filter,setFilter,query,setQuery
  return <div className="lt-filters">
   <label className="luxury-publishing-search"><input type="search" aria-label="搜索商品" placeholder={unit==='款'?'搜索车型或对客商品名':'搜索套餐名称'} value={query} onChange={e=>setQuery(e.target.value)}/></label>
   <select aria-label="商品状态" value={filter} onChange={e=>setFilter(e.target.value)}>
-   <option value="all">全部状态</option><option value="online">已上架</option><option value="review">上架但暂不可申请</option><option value="offline">未上架</option>
+   <option value="all">全部状态</option><option value="online">已上架</option><option value="review">{unit==='款'?'上架但入口待核对':'上架但暂不可申请'}</option><option value="offline">未上架</option>
   </select>
   <span className="lt-catalog-summary" aria-live="polite"><strong>{unknown?'上架数待核实':'上架 '+count+' '+unit}</strong></span>
  </div>;
@@ -100,11 +100,11 @@ function MainCatalog({refresh}:{refresh:number}){
      <td>{offer?<a href={inventoryLink(offer.modelDefinitionIds)}>{availability(show)}</a>:listed===false?'未上架':'待读取'}</td>
      <td>{listed==null?'待核实':listed?'已上架':setting?.visible===false?'人工下架':'未上架'}
       {setting&&<small>{setting.recommended?'推荐 · ':''}排序 {setting.sortOrder}</small>}
-      {entry&&<small className="lc-intake-note">{entry.status.ready?'今日可申请':entry.status.detail}</small>}</td>
+      {entry&&<small className="lc-intake-note">{entry.status.ready?(entry.offer.checkoutMode?entry.status.label:'今日可申请'):entry.status.detail}</small>}</td>
      <td><div className="lt-shortcuts">
       {states.filter(s=>!!s.offer.termMonthlyFees).map(({offer:item})=>
        <button type="button" className="text-button" key={item.id} aria-expanded={checked===item.id}
-        onClick={()=>selectCheck(checked===item.id?'':item.id)}>核对申请{states.length>1?' · '+item.title:''}</button>)}
+        onClick={()=>selectCheck(checked===item.id?'':item.id)}>{item.checkoutMode?'核对下单':'核对申请'}{states.length>1?' · '+item.title:''}</button>)}
       {offer&&<a href={'#luxury-product-workbench?'+new URLSearchParams({record:show.id,view:'preview',versionId:offer.productVersionId,offerVersionId:offer.id})}>预览</a>}
       <DisplaySettings setting={setting} title={title} reload={data.retry}/>
       <a href={target}>管理产品</a>

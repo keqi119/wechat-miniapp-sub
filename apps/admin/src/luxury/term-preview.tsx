@@ -80,9 +80,9 @@ export function MiniProgramPreview({offer,source,rows,showDraft=false}:{
     {offer&&<><dt>换用范围</dt><dd>{scope===undefined?'按原版本':scope.length?scope.length+' 个车型':'仅主驾'}</dd>
      <dt>车况标准</dt><dd>{offer.conditionStandard||'未填写'}</dd>
      <dt>使用限制</dt><dd>{offer.specialRestrictions||'无'}</dd></>}
-    {intake&&<><dt>申请状态</dt><dd>{intake.ready?'可提交主驾申请':intake.label+' · '+intake.detail}</dd></>}
+    {intake&&<><dt>{offer?.checkoutMode?'直订状态':'申请状态'}</dt><dd>{intake.ready&&!offer?.checkoutMode?'可提交主驾申请':intake.label+' · '+intake.detail}</dd></>}
    </dl>
-   <p>切换周期可核对首月费用，预览不会提交申请或收款。</p>
+   <p>切换周期可核对首月费用，预览不会{offer?.checkoutMode?'下单、预留车辆':'提交申请'}或收款。</p>
   </div>
  </section>;
 }

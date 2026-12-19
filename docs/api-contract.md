@@ -1515,3 +1515,20 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 | `GET /customer/luxury/maincar-orders/vehicles` | 增加 `minimumFeeFen`、`firstMonthKm`、`excessKmFen`。各车 `insurance` 包含 `startDay`、`throughDay` 和 `lines[{insurer,kinds}]`。保单版本纳入选车校验，客户视图不包含保单号、文件或内部版本标识。 |
 
 主驾直订订单预留沿用 `POST /admin/luxury/maincar-orders/settings`。核对管理员权限、修订号、幂等键及当前正式须知的 ID 和正文摘要。下单仍需独立信用选择、出租方告知及对应版本同意。旧申请路由不能用于绕过直订校验。历史签署文件、老订单按原有快照读取。
+
+## 1.7.2 主驾商品换版与直订核对
+
+### 仅变更商品文书
+
+在 `GET /admin/luxury/maincar-releases/:priceVersionId` 增加可选查询项 `r8FromOfferVersionId`。同路径 POST 的正文支持同名参数。该值指定要沿用的已发布商品版本。省略时仍按原定价草稿和商品发布流程处理。
+
+- 换版前核对当前商品、同产品最新且已启用的完整三档定价、原定价快照、原供车方式和完整的有效 R8 套件。已有更新草稿、价格变动、手工停用、目标已是 R8 或试图切换履约方式时拒绝。沿用原登记实车和换用范围。原履约关联只能为 `KEEP`，停供、隐藏、缺失或待上架时阻止发布。
+- 预览增加 `r8FromOfferVersionId` 并返回本次 `documentRelease`。确认时携带原商品版本、`revision`、`stockMode`、`planHash` 与幂等键。按原产品、商品及豪车权限在事务内重算，失败整体回退。成功回执包含新商品 ID、版本、文书版次、原商品版本和发布计划摘要。历史定价、原商品快照、原上下架与交易开关均保留。
+- 运营端已发布商品返回 `documentRelease`，旧版未指定整套文书时该字段为 null。可见的三档商品列表与详情向运营端返回同客户端的 `checkoutMode` 和 `checkoutReadiness`。只看 `canApply` 无法确认能否直订。
+
+### 只读下单核对
+
+`GET /admin/luxury/maincar-orders/vehicle-check` 使用主驾订单同一后台会话和读取权限。参数与客户选车一致，包含 `offerVersionId`、`offerSnapshotHash`、`subscriptionMonths`（3、6、12）和 `requestedStartDate`（上海日期）。不接受替客户选择车辆、传入价格或忽略资格的参数。
+
+- 返回原四项参数、以整数分计的 `fees.monthlyFen`、`fees.depositFen`、`fees.totalFen`、`availableCount`、`noticeVersion`、`noticeReady`、`noticeBound`、`creditReady`、`sourceReady`、`contractReady`、`canSubmit` 与 `blockers`。合同版次与来源是否有效分开判断。
+- 与客户选车共用日期、实际车况、连续首月档期、出租方授权、保险和文书检查。只返回汇总，禁用缓存。没有客户身份、选车令牌、VIN、车牌、保单、出租方信息或签约材料。读取不创建订单、预留、账单或授权。实际提交时仍需校验客户身份、同意记录和实车条件。签约开关另行核验。

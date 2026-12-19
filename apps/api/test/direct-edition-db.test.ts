@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {firstMainCar} from './maincar-monthly-fixture';
 import {command} from './seven-module-journey-fixtures';
 import {legalContentHash} from '../src/operations/legal-template';
-import {ops,orders,optionRoute,selection,settings,sample} from './direct-order-cases';
+import {configure,ops,orders,optionRoute,selection,settings,sample} from './direct-order-cases';
 import {submitOne} from './direct-approval-cases';
 import {mainCarForm} from '../src/luxury-maincar/r4-form';
 import {missingDocuments} from './private-documents';
@@ -117,6 +117,46 @@ test('直订换版 • R7 预览不能跨主合同切版发布，R8 逐份核定
  assert.equal(latest.documentRelease,'R8');
  await h.reject(path,{...command(prior.revision),stockMode:'MODEL',planHash:prior.planHash},h.maker,'REVISION_CONFLICT');
 }}));
+
+test('原 R7 按车型履约的商品原位核对 R8，拒绝混版和扩大范围，客户与后台读取同一新单',opts,t=>sample(t,async(h,c,input)=>{
+  const original=input.offerVersionId,admin='/admin/luxury/maincar-offers/',catalog='/public/luxury/maincar-offers/';
+  const base=await h.get(admin+original);
+  assert.equal(base.documentRelease,'R7');
+  assert.equal(base.policyDraft.stockMode,'MODEL');
+  const release='/admin/luxury/maincar-releases/'+base.productVersionId,query=release+'?r8FromOfferVersionId='+original;
+  await h.reject(query,undefined,h.maker,'MAINCAR_R4_CHANGED');
+  const docs=await h.post('/admin/luxury/maincar/r8/document-drafts',{idempotencyKey:command().idempotencyKey},h.reviewer);
+  for(const d of docs.items.filter((r:any)=>r.status==='DRAFT')){
+    const current=await h.db.legalDocument.findFirstOrThrow({where:{type:d.type,status:'PUBLISHED'}});
+    await activate(h,d,current.id);
+    if(d.code==='M01')await h.reject(query,undefined,h.maker,'MAINCAR_R4_CHANGED');
+  }
+  await configure(h);
+  const review=await h.get(query);
+  assert.equal(review.canPublish,true,JSON.stringify(review.blockers));
+  assert.equal(review.stockMode,'MODEL');
+  assert.deepEqual(review.vehicles.map((v:any)=>v.id),base.vehicleIds);
+  assert.deepEqual(review.sceneModelDefinitionIds,base.policyDraft.sceneModelDefinitionIds);
+  const change={...command(review.revision),r8FromOfferVersionId:original,stockMode:'MODEL',planHash:review.planHash};
+  await h.reject(release,{...change,stockMode:'SELECTED'},h.maker,'REVISION_CONFLICT');
+  const result=await h.post(release,change);
+  assert.notEqual(result.id,original);
+  const current=await h.get(admin+result.id),customer=await h.get(catalog+result.id,c);
+  assert.equal(current.documentRelease,'R8');
+  assert.equal((await h.get(admin+original)).documentRelease,'R7');
+  assert.equal(current.policyDraft.stockMode,'MODEL');
+  assert.deepEqual(current.policyDraft.sceneModelDefinitionIds,base.policyDraft.sceneModelDefinitionIds);
+  assert.deepEqual(current.vehicleIds,base.vehicleIds);
+  assert.deepEqual(customer.termMonthlyFees,base.termMonthlyFees);
+  assert.deepEqual(customer.termDepositAmounts,base.termDepositAmounts);
+  const latest={...input,offerVersionId:result.id,offerSnapshotHash:customer.snapshotHash};
+  const view=await h.get(optionRoute(latest),c);
+  assert.equal(view.canSubmit,true,JSON.stringify(view.blockers));
+  const order=await h.post(orders,selection(latest,view),c);
+  assert.equal(order.phase,'PENDING_REVIEW');
+  assert.equal((await h.get(ops+'/'+order.id,h.reviewer)).number,(await h.get(orders+'/'+order.id,c)).number);
+  assert.equal(h.payment.providerCalls+h.esignCalls,0);
+},{...firstMainCar,directEdition:false}));
 
 async function activate(h:any,draft:any,current:string){
  const row=await h.db.legalDocument.findUniqueOrThrow({where:{id:draft.id}});

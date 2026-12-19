@@ -11,7 +11,17 @@ test('主驾直订 • 同车同价同单，独立授权，原单补件，拒绝
  assert.equal(catalogue.checkoutMode,'MAINCAR_ORDER_V1');
  assert.equal(catalogue.checkoutReadiness.ready,false);
  assert.deepEqual(catalogue.checkoutReadiness.blockers.map((b:any)=>b.code),['MAINCAR_ORDER_NOTICE']);
- const empty=await h.get(optionRoute(input),c);
+ const staffEntry='/admin/luxury/maincar-offers/'+input.offerVersionId;
+  const staffCheck=(months=3,day=input.requestedStartDate)=>ops+'/vehicle-check?'+optionRoute(input,months,day).split('?')[1];
+  const original=await h.get(staffEntry,h.maker);
+  assert.equal(original.checkoutMode,catalogue.checkoutMode);
+  assert.deepEqual(original.checkoutReadiness,catalogue.checkoutReadiness);
+  const unprepared=await h.get(staffCheck());
+  assert.equal(unprepared.canSubmit,false);
+  assert.equal(unprepared.noticeBound,false);
+  assert.equal(unprepared.contractReady,true);
+  assert.equal(unprepared.availableCount,1);
+  const empty=await h.get(optionRoute(input),c);
  assert.equal(empty.canSubmit,false);
  assert.ok(empty.blockers.includes(catalogue.checkoutReadiness.blockers[0].message));
  await configure(h);
@@ -19,7 +29,21 @@ test('主驾直订 • 同车同价同单，独立授权，原单补件，拒绝
  assert.deepEqual(available.checkoutReadiness,{ready:true,blockers:[]});
  const list=await h.get('/public/luxury/maincar-offers?modelDefinitionId='+encodeURIComponent(available.modelDefinitionIds[0]),c);
  assert.deepEqual(list.items.find((o:any)=>o.id===input.offerVersionId).checkoutReadiness,available.checkoutReadiness);
- const profile='/admin/vehicle-assets/'+(await h.get(optionRoute(input),c)).items[0].id;
+ const adminList=await h.get('/admin/luxury/maincar-offers?status=PUBLISHED&pageSize=100');
+  const staff=adminList.items.find((row:any)=>row.id===input.offerVersionId);
+  assert.equal(staff.checkoutMode,'MAINCAR_ORDER_V1');
+  assert.deepEqual(staff.checkoutReadiness,available.checkoutReadiness);
+  await h.reject(staffCheck(),undefined,h.finance,'FORBIDDEN');
+  await h.reject(staffCheck(3,'2026-12-16'),undefined,h.maker,'INVALID_START_DATE');
+  for(const months of [3,6,12]){
+    const check=await h.get(staffCheck(months),h.maker),client=await h.get(optionRoute(input,months),c);
+    assert.deepEqual(check,{offerVersionId:input.offerVersionId,offerSnapshotHash:input.offerSnapshotHash,
+      requestedStartDate:input.requestedStartDate,subscriptionMonths:months,availableCount:client.items.length,
+      canSubmit:client.canSubmit,fees:client.fees,blockers:client.blockers,noticeVersion:client.notice.version,
+      noticeReady:true,noticeBound:true,creditReady:true,sourceReady:true,contractReady:true});
+  }
+  assert.equal(await h.db.mainCarCheckout.count({where:{customerId:c.id}}),0);
+  const profile='/admin/vehicle-assets/'+(await h.get(optionRoute(input),c)).items[0].id;
  const prev=await h.get(profile,h.reviewer);
  const colors={...command(prev.revision),vehicleRevision:prev.vehicleRevision,bodyColor:'黄色',interiorColor:'深棕'};
  const facts=await h.post(profile,colors,h.reviewer,'PATCH');
@@ -65,7 +89,11 @@ test('主驾直订 • 同车同价同单，独立授权，原单补件，拒绝
  assert.deepEqual(first,await h.post(orders,body,c));
  await h.reject(orders,{...body,subscriptionMonths:12},c,'IDEMPOTENCY_CONFLICT');
  assert.equal((await h.get(optionRoute(input),other)).items.length,0);
- const admin=ops+'/'+first.id,mine=orders+'/'+first.id;
+ const busy=await h.get(staffCheck());
+  assert.equal(busy.availableCount,0);
+  assert.equal(busy.canSubmit,false);
+  assert.deepEqual(busy.blockers,(await h.get(optionRoute(input),other)).blockers);
+  const admin=ops+'/'+first.id,mine=orders+'/'+first.id;
  await h.reject(mine,undefined,other,'NOT_FOUND');
  await h.reject(admin,undefined,h.finance,'FORBIDDEN');
  const review=await h.get(admin),detail=await h.get(mine,c);

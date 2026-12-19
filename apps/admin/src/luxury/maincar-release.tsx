@@ -13,6 +13,7 @@ export const actions={KEEP:'已关联',CREATE:'发布时自动关联',PUBLISH:'�
 type StockMode='SELECTED'|'MODEL';
 export type ScopeReview={currentId:string|null;currentVersion?:number;added:string[];removed:string[]};
 type Plan={
+ r8FromOfferVersionId?:string;
  currentId?:string|null;sceneModelDefinitionIds?:string[];
  stockMode?:StockMode;skipped?:{id:string;title?:string;plateNumber?:string;blockers:Blocker[]}[];
  productId:string;productVersionId:string;priceVersion:number;priceStatus:string;revision:number;planHash:string;
@@ -40,9 +41,12 @@ function ReleaseYears({source,offers,baseId,models}:{source:PricingVersion;offer
 }
 
 const releasePath=(id:string)=>'/admin/luxury/maincar-releases/'+encodeURIComponent(id);
-export async function readReleasePlan(source:PricingVersion,stockMode?:StockMode,signal?:AbortSignal,draft?:Offer){
+export async function readReleasePlan(source:PricingVersion,stockMode?:StockMode,signal?:AbortSignal,draft?:Offer,r8Base?:Offer){
  const path=releasePath(source.id);
- const plan=await api.request<Plan>(stockMode?path+'?stockMode='+stockMode:path,{permission:'luxury.read',signal,cache:'no-store'});
+ const params=new URLSearchParams();
+ if(stockMode)params.set('stockMode',stockMode);
+ if(r8Base)params.set('r8FromOfferVersionId',r8Base.id);
+ const plan=await api.request<Plan>(params.toString()?path+'?'+params:path,{permission:'luxury.read',signal,cache:'no-store'});
  if(draft&&(plan.baseId!==draft.id||plan.baseStatus!=='DRAFT'||plan.baseVersion!==draft.version||
     plan.baseRevision!==draft.revision||plan.title!==draft.title||plan.stockMode!==(draft.policyDraft.stockMode??'SELECTED')||plan.append!==false||
     draft.productVersionId!==source.id||!Array.isArray(plan.vehicles)||plan.vehicles.length!==draft.vehicleIds.length||
@@ -59,6 +63,19 @@ export async function readReleasePlan(source:PricingVersion,stockMode?:StockMode
     !plan.vehicles.every(car=>car?.id&&Object.prototype.hasOwnProperty.call(actions,car.action)&&validBlockers(car.blockers))||
     new Set(plan.vehicles.map(v=>v.id)).size!==plan.vehicles.length||!Array.isArray(plan.documents)||!Array.isArray(plan.sceneModels))
   throw Error('定价或方案已变化，请刷新工作台后重新预览。');
+ if(r8Base){
+   const ids=r8Base.policyDraft.sceneModelDefinitionIds;
+   if(draft||plan.r8FromOfferVersionId!==r8Base.id||plan.baseId!==r8Base.id||plan.currentId!==r8Base.id||
+     plan.baseStatus!=='PUBLISHED'||plan.baseRevision!==r8Base.revision||plan.baseVersion!==r8Base.version||
+     plan.append!==true||plan.title!==r8Base.title||plan.documentRelease!=='R8'||plan.priceStatus!=='PUBLISHED'||
+     r8Base.productVersionId!==source.id||plan.visible!==(r8Base.catalogState!=='HIDDEN')||
+     plan.stockMode!==(r8Base.policyDraft.stockMode??'SELECTED')||plan.skipped?.length!==0||
+     !Array.isArray(plan.sceneModelDefinitionIds)||!Array.isArray(ids)||!sameScope(plan.sceneModelDefinitionIds,ids)||
+     plan.allowedModels!==ids.length||plan.sceneModels.length!==ids.length||plan.documents.length!==2||
+     !sameScope(plan.vehicles.map(v=>v.id),r8Base.vehicleIds)||plan.vehicles.some(v=>v.action!=='KEEP'&&v.action!=='BLOCKED')||
+     !mainCarTerms.every(n=>plan.termMonthlyFees[n]===r8Base.termMonthlyFees?.[n]&&plan.termDepositAmounts[n]===r8Base.termDepositAmounts?.[n]))
+     throw Error('原商品或换用范围已变化，请返回工作台刷新核对。');
+ }else if(plan.r8FromOfferVersionId!==undefined)throw Error('发布方式不一致，请重新核对。');
  return plan;
 }
 export function releaseReady(plan?:Plan){
@@ -66,7 +83,8 @@ export function releaseReady(plan?:Plan){
   plan.vehicles.every(v=>v.id&&['PUBLISH','KEEP','CREATE'].includes(v.action)&&v.blockers.length===0);
 }
 
-export function ReleaseReview({source,locked,close,execute,offers,models,draft,scope}:{
+export function ReleaseReview({source,locked,close,execute,offers,models,draft,scope,r8Base}:{
+ r8Base?:Offer;
  scope?:ScopeReview;
  draft?:Offer;
  offers:Offer[];models?:Model[];
@@ -79,7 +97,7 @@ export function ReleaseReview({source,locked,close,execute,offers,models,draft,s
   dialog.showModal();
   return ()=>dialog.close();
  },[]);
- const load=useCallback((signal?:AbortSignal)=>readReleasePlan(source,stockMode,signal,draft),[source,stockMode,draft]);
+ const load=useCallback((signal?:AbortSignal)=>readReleasePlan(source,stockMode,signal,draft,r8Base),[source,stockMode,draft,r8Base]);
  const {value:plan,error,retry}=useRead(load);
  const scopedIds=draft?.policyDraft.sceneModelDefinitionIds;
  const scopeConflict=!!scope&&!!plan&&(!draft||!scopedIds||plan.currentId!==scope.currentId||
@@ -89,14 +107,15 @@ export function ReleaseReview({source,locked,close,execute,offers,models,draft,s
  function publish(){
   if(!plan||!ready)return;
   close();
-  void execute({path,body:{revision:plan.revision,planHash:plan.planHash,...(plan.stockMode?{stockMode:plan.stockMode}:{})},label:'发布主驾新版',
+  void execute({path,body:{revision:plan.revision,planHash:plan.planHash,...(r8Base?{r8FromOfferVersionId:r8Base.id}:{}),...(plan.stockMode?{stockMode:plan.stockMode}:{})},label:'发布主驾新版',
    readPath:'/admin/luxury/maincar-offers',source:true,
    ...(scope&&draft&&scopedIds?{scopeWrite:scopeWrite(draft,scopedIds,'published')}:{}),
-   release:{expectedOfferId:draft?.id,stockMode:plan.stockMode,productId:plan.productId,versionId:plan.productVersionId,vehicleIds:plan.vehicles.map(v=>v.id)},
+   release:{expectedOfferId:draft?.id,...(r8Base?{r8:{id:r8Base.id,family:r8Base.offerId,version:r8Base.version,
+        scenes:plan.sceneModelDefinitionIds!,fees:plan.termMonthlyFees,deposits:plan.termDepositAmounts}}:{}),stockMode:plan.stockMode,productId:plan.productId,versionId:plan.productVersionId,vehicleIds:plan.vehicles.map(v=>v.id)},
    relatedReads:['/admin/products/'+encodeURIComponent(plan.productId)]});
  }
- return <dialog className="lc-release" ref={ref} aria-label="确认发布新版" onCancel={e=>{e.preventDefault();close();}}>
-  <header><h2>确认发布新版</h2><span>定价第 {source.version} 版</span></header>
+ return <dialog className="lc-release" ref={ref} aria-label={r8Base?'核对 R8 换版':'确认发布新版'} onCancel={e=>{e.preventDefault();close();}}>
+  <header><h2>{r8Base?'核对 R8 换版':'确认发布新版'}</h2><span>定价第 {source.version} 版</span></header>
   <div className="lc-release-main">
    {error?<><ErrorNotice error={error}/><button className="button" onClick={retry}>重新核对</button></>:!plan?
     <p role="status">正在核对定价、商品和实车…</p>:<>
@@ -108,7 +127,13 @@ export function ReleaseReview({source,locked,close,execute,offers,models,draft,s
      <span>{plan.append?'沿用第 '+plan.baseVersion+' 版商品'+(plan.baseStatus==='DRAFT'?'草稿':'')+'配置并追加新版':'发布第 '+plan.baseVersion+' 版商品草稿'}</span>
      <strong data-visible={plan.visible}>{plan.visible?'发布后对客展示':'保留下架状态'}</strong>
     </div>
-    {scope&&<div className="scope-confirm" aria-label="换用范围变更">
+    {r8Base&&<div className="lc-release-note">
+          <strong>{r8Base.documentRelease||'旧版'} → R8 主驾直订</strong>
+          <p>沿用原定价、实车与换用范围。新订单由客户选车，提交后预留档期，审核通过后进入签约。</p>
+          <p>首次启用有合格档期且可交付时，可从当天起租。恢复和换用仍须提前预约。</p>
+          <p>主动换用按场景车临租日价减主驾日抵扣计算补差，最低为零。服务费按整次核算。</p>
+        </div>}
+        {scope&&<div className="scope-confirm" aria-label="换用范围变更">
      <strong>换用范围 · {scope.currentVersion?'对比商品第 '+scope.currentVersion+' 版':'首次发布'} · {scopedIds?.length?'已选 '+scopedIds.length+' 个车型':'仅主驾'}</strong>
      {scopeConflict?<p role="alert">商品版本或换用范围已变化，请关闭后刷新核对。草稿仍可查阅。</p>:<>
       {!!scope.added.length&&<p>新增　{scope.added.join('、')}</p>}
@@ -122,7 +147,7 @@ export function ReleaseReview({source,locked,close,execute,offers,models,draft,s
      <tbody>{mainCarTerms.map(n=><tr key={n}><td>{n} 个月</td><td>{money(plan.termMonthlyFees[n])}</td>
       <td>{money(plan.termDepositAmounts[n])}</td><td>{money(plan.termMonthlyFees[n]+plan.termDepositAmounts[n])}</td></tr>)}</tbody>
     </table>
-    {draft?<p className="lc-release-note">{draft.policyDraft.stockMode==='MODEL'?'保留按车型自动匹配，本次核对 '+plan.vehicles.length+' 台实车。':'仅使用已勾选的 '+plan.vehicles.length+' 台实车，确认后自动关联本版定价。'}无需逐车上架，发布不锁车。</p>:plan.stockMode&&<div className="lc-stock-policy">
+    {r8Base?<p>{plan.stockMode==='MODEL'?'保留按车型自动匹配':'保留已勾选的实车'}，本次仅核对已有履约关联。</p>:draft?<p className="lc-release-note">{draft.policyDraft.stockMode==='MODEL'?'保留按车型自动匹配，本次核对 '+plan.vehicles.length+' 台实车。':'仅使用已勾选的 '+plan.vehicles.length+' 台实车，确认后自动关联本版定价。'}无需逐车上架，发布不锁车。</p>:plan.stockMode&&<div className="lc-stock-policy">
      <label>履约车辆范围<select disabled={locked} value={plan.stockMode} onChange={e=>changeMode(e.target.value as StockMode)}>
       <option value="SELECTED">仅使用已勾选实车</option>
       <option value="MODEL">按车型自动匹配</option>
@@ -149,6 +174,6 @@ export function ReleaseReview({source,locked,close,execute,offers,models,draft,s
    </>}
   </div>
   <footer><button type="button" className="button" onClick={close}>取消</button>
-   <button type="button" className="button primary" onClick={publish} disabled={!ready}>确认发布新版</button></footer>
+   <button type="button" className="button primary" onClick={publish} disabled={!ready}>{r8Base?'确认发布 R8 新版':'确认发布新版'}</button></footer>
  </dialog>;
 }

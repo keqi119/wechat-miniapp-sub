@@ -180,7 +180,7 @@ export function ProductPublishingList({center=false,products,selected,initialOff
      </td>}
      <td><Badge ready={ready}>{label}</Badge>
       {center&&active.length?<small className="lc-intake-note">{ready?'已上架':'已上架 · '+detail}</small>:!center&&view==='catalog'&&product.published.length>0?<small>{product.published.length} 个已发布</small>:null}
-      {center&&!ready&&active.length===1&&active[0].termMonthlyFees&&<small><a href={checkHref(active[0].id)}>核对申请</a></small>}
+      {center&&!ready&&active.length===1&&active[0].termMonthlyFees&&<small><a href={checkHref(active[0].id)}>{active[0].checkoutMode?'核对下单':'核对申请'}</a></small>}
       {latestChanged?<small className="lt-unlisted">{view==='latest'?'原商品仍展示':product.latest.status==='DRAFT'?'另有定价草稿':'新版未上架'}</small>:null}
       {product.drafts.length?<small>{product.drafts.length} 个待办理草稿</small>:null}
      </td>
@@ -291,6 +291,12 @@ export function ProductPublishingSteps({desk,tab,setTab,preferred,comparison,onC
  useEffect(()=>()=>{if(scopeEditing)guardAlbum(false);},[scopeEditing,guardAlbum]);
  const phase=desk?.dirty?'有未保存的定价修改':source.status==='DRAFT'?'定价草稿':source.status==='PUBLISHED'?'已启用定价':source.status==='SUSPENDED'?'已停用':'历史版本';
  const [confirmRelease,setConfirmRelease]=useState(false);
+  const [upgradeId,setUpgradeId]=useState<string>();
+  const r8Base=desk&&tab==='rules'&&offersKnown&&canDraft&&canOffer&&can(api.session?.user.permissions??[],'goods.write')&&
+    readyPrice&&source.id===product.latest.id&&source.termMonthlyFees&&source.termDepositAmounts&&
+    live.length===1&&!product.drafts.length&&live[0].status==='PUBLISHED'&&live[0].offerId&&
+    live[0].documentRelease!==undefined&&live[0].documentRelease!=='R8'?live[0]:undefined;
+  useEffect(()=>{if(upgradeId!==r8Base?.id)setUpgradeId(undefined);},[upgradeId,r8Base?.id]);
  const combined=!!desk&&offersKnown&&!desk.dirty&&canDraft&&canOffer&&source.id===product.latest.id&&!!source.termMonthlyFees&&
   !!source.termDepositAmounts&&!!(canPublishPrice||readyPrice)&&(!!drafts.length||(!live.length&&!!previousOffers.length));
  const reviewOnly=!combined&&(!offersKnown||!!desk?.dirty||!canOffer||!readyPrice||drafts.length!==1);
@@ -317,11 +323,12 @@ export function ProductPublishingSteps({desk,tab,setTab,preferred,comparison,onC
   </nav>
   {desk&&tab==='pricing'&&<VersionLedger key={refreshVersion} product={product} source={source} locked={locked} dirty={desk.dirty} canDraft={canDraft} offersKnown={offersKnown} select={chooseSource} execute={executePricing} edit={edit}/>}
   {desk&&editable&&<div hidden={tab!=='pricing'}>{desk.inlinePricing!(product.id,{formId:pricingForm,expectedVersion:source.id,onQuote:setQuote})}</div>}
-  {desk&&tab==='rules'&&<RuleLedger offer={reviewOffer??current.offer} documents={desk.documents}/>}
+  {desk&&tab==='rules'&&<RuleLedger offer={reviewOffer??current.offer} documents={desk.documents}
+      upgrade={r8Base&&<button type="button" className="button" disabled={locked||desk.dirty} onClick={()=>setUpgradeId(r8Base.id)}>核对 R8 换版</button>}/>}
   {reviewing&&<><PriceDelta live={offersKnown?current.offer?current.terms:[]:undefined} draft={comparisonRows} label={desk.dirty?'未保存':source.status==='DRAFT'?'草稿':'本版'}/>
     <div className="lc-checks">
      <button type="button" disabled={locked} onClick={()=>setTab('pricing')}><b>发布检查</b>{desk.dirty?(quote?.message||'请先保存定价草稿'):combined?'可一并核对定价和商品':!readyPrice?'核对定价发布状态':!reviewOffer?'待配置本版商品':'定价已启用'}</button>
-     <button type="button" disabled={locked} onClick={()=>setTab('supply')}><b>申请条件</b>{!offersKnown?'待读取':live.length?availability({...product,published:live}):drafts.length?'待发布后核对库存':'待核对关联车源'}</button>
+     <button type="button" disabled={locked} onClick={()=>setTab('supply')}><b>{live[0]?.checkoutMode?'下单条件':'申请条件'}</b>{!offersKnown?'待读取':live.length?availability({...product,published:live}):drafts.length?'待发布后核对库存':'待核对关联车源'}</button>
      <button type="button" disabled={locked} onClick={()=>setTab('rules')}><b>文书提示</b>{mainTemplateReady===true&&live.length?'合同模板已启用':'核对适用文书与生效版本'}</button>
     </div></>}
   {reviewing&&desk.dirty?(quote?.valid?<MiniProgramPreview source={source} rows={quote.rows} showDraft/>:<p role="status">请先核对三档定价和保证金。</p>):tab==='preview'?<PublishingPreview key={comparison??preferred??'default'} preferred={comparison??preferred} onCompare={onCompare} product={product} source={source}/>:null}
@@ -367,8 +374,8 @@ export function ProductPublishingSteps({desk,tab,setTab,preferred,comparison,onC
     {drafts.map(offer=><div className="luxury-workbench-row-actions" key={offer.id}><button className="button" disabled={locked} onClick={()=>openOffers({...target,selectedId:offer.id})}>核对商品缺项 · {offer.title}</button></div>)}
     {live.map(offer=>{
      const state=intake(offer,source);
-     return <p key={offer.id}>对客商品名 · {offer.title} · 商品第 {offer.version} 版 · <Badge ready={state.ready}>{state.ready?'主驾可申请':state.label}</Badge>
-      {offer.catalogState!=='HIDDEN'&&offer.termMonthlyFees&&<>　{state.detail}　<a href={checkHref(offer.id)}>核对申请</a></>}</p>;
+     return <p key={offer.id}>对客商品名 · {offer.title} · 商品第 {offer.version} 版 · <Badge ready={state.ready}>{state.ready&&!offer.checkoutMode?'主驾可申请':state.label}</Badge>
+      {offer.catalogState!=='HIDDEN'&&offer.termMonthlyFees&&<>　{state.detail}　<a href={checkHref(offer.id)}>{offer.checkoutMode?'核对下单':'核对申请'}</a></>}</p>;
     })}
     {!!live.length&&!product.hidden?.length&&legacy&&<p className="lt-source-note">客户可查看已发布的价格。开放三档申请前，请先核对并发布三档定价，再关联并发布对应的商品版本。{canDraft&&<button type="button" className="text-button" disabled={locked} onClick={product.latest.termMonthlyFees&&product.latest.status!=='DRAFT'?()=>chooseSource(product.latest.id,'pricing'):openPricing}>{product.latest.status==='DRAFT'?'继续编辑定价草稿':product.latest.termMonthlyFees?'查看最新定价':'合并三档定价'}</button>}</p>}
     {live.length?<p>{mainTemplateReady===undefined?'主驾合同状态待核实。':mainTemplateReady?'主驾合同已启用，正式建单还须通过平台与逐单核验。':'主驾合同待核对启用，办理正式交易前须补齐。'}</p>:null}
@@ -389,7 +396,9 @@ export function ProductPublishingSteps({desk,tab,setTab,preferred,comparison,onC
     {!scopeEditing&&<div className="luxury-workbench-row-actions"><GuidanceLink href="#luxury-inventory">打开豪车库存</GuidanceLink><button type="button" className="text-button" disabled={locked} onClick={openCalendar}>核对平台排期日历</button></div>}
    </WorkflowStep>}
   </ol>}
-  {confirmRelease&&combined&&<ReleaseReview source={source} offers={[...product.drafts,...product.published,...product.hidden??[]]} models={quote?.models} locked={locked} close={()=>setConfirmRelease(false)} execute={executePricing}/>}
+  {r8Base&&upgradeId===r8Base.id&&!desk?.dirty&&<ReleaseReview source={source} offers={[r8Base]} r8Base={r8Base}
+      models={quote?.models} locked={locked} close={()=>setUpgradeId(undefined)} execute={executePricing}/>}
+    {confirmRelease&&combined&&<ReleaseReview source={source} offers={[...product.drafts,...product.published,...product.hidden??[]]} models={quote?.models} locked={locked} close={()=>setConfirmRelease(false)} execute={executePricing}/>}
   {desk&&canPublishPrice&&tab==='preview'&&!desk.dirty&&<div className="lc-confirm">
    <p>{combined?'需要先保存定价供后续选用时，可单独启用。':'定价尚未启用。发布定价后，可继续关联履约车源及商品。原有版本的启用状态保持不变。'}</p>
    {!confirmPrice?<button type="button" className="button" disabled={locked} onClick={()=>setConfirmPrice(true)}>发布此定价版本</button>:<>

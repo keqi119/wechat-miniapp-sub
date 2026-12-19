@@ -33,7 +33,7 @@ export function offerDto(row:any,ready:boolean,staff=false,sourceReady=ready,con
  const applicationCheck=staff&&context?{...context,billingPolicy,sourceReady}:undefined;
  return {...base,...(!staff&&billingPolicy?{applicationBillingPolicy:billingPolicy,checkoutMode:'MAINCAR_ORDER_V1',...(sourceReady?{firstUseDateCheck:true}:{})}:{}),
   ...(applicationCheck?{applicationCheck}:{}),...(snapshot?customerOfferSnapshot(snapshot):{}),
-  ...(staff?{productVersionId:row.productVersionId,vehicleIds:row.vehicleIds,policyDraft:row.policyDraft,publishedAt:row.publishedAt}: {})};
+  ...(staff?{documentRelease:snapshot?.documentRelease??null,productVersionId:row.productVersionId,vehicleIds:row.vehicleIds,policyDraft:row.policyDraft,publishedAt:row.publishedAt}: {})};
 }
 export async function requestDto(tx:any,row:any,staff=false){
  const snapshot=assertMainCarSnapshot(row.offerSnapshot);

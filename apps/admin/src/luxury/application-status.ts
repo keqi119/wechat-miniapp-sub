@@ -5,12 +5,15 @@ export type ApplicationCheck={
  asOfDate:string;noticeVersion:number|null;transactionsEnabled:boolean;
  billingPolicy:string|null;sourceReady:boolean;
 };
+export type CheckoutReadiness={ready:boolean;blockers:{code:string;message:string}[]};
+export const directMode='MAINCAR_ORDER_V1';
 type Entry={
+ checkoutMode?:string;checkoutReadiness?:CheckoutReadiness;
  id:string;status:string;canApply:boolean;catalogState?:string;snapshotHash?:string;
  termMonthlyFees?:TermMonthlyFees|null;termDepositAmounts?:TermMonthlyFees|null;
  applicationCheck?:ApplicationCheck;
 };
-export type CustomerEntry=Pick<Entry,'id'|'canApply'|'snapshotHash'|'termMonthlyFees'|'termDepositAmounts'>&{
+export type CustomerEntry=Pick<Entry,'checkoutMode'|'checkoutReadiness'|'id'|'canApply'|'snapshotHash'|'termMonthlyFees'|'termDepositAmounts'>&{
  firstUseDateCheck?:boolean;applicationBillingPolicy?:string;
 };
 export type IntakeResult={label:string;detail:string;ready:boolean};
@@ -32,7 +35,19 @@ export function applicationStatus(offer:Entry,preview=false,priceDisabled=false)
  const check=offer.applicationCheck;
  if(!check)return verify('请核对小程序申请入口');
  if(check.billingPolicy!==monthPolicy)return blocked('月付申请未开放');
- if(check.sourceReady!==true)return blocked('定价或规则版本待核对');
+ if(offer.checkoutMode!==undefined){
+    const gate=offer.checkoutReadiness;
+    if(offer.checkoutMode!==directMode||!gate||!Array.isArray(gate.blockers))return verify('直订条件待核实');
+    const codes=gate.blockers.map(b=>b?.code);
+    const hold=(why:string)=>blocked(why,'暂不可下单');
+    if(codes.includes('MAINCAR_ORDER_PRODUCT'))return hold('商品未匹配 R8');
+    if(codes.includes('MAINCAR_ORDER_NOTICE'))return hold('须知、预留或信用文书待核对');
+    if(!check.sourceReady||codes.includes('MAINCAR_ORDER_SOURCE'))return hold('定价或文书待核对');
+    if(gate.ready!==true||codes.length||!Number.isSafeInteger(check.noticeVersion)||!check.noticeVersion||check.noticeVersion<1)
+      return verify('直订条件待核实');
+    return offer.canApply===true?{ready:true,label:'直订入口就绪',detail:'请按日期核对实车'}:hold('今日档期待核对，可查其他日期');
+  }
+  if(check.sourceReady!==true)return blocked('定价或规则版本待核对');
  if(check.noticeVersion===null)return blocked('申请须知未就绪');
  if(!Number.isSafeInteger(check.noticeVersion)||check.noticeVersion<1)return verify('申请须知待核实');
  return offer.canApply===true?active:blocked('今日档期待核对，可查其他日期');
@@ -43,7 +58,10 @@ export function sameCustomerOffer(o:Entry,live:CustomerEntry){
   (o.termDepositAmounts?.[n]??o.termMonthlyFees![n]*2)===(live.termDepositAmounts?.[n]??live.termMonthlyFees![n]*2));
 }
 export function compareCustomerEntry(o:Entry,live:CustomerEntry,preview=false,priceDisabled=false):IntakeResult{
- if(o.id!==live.id)return changed();
+ if(o.id!==live.id||o.checkoutMode!==live.checkoutMode)return changed();
+  if(o.checkoutMode&&(o.checkoutReadiness?.ready!==live.checkoutReadiness?.ready||
+    !Array.isArray(live.checkoutReadiness?.blockers)||live.checkoutReadiness.ready&&live.checkoutReadiness.blockers.length))
+    return verify('两端直订状态不一致，请刷新');
  if(o.termMonthlyFees){
   if(live.applicationBillingPolicy!==monthPolicy)return blocked('小程序月付申请未开放');
   if(!sameCustomerOffer(o,live))return changed();
