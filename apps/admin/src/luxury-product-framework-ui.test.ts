@@ -537,6 +537,143 @@ test('center version controls are explicit, retain earlier tiers and verify the 
 const earlierOffer={...intakeOffer,documentRelease:null as string|null|undefined,catalogState:'HIDDEN',
   policyDraft:{...intakeOffer.policyDraft,stockMode:'MODEL',sceneModelDefinitionIds:['m1']}};
 const rulesHome='#luxury-product-workbench?center=1&record=p1&view=details';
+const policyDocuments=['ELECTRONIC_LUXURY_MAINCAR_SEGMENTED_V3','ELECTRONIC_LUXURY_SEGMENTED_SCENE_V3','usage-policy-luxury-maincar-monthly-v3','luxury-scene-policy-v3','luxury-maincar-segment-r4','luxury-maincar-confirmation-r4','luxury-application']
+ .map((type,i)=>({id:'active'+i,type,title:'合成文书'+(i+1),status:'PUBLISHED',version:1,confirmedBy:'reviewer',confirmedAt:'2026-12-18',content:'合成正文'}));
+const draftDocuments={edition:'R8',contractsReady:true,noticeReady:true,noticeBound:true,
+ items:policyDocuments.map(row=>({type:row.type,activeId:row.id as string|null,draftId:null}))};
+const previousGoods={...intakeOffer,id:'live-source',documentRelease:null,checkoutMode:'MAINCAR_ORDER_V1',version:5,
+ vehicleIds:['c1'],policyDraft:{...offer.policyDraft,monthlyPolicyDocumentId:'old-m',scenePolicyDocumentId:'old-s',sceneModelDefinitionIds:['m1','m2','m3']}};
+const latestGoods={...offer,id:'pending',title:'合成商品待核稿',version:9,yearMin:2018,yearMax:2018,policyDraft:{...offer.policyDraft,
+ monthlyPolicyDocumentId:'active2',scenePolicyDocumentId:'active3',sceneModelDefinitionIds:['m2','m1','m3']}};
+const reviewData={versions:[intakePrice],yearChoice:'append' as const,offers:[previousGoods,latestGoods],documents:policyDocuments,r8:draftDocuments};
+const compareDraft=(page:Page)=>page.getByRole('region',{name:'商品换版核对'});
+const showRules=async(page:Page)=>page.getByRole('button',{name:'规则与文书',exact:true}).first().click();
+
+test('R8 draft review distinguishes online terms from the newest draft and opens the right preview without publishing',async()=>{
+ const reads:string[]=[],release={calls:[],reads:0,mode:'legacy'};
+ const page=await fixture(rulesHome,undefined,{...reviewData,reads,release});
+ try{
+  await page.setViewportSize({width:1440,height:900});
+  await expect(page.getByRole('button',{name:'规则与文书',exact:true}).first()).toBeVisible();
+  assert.ok(!reads.includes('/api/admin/luxury/maincar/r8/documents'));
+  await showRules(page);
+  const check=compareDraft(page);
+  await expect(check).toContainText('线上商品第 5 版');
+  await expect(check).toContainText('尚未匹配 R8');
+  await expect(check).toContainText('商品草稿第 9 版');
+  await expect(check).toContainText('M03、M04 均与 R8 一致');
+  await expect(check).toContainText('换用范围相同 · 3 款');
+  await expect(check).toContainText('下单须知已匹配，预留时限已绑定');
+  await expect(check).toContainText('发布前仍须核对');
+  await expect(page.getByRole('button',{name:'核对 R8 换版'})).toHaveCount(0);
+  await page.screenshot({path:'.artifacts/center/rules-pending.png'});
+  await check.getByRole('button',{name:'预览第 9 版草稿'}).click();
+  await expect(page.getByLabel('预览版本',{exact:true})).toHaveValue(latestGoods.id);
+  await expect(page.getByRole('button',{name:/文书提示/})).toContainText('线上商品尚未匹配 R8');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  assert.deepEqual(release.calls,[]);
+ }finally{await page.close();}
+});
+
+test('R8 draft review keeps a reduced scope and selected car when opening a replacement from the draft',async()=>{
+ const live={...previousGoods,version:4,policyDraft:{...previousGoods.policyDraft,sceneModelDefinitionIds:['m1','m2','m3','m4','m5','m6','m7','m8']}};
+ const pending={...latestGoods,version:5,policyDraft:{...previousGoods.policyDraft,sceneModelDefinitionIds:['m1','m2','m3','m4']}};
+ const offerPosts:unknown[]=[];
+ const page=await fixture(rulesHome,undefined,{...reviewData,offers:[pending,live],offerPosts});
+ try{
+  await page.route('**/api/admin/luxury/maincar-offers/pending',r=>r.fulfill({json:pending}));
+  await page.route('**/api/admin/luxury/maincar-offers/pending/publish-checks',r=>r.fulfill({json:{offerVersionId:'pending',revision:1,latest:true,independentReviewer:true,sourceBlockers:[],vehicles:[{id:'c1',blockers:[]}]}}));
+  await page.route('**/api/admin/model-definitions?**',r=>r.fulfill({json:{items:[1,2,3,4].map(i=>({id:'m'+i,brand:'合成品牌',name:'合成车型',modelYear:2017+i})),total:4,page:1,pageSize:100}}));
+  await showRules(page);
+  const check=compareDraft(page);
+  await expect(check).toContainText('换用范围 8 款 → 4 款');
+  await expect(check).toContainText('移除 4 款');
+  await expect(check).toContainText('待更新 M03、M04');
+  await expect(check.getByRole('button',{name:'从第 5 版草稿核对文书'})).toBeVisible();
+  for(const width of [1440,390]){
+   await page.setViewportSize({width,height:900});
+   await page.screenshot({path:'.artifacts/center/rules-change-'+width+'.png'});
+   assert.equal(await check.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
+  }
+  await check.getByRole('button',{name:'从第 5 版草稿核对文书'}).click();
+  await expect(page.getByRole('heading',{name:'追加主驾商品版本'})).toBeVisible();
+  await expect(page.getByLabel('场景服务政策',{exact:true})).toHaveValue('active3');
+  await expect(page.getByLabel('月度里程政策',{exact:true})).toHaveValue('active2');
+  await expect(page.getByRole('button',{name:'保存商品草稿',exact:true})).toBeEnabled();
+  assert.equal(offerPosts.length,0);
+  await page.getByRole('button',{name:'保存商品草稿',exact:true}).click();
+  await expect.poll(()=>offerPosts.length).toBe(1);
+  assert.partialDeepStrictEqual(offerPosts[0],{previousVersionId:pending.id,title:pending.title,vehicleIds:['c1'],productVersionId:pending.productVersionId,
+    policyDraft:{monthlyPolicyDocumentId:'active2',scenePolicyDocumentId:'active3',sceneModelDefinitionIds:pending.policyDraft.sceneModelDefinitionIds}});
+ }finally{await page.close();}
+});
+
+test('R8 draft review separates missing texts, unstable reads and term changes without offering unsafe replacement',async()=>{
+ for(const mode of ['missing','other','conflict','unknown','readonly','model','unbound','dirty','history','unreadable','absent']){
+  const active={...previousGoods,catalogState:'HIDDEN'};
+  const policy=mode==='model'||mode==='readonly'||mode==='dirty'?{...previousGoods.policyDraft,...(mode==='model'?{stockMode:'MODEL'}:{})}:
+   {...latestGoods.policyDraft,sceneModelDefinitionIds:mode==='absent'?undefined:mode==='other'?[]:['m1','m2','m4']};
+  const draft={...latestGoods,offerId:mode==='other'?'other':latestGoods.offerId,policyDraft:policy};
+  const documents=mode==='conflict'?[...policyDocuments,{...policyDocuments[2],version:2,id:'conflict'}]:policyDocuments;
+  const r8=mode==='unbound'?{...draftDocuments,noticeBound:false}:mode==='unknown'?{...draftDocuments,items:[]}:
+   mode==='missing'?{...draftDocuments,contractsReady:false,items:draftDocuments.items.map((item,i)=>i?item:{...item,activeId:null})}:draftDocuments;
+  const rights=mode==='readonly'?['products.read','luxury.read','model-definitions.read','goods.read','vehicles.read','legal-documents.read']:undefined;
+  const page=await fixture(rulesHome,undefined,{...reviewData,documents,r8,intakeRights:rights,offers:[active,draft as typeof offer],
+    versions:mode==='history'?[{...intakePrice,id:'v2',version:2},intakePrice]:[intakePrice]});
+  try{
+   if(mode==='history')await page.getByRole('button',{name:'第 1 版',exact:true}).first().click();
+   if(mode==='unreadable')await page.route('**/api/admin/luxury/maincar/r8/documents',r=>r.fulfill({status:500,json:{error:{message:'合成错误'}}}));
+   if(mode==='dirty')await page.locator('input[name=monthly3]').first().fill('39888.00');
+   await showRules(page);
+   const check=compareDraft(page);
+   if(mode==='other')await expect(page.getByText(/不能自动对比/)).toBeVisible();
+   else{
+    await expect(check).toContainText('已下架商品第 5 版');
+    if(mode==='unknown'||mode==='unreadable')await expect(check).toContainText('R8 文书未核实');
+    else if(mode==='missing')await expect(check).toContainText('M01 未匹配');
+    else if(mode==='conflict')await expect(check).toContainText('M03 有多个启用版本');
+    else if(mode==='unbound')await expect(check).toContainText('预留时限未绑定');
+    else if(mode==='model')await expect(check).toContainText('按车型匹配');
+    else if(mode==='dirty')await expect(check).toContainText('先保存或撤销定价修改');
+    else if(mode==='absent')await expect(check).toContainText('换用范围待核对');
+    else if(mode==='readonly')await expect(check).toContainText('待更新 M03、M04');
+    else await expect(check).toContainText('新增 1 款、移除 1 款');
+   }
+   await expect(page.getByRole('button',{name:/从第 .*版草稿核对文书|核对 R8 换版/})).toHaveCount(0);
+  }finally{await page.close();}
+ }
+});
+
+test('R8 draft review redirects to the other price without reusing the wrong source or opening a write form',async()=>{
+ const next={...intakePrice,id:'v2',version:2};
+ const pending={...latestGoods,productVersionId:'v2'};
+ const page=await fixture(rulesHome+'&versionId=v1',undefined,{...reviewData,versions:[intakePrice,next],offers:[previousGoods,pending]});
+ try{
+  await showRules(page);
+  await expect(page.getByRole('button',{name:'核对 R8 换版'})).toHaveCount(0);
+  await expect(compareDraft(page)).toHaveCount(0);
+  await page.getByRole('button',{name:'查看定价第 2 版的商品草稿'}).click();
+  await expect(page.getByText(/主驾商品第 9 版 · 草稿/)).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'保存商品草稿'})).toHaveCount(0);
+ }finally{await page.close();}
+});
+
+test('R8 draft review refuses a draft replaced by another operator between the list and editor',async()=>{
+ const pending={...latestGoods,policyDraft:previousGoods.policyDraft};
+ const offerPosts:unknown[]=[];
+ const page=await fixture(rulesHome,undefined,{...reviewData,offers:[pending,previousGoods],offerPosts});
+ try{
+  await page.route('**/api/admin/luxury/maincar-offers/pending',r=>r.fulfill({json:pending}));
+  await page.route('**/api/admin/luxury/maincar-offers/pending/publish-checks',r=>r.fulfill({json:{offerVersionId:'pending',revision:2,latest:false,independentReviewer:true,sourceBlockers:[],vehicles:[{id:'c1',blockers:[]}]}}));
+  await showRules(page);
+  await compareDraft(page).getByRole('button',{name:'从第 9 版草稿核对文书'}).click();
+  await expect(page.getByText(/商品版本已变化/).first()).toBeVisible();
+  await expect(page.getByRole('button',{name:'保存商品草稿'})).toHaveCount(0);
+  assert.deepEqual(offerPosts,[]);
+ }finally{await page.close();}
+});
+
 test('document-only release keeps the published price, two original cars and the hidden state until explicit confirmation',async()=>{
   const release={calls:[] as any[],reads:0,mode:'legacy'};
   const page=await fixture(rulesHome,undefined,{versions:[intakePrice],offers:[earlierOffer],release,yearChoice:'append'});
@@ -581,7 +718,7 @@ test('document-only release rejects a different scope, inactive terms and missin
     const rights=mode==='preview'?['products.read','luxury.read','model-definitions.read','goods.read','vehicles.read','legal-documents.read']:undefined;
     const live={...earlierOffer,documentRelease:mode==='bound'?'R8':mode==='unknown'?undefined:'R7'};
     const offers=mode==='newer'?[live,{...offer,id:'fresh',version:5}]:[live];
-    const page=await fixture(rulesHome,undefined,{versions:[intakePrice],offers,release,intakeRights:rights});
+    const page=await fixture(rulesHome,undefined,{versions:[intakePrice],offers,release,intakeRights:rights,r8:mode==='newer'?draftDocuments:undefined});
     try{
       await page.getByRole('button',{name:'规则与文书',exact:true}).first().click();
       await expect(page.getByRole('table',{name:'文书引用与生效版本'})).toBeVisible();
