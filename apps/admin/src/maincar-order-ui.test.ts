@@ -85,6 +85,23 @@ test('运营后台 • 订单列表、预留、审核、指派交接及按实交
  await p.getByLabel('约定交付安排').fill('上海合成交付中心');
  await btn('审核通过并发起签约').click();await expect(state).toHaveText('待签约');
  assert.equal(posted[1].body.revision,6);assert.equal(posted[1].body.decision,'APPROVED');
+ Object.assign(row,{phase:'PENDING_SIGNATURE',label:'待出租方签署',next:'客户已签署，等待出租方签署',signingReady:false,signingStep:'OWNER',canCancel:false});
+ await btn('重新核对').click();await expect(state).toHaveText('待出租方签署');
+ await expect(p.getByText('客户已签署，等待出租方签署',{exact:true})).toBeVisible();
+ await expect(p.getByText(/审核通过并发起签约已提交/)).toHaveCount(0,{timeout:1200});
+ await expect(p.getByText(/正在准备合同/)).toHaveCount(0);
+ await expect(btn('审核通过并发起签约')).toHaveCount(0);
+ await expect(btn('指派交接')).toHaveCount(0);
+ for(const width of [1280,950,390]){
+  await p.setViewportSize({width,height:844});
+  assert.ok(await p.locator('.mc-board').evaluate(el=>el.scrollWidth<=el.clientWidth+2));
+  await screen('signing-'+width);
+ }
+ await p.setViewportSize({width:1470,height:1000});
+ Object.assign(row,{label:'合同归档中',signingStep:'ARCHIVING',next:'各方已签署，等待归档核验'});
+ await btn('重新核对').click();await expect(state).toHaveText('合同归档中');
+ await expect(p.getByText(/正在准备合同/)).toHaveCount(0);assert.equal(posted.length,2);
+ for(const key of ['signingReady','signingStep','canCancel'])delete row[key];
  Object.assign(row,{phase:'EXCEPTION',label:'首期待核对',next:'请在本单核对账单及收款记录',issue:'履约保证金账单已作废'});
  await btn('重新核对').click();await expect(state).toHaveText('首期待核对');
  await expect(p.getByText('履约保证金账单已作废',{exact:true})).toBeVisible();

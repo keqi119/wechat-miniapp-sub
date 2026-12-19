@@ -20,8 +20,8 @@
         <button class="solid" bindtap="supplement" loading="{{busy}}" disabled="{{busy || !note}}">提交补充说明</button>
       </block>
       <block wx:if="{{order.phase==='PENDING_SIGNATURE'}}">
-        <button wx:if="{{order.signingReady}}" class="solid" bindtap="sign">查看并签署合同</button>
-        <view wx:else class="muted">正在准备合同，完成后会自动更新。</view>
+        <button wx:if="{{order.canSign}}" class="solid" disabled="{{busy || checkingSignature || error}}" bindtap="sign">{{order.signingStep==='RESUME'?'继续签署原合同':'查看并签署合同'}}</button>
+        <view wx:elif="{{!order.signingStep}}" class="muted">正在准备合同，完成后会自动更新。</view>
       </block>
       <block wx:if="{{order.phase==='CONFIRM_HANDOVER' || order.phase==='CONFIRM_START'}}">
         <view class="line"><text>实际交付</text><text>{{order.deliveryTime}}</text></view>
@@ -54,7 +54,7 @@
         </view>
       </block>
       <button wx:if="{{order.orderId && !order.reserved && order.phase!=='PENDING_PAYMENT'}}" class="outline" bindtap="accounts">账单与履约记录</button>
-      <button wx:if="{{order.reserved}}" class="link" disabled="{{busy}}" bindtap="cancel">取消订单</button>
+      <button wx:if="{{order.canCancel}}" class="link" disabled="{{busy || checkingSignature || error}}" bindtap="cancel">取消订单</button>
     </block>
     <block wx:elif="{{!loading && !error || items.length}}">
       <view wx:if="{{!items.length}}" class="empty">
