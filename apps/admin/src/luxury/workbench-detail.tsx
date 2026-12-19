@@ -1,12 +1,12 @@
-import {useState} from 'react';
+import {useCallback,useState} from 'react';
 import type {PricingVersion,ProductProgress,ProductTab} from '../luxury-product-publishing';
-import type {Execute} from './workspace';
+import {useRead,type Execute} from './workspace';
 import {termsFor} from './term-pricing';
 
 import type {ReactNode} from 'react';
-import {money} from '../core';
+import {api,can,money} from '../core';
 import {GuidanceLink} from '../guidance-link';
-import {documentGroupHref} from './document-library';
+import {documentGroupHref,readOrderDocumentMatches} from './document-library';
 import {mainCarR4Documents, workbenchRuleState, type WorkbenchDocument} from '../luxury-product-workbench-model';
 import {mainCarTerms, type DisplayTerm} from './term-pricing';
 import type {Offer,Model} from './models';
@@ -23,17 +23,77 @@ export type Desk={
  documents?:WorkbenchDocument[];
 };
 
-export function RuleLedger({offer,documents,upgrade}:{offer?:Offer;documents?:WorkbenchDocument[];upgrade?:ReactNode}){
+function scopeDelta(original?:string[],pending?:string[]){
+ const known=(ids?:string[]):ids is string[]=>Array.isArray(ids)&&ids.every(id=>typeof id==='string'&&id.trim())&&new Set(ids).size===ids.length;
+ if(!known(original)||!known(pending))return '换用范围待核对';
+ const sizes=(scope:string[])=>scope.length?scope.length+' 款':'仅主驾';
+ const added=pending.filter(id=>!original.includes(id)).length;
+ const removed=original.filter(id=>!pending.includes(id)).length;
+ if(!added&&!removed)return '换用范围相同 · '+sizes(pending);
+ return '换用范围 '+sizes(original)+' → '+sizes(pending)+' · '+
+  [added&&'新增 '+added+' 款',removed&&'移除 '+removed+' 款'].filter(Boolean).join('、');
+}
+
+// A published snapshot, its editable successor and a matching set of legal texts are three different facts.
+export function DraftRuleReview({published,draft,documents,dirty,locked,preview,edit}:{
+ published:Offer;draft:Offer;documents?:WorkbenchDocument[];dirty:boolean;locked:boolean;preview:()=>void;edit?:(draft:Offer)=>void;
+}){
+ const readable=can(api.session?.user.permissions??[],'legal-documents.read');
+ const matches=useRead(useCallback((signal?:AbortSignal)=>readable?readOrderDocumentMatches(signal):Promise.resolve(undefined),[readable]));
+ const state=matches.value;
+ const rules=mainCarR4Documents.map(row=>{
+  const rule=workbenchRuleState(row.type,documents);
+  const matchedId=state?.items.find(match=>match.type===row.type)?.activeId;
+  const issue=rule.state==='CONFLICT'?'有多个启用版本':!matchedId?'未匹配':!rule.active||rule.active.id!==matchedId?'版本待核对':null;
+  return {...row,matchedId,issue};
+ });
+ const issues=rules.filter(row=>row.issue).map(row=>row.code+' '+row.issue);
+ const pins={M03:draft.policyDraft.monthlyPolicyDocumentId,M04:draft.policyDraft.scenePolicyDocumentId};
+ const changed=rules.filter(row=>!row.issue&&(row.code==='M03'||row.code==='M04')&&pins[row.code]!==row.matchedId);
+ const verified=state&&!!documents;
+ const paired=verified&&rules.every(row=>row.code!=='M03'&&row.code!=='M04'||!row.issue);
+ const automated=draft.policyDraft.stockMode==='MODEL';
+ const notice=state?.items.find(row=>row.type==='luxury-application');
+ const noticeText=!state?.noticeReady||!notice?.activeId?'下单须知未匹配':
+  state.noticeBound?'下单须知已匹配，预留时限已绑定':'下单须知已匹配，预留时限未绑定';
+ const pending=paired&&changed.length?'待更新 '+changed.map(row=>row.code).join('、'):paired?'M03、M04 均与 R8 一致':'M03、M04 待核实';
+ const version=published.documentRelease;
+ const action=paired&&changed.length&&!issues.length&&!automated&&!dirty?edit:undefined;
+ return <section className="lc-draft-diff" aria-label="商品换版核对">
+  <div className="lc-row">
+   <strong>{published.catalogState==='HIDDEN'?'已下架':'线上'}商品第 {published.version} 版</strong>
+   <span className={version==='R8'?undefined:'lc-mismatch'}>{version===undefined?'合同版本未核实':version==='R8'?'已匹配 R8':(version?version+' · ':'')+'尚未匹配 R8'}</span>
+  </div>
+  <div className="lc-row">
+   <strong>商品草稿第 {draft.version} 版</strong>
+   <span className="lc-scope-info">
+    <span className={paired&&!changed.length?undefined:'lc-mismatch'}>{pending}</span>
+    <span>{scopeDelta(published.policyDraft.sceneModelDefinitionIds,draft.policyDraft.sceneModelDefinitionIds)}</span>
+   </span>
+   {action?<button type="button" className="button" disabled={locked} onClick={()=>action(draft)}>从第 {draft.version} 版草稿核对文书</button>:
+     <button type="button" className="button" disabled={locked||dirty} onClick={preview}>预览第 {draft.version} 版草稿</button>}
+  </div>
+  <p>{verified?<>{issues.length?'R8 · '+issues.join('、'):'合同中心已匹配全部 6 份 R8 文书'}　{noticeText}</>:
+    !readable?'无文书查看权限，R8 文书未核实':matches.error?<>R8 文书未核实　<button type="button" className="text-button" onClick={matches.retry}>重新核对</button></>:
+    state?'文书档案未核实，请刷新工作台':'正在核对 R8 文书…'}</p>
+  <p>{dirty?'请先保存或撤销定价修改。':action?'从现有草稿追加新版，核对后再保存。线上商品保持不变。':
+    automated&&changed.length?'此草稿按车型匹配，请核对履约方式与政策，避免改为指定实车。':
+    '发布前仍须核对整份草稿、履约实车和换用范围。预览不会更改线上商品。'}</p>
+ </section>;
+}
+
+export function RuleLedger({offer,documents,upgrade,comparison}:{offer?:Offer;documents?:WorkbenchDocument[];upgrade?:ReactNode;comparison?:ReactNode}){
  const policy=offer?.policyDraft;
  return <div className="lc-review">
   <div className="lc-row"><h3>适用文书</h3><span>
       {offer?.status==='PUBLISHED'&&offer.documentRelease!==undefined&&(
         offer.documentRelease==='R8'?'主驾合同 R8 · 直订':offer.documentRelease?'主驾合同 '+offer.documentRelease+' · 历史规则':'旧版商品 · 尚未匹配 R8')}
     </span>{upgrade}</div>
-  <p><GuidanceLink href={documentGroupHref('maincar')}>在合同中心核对主驾合同</GuidanceLink>
-  　<GuidanceLink href={documentGroupHref('notice')}>在合同中心核对下单须知</GuidanceLink></p>
-  <p>{offer?'主驾商品第 '+offer.version+' 版 · '+(offer.status==='PUBLISHED'?'已发布':'草稿'):'待关联商品'}。更换引用前请核对生效版本。历史订单沿用签约时的文本。</p>
-  <div className="lc-grid"><table aria-label="文书引用与生效版本"><thead><tr><th>文书</th><th>商品引用</th><th>当前有效版本</th><th>核对结果</th></tr></thead>
+  {comparison}
+  <p className="lc-doc-links"><GuidanceLink href={documentGroupHref('maincar')}>在合同中心核对主驾合同</GuidanceLink>
+   <GuidanceLink href={documentGroupHref('notice')}>在合同中心核对下单须知</GuidanceLink></p>
+  <p>{comparison?'下表核对当前所选商品草稿':offer?'主驾商品第 '+offer.version+' 版 · '+(offer.status==='PUBLISHED'?'已发布':'草稿'):'待关联商品'}。更换引用前请核对生效版本。历史订单沿用签约时的文本。</p>
+  <div className="lc-grid"><table aria-label="文书引用与生效版本"><thead><tr><th>文书</th><th>{comparison?'草稿引用':'商品引用'}</th><th>当前有效版本</th><th>核对结果</th></tr></thead>
    <tbody>{mainCarR4Documents.map(({code,title,type})=>{
     const rule=workbenchRuleState(type,documents);
     const ref=code==='M03'?policy?.monthlyPolicyDocumentId:code==='M04'?policy?.scenePolicyDocumentId:undefined;

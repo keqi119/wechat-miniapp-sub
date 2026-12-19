@@ -34,6 +34,16 @@ const directContract={...groups.maincar,path:'/admin/luxury/maincar/r8/document-
  label:'登记主驾 R8 文书',receipt:'已登记主驾 R8 文书草稿。',
  note:'主驾直订使用 R8。按正文逐份匹配，沿用相同的已启用版本。已签合同保持原约定。'};
 type Matches={edition:'R8';items:{type:string;activeId:string|null;draftId:string|null}[];noticeBound:boolean;noticeReady:boolean};
+export async function readOrderDocumentMatches(signal?:AbortSignal){
+ const state=await api.request<Matches>('/admin/luxury/maincar/r8/documents',{permission:'legal-documents.read',signal});
+ const required=[...mainCarR4Documents.map(doc=>doc.type),'luxury-application'];
+ if(state?.edition!=='R8'||!Array.isArray(state.items)||state.items.length!==required.length||
+   !required.every(type=>state.items.some(item=>item?.type===type&&
+      (item.activeId===null||typeof item.activeId==='string'&&!!item.activeId.trim())))||
+   typeof state.noticeReady!=='boolean'||typeof state.noticeBound!=='boolean')
+   throw Error('请重新核对直订文书');
+ return state;
+}
 type Group=keyof typeof groups;
 const keys=Object.keys(groups) as Group[];
 export const documentGroupHref=(group:Group)=>'#legal-documents?productType=LUXURY_SUBSCRIPTION&view='+group+'-drafts';
@@ -61,10 +71,7 @@ function Library({initial,writable,refresh}:{initial:Group;writable:boolean;refr
  const supported=batch||single||notice;
  const matches=useRead(useCallback(async(signal?:AbortSignal)=>{
   if(!direct)return;
-  const state=await api.request<Matches>('/admin/luxury/maincar/r8/documents',{permission:'legal-documents.read',signal});
-  if(state?.edition!=='R8'||!Array.isArray(state.items)||state.items.length!==7||
-    new Set(state.items.map(s=>s.type)).size!==7)throw Error('请重新核对直订文书');
-  return state;
+  return readOrderDocumentMatches(signal);
  },[direct]));
  const g=contract?directContract:groups[group];
  const rows=g.docs.filter(d=>batch||notice||d.type==='luxury-application').map(d=>{
