@@ -9,6 +9,7 @@ import {maturityBasis,type DrawMaturityActor,type DrawMaturityBasis} from './mat
 import {adjustedAmounts,appendMaturity,customerInput,maturityEvents,officeInput,
  type MaturityHistory,type MaturityProposal} from './maturity-events';
 
+import {isExit} from './maturity-policy';
 import {postDrawMaturity} from './maturity-posting';
 import {drawPosting,drawPostingBalances,type PostingBalance} from './maturity-receipt';
 
@@ -33,29 +34,37 @@ export async function verifyMaturityEvidence(tx:Tx,h:MaturityHistory,reviewer:st
 const states:Record<string,string>={PROPOSE:'PROPOSED',REVIEW:'PRESENTED',OBJECT:'OBJECTED',ACCEPT:'ACCEPTED',EXECUTE:'EXECUTED'};
 function render(ctx:DrawMaturityBasis,h:MaturityHistory,as:DrawMaturityActor,posting?:PostingBalance){
  const {basis:b,reasons}=ctx,staff=as.staff;
- const state=reasons.length?'WAITING':states[h.last?.action??'']??'OPEN';
- const pending=state==='PRESENTED'||state==='PROPOSED';
- const stale=h.stale&&(pending||state==='ACCEPTED');
+ const prior=h.stale&&h.last?.action==='OBJECT'?'OPEN':states[h.last?.action??'']??'OPEN';
+ const pending=prior==='PRESENTED'||prior==='PROPOSED';
+ const exiting=isExit(h.terms?.cause)&&prior!=='OPEN';
+ const stale=h.stale&&(pending||prior==='ACCEPTED');
+ const canExit=!!b.exitEligible&&(prior==='OPEN'||prior==='OBJECTED');
+ const blocked=!!reasons.length&&!(exiting&&b.exitEligible);
+ const state=blocked?'WAITING':prior;
  const publicSheet=['PRESENTED','ACCEPTED','OBJECTED','EXECUTED'].includes(state);
- const visible=!stale&&!reasons.length&&(staff||publicSheet);
+ const visible=!stale&&!blocked&&(staff||publicSheet);
  const offer=visible&&state!=='OPEN'?h.terms:undefined;
  const actions:string[]=[];
- if(!reasons.length&&process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED==='true'){
+ if(process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED==='true'){
   if(staff){
    if(staff.role==='FINANCE'||staff.role==='ADMIN'){
-    if(state==='OPEN'||state==='OBJECTED')actions.push('PROPOSE');
+    if(canExit)actions.push('PROPOSE_EXIT');
+    if(!reasons.length&&(state==='OPEN'||state==='OBJECTED'))actions.push('PROPOSE');
     if(!stale&&state==='PROPOSED'&&h.offer?.actorId!==staff.id)actions.push('REVIEW');
     if(pending)actions.push('WITHDRAW');
     if(!stale&&state==='ACCEPTED')actions.push('EXECUTE');
    }
-  }else if(!stale&&state==='PRESENTED')actions.push('ACCEPT','OBJECT');
+  }else if(!stale&&state==='PRESENTED')actions.push(exiting?'ACCEPT_EXIT':'ACCEPT','OBJECT');
  }
  return {state:stale?'CHANGED':!staff&&!publicSheet?'WAITING':state,revision:h.revision,sourceHash:h.sourceHash,
   firstAt:b.firstAt,receivedAt:b.receivedAt,expiresAt:b.expiresAt,termState:b.state,
   amounts:visible?adjustedAmounts(ctx,offer):null,actions,
   ...(posting?{posting}:{}),
   note:offer?.note??'',cause:offer?.cause??null,customerNote:state==='OBJECTED'?h.note:'',
-  ...(staff?{orderId:b.orderId,blockers:reasons,supplyReview:b.risk,noticeCount:b.notices.length,
+  ...(staff&&canExit?{exitOption:{monthlyFen:b.facts.monthlyFen,paidMonths:b.facts.paidMonths,
+    voluntaryAllowed:!b.risk,...(b.lastMonth?{lastMonth:{usedMs:b.lastMonth.usedMs,monthlyKm:b.lastMonth.monthlyKm,
+     verifiedKm:b.lastMonth.verifiedKm,voluntaryKm:b.lastMonth.voluntaryKm}}:{})}}:{}),
+  ...(staff?{orderId:b.orderId,blockers:blocked?reasons:[],supplyReview:b.risk,noticeCount:b.notices.length,
     evidence:offer?.evidence.map(f=>({id:f.id,size:f.size}))??[]}:{})};
 }
 export async function readMaturity(tx:Tx,id:string,actor:DrawMaturityActor,withPosting=false){
@@ -95,22 +104,28 @@ export async function changeMaturity(tx:Tx,id:string,as:DrawMaturityActor,raw:un
   ensure(render(ctx,h,as).actions.includes(action),409,'DRAW_MATURITY_STATE','本单尚未满足对应结算条件');
   const source={basisHash:ctx.basisHash};
   let entry;
-  if(command.action==='PROPOSE'){
-   const proposal:MaturityProposal={cause:command.cause,note:command.note,excludedFen:command.excludedFen,
+  if(command.action==='PROPOSE'||command.action==='PROPOSE_EXIT'){
+   const proposal:MaturityProposal={...(command.action==='PROPOSE_EXIT'&&command.lastMonth?{lastMonth:command.lastMonth}:{}),
+    cause:command.cause,note:command.note,excludedFen:command.action==='PROPOSE'?command.excludedFen:0,
     evidence:await evidence(tx,command.evidenceFileIds,actor.id)};
-   entry=await appendMaturity(tx,ctx,h,actor,action,at,{...source,basis:ctx.basis,proposal,amounts:adjustedAmounts(ctx,proposal)});
+   entry=await appendMaturity(tx,ctx,h,actor,'PROPOSE',at,{...source,basis:ctx.basis,proposal,amounts:adjustedAmounts(ctx,proposal)});
   }else if(command.action==='EXECUTE'){
    await verifyMaturityEvidence(tx,h,h.reviewer!);
    const posted=await postDrawMaturity(tx,ctx,h,actor.id,at);
    entry=await appendMaturity(tx,ctx,h,actor,action,at,{...source,...posted});
   }else{
-   if(command.action==='ACCEPT')await verifyMaturityEvidence(tx,h,h.reviewer!);
+   if(command.action==='ACCEPT'||command.action==='ACCEPT_EXIT')await verifyMaturityEvidence(tx,h,h.reviewer!);
+   if(command.action==='ACCEPT_EXIT'){
+    const moved=await tx.order.updateMany({where:{id,customerId:actor.id,originAppId:ctx.basis.appId,
+     businessKind:'LUXURY_BLIND_BOX',status:'ACTIVE',currentAssignmentId:null},data:{status:'SETTLING',revision:{increment:1}}});
+    ensure(moved.count===1,409,'DRAW_MATURITY_CHANGED','本单已变更，请核对解除确认及实际交还');
+   }
    const basisHash=command.action==='WITHDRAW'?(h.offer!.source as {basisHash:string}).basisHash:source.basisHash;
-   entry=await appendMaturity(tx,ctx,h,actor,action,at,{basisHash,...('note' in command?{note:command.note}:{})});
+   entry=await appendMaturity(tx,ctx,h,actor,action==='ACCEPT_EXIT'?'ACCEPT':action,at,{basisHash,...('note' in command?{note:command.note}:{})});
   }
   await audit(tx,actor.id,'DRAW_MATURITY_'+action,'orders',id,{revision:entry.revision,eventHash:entry.eventHash},as.customer?'CUSTOMER':'ADMIN');
   if(action==='REVIEW'||action==='WITHDRAW'&&h.last?.action==='REVIEW'){
-   const title=action==='REVIEW'?'抽卡订阅结算明细待核对':'抽卡订阅结算明细已撤回';
+   const title=action==='WITHDRAW'?'抽卡订阅结算明细已撤回':isExit(h.terms?.cause)?'抽卡订阅提前解除待您确认':'抽卡订阅结算明细待核对';
    await notify(tx,ctx.basis.customerId,title,'请在本单「订阅余额与续月」查看。结算通知不会自动扣款。','luxury-draw-maturity',id);
   }
   if(action==='EXECUTE'){

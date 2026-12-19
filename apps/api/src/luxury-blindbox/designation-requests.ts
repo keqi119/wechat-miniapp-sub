@@ -8,6 +8,7 @@ import {initialId} from './initial-input';
 import {designatedOptionsQuery,readDesignatedAvailability} from './designated-preview';
 import {offerSummary,verifiedOffer} from './designation-offer-state';
 import {expireOrderOffer,releaseHeldOffer} from './designation-offer-release';
+import {offersAtDecision} from './designation-decision-offer';
 import {designationSubtotal} from './designated-price';
 import {designationLimits} from './flex-designation';
 import {flexRule} from './flex-policy';
@@ -58,7 +59,12 @@ export function verifiedRequest(row:LuxuryBlindBoxDesignation){
  return s;
 }
 
-export const lastOffer={offers:{take:1,orderBy:[{createdAt:'desc'},{id:'desc'}]}} satisfies Prisma.LuxuryBlindBoxDesignationInclude;
+// LBDO_values_check: only HELD or CONFIRMED has no release time, and the
+// open-order index permits at most one. IDs and worker clocks are not a
+// release sequence. Prefer the live reservation, then the latest closure.
+export const lastOffer={offers:{take:1,orderBy:[
+ {releasedAt:{sort:'desc',nulls:'first'}},{revision:'desc'},{createdAt:'desc'},{id:'desc'},
+]}} satisfies Prisma.LuxuryBlindBoxDesignationInclude;
 export function verifyRequestOffer(row:LuxuryBlindBoxDesignation,selected?:LuxuryBlindBoxDesignationOffer){
  const s=verifiedRequest(row);
  if(selected){
@@ -133,7 +139,8 @@ export async function listDesignations(tx:Tx,orderId:string,now:Date){
    }
   }
  }
- const items=rows.map(r=>({...requestView(r,now),...(scheduled.has(r.id)?{pauseAt:scheduled.get(r.id)}:{}),...(flagged.has(r.id)?{paymentReview:true}:{}),
+ const decisions=await offersAtDecision(tx,rows);
+ const items=rows.map(r=>({...requestView(r,now,decisions.get(r.id)),...(scheduled.has(r.id)?{pauseAt:scheduled.get(r.id)}:{}),...(flagged.has(r.id)?{paymentReview:true}:{}),
   ...(paid.has(r.id)?{settlement:paid.get(r.id)}:{}),...transfers.get(r.id),
   ...(transfers.has(r.id)&&recoveries.has('recovery:'+r.custodyId)?{
    recovery:recoveries.get('recovery:'+r.custodyId),...(r.status==='CLOSED'?{transferStage:'RESTORED'}:{})}:
@@ -181,7 +188,7 @@ export async function submitDesignation(tx:Tx,orderId:string,actor:Actor,input:C
   customerId,appId,idempotencyKey:input.idempotencyKey}}});
  if(existing){
   ensure(existing.orderId===orderId&&existing.requestHash===requestHash,409,'IDEMPOTENCY_MISMATCH','申请内容已变化，请核对原申请');
-  return requestView(existing,now);
+  return requestView(existing,now,(await offersAtDecision(tx,[existing])).get(existing.id));
  }
  await expireOrderOffer(tx,orderId,now);
  const state=await listDesignations(tx,orderId,now);
@@ -207,13 +214,14 @@ export async function decideDesignation(tx:Tx,orderId:string,id:string,decision:
  verifiedRequest(row);
  const reason=customer?'客户已撤回':decision.reason;
  const actorId=customer?decision.actor.customerId:decision.staffId;
- if(row.status===decision.action&&row.closedBy===actorId&&row.closeReason===reason&&row.revision===decision.revision+1)return requestView(row,now);
+ if(row.status===decision.action&&row.closedBy===actorId&&row.closeReason===reason&&row.revision===decision.revision+1)
+  return requestView(row,now,(await offersAtDecision(tx,[row])).get(row.id));
  ensure(publicState(row,now)==='REQUESTED'&&row.revision===decision.revision,409,'BLIND_BOX_DESIGNATION_CHANGED','申请状态已更新，请刷新查看');
  const held=row.offers.find(o=>o.status==='HELD');
- if(held)await releaseHeldOffer(tx,held,now,actorId,reason,customer?'CUSTOMER':'ADMIN');
+ const released=held?await releaseHeldOffer(tx,held,now,actorId,reason,customer?'CUSTOMER':'ADMIN'):undefined;
  const updated=await tx.luxuryBlindBoxDesignation.update({include:lastOffer,where:{id,revision:decision.revision,status:'REQUESTED'},
   data:{status:decision.action,closedAt:now,closedBy:actorId,closeReason:reason,revision:{increment:1}}});
  await audit(tx,actorId,'BLIND_BOX_DESIGNATION_'+decision.action,'luxury-blind-box-designation',id,
   {orderId,revision:updated.revision},customer?'CUSTOMER':'ADMIN');
- return requestView(updated,now);
+ return requestView(updated,now,released);
 }

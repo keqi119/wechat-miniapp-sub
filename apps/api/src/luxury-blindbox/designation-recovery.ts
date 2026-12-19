@@ -10,7 +10,7 @@ import {designationHoldKind} from './designation-offer-state';
 import {requireRecoveryBridge,returnWindow,selectRecoveryInventory} from './designation-recovery-policy';
 import {recoveryProof} from './designation-recovery-proof';
 import {transferSource} from './designation-transfer-source';
-import {exchangeHead} from './designation-transfer-facts';
+import {verifyExchangeHead} from './designation-transfer-facts';
 import {flexRule} from './flex-policy';
 import {requireSignedDraw} from './r4-contract';
 import {blindBoxKind} from './reservations';
@@ -51,16 +51,25 @@ async function recoverySource(tx:Tx,orderId:string,designationId:string,at:Date)
  return {s,binding,reservation,leg,receipt:active[2]?.handover.actualAt??null};
 }
 type Source=Awaited<ReturnType<typeof recoverySource>>;
-export async function requireLiveRecovery(tx:Tx,source:Source){
+export async function requireLiveRecovery(tx:Tx,source:Source,deliveryAt?:Date){
  ensure(!(await (await import('./designation-pause')).exchangePause(tx,source.s)).pauseAt,
   409,'DRAW_PAUSE_BOOKED','已确认直接交还暂停，无需安排返程车辆');
  const {v,active}=source.s,{d,offer}=v;
  const order=await tx.order.findUniqueOrThrow({where:{id:d.orderId}});
  check(order.status==='ACTIVE'&&order.vehicleId===source.binding.vehicleId&&order.customerId===d.customerId&&order.originAppId===d.appId&&
   order.currentAssignmentId===(source.receipt?null:active[1].handover.assignmentId)&&d.status==='CONFIRMED'&&offer.status==='CONFIRMED');
+ // An R5 physical return already needs the signed draw and swap chain to
+ // verify the current paid month. Read that evidence once for this movement.
+ if(deliveryAt&&v.f.ruleVersionId===flexRule){
+  const funding=await (await import('./flex-month')).fundedDelivery(tx,d.orderId,deliveryAt);
+  check(funding.signed.contractId===d.contractId&&funding.signed.packageHash===source.binding.packageHash&&
+   funding.signed.ruleVersionId===flexRule&&funding.reservationId===source.reservation.id);
+  return funding;
+ }
  const signed=await requireSignedDraw(tx,d.orderId);
  check(signed.contractId===d.contractId&&signed.packageHash===source.binding.packageHash);
  await requireElectronicSwapChain(tx,order);
+ return null;
 }
 const freeze=(a:LuxuryBlindBoxAllocation)=>canonicalHash({id:a.id,orderId:a.orderId,contractId:a.contractId,sourceKey:a.sourceKey,
  startsAt:a.startsAt.toISOString(),endsAt:a.endsAt.toISOString(),proof:a.readinessSnapshot});
@@ -136,10 +145,21 @@ export async function prepareRecovery(tx:Tx,orderId:string,designationId:string,
 export async function verifyRecoveryDelivery(tx:Tx,row:LuxuryBlindBoxAllocation,deliveredAt:Date,now:Date){
  const {source,proof}=await readRecovery(tx,row,now);
  const {s:{custody,v}}=source;
- const bridge=await exchangeHead(tx,custody,now);
+ // readRecovery has just replayed the signed transfers for this exact return.
+ // Recheck the custody and assignment using those facts inside this transaction.
+ const first=source.s.active[0];
+ check(first?.leg==='ORIGINAL_RETURN'&&first.orderId===custody.orderId&&first.handoverId===custody.returnHandoverId);
+ const bridge=await verifyExchangeHead(tx,custody,source.s);
  check(row.currentVehicleId&&row.status==='CONFIRMED'&&v.d.status==='CONFIRMED'&&v.offer.status==='CONFIRMED');
  requireRecoveryBridge(custody,bridge,{vehicleId:row.currentVehicleId,segmentId:proof.segmentReservationId,sourceKey:row.sourceKey,at:deliveredAt});
- return {bridge,source};
+ // The allocation document in this same read phase needs the exact same
+ // approved return. Bind it to this transaction and every scalar on the row.
+ const fingerprint=canonicalHash(row);
+ const forDocument=(client:Tx,current:LuxuryBlindBoxAllocation)=>{
+  check(client===tx&&canonicalHash(current)===fingerprint);
+  return {source,proof};
+ };
+ return {bridge,source,forDocument};
 }
 
 export async function finishRecovery(tx:Tx,source:Source,allocationId:string,actor:string,now:Date){

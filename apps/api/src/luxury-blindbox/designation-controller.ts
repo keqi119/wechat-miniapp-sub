@@ -1,3 +1,4 @@
+import {runBillingCommand} from './billing-conflict';
 import {reviewDesignationLate} from './designation-late';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {requireCancellationRefundStaff} from '../billing/renewal-cancellation-refunds';
@@ -132,11 +133,12 @@ export class BlindBoxDesignationController{
   return streamFile(file,res,{relativeToStorageRoot:true});
  }
  private late(raw:SettlementPath,req:unknown,input:unknown,confirm:boolean){
-  return this.db.serial(async tx=>{
+  const run=async(tx:Prisma.TransactionClient,race?:Prisma.PrismaClientKnownRequestError)=>{
    const {orderId,designationId,actor}=await this.accessSettlement(tx,req,raw,true,true);
    await requireCurrentStaff(tx,(req as {admin:Parameters<typeof requireCurrentStaff>[1]}).admin,'bills',true);
-   return reviewDesignationLate(tx,{orderId,designationId,paymentId:initialId.parse(raw.paymentId)},actor,input,confirm,new Date());
-  });
+   return reviewDesignationLate(tx,{orderId,designationId,paymentId:initialId.parse(raw.paymentId)},actor,input,confirm,new Date(),race);
+  };
+  return confirm?runBillingCommand(this.db,'late',run):this.db.serial(run);
  }
  @Post('admin/luxury/blind-box/orders/:orderId/designations/:id/settlements/:paymentId/late-preview')
  previewLate(@Param() raw:SettlementPath,@Req() req:unknown,@Body() input:unknown){
@@ -223,10 +225,10 @@ export class BlindBoxDesignationController{
  }
  @Post('customer/luxury/blind-box/orders/:orderId/designations/:id/offers/:offerId/checkout')
  checkout(@Param() raw:FileScope,@Body() body:unknown,@Req() req:unknown){
-  return this.db.serial(async tx=>{
+  return startDesignationCheckout(this.db,async tx=>{
    const scope=offerScope(raw),actor=await designationOwner(tx,req,scope.orderId);
    await lockOrder(tx,scope.orderId);
-   return startDesignationCheckout(tx,scope,actor,checkoutInput.parse(body),new Date());
+   return {scope,actor,cmd:checkoutInput.parse(body)};
   });
  }
  @Get('customer/luxury/blind-box/orders/:orderId/designations/:id/offers/:offerId/disclosure')

@@ -17,6 +17,26 @@ type PackageTab=typeof sections[number][0];
 const art=import.meta.glob<string>('../../../luxury-miniprogram/src/assets/drive/*.jpg',{eager:true,query:'?url',import:'default'});
 const mystery=Object.entries(art).find(([path])=>path.endsWith('/mystery.jpg'))?.[1];
 
+function DrawTerms({config,launch}:{config:PackageConfiguration;launch:PackageDetail['launch']}){
+ const monthly=config.monthlyFen;
+ const valid=Number.isInteger(monthly)&&monthly>0&&monthly<=Math.floor(2147483647/3);
+ const differences=[];
+ if(launch.monthlyFen&&launch.monthlyFen!==monthly)differences.push('月费应为 '+money(launch.monthlyFen));
+ if(launch.kilometersPerMonth&&launch.kilometersPerMonth!==config.kilometersPerMonth)
+  differences.push('每月里程应为 '+launch.kilometersPerMonth.toLocaleString('zh-CN')+' 公里');
+ return <>
+  {differences.length>0&&<p role="status" className="lc-warn">当前设置与 R5 文书不一致。{differences.join('，')}。可保存草稿，核对一致后才能发布。</p>}
+  <div className="lc-grid lc-draw-terms"><table aria-label="抽卡订阅周期与首期费用">
+   <thead><tr>{['周期','可用时长','有效期','月费','履约保证金','首期合计'].map(label=><th scope="col" key={label}>{label}</th>)}</tr></thead>
+   <tbody>{[3,6,12].map(months=><tr key={months}>
+    <th scope="row">{months} 个月</th><td>{months*30} 天</td><td>{months===12?15:12} 个月</td>
+    {[1,2,3].map(multiplier=><td key={multiplier}>{valid?money(monthly*multiplier):'待核对'}</td>)}
+   </tr>)}</tbody>
+  </table></div>
+  <p>首期收取首月费和两倍月费的履约保证金。三档月费相同，最低付费 3 个月。有效期从首次实际交付起算，暂停不顺延。</p>
+ </>;
+}
+
 function DrawPreview({detail,config,supply,flex,dirty}:{
  detail:PackageDetail;config:PackageConfiguration;supply:PoolRow[];flex:boolean;dirty:boolean;
 }){
@@ -38,14 +58,13 @@ function DrawPreview({detail,config,supply,flex,dirty}:{
   <div><h3>{dirty?'未保存预览':detail.selectedVersion?.status==='PUBLISHED'?'已发布套餐':detail.selectedVersion?.status==='SUSPENDED'?'已停用套餐':detail.selectedVersion?.status==='RETIRED'?'历史套餐':'草稿预览'}</h3>
    {album?<p>{album.headline} · 已发布图册第 {state?.publishedRevision} 版 · {credits[album.photos.cover.credit]}</p>:
     <p>{!state?read.error?'图册读取失败，暂以通用封面示意。':'正在核对图册…':state.draft?'图册仍是草稿，客户使用默认展示。':'未发布独立图册，使用默认展示。'}</p>}
-    <div className="lc-grid"><table aria-label="套餐费用核对" style={{minWidth:260}}><tbody>
+    {flex?<><DrawTerms config={config} launch={detail.launch}/><p>每月里程 {config.kilometersPerMonth||'待核对'} 公里</p></>:<div className="lc-grid"><table aria-label="套餐费用核对" style={{minWidth:260}}><tbody>
      <tr><th>每月订阅费</th><td>{monthly?money(monthly):'待核对'}</td></tr>
      <tr><th>履约保证金</th><td>{monthly?money(monthly*2):'待核对'}</td></tr>
-     <tr><th>{flex?'首月合计':'首期订阅费'}</th><td>{!flex?'按整段预付':monthly?money(monthly*3):'待核对'}</td></tr>
-     <tr><th>每月里程</th><td>{config.kilometersPerMonth||'待核对'} 公里</td></tr>
-    </tbody></table></div>
-    {flex&&<p>3 / 6 / 12 个月分别享有 90 / 180 / 360 天，首次交付起有效期分别为 12 / 12 / 15 个月。</p>}
-    <p>本包可随机抽取 {scope.length} 条车型年款，允许付费指定 {flex&&detail.pool?supply.filter(r=>r.designated).length:config.designatedModelIds.length} 条。按实际库存安排交付，跨包指定另行核对。</p>
+     <tr><th>首期订阅费</th><td>按整段预付</td></tr>
+    <tr><th>每月里程</th><td>{config.kilometersPerMonth||'待核对'} 公里</td></tr>
+   </tbody></table></div>}
+   <p>本包可随机抽取 {scope.length} 条车型年款，允许付费指定 {flex&&detail.pool?supply.filter(r=>r.designated).length:config.designatedModelIds.length} 条。按实际库存安排交付，跨包指定另行核对。</p>
     <p>{scope.join('、')||'请核对车池范围。'}</p>
   </div>
  </div>;
@@ -183,13 +202,13 @@ function PackageForm({center=false,ledger,albumWrite,albumBlocked,albumLocked,lo
    {dirty?<span>有未保存的修改</span>:null}
   </div>}
   {(center?tab==='pricing':!showPool)&&<>
-  <p><strong>{flex?'R5 · 按月预付':'R4 · 整段预付'}</strong>{flex?'　3 个月 / 90 天、6 个月 / 180 天均在 12 个月内用完，12 个月 / 360 天在 15 个月内用完。':'　按自然月对应日计月，沿用原合同。'}</p>
+  <p><strong>{flex?'R5 · 按月预付':'R4 · 整段预付'}</strong>{flex?'　12 个月档可在 15 个月内用完。':'　按自然月对应日计月，沿用原合同。'}</p>
   <fieldset disabled={disabled} className="luxury-package-fields">
    <label>订阅包名称<input required maxLength={100} value={configuration.name} onChange={event=>setConfiguration({...configuration,name:event.target.value})}/></label>
    <label>月费（元）<input required inputMode="decimal" value={monthly} onChange={event=>setMonthly(event.target.value)}/></label>
    <label>每月里程（公里）<input required min={1} max={999999} type="number" value={configuration.kilometersPerMonth||''} onChange={event=>setConfiguration({...configuration,kilometersPerMonth:Number(event.target.value)})}/></label>
   </fieldset>
-  <p>保证金 {monthlyFen?money(monthlyFen*2):'待核对'} · 最低 3 个月租金 {monthlyFen?money(monthlyFen*3):'待核对'}</p>
+  {flex?<DrawTerms config={current} launch={detail.launch}/>:<p>保证金 {monthlyFen?money(monthlyFen*2):'待核对'} · 最低 3 个月租金 {monthlyFen?money(monthlyFen*3):'待核对'}</p>}
   </>}
   {(center?tab==='pricing':!showPool)&&ledger}
   {center&&tab==='pricing'&&flex&&<p>按累计用车 30 天计一个订阅月。暂停保留已付时长及同月剩余里程。每次启用满 30 天后可自主暂停，须提前 72 小时申请并经同意、实际交车。最短暂停 7 天。换车不重置当次连续用车时长。</p>}

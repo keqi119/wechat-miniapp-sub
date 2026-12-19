@@ -1,3 +1,4 @@
+BEGIN;
 CREATE UNIQUE INDEX "LBDSign_scope_key" ON "LuxuryBlindBoxDesignationSigning" ("id","offerId");
 CREATE TABLE "LuxuryBlindBoxDesignationCheckout" (
  "id" TEXT PRIMARY KEY, "orderId" TEXT NOT NULL, "customerId" TEXT NOT NULL, "appId" TEXT NOT NULL,
@@ -48,28 +49,31 @@ ALTER TABLE "LuxuryBlindBoxDesignationOffer" ADD CONSTRAINT "LBDO_values_check" 
    OR ("status" IN ('EXPIRED','RELEASED') AND "revision"=1 AND "releasedAt" IS NOT NULL
     AND "releasedBy" IS NOT NULL AND "releaseReason" IS NOT NULL AND LENGTH(TRIM("releaseReason"))>0))
  );
-ALTER TABLE "VehicleHold" DROP CONSTRAINT "VehicleHold_kind_source_check";
-ALTER TABLE "VehicleHold" ADD CONSTRAINT "VehicleHold_kind_source_check" CHECK (
- ("designationOfferId" IS NULL AND (
-  ("blindBoxReservationId" IS NULL AND (
-    ("blindBoxAllocationId" IS NULL AND (
-      ("kind"='ORDER_CHANGE' AND "orderId" IS NOT NULL AND "changeId" IS NOT NULL AND "quoteId" IS NOT NULL
-        AND "expiresAt" IS NOT NULL AND "applicationId" IS NULL AND "scenarioId" IS NULL AND "capacityRole" IS NULL)
-      OR ("kind"='LUXURY_FIRST_VEHICLE' AND "changeId" IS NULL AND "quoteId" IS NULL AND "expiresAt" IS NULL
-        AND "applicationId" IS NOT NULL AND "scenarioId" IS NULL AND "capacityRole" IS NULL
-        AND (("status"='CONSUMED' AND "orderId" IS NOT NULL) OR ("status"<>'CONSUMED' AND "orderId" IS NULL)))
-      OR ("kind"='LUXURY_SCENE' AND "orderId" IS NOT NULL AND "scenarioId" IS NOT NULL AND "changeId" IS NOT NULL
-        AND "quoteId" IS NOT NULL AND "applicationId" IS NULL AND "capacityRole" IN ('OUTBOUND','RETURN'))
-    ))
-    OR ("kind"='LUXURY_BLIND_BOX' AND "blindBoxAllocationId" IS NOT NULL AND "orderId" IS NOT NULL
-      AND "changeId" IS NULL AND "quoteId" IS NULL AND "applicationId" IS NULL AND "scenarioId" IS NULL AND "capacityRole" IS NULL)
-  ))
-  OR ("kind"='LUXURY_BLIND_BOX_RESERVATION' AND "blindBoxReservationId" IS NOT NULL AND "expiresAt" IS NOT NULL
-    AND "blindBoxAllocationId" IS NULL AND "orderId" IS NULL AND "changeId" IS NULL AND "quoteId" IS NULL
-    AND "applicationId" IS NULL AND "scenarioId" IS NULL AND "capacityRole" IS NULL)
- ))
- OR ("kind"='LUXURY_BLIND_BOX_DESIGNATION' AND "designationOfferId" IS NOT NULL AND "orderId" IS NOT NULL
+-- Install on a new database or after the independently shipped main-car reservation.
+-- Keep all pre-existing source checks for non-designation holds, including their expiry.
+DO $extend$
+DECLARE
+ previous TEXT;
+ no_checkout TEXT := 'TRUE';
+BEGIN
+ SELECT pg_get_expr(conbin,conrelid) INTO STRICT previous FROM pg_constraint
+ WHERE conrelid='"VehicleHold"'::regclass AND conname='VehicleHold_kind_source_check' AND contype='c' AND convalidated;
+ IF EXISTS (SELECT FROM pg_attribute WHERE attrelid='"VehicleHold"'::regclass
+    AND attname='checkoutId' AND NOT attisdropped) THEN
+  IF position('MAINCAR_CHECKOUT' IN previous)=0 THEN
+   RAISE EXCEPTION 'Missing installed main-car checkout constraint';
+  END IF;
+  no_checkout := '"checkoutId" IS NULL';
+ END IF;
+ ALTER TABLE "VehicleHold" DROP CONSTRAINT "VehicleHold_kind_source_check";
+ EXECUTE format($sql$
+  ALTER TABLE "VehicleHold" ADD CONSTRAINT "VehicleHold_kind_source_check" CHECK (
+   ("designationOfferId" IS NULL AND (%s))
+   OR ((%s) AND ("kind"='LUXURY_BLIND_BOX_DESIGNATION' AND "designationOfferId" IS NOT NULL AND "orderId" IS NOT NULL
   AND "capacityRole" IS NOT NULL AND "capacityRole" IN ('OUTBOUND','RETURN')
   AND "blindBoxReservationId" IS NULL AND "blindBoxAllocationId" IS NULL AND "applicationId" IS NULL
-  AND "scenarioId" IS NULL AND "changeId" IS NULL AND "quoteId" IS NULL)
-);
+  AND "scenarioId" IS NULL AND "changeId" IS NULL AND "quoteId" IS NULL))
+  )
+ $sql$, previous, no_checkout);
+END $extend$;
+COMMIT;

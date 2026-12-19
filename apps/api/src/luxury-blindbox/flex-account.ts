@@ -6,8 +6,9 @@ import {flexBalance,flexRule,type FlexEvent} from './flex-policy';
 import {parseBlindBoxPackageSnapshot} from './package-policy';
 import {blindBoxFundingInclude,readBlindBoxInitialFunds} from './reservations-funding';
 import {flexMonthViews} from './flex-month-views';
+import {isExit} from './maturity-policy';
 import {drawPosting,drawPostingBalances} from './maturity-receipt';
-import {paidAdvances} from './flex-advance-funding';
+import {historicalFunds,paidAdvances} from './flex-advance-funding';
 import {orderFlexEvents} from './flex-advance-policy';
 import type {DrawUse} from './segment-source';
 
@@ -39,12 +40,12 @@ async function reviewedRefunds(tx:Tx,proof:DrawUse):Promise<Map<string,string>>{
  ensure(post.source.contractId===signed.contractId&&post.source.reservationId===r.id&&post.source.packageHash===signed.packageHash,
   409,'DRAW_MATURITY_RECEIPT');
  await drawPostingBalances(tx,post);
- const due=await tx.refundObligation.findMany({where:{sourceKind:'SUBSCRIPTION_DEPOSIT',sourceId:post.row.id,
+ const due=await tx.refundObligation.findMany({where:{sourceKind:{in:['SUBSCRIPTION_DEPOSIT','DRAW_EXIT_RENT']},sourceId:post.row.id,
   orderId:signed.orderId,customerId:signed.customerId},select:{id:true,paymentId:true}});
  return new Map(due.map(o=>[o.id,o.paymentId]));
 }
 
-export async function flexAccount(tx:Tx,proof:DrawUse,at:Date,customer:boolean,verified?:Awaited<ReturnType<typeof pauseLog>>){
+export async function flexAccount(tx:Tx,proof:DrawUse,at:Date,customer:boolean,verified?:Awaited<ReturnType<typeof pauseLog>>,raw=false){
  const {signed,r,order,facts,assignments,drivers}=proof;
  const pkg=parseBlindBoxPackageSnapshot(r.packageSnapshot);
  ensure(signed.ruleVersionId===flexRule&&pkg.ruleVersionId===flexRule&&signed.packageHash===pkg.snapshotHash&&
@@ -56,20 +57,16 @@ export async function flexAccount(tx:Tx,proof:DrawUse,at:Date,customer:boolean,v
    tx.wechatIdentity.findUnique({where:{customerId_appId:{customerId,appId}}}),
    tx.bill.findMany({where:{orderId,customerId,OR:[{type:'DEPOSIT',sequence:0},{type:'SUBSCRIPTION',sequence:1}]},include:blindBoxFundingInclude})
   ]);
-  let fundingBills=bills;
+  let due=new Map<string,string>();
   // A verified terminal refund changes the return balance, not the original
   // first-month funding date. Never reuse this path to admit a new handover.
   if(['SETTLING','COMPLETED'].includes(order.status)&&!order.currentAssignmentId&&assignments.length&&
-   assignments.every(a=>a.endAt&&a.returnHandoverId)&&bills.some(b=>b.type==='DEPOSIT'&&b.payments.some(p=>p.refunds.length))){
-   const due=await reviewedRefunds(tx,proof);
-   fundingBills=bills.map(b=>b.type!=='DEPOSIT'?b:{...b,payments:b.payments.map(p=>({...p,
-    refunds:p.refunds.filter(f=>!f.obligationId||due.get(f.obligationId)!==p.id||f.customerId!==customerId)
-   }))});
-  }
+   assignments.every(a=>a.endAt&&a.returnHandoverId))due=await reviewedRefunds(tx,proof);
+  const fundingBills=bills.map(b=>historicalFunds(b,due));
   const funds=identity&&readBlindBoxInitialFunds({...r,packageSnapshot:pkg},fundingBills,identity.openId,signed.effectiveAt);
   ensure(funds,409,'DRAW_FLEX_SOURCE','请核对首月订阅费、保证金和实际收款记录');
   const paidAt=Math.max(...bills.flatMap(b=>b.payments.filter(p=>funds.paymentIds.includes(p.id)).map(p=>+p.succeededAt!)));
-  receipts.push(...await paidAdvances(tx,proof,identity!.openId));
+  receipts.push(...await paidAdvances(tx,proof,identity!.openId,due));
   events.push({kind:'PAY',billId:funds.paidBillIds[1],at:paidAt,sequence:1});
  }
  for(const a of assignments){
@@ -82,8 +79,22 @@ export async function flexAccount(tx:Tx,proof:DrawUse,at:Date,customer:boolean,v
   }
  }
  const history=verified??await pauseLog(tx,proof);
- const balance=flexBalance(r.segmentMonths,orderFlexEvents([...events,...history.events],receipts),+at);
+ let balance=flexBalance(r.segmentMonths,orderFlexEvents([...events,...history.events],receipts),+at);
  const months=await flexMonthViews(tx,proof,balance);
+ // A proposal is reversible. Only a validated customer consent closes the
+ // entitlement. Continue to expose the original months for reconciliation.
+ if(!raw&&!order.currentAssignmentId&&['SETTLING','COMPLETED'].includes(order.status)){
+  const last=await tx.luxuryDrawMaturityEvent.findFirst({where:{orderId:order.id},orderBy:{revision:'desc'}});
+  if(last?.action==='ACCEPT'||last?.action==='EXECUTE'){
+   const proposal=await tx.luxuryDrawMaturityEvent.findFirst({where:{orderId:order.id,action:'PROPOSE'},orderBy:{revision:'desc'}});
+   if(isExit((proposal?.source as {proposal?:{cause?:string}})?.proposal?.cause)){
+    ensure(proposal&&proposal.customerId===signed.customerId&&last.customerId===signed.customerId&&
+     last.reservationId===r.id&&proposal.reservationId===r.id,409,'DRAW_MATURITY_CHAIN');
+    balance={...balance,state:'TERMINATED',totalLeftMs:0,paidLeftMs:0,expiredMs:0,minimumShortfallMonths:0,
+     earliestResumeAt:null,earliestPauseAt:null,rotationAt:null,noticeBy:null};
+   }
+  }
+ }
  const c=proof.custodies.at(-1);
  const deadline=c&&!c.returnedAt&&balance.rotationAt===+c.rotationDueAt&&balance.state==='ACTIVE'?
   +(await readEffectiveRotationDeadline(tx,c)):null;

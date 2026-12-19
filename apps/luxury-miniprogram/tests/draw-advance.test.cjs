@@ -143,6 +143,68 @@ function sampleMaturity(){
   cause:'SUPPLIER',firstAt,expiresAt,receivedAt:firstAt+40*day,amounts,
   note:'已核实供车中断，按确认记录免计部分费用。',customerNote:''};
 }
+function exitSheet(){
+ const v=sampleMaturity(),row=drawLedger(30,1),b=row.balance;
+ Object.assign(b,{state:'PAUSED',earliestResumeAt:b.asOf+7*86400000,earliestPauseAt:null,rotationAt:null,noticeBy:null});
+ row.segments[0].state=b.state;
+ Object.assign(v,{cause:'VOLUNTARY_EXIT',receivedAt:b.asOf,termState:'PAUSED',actions:['ACCEPT_EXIT','OBJECT'],note:'整体解除，请核对收车与补偿。'});
+ Object.assign(v.amounts,{paidMonths:1,paidRentFen:120003,usedMs:b.usedMs,expiredMs:0,paidExpiredMs:0,chargeFen:120003,
+  outstandingFen:240006,excludedFen:240006,depositUseFen:0,balanceDueFen:120003,refundFen:185000,
+  termination:{cause:v.cause,endedMs:60*86400000,validRentFen:120003,rentRefundFen:0}});
+ return {v,row};
+}
+test('early release requires an explicit separate consent and matching payment figures',()=>{
+ const {v,row}=exitSheet();
+ const sheet=model.maturityView(row,v);
+ assert.equal(sheet.exit,true);assert.equal(sheet.accept,true);assert.equal(sheet.refund,'¥1,850.00');
+ assert.match(sheet.label,/补偿/);assert.equal(sheet.value,'¥1,200.03');assert.equal(sheet.ended,'60 天');
+ for(const patch of [{actions:['ACCEPT','OBJECT']},{cause:'PROVIDER_EXIT'},{termState:'USED'}])
+  assert.throws(()=>model.maturityView(row,{...v,...patch}));
+ for(const patch of [{expiredMs:1},{chargeFen:240006},{balanceDueFen:0},{depositUseFen:1},{termination:null},
+  {termination:{...v.amounts.termination,endedMs:1}},{termination:{...v.amounts.termination,internalId:'x'}}])
+  assert.throws(()=>model.maturityView(row,{...v,amounts:{...v.amounts,...patch}}));
+});
+test('a partial B07 exit separates rent from deposit and binds the returned mileage',()=>{
+ const {v}=exitSheet(),row=drawLedger(),day=86400000,b=row.balance;
+ b.state='PAUSED';row.segments[0].state=b.state;
+ const actual=row.segments[0].months[1];actual.readingPending=false;actual.verifiedKm=530;
+ v.receivedAt=b.asOf;
+ const lastMonth={finalRentFen:40001,monthlyKm:1500,allowanceKm:500,verifiedKm:530,usedMs:10*day};
+ const t={cause:v.cause,endedMs:50*day,validRentFen:160004,rentRefundFen:80002,lastMonth};
+ Object.assign(v.amounts,{usedMs:40*day,paidExpiredMs:20*day,paidMonths:2,paidRentFen:240006,
+  outstandingFen:200005,excludedFen:200005,termination:t});
+ const sheet=model.maturityView(row,v);
+ assert.equal(sheet.accept,true);assert.equal(sheet.rentRefund,'¥800.02');
+ assert.equal(sheet.lastMonth.allowance,'500');assert.equal(sheet.lastMonth.over,'30');
+ assert.equal(sheet.lastMonth.rent,'¥400.01');
+ for(const change of [{allowanceKm:501},{usedMs:2*day},{finalRentFen:0},{verifiedKm:531},{internalId:'hidden'}])
+  assert.throws(()=>model.maturityView(row,{...v,amounts:{...v.amounts,termination:{...t,lastMonth:{...lastMonth,...change}}}}));
+ const paid={...v,state:'EXECUTED',actions:[],posting:{chargeBillId:null,unpaidFen:0,appliedFen:0,returnedFen:185000,
+  refundPendingFen:0,confirmedAt:b.asOf,postedAt:b.asOf+1,refundDueAt:b.asOf+9*day,rentPendingFen:10000,rentReturnedFen:70002}};
+ Object.assign(b,{state:'TERMINATED',totalLeftMs:0,paidLeftMs:0});
+ const after=model.maturityView(row,paid);
+ assert.equal(after.rentReturned,'¥700.02');assert.equal(after.rentPending,'¥100.00');assert.ok(after.deadline);
+ assert.equal(after.pending,false);assert.equal(after.returned,'¥1,850.00');
+ assert.throws(()=>model.maturityView(row,{...paid,posting:{...paid.posting,rentPendingFen:0}}));
+});
+test('accepting an early exit refreshes the service balance and disables reactivation',async()=>{
+ const {page,service}=instance(),{v,row}=exitSheet();
+ let accepted=false,requests=0;
+ service.getDrawServiceMonths=async()=>{
+  if(accepted)Object.assign(row.balance,{state:'TERMINATED',totalLeftMs:0,earliestResumeAt:null});
+  row.segments[0].state=row.balance.state;return row;
+ };
+ service.drawMaturity=async(id,cmd)=>{
+  if(cmd){
+   requests++;assert.equal(cmd.action,'ACCEPT_EXIT');assert.equal(cmd.confirmed,true);assert.equal(cmd.chargeFen,undefined);accepted=true;
+  }
+  return accepted?{...v,revision:3,state:'ACCEPTED',actions:[]}:v;
+ };
+ await page.onShow();assert.equal(page.data.sheet?.exit,true);
+ await Promise.all([page.acceptSheet(),page.acceptSheet()]);
+ assert.equal(requests,1);assert.equal(page.data.view.state,'TERMINATED');
+ assert.equal(page.data.sheet.state,'ACCEPTED');assert.equal(page.data.resume,null);
+});
 function postedMaturity(){
  const v=sampleMaturity(),confirmedAt=v.expiresAt;
  return {...v,state:'EXECUTED',revision:4,actions:[],posting:{confirmedAt,postedAt:confirmedAt,
@@ -252,12 +314,15 @@ test('maturity command transport rejects authority, amount, missing consent and 
  assert.equal(calls[0].method,'GET');assert.equal(calls[1].method,'POST');
  assert.equal(calls[0].url,'https://test.invalid/api/customer/luxury/blind-box/orders/sub-01/maturity?posting=1');
  assert.equal(calls[1].url,'https://test.invalid/api/customer/luxury/blind-box/orders/sub-01/maturity');
+ await api.drawMaturity('sub-01',{...cmd,action:'ACCEPT_EXIT'});
+ assert.equal(calls[2].data.action,'ACCEPT_EXIT');
+ await assert.rejects(api.drawMaturity('sub-01',{...cmd,action:'PROPOSE_EXIT'}));
  await assert.rejects(api.drawMaturity('sub-01',{...cmd,action:'EXECUTE'}));
  for(const patch of [{action:'PROPOSE'},{confirmed:false},{chargeFen:1},{revision:1.5},{action:'OBJECT',note:' '}]){
   await assert.rejects(api.drawMaturity('sub-01',{...cmd,...patch}));
  }
  await assert.rejects(api.drawMaturity('../other'));session.token='';await assert.rejects(api.drawMaturity('sub-01',cmd));
- assert.equal(calls.length,2);
+ assert.equal(calls.length,3);
 });
 
 function instance(){

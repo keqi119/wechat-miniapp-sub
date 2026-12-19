@@ -27,31 +27,43 @@
         <button class="luxury-secondary" bindtap="reload" disabled="{{busy}}">读取结算明细</button>
       </view>
       <view wx:elif="{{sheet}}" class="final-sheet">
-        <view class="eyebrow">到期结算　/　{{sheet.heading}}</view>
+        <view class="eyebrow">{{sheet.exit ? sheet.reason : '到期结算'}}　/　{{sheet.heading}}</view>
         <block wx:if="{{sheet.ready}}">
           <view class="final-amount">
             <text>{{sheet.label}}</text>
             <text>{{sheet.value}}</text>
           </view>
           <block wx:if="{{sheet.posted}}">
+            <view wx:if="{{sheet.lastMonth}}" class="final-copy">
+              订阅费应退 {{sheet.rentRefund}}，已退 {{sheet.rentReturned}}。<text wx:if="{{sheet.waitingForRent}}">待退 {{sheet.rentPending}}。</text>
+            </view>
             <view wx:if="{{sheet.pending}}" class="final-copy">
-              <view wx:if="{{sheet.partReturned}}">本次应退 {{sheet.refund}}，已退回 {{sheet.returned}}。</view>
+              <view wx:if="{{sheet.partReturned}}">本次应退保证金 {{sheet.refund}}，已退回 {{sheet.returned}}。</view>
               <view>{{sheet.hasDeadline ? '退款截止时间　' : ''}}{{sheet.deadline}}</view>
             </view>
             <view wx:elif="{{sheet.hasRefund}}" class="final-copy">本次应退保证金已全部退回。</view>
             <view wx:else class="final-copy">本次应补 {{sheet.charge}}，保证金已冲抵 {{sheet.use}}<text wx:if="{{sheet.paidPart && sheet.hasDue}}">，另已付 {{sheet.settled}}</text>。</view>
-            <button wx:if="{{sheet.billId}}" class="luxury-primary" disabled="{{busy}}" bindtap="showMaturityBill">查看补差账单</button>
+            <view wx:if="{{sheet.waitingForRent && !sheet.pending}}" class="final-copy">{{sheet.hasDeadline ? '退款截止时间　' : ''}}{{sheet.deadline}}</view>
+            <button wx:if="{{sheet.billId}}" class="luxury-primary" disabled="{{busy}}" bindtap="showMaturityBill">{{sheet.exit ? '查看解除补偿账单' : '查看补差账单'}}</button>
           </block>
           <view wx:elif="{{sheet.state === 'OBJECTED'}}" class="final-copy">你提出的异议　{{sheet.customerNote}}。运营重新核对期间，以上明细暂缓处理。</view>
           <view wx:elif="{{sheet.state === 'ACCEPTED'}}" class="final-copy">已记录你的确认。实际收退款请查看账单。</view>
+          <view wx:elif="{{sheet.exit}}" class="final-copy">确认后整笔订阅结束，剩余 {{sheet.ended}} 不可恢复。解除补偿 {{sheet.charge}}，<text wx:if="{{sheet.lastMonth}}">订阅费应退 {{sheet.rentRefund}}，</text>保证金另退 {{sheet.refund}}。确认不会自动扣款。</view>
           <view wx:else class="final-copy">应补订阅费 {{sheet.charge}}，其中保证金冲抵 {{sheet.use}}。确认明细不会自动扣款。</view>
           <button class="note-toggle" bindtap="toggleSheet" aria-expanded="{{sheetExpanded}}">
             <text>计算明细</text><text class="note-status">{{sheetExpanded ? '收起　−' : '展开　＋'}}</text>
           </button>
           <view wx:if="{{sheetExpanded}}" class="final-list">
             <view class="pair"><text>实际收车</text><text>{{sheet.received}}</text></view>
-            <view class="pair"><text>到期失效</text><text>{{sheet.expired}}</text></view>
+            <view class="pair"><text>{{sheet.exit ? '解除后终止' : '到期失效'}}</text><text>{{sheet.exit ? sheet.ended : sheet.expired}}</text></view>
             <view class="pair"><text>其中已付未用</text><text>{{sheet.paidTime}}</text></view>
+            <block wx:if="{{sheet.lastMonth}}">
+              <view class="pair final-group"><text>末月实际用车</text><text>{{sheet.lastMonth.used}}</text></view>
+              <view class="pair"><text>末月有效租金</text><text>{{sheet.lastMonth.rent}}</text></view>
+              <view class="pair"><text>末月实际行驶</text><text>{{sheet.lastMonth.actual}} 公里</text></view>
+              <view class="pair"><text>末月核定额度</text><text>{{sheet.lastMonth.allowance}} 公里</text></view>
+              <view wx:if="{{sheet.lastMonth.hasExcess}}" class="final-copy">超出 {{sheet.lastMonth.over}} 公里，超里程费另行核算。</view>
+            </block>
             <view wx:for="{{sheet.detail}}" wx:key="label" class="pair {{index===0 || index===6 ? 'final-group' : ''}}">
               <text>{{item.label}}</text><text>{{item.value}}</text>
             </view>
@@ -60,7 +72,8 @@
               <view class="pair"><text>结算入账</text><text>{{sheet.postedAt}}</text></view>
             </block>
             <view class="final-copy">{{sheet.note}}</view>
-            <view class="final-copy">失效时长不再单独收费。最低付费承诺只核算一次，未实际用车的补款不产生积分。</view>
+            <view wx:if="{{sheet.exit}}" class="final-copy">本次解除不会另收最低付费承诺补款。保证金单独结算。</view>
+            <view wx:else class="final-copy">失效时长不再单独收费。最低付费承诺只核算一次，未实际用车的补款不产生积分。</view>
           </view>
           <view wx:if="{{sheet.accept}}" class="final-actions">
             <block wx:if="{{asking}}">
@@ -70,7 +83,7 @@
               <button class="quiet" disabled="{{busy}}" bindtap="toggleObjection">返回结算明细</button>
             </block>
             <block wx:else>
-              <button wx:if="{{sheetExpanded}}" class="luxury-primary" disabled="{{busy}}" bindtap="acceptSheet">确认结算明细</button>
+              <button wx:if="{{sheetExpanded}}" class="luxury-primary" disabled="{{busy}}" bindtap="acceptSheet">{{sheet.exit ? '确认解除整笔订阅' : '确认结算明细'}}</button>
               <button class="quiet" disabled="{{busy}}" bindtap="toggleObjection">对明细有异议</button>
             </block>
           </view>

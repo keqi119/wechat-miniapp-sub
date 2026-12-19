@@ -30,7 +30,25 @@ export function verifiedIntent(proof:DrawUse,row:LuxuryDrawAdvance){
  return {...frozen,billId:row.billId,requestedAt:row.requestedAt};
 }
 
-export async function paidAdvances(tx:Tx,proof:DrawUse,payer:string){
+// Reconstruct historical funding only for an already returned order. The
+// customer's net cash and the service reduction stay on the original bill.
+type Funded=Prisma.BillGetPayload<{include:typeof blindBoxFundingInclude}>;
+export function historicalFunds<T extends Funded>(b:T,due:ReadonlyMap<string,string>):T{
+ if(!due.size)return b;
+ let returned=0;
+ const payments=b.payments.map(p=>({...p,refunds:p.refunds.filter(f=>{
+  if(!f.obligationId||due.get(f.obligationId)!==p.id||f.paymentId!==p.id||f.customerId!==b.customerId)return true;
+  if(f.status==='SUCCEEDED')returned+=f.amount;
+  return false;
+ })}));
+ if(b.type==='SUBSCRIPTION'&&returned){
+  ensure(b.paidAmount+returned===b.amount,409,'DRAW_EXIT_RENT_SOURCE');
+  return {...b,payments,paidAmount:b.amount};
+ }
+ return {...b,payments};
+}
+
+export async function paidAdvances(tx:Tx,proof:DrawUse,payer:string,due:ReadonlyMap<string,string>=new Map()){
  const bills=await tx.bill.findMany({where:{orderId:proof.order.id,type:'SUBSCRIPTION',sequence:{gt:1}},
   include:{...blindBoxFundingInclude,drawAdvance:true},orderBy:{sequence:'asc'}});
  const events:FlexEvent[]=[];
@@ -40,7 +58,7 @@ export async function paidAdvances(tx:Tx,proof:DrawUse,payer:string){
    409,'DRAW_ADVANCE_SOURCE','续月账单顺序或来源发生变化');
   const frozen=verifiedIntent(proof,row);
   if(b.status==='PENDING'&&!b.paidAmount&&!b.payments.some(p=>p.status==='SUCCEEDED'))continue;
-  const pay=advancePayment(frozen,b,payer);
+  const pay=advancePayment(frozen,historicalFunds(b,due),payer);
   ensure(pay,409,'DRAW_ADVANCE_FUNDS','续月收款正在核对，请勿重复付款');
   events.push(pay);
  }

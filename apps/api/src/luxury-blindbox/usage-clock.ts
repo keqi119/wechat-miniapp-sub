@@ -114,9 +114,12 @@ export function drawSlotSource(rows:Row[],s:Source,h:Delivery,pricing:{policyVer
 }
 
 type Reading={assignmentId?:string;status:string;startAt:Date;endAt:Date|null;endReadingKm:number|null;readingId?:string|null};
-export function drawReceiptReady(p:Row,rows:Reading[]){
+export function drawReceiptReady(p:Row,rows:Reading[],required:'READY'|'FROZEN'='READY',through?:number){
  const b=drawUsageBoundary(p);
  if(!b||b.limited||!rows.length)return false;
+ if(through!==undefined&&(!('gaps' in b)||!Number.isSafeInteger(through)||through<=b.start||through>=b.end||
+   !rows.at(-1)?.endAt||+rows.at(-1)!.endAt! !== through))return false;
+ const end=through??b.end;
  const gaps:Gap[]='gaps' in b&&b.gaps?b.gaps:[];
  let cursor=b.start,used=0,prior:string|undefined;
  for(const r of rows){
@@ -126,11 +129,11 @@ export function drawReceiptReady(p:Row,rows:Reading[]){
    cursor=gap.to;used++;
   }
   prior=r.assignmentId;
-  if(r.status!=='READY'||!Number.isSafeInteger(r.endReadingKm)||r.endReadingKm!<0||+r.startAt!==cursor)return false;
+  if(r.status!==required||!Number.isSafeInteger(r.endReadingKm)||r.endReadingKm!<0||+r.startAt!==cursor)return false;
   // An independently approved boundary reading closes a through-going car.
   const stop=r.endAt?+r.endAt:r.readingId?b.end:NaN;
-  if(!Number.isSafeInteger(stop)||stop<=cursor||stop>b.end)return false;
+  if(!Number.isSafeInteger(stop)||stop<=cursor||stop>end)return false;
   cursor=stop;
  }
- return cursor===b.end&&used===gaps.length;
+ return cursor===end&&used===gaps.length;
 }

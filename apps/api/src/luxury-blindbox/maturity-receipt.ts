@@ -6,7 +6,7 @@ import {billBalanceInclude,balanceFromBill} from '../billing/bill-balance';
 import {hasRefundReceipt,refundCashState} from '../billing/refund-proof';
 import {flexRule} from './flex-policy';
 import {maturityEvents} from './maturity-events';
-import {depositRefundSource,drawMinimumBill,drawSettlementKind,postingSource,type PostingSource} from './maturity-posting';
+import {depositRefundSource,rentRefundSource,drawExitBill,drawMinimumBill,drawSettlementKind,postingSource,type PostingSource} from './maturity-posting';
 import type {DrawMaturityActor,DrawMaturityBasis} from './maturity-source';
 
 type Tx=Prisma.TransactionClient;
@@ -46,12 +46,13 @@ type Posting=NonNullable<Awaited<ReturnType<typeof drawPosting>>>;
 
 export function checkDrawRefund(post:Posting,o:RefundObligation){
  const {row,source}=post;
- const original=post.ctx.basis.funds.find(f=>f.paymentId===o.paymentId);
+ const rent=o.sourceKind==='DRAW_EXIT_RENT';
+ const original=rent?post.ctx.basis.lastMonth?.payments.find(f=>f.id===o.paymentId):post.ctx.basis.funds.find(f=>f.paymentId===o.paymentId);
  const ids=(o.source as {refs?:{baselineRefundIds?:string[]}})?.refs?.baselineRefundIds;
  check(original&&Array.isArray(ids)&&ids.every(id=>typeof id==='string')&&new Set(ids).size===ids.length);
- const expected={...depositRefundSource(source,row.id,o.paymentId,ids),originalPaymentAmount:original.amount};
+ const expected=rent?rentRefundSource(source,row.id,o.paymentId):{...depositRefundSource(source,row.id,o.paymentId,ids),originalPaymentAmount:original.amount};
  check(o.orderId===row.orderId&&o.customerId===row.customerId&&o.ownerId===source.ownerId&&o.sourceId===row.id&&
-  o.sourceKind==='SUBSCRIPTION_DEPOSIT'&&o.sourceHash===canonicalHash(expected)&&o.sourceHash===canonicalHash(o.source)&&
+  (rent||o.sourceKind==='SUBSCRIPTION_DEPOSIT')&&o.sourceHash===canonicalHash(expected)&&o.sourceHash===canonicalHash(o.source)&&
   o.amount===expected.amount&&o.policyVersion===flexRule&&o.workingDays===7&&o.sourceKey===o.sourceHash&&o.debtKey===o.sourceHash&&
   +o.triggerAt===source.confirmedAt&&+o.amountConfirmedAt===source.confirmedAt&&+o.factAt===source.confirmedAt);
 }
@@ -63,7 +64,7 @@ export async function drawPostingBalances(tx:Tx,post:Posting){
  check(!!chargeBillId===!!a.chargeFen);
  if(chargeBillId){
   const bill=await tx.bill.findUniqueOrThrow({where:{id:chargeBillId},include:billBalanceInclude});
-  check(bill.orderId===row.orderId&&bill.customerId===row.customerId&&bill.type===drawMinimumBill&&bill.sequence===1&&
+  check(bill.orderId===row.orderId&&bill.customerId===row.customerId&&bill.type===(a.termination?drawExitBill:drawMinimumBill)&&bill.sequence===1&&
    bill.amount===a.chargeFen&&bill.depositApplications.length===parts.filter(p=>p.applyFen).length);
   for(const target of bill.depositApplications){
    const p=parts.find(p=>p.paymentId===target.sourcePaymentId);
@@ -73,19 +74,23 @@ export async function drawPostingBalances(tx:Tx,post:Posting){
   appliedFen=bal.depositAppliedAmount??0;unpaidFen=bal.payableAmount;
   check(appliedFen===a.depositUseFen&&unpaidFen<=a.balanceDueFen);
  }
- const obligations=await tx.refundObligation.findMany({where:{sourceKind:'SUBSCRIPTION_DEPOSIT',sourceId:row.id},include:{refunds:true}});
- check(obligations.length===parts.filter(p=>p.refundFen).length&&new Set(obligations.map(o=>o.paymentId)).size===obligations.length);
+ let rentTotal=0,rentReturnedFen=0;
+ const obligations=await tx.refundObligation.findMany({where:{sourceKind:{in:['SUBSCRIPTION_DEPOSIT','DRAW_EXIT_RENT']},sourceId:row.id},include:{refunds:true}});
+ check(obligations.length===parts.filter(p=>p.refundFen).length+(source.rentParts?.length??0)&&new Set(obligations.map(o=>o.paymentId)).size===obligations.length);
  for(const o of obligations){
   checkDrawRefund(post,o);
   const state=refundCashState(o.refunds);
   check(!state.hasConflict&&state.reserved<=o.amount&&o.refunds.every(r=>r.status!=='SUCCEEDED'||hasRefundReceipt(r)));
-  refundTotal+=o.amount;returnedFen+=state.actualRefunded;
+  check(o.refunds.every(r=>r.paymentId===o.paymentId&&r.customerId===row.customerId));
+  if(o.sourceKind==='DRAW_EXIT_RENT'){rentTotal+=o.amount;rentReturnedFen+=state.actualRefunded;}
+  else {refundTotal+=o.amount;returnedFen+=state.actualRefunded;}
  }
- check(refundTotal===a.refundFen);
+ check(refundTotal===a.refundFen&&rentTotal===(a.termination?.rentRefundFen??0));
  const deadlines=obligations.length?await tx.refundObligationDeadline.findMany({where:{obligationId:{in:obligations.map(o=>o.id)}}}):[];
  const dueAt=deadlines.length===obligations.length&&deadlines.length?+deadlines[0].dueAt:null;
  check(!dueAt||deadlines.every(d=>+d.dueAt===dueAt));
  return {postedAt:source.postedAt,confirmedAt:source.confirmedAt,appliedFen,unpaidFen,chargeBillId:unpaidFen?chargeBillId:null,returnedFen,
-  refundPendingFen:refundTotal-returnedFen,refundDueAt:dueAt};
+  refundPendingFen:refundTotal-returnedFen,refundDueAt:dueAt,
+  ...(a.termination?.lastMonth?{rentReturnedFen,rentPendingFen:rentTotal-rentReturnedFen}:{})};
 }
 export type PostingBalance=Awaited<ReturnType<typeof drawPostingBalances>>;

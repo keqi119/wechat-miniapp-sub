@@ -1,4 +1,6 @@
-import type {Bill,LuxuryBlindBoxDesignationCheckout,Order,Payment,Prisma} from '@prisma/client';
+import type {Prisma,Bill,LuxuryBlindBoxDesignationCheckout,Order,Payment} from '@prisma/client';
+import {runBillingCommand} from './billing-conflict';
+import type {Db} from '../common/db';
 import type {z} from 'zod';
 import {audit,notify} from '../common/data';
 import {ensure} from '../common/errors';
@@ -63,8 +65,15 @@ function enabled(){
  ensure(process.env.LUXURY_BLIND_BOX_CHECKOUT_ENABLED==='true',503,'BLIND_BOX_CHECKOUT_DISABLED','指定换车线上预付暂未开放');
 }
 
-// The order is locked by the controller. A different device can reopen the same bill without creating another claim.
-export async function startDesignationCheckout(tx:Tx,scope:DesignationScope,actor:Actor,cmd:Command,now:Date){
+type BoundCheckout={scope:DesignationScope;actor:Actor;cmd:Command};
+export async function startDesignationCheckout(db:Pick<Db,'serial'>,bind:(tx:Tx)=>Promise<BoundCheckout>){
+ return runBillingCommand(db,'checkout',async(tx,race)=>{
+  const {scope,actor,cmd}=await bind(tx);
+  return openCheckout(tx,scope,actor,cmd,new Date(),race);
+ });
+}
+
+async function openCheckout(tx:Tx,scope:DesignationScope,actor:Actor,cmd:Command,now:Date,race?:Prisma.PrismaClientKnownRequestError){
  const {orderId,offerId}=scope,{customerId,appId}=actor,{idempotencyKey,signingId}=cmd;
  const replay=await tx.luxuryBlindBoxDesignationCheckout.findUnique({where:{customerId_appId_idempotencyKey:{customerId,appId,idempotencyKey}}});
  ensure(!replay||replay.offerId===offerId,409,'IDEMPOTENCY_MISMATCH','请求已用于其他预留');
@@ -82,6 +91,7 @@ export async function startDesignationCheckout(tx:Tx,scope:DesignationScope,acto
   await guardDesignationBill(tx,bill,bill.order,now);
   return summary(prior);
  }
+ if(race)throw race;
  enabled();
  const source=await checkoutSource(tx,scope,actor,cmd,now);
  const expiresAt=new Date(source.expiresAt),amountFen=source.amountFen;

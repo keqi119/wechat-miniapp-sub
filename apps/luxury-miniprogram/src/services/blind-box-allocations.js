@@ -169,7 +169,7 @@ function createBlindBoxAllocationApi(config, request, platform) {
     const path=base+'orders/'+pathId(id)+'/maturity';
     if(input===undefined)return call('GET',path+'?posting=1');
     const {action,revision:r,sourceHash,idempotencyKey,note,confirmed}=input;
-    const accept=action==='ACCEPT';
+    const accept=action==='ACCEPT'||action==='ACCEPT_EXIT';
     check(revision(r)&&r>=2&&sha256(sourceHash)&&text(idempotencyKey)&&idempotencyKey.length>=8&&idempotencyKey.length<=128&&
       Object.keys(input).every(k=>['action','revision','sourceHash','idempotencyKey',accept?'confirmed':'note'].includes(k))&&
       (accept?confirmed===true:action==='OBJECT'&&text(note)&&note.length<=800));

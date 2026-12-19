@@ -22,7 +22,8 @@ import {requireCurrentQualification} from '../customers/qualifications';
 
 type Tx=Prisma.TransactionClient;
 const subjectType='BLIND_BOX_ALLOCATION';
-export async function readAllocationSigningSource(tx:Tx,allocationId:string){
+type CheckedReturn=Awaited<ReturnType<typeof import('./designation-recovery').verifyRecoveryDelivery>>['forDocument'];
+export async function readAllocationSigningSource(tx:Tx,allocationId:string,checkedReturn?:CheckedReturn){
  const row=await tx.luxuryBlindBoxAllocation.findUnique({where:{id:allocationId},include:{order:true,draws:{orderBy:{revision:'asc'}}}});
  const draw=row?.draws.at(-1);
  ensure(row&&row.status==='CONFIRMED'&&row.currentVehicleId&&draw&&draw.vehicleId===row.currentVehicleId&&draw.holdId===row.currentHoldId&&
@@ -53,7 +54,9 @@ export async function readAllocationSigningSource(tx:Tx,allocationId:string){
  }
  const rot=row.sourceKey.startsWith('rotation:')?rotationProof.parse(row.readinessSnapshot):null;
  const resumed=row.sourceKey.startsWith('resume:')?await (await import('./flex-resume-events')).signedResume(tx,row):null;
- const restored=row.sourceKey.startsWith('recovery:')?await (await import('./designation-recovery')).readRecovery(tx,row,new Date()):null;
+ const {order:_order,draws:_draws,...allocation}=row;
+ const restored=row.sourceKey.startsWith('recovery:')?
+  checkedReturn?checkedReturn(tx,allocation):await (await import('./designation-recovery')).readRecovery(tx,row,new Date()):null;
  const segmentId=resumed?.proof.segmentReservationId??restored?.proof.segmentReservationId??rot?.segmentReservationId??plan.blindBoxReservation.id;
  const segment=await tx.luxuryBlindBoxReservation.findFirstOrThrow({where:{id:segmentId,orderId:row.orderId,customerId:row.customerId,status:'PROMOTED'}});
  const prior=rot?await tx.luxuryBlindBoxCustody.findFirstOrThrow({where:{id:rot.custodyId,contractId:row.contractId,orderId:row.orderId},}):null;
@@ -145,8 +148,8 @@ export function assertFrozenAllocationDocument(kind:AllocationDocumentKind,ref:F
   409,'BLIND_BOX_DELIVERY_DOCUMENT_SOURCE','签署时冻结的文书、实车、保险披露或出租方与本次交付不一致');
 }
 
-export async function requireBlindBoxDeliveryDocuments(tx:Tx,allocationId:string,orderId:string,vehicleId:string,at:Date){
- const source=await readAllocationSigningSource(tx,allocationId);
+export async function requireBlindBoxDeliveryDocuments(tx:Tx,allocationId:string,orderId:string,vehicleId:string,at:Date,checkedReturn?:CheckedReturn){
+ const source=await readAllocationSigningSource(tx,allocationId,checkedReturn);
  ensure(source.row.orderId===orderId&&source.facts.vehicleId===vehicleId,409,'BLIND_BOX_DELIVERY_DOCUMENT_SOURCE','配车文书与本次交付不一致');
  return verifyDeliveryArchives(tx,source,at);
 }

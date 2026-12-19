@@ -1,5 +1,6 @@
 import {Body,Controller,Get,Inject,Param,Post,Query,Req} from '@nestjs/common';
 import {z} from 'zod';
+import {runBillingCommand} from './billing-conflict';
 import {Db} from '../common/db';
 import {ensure} from '../common/errors';
 import {customerScope,staffActor} from '../luxury-maincar/controller';
@@ -175,9 +176,11 @@ export class LuxuryBlindBoxRotationController{
 
  @Post('customer/luxury/blind-box/orders/:id/advance')
  continueMonth(@Param('id') id:string,@Body() raw:unknown,@Req() request:unknown){
-  requireDrawOpen();
-  ensure(process.env.LUXURY_BLIND_BOX_CHECKOUT_ENABLED==='true',503,'BLIND_BOX_CHECKOUT_DISABLED','续月付款暂未开放');
-  return this.db.serial(async tx=>requestAdvance(tx,initialId.parse(id),await customerScope(tx,request),raw));
+  return runBillingCommand(this.db,'advance',async(tx,race)=>{
+   requireDrawOpen();
+   ensure(process.env.LUXURY_BLIND_BOX_CHECKOUT_ENABLED==='true',503,'BLIND_BOX_CHECKOUT_DISABLED','续月付款暂未开放');
+   return requestAdvance(tx,initialId.parse(id),await customerScope(tx,request),raw,race);
+  });
  }
 
  @Get('admin/luxury/blind-box/orders/:id/segments')

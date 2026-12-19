@@ -258,29 +258,34 @@ const sheetMoney=['monthlyFen','minimumFen','paidRentFen','outstandingFen','excl
 function yuan(fen){return '¥'+number(Math.floor(fen/100))+'.'+String(fen%100).padStart(2,'0');}
 const postingKeys=['postedAt','confirmedAt','appliedFen','unpaidFen','chargeBillId','returnedFen','refundPendingFen','refundDueAt'];
 function postedSummary(s,a){
- const p=s.posting;
- check(p&&Object.keys(p).every(k=>postingKeys.includes(k))&&
+ const p=s.posting,t=a.termination,last=t?.lastMonth;
+ check(p&&Object.keys(p).every(k=>postingKeys.includes(k)||last&&['rentReturnedFen','rentPendingFen'].includes(k))&&
+  (!last||integer(p.rentReturnedFen,0,t.rentRefundFen)&&integer(p.rentPendingFen,0,t.rentRefundFen)&&
+   p.rentReturnedFen+p.rentPendingFen===t.rentRefundFen)&&
   instant(p.confirmedAt)&&instant(p.postedAt)&&p.confirmedAt>=s.receivedAt&&p.postedAt>=p.confirmedAt&&
   (s.termState!=='EXPIRED'||p.confirmedAt>=s.expiresAt)&&
   p.appliedFen===a.depositUseFen&&integer(p.unpaidFen,0,a.balanceDueFen)&&
   integer(p.returnedFen,0,a.refundFen)&&integer(p.refundPendingFen,0,a.refundFen)&&p.returnedFen+p.refundPendingFen===a.refundFen&&
-  (p.refundDueAt===null||a.refundFen>0&&instant(p.refundDueAt)&&p.refundDueAt>p.confirmedAt)&&
+  (p.refundDueAt===null||(a.refundFen>0||t?.rentRefundFen>0)&&instant(p.refundDueAt)&&p.refundDueAt>p.confirmedAt)&&
   (p.unpaidFen?typeof p.chargeBillId==='string'&&/^[\w-]{1,128}$/.test(p.chargeBillId):p.chargeBillId===null));
- const [label,amount]=p.unpaidFen?['待补订阅费',p.unpaidFen]:a.balanceDueFen?['补差已结清',a.balanceDueFen]:
+ const [label,amount]=p.unpaidFen?[a.termination?'待付解除补偿':'待补订阅费',p.unpaidFen]:a.balanceDueFen?[a.termination?'解除补偿已付':'补差已结清',a.balanceDueFen]:
   p.refundPendingFen?['待退保证金',p.refundPendingFen]:a.refundFen?['保证金已退回',p.returnedFen]:['本次应付余额',0];
  return {label,value:yuan(amount),posted:true,billId:p.chargeBillId,postedAt:clock(p.postedAt),confirmedAt:clock(p.confirmedAt),
   hasDue:p.unpaidFen>0,hasRefund:a.refundFen>0,returned:yuan(p.returnedFen),pending:p.refundPendingFen>0,hasDeadline:p.refundDueAt!==null,partReturned:p.returnedFen>0,paidPart:a.balanceDueFen>p.unpaidFen,
-  deadline:p.refundPendingFen?(p.refundDueAt?clock(p.refundDueAt):'工作日历待核对'):'',
+  ...(last?{rentReturned:yuan(p.rentReturnedFen),rentPending:yuan(p.rentPendingFen),waitingForRent:p.rentPendingFen>0}:{}),
+  deadline:p.refundPendingFen||p.rentPendingFen?(p.refundDueAt?clock(p.refundDueAt):'工作日历待核对'):'',
   settled:yuan(a.balanceDueFen-p.unpaidFen)};
 }
+const exitLabels={VOLUNTARY_EXIT:'自愿提前解除',PROVIDER_EXIT:'供方原因解除',STATUTORY_EXIT:'依法解除'};
 function maturityView(row,s){
- const b=row.balance;
- check(row.ruleVersionId==='BLIND_BOX_FLEX_30D_V1'&&b&&['USED','EXPIRED'].includes(b.state)&&s&&
+ const b=row.balance,t=s?.amounts?.termination,exit=!!t;
+ const closing=exit&&['ACCEPTED','EXECUTED'].includes(s.state)&&b?.state==='TERMINATED';
+ check(row.ruleVersionId==='BLIND_BOX_FLEX_30D_V1'&&b&&['USED','EXPIRED','PAUSED','RETURNED','TERMINATED'].includes(b.state)&&s&&
   (s.state==='EXECUTED')===Object.hasOwn(s,'posting')&&Object.hasOwn(sheetStates,s.state)&&Object.keys(s).every(k=>sheetFields.includes(k))&&
-  s.termState===b.state&&s.firstAt===b.firstAt&&s.expiresAt===b.expiresAt&&
+  (s.termState===b.state||closing)&&s.firstAt===b.firstAt&&s.expiresAt===b.expiresAt&&
   /^[a-f0-9]{64}$/.test(s.sourceHash)&&integer(s.revision,0,2147483647)&&
   Array.isArray(s.actions)&&(s.actions.length===0||s.state==='PRESENTED'&&s.actions.length===2&&
-   s.actions.includes('ACCEPT')&&s.actions.includes('OBJECT'))&&
+   s.actions.includes(exit?'ACCEPT_EXIT':'ACCEPT')&&s.actions.includes('OBJECT'))&&
   [s.note,s.customerNote].every(t=>typeof t==='string'&&t.length<=800));
  const state=s.state,heading=sheetStates[state],a=s.amounts;
  if(state==='WAITING'||state==='CHANGED'){
@@ -289,29 +294,53 @@ function maturityView(row,s){
  }
  check(a&&instant(s.receivedAt)&&s.receivedAt>=b.firstAt&&s.receivedAt<=b.asOf&&s.note.trim()&&
   (state==='OBJECTED'?s.customerNote.trim():!s.customerNote)&&s.revision>=2&&
-  Object.keys(a).every(k=>sheetMoney.includes(k)||['months','usedMs','expiredMs','paidMonths','paidExpiredMs'].includes(k))&&
+  Object.keys(a).every(k=>exit&&k==='termination'||sheetMoney.includes(k)||['months','usedMs','expiredMs','paidMonths','paidExpiredMs'].includes(k))&&
   sheetMoney.every(k=>integer(a[k],0,2147483647))&&a.monthlyFen>0&&a.depositFen>0&&
   a.months===b.subscriptionMonths&&a.paidMonths===b.paidMonths&&a.usedMs===b.usedMs&&
-  a.paidMonths===Math.ceil(a.usedMs/(30*day))&&a.expiredMs===a.months*30*day-a.usedMs&&
-  a.paidExpiredMs===a.paidMonths*30*day-a.usedMs&&a.paidExpiredMs<=a.expiredMs&&
+  a.paidMonths===Math.ceil(a.usedMs/(30*day))&&a.paidExpiredMs===a.paidMonths*30*day-a.usedMs&&
   a.minimumFen===3*a.monthlyFen&&a.paidRentFen===a.paidMonths*a.monthlyFen&&
-  a.outstandingFen===Math.max(0,a.minimumFen-a.paidRentFen)&&
-  (!a.outstandingFen?s.cause==='FULFILLED':a.excludedFen?['SUPPLIER','RELEASED'].includes(s.cause):s.cause==='CUSTOMER')&&
-  a.chargeFen===a.outstandingFen-a.excludedFen&&a.depositFen===a.depositReceivedFen&&
+  a.outstandingFen===Math.max(0,a.minimumFen-(exit?t.validRentFen:a.paidRentFen))&&
+  a.depositFen===a.depositReceivedFen&&
   a.availableFen===a.depositReceivedFen-a.priorAppliedFen-a.priorReturnedFen-a.priorReservedFen&&
-  a.depositUseFen===Math.min(a.chargeFen,a.availableFen)&&a.balanceDueFen===a.chargeFen-a.depositUseFen&&
-  a.refundFen===a.availableFen-a.depositUseFen);
+  a.balanceDueFen===a.chargeFen-a.depositUseFen&&a.refundFen===a.availableFen-a.depositUseFen);
+ let lastMonth;
+ if(exit){
+  const m=t.lastMonth;
+  if(m){
+   const history=row.segments?.[0]?.months?.[a.paidMonths-1];
+   check(Object.keys(m).every(k=>['finalRentFen','monthlyKm','verifiedKm','allowanceKm','usedMs'].includes(k))&&
+    integer(m.finalRentFen,0,a.monthlyFen)&&a.monthlyFen-m.finalRentFen===t.rentRefundFen&&
+    integer(m.monthlyKm,1,999999)&&m.monthlyKm===row.kilometers&&m.monthlyKm===history?.allowance&&
+    integer(m.usedMs,1,period-1)&&m.usedMs===a.usedMs%period&&m.usedMs===history.usedMs&&
+    integer(m.verifiedKm,0,2e9)&&m.verifiedKm===history.verifiedKm&&!history.readingPending&&
+    integer(m.allowanceKm,0,m.monthlyKm)&&(s.cause!=='VOLUNTARY_EXIT'||m.allowanceKm===Math.ceil(m.monthlyKm*m.usedMs/period)));
+   lastMonth={rent:yuan(m.finalRentFen),used:span(m.usedMs),allowance:number(m.allowanceKm),actual:number(m.verifiedKm),
+    over:number(Math.max(0,m.verifiedKm-m.allowanceKm)),hasExcess:m.verifiedKm>m.allowanceKm};
+  }else check(m===undefined&&a.paidExpiredMs===0&&t.rentRefundFen===0);
+  check(['PAUSED','RETURNED'].includes(s.termState)&&Object.hasOwn(exitLabels,s.cause)&&s.cause===t.cause&&
+   Object.keys(t).every(k=>['cause','endedMs','validRentFen','rentRefundFen','lastMonth'].includes(k))&&
+   t.endedMs===a.months*30*day-a.usedMs&&t.endedMs>0&&a.expiredMs===0&&
+   t.validRentFen===a.paidRentFen-t.rentRefundFen&&a.excludedFen===a.outstandingFen&&
+   a.chargeFen===(s.cause==='VOLUNTARY_EXIT'?Math.min(a.monthlyFen,a.outstandingFen):0)&&a.depositUseFen===0);
+ }else check(['USED','EXPIRED'].includes(b.state)&&a.expiredMs===a.months*30*day-a.usedMs&&a.paidExpiredMs<=a.expiredMs&&
+  (!a.outstandingFen?s.cause==='FULFILLED':a.excludedFen?['SUPPLIER','RELEASED'].includes(s.cause):s.cause==='CUSTOMER')&&
+  a.chargeFen===a.outstandingFen-a.excludedFen&&a.depositUseFen===Math.min(a.chargeFen,a.availableFen));
  const detail=[
-  ['签约月费',a.monthlyFen],['最低付费 3 个月',a.minimumFen],['已付 '+a.paidMonths+' 个月',a.paidRentFen],
-  ['原差额',a.outstandingFen],['免计金额',a.excludedFen],['应补订阅费',a.chargeFen],
+  ['签约月费',a.monthlyFen],...exit?[
+   ['已付订阅费',a.paidRentFen],['实际履行费用',t.validRentFen],['应退订阅费',t.rentRefundFen],
+   ['到期补款',0],['提前解除补偿',a.chargeFen]]:[
+   ['最低付费 3 个月',a.minimumFen],['已付 '+a.paidMonths+' 个月',a.paidRentFen],
+   ['原差额',a.outstandingFen],['免计金额',a.excludedFen],['应补订阅费',a.chargeFen]],
   ['实收保证金',a.depositReceivedFen],['此前已冲抵',a.priorAppliedFen],['此前已退回',a.priorReturnedFen],
-  ['其他待退及预留',a.priorReservedFen],['可用保证金',a.availableFen],['用于补差',a.depositUseFen]
+  ['其他待退及预留',a.priorReservedFen],['可用保证金',a.availableFen],[exit?'应退保证金':'用于补差',exit?a.refundFen:a.depositUseFen]
  ].map(([label,amount])=>({label,value:yuan(amount)}));
- return {state,heading,detail,accept:s.actions.includes('ACCEPT'),ready:true,
+ return {state,heading,detail,accept:s.actions.includes(exit?'ACCEPT_EXIT':'ACCEPT'),ready:true,exit,
+  ...(exit?{reason:exitLabels[s.cause],ended:span(t.endedMs)}:{}),
+  ...(lastMonth?{lastMonth,rentRefund:yuan(t.rentRefundFen)}:{}),
   expired:span(a.expiredMs),paidTime:span(a.paidExpiredMs),received:clock(s.receivedAt),
   note:s.note,customerNote:s.customerNote,refund:yuan(a.refundFen),charge:yuan(a.chargeFen),use:yuan(a.depositUseFen),
   due:yuan(a.balanceDueFen),
   ...(state==='EXECUTED'?postedSummary(s,a):{posted:false,billId:null,hasDue:a.balanceDueFen>0,
-   label:a.balanceDueFen?'冲抵后还需补交':'拟退保证金',value:yuan(a.balanceDueFen||a.refundFen)})};
+   label:a.balanceDueFen?(exit?'待付解除补偿':'冲抵后还需补交'):'拟退保证金',value:yuan(a.balanceDueFen||a.refundFen)})};
 }
 module.exports={maturityView,clock,markRead,calendar,resumeView,nextMonth,checkedBill,pauseView,selectPause};

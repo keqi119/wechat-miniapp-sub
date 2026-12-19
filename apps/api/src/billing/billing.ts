@@ -9,9 +9,12 @@ import {guardDesignationLateBill} from '../luxury-blindbox/designation-late';
 import {rotationOverdueType} from '../luxury-blindbox/rotation-assessment';
 import {guardRotationOverdueBill,isManualRotationFee} from '../luxury-blindbox/rotation-settlement';
 import {hasR4CustodyTerms} from '../luxury-blindbox/custody-service';
-import {drawMinimumBill} from '../luxury-blindbox/maturity-posting';
+import {drawTerminalBill} from '../luxury-blindbox/maturity-posting';
 import {guardDrawMinimum} from '../luxury-blindbox/maturity-payment';
-function useSettlement(type:string){return type===drawMinimumBill||type===retentionBillType||type===rotationOverdueType||type===lateBillType;}
+function advancesDraw(type:string){
+ return type!==designationBillType&&type!=='MILEAGE_EXCESS'&&!useSettlement(type);
+}
+function useSettlement(type:string){return drawTerminalBill(type)||type===retentionBillType||type===rotationOverdueType||type===lateBillType;}
 import {guardScenarioCharge} from '../luxury-scenarios/finance';
 import {guardCustomerChargeBill} from '../luxury-subscription/customer-claims';
 import {guardSegmentedBill} from './segmented-payments';
@@ -48,6 +51,7 @@ import { PaymentGateway, parsePaymentSuccessTime } from '../common/gateways';
 import {recordSimpleRevenuePayment,recordSimpleRevenueRefund} from '../partners/simple-revenue';
 import {recordBlindBoxReceiptPoints,recordLuxuryPointsBill,recordLuxuryPointsRefund} from '../luxury-points/financial-sources';
 import {advanceBill,guardAdvance} from '../luxury-blindbox/flex-advance';
+import {drawMileageBill,guardDrawMileage} from '../luxury-blindbox/mileage-payment';
 import {advancePaidBlindBoxOrder,guardInitialBlindBoxPayment} from '../luxury-blindbox/initial-payments';
 import { ensure } from '../common/errors';
 import { audit, fileIds, hash, key, money, notify, text } from '../common/data';
@@ -68,10 +72,11 @@ export class BillingService {
       else if(bill.type===lateBillType)await guardDesignationLateBill(tx,bill,order,this.clock());
       else if(bill.type===rotationOverdueType)await guardRotationOverdueBill(tx,bill,order,this.clock());
       else if(bill.type===retentionBillType)await guardRetentionBill(tx,bill,order,this.clock());
-      else if(bill.type===drawMinimumBill){
+      else if(drawTerminalBill(bill.type)){
         ensure(process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED==='true',409,'DRAW_MATURITY_DISABLED');
         await guardDrawMinimum(tx,bill,order,this.clock());
       }
+      else if(drawMileageBill(bill,order))await guardDrawMileage(tx,bill,order,this.clock(),'PAY');
       else if(advanceBill(bill,order))await guardAdvance(tx,bill,order,this.clock());
       else await guardInitialBlindBoxPayment(tx,bill,order,this.clock());
       return;
@@ -180,7 +185,7 @@ export class BillingService {
         const current=!payment.succeededAt&&channelSuccessAt?await tx.payment.update({where:{id:paymentId},data:{succeededAt:channelSuccessAt}}):payment;
         if(event.status==='SUCCEEDED'){
           const order=await tx.order.findUnique({where:{id:payment.bill.orderId},select:{businessKind:true,id:true}});
-          if(order?.businessKind==='LUXURY_BLIND_BOX'&&!current.reconciliationRequired&&payment.bill.type!==designationBillType&&!useSettlement(payment.bill.type))blindBoxOrderId=order.id;
+          if(order?.businessKind==='LUXURY_BLIND_BOX'&&!current.reconciliationRequired&&advancesDraw(payment.bill.type))blindBoxOrderId=order.id;
           else if(order?.businessKind!=='LUXURY_BLIND_BOX')await recordSimpleRevenuePayment(tx,paymentId);
         }
         return current;
@@ -208,10 +213,11 @@ export class BillingService {
            else if(payment.bill.type===lateBillType)await guardDesignationLateBill(tx,payment.bill,order,channelSuccessAt??confirmedAt);
            else if(payment.bill.type===rotationOverdueType)await guardRotationOverdueBill(tx,payment.bill,order,channelSuccessAt??confirmedAt);
            else if(payment.bill.type===retentionBillType)await guardRetentionBill(tx,payment.bill,order,channelSuccessAt??confirmedAt);
-           else if(payment.bill.type===drawMinimumBill||advanceBill(payment.bill,order)){
+           else if(drawTerminalBill(payment.bill.type)||advanceBill(payment.bill,order)||drawMileageBill(payment.bill,order)){
             ensure(payment.appId===order.originAppId&&payment.merchantId?.trim()&&payment.payerOpenId&&await tx.wechatIdentity.count({
              where:{customerId:order.customerId,appId:payment.appId!,openId:payment.payerOpenId}}),409,'PAYMENT_APP_MISMATCH','请核对原订单付款身份');
-            if(payment.bill.type===drawMinimumBill)await guardDrawMinimum(tx,payment.bill,order,channelSuccessAt??confirmedAt);
+            if(drawTerminalBill(payment.bill.type))await guardDrawMinimum(tx,payment.bill,order,channelSuccessAt??confirmedAt);
+            else if(drawMileageBill(payment.bill,order))await guardDrawMileage(tx,payment.bill,order,confirmedAt,'CAPTURE',channelSuccessAt);
             else await guardAdvance(tx,payment.bill,order,confirmedAt,{at:channelSuccessAt});
            }else await guardInitialBlindBoxPayment(tx,payment.bill,order,confirmedAt,{at:channelSuccessAt});}
           catch(error){if(!(error instanceof HttpException))throw error;reconciliationReason=this.code(error)||'BLIND_BOX_PAYMENT_REVIEW';}
@@ -238,9 +244,9 @@ export class BillingService {
       if(event.status==='SUCCEEDED'&&payment.bill.luxurySegmentId)await(await import('../luxury-subscription/finance-cancellation')).prepareSegmentReductionRefunds(tx,payment.billId);
       if(event.status==='SUCCEEDED'&&!reconciliationReason){
         if(blindBoxPayment){
-          if(payment.bill.type!==designationBillType){
+          if(payment.bill.type!==designationBillType&&payment.bill.type!=='MILEAGE_EXCESS'){
             await recordBlindBoxReceiptPoints(tx,payment.bill,confirmedAt);
-            if(!useSettlement(payment.bill.type))blindBoxOrderId=payment.bill.orderId;
+            if(advancesDraw(payment.bill.type))blindBoxOrderId=payment.bill.orderId;
           }
         }else{
           if(process.env.LUXURY_POINTS_ACCRUAL_ENABLED==='true')await recordLuxuryPointsBill(tx,payment.billId,confirmedAt);
@@ -267,7 +273,7 @@ export class BillingService {
     const claim = await this.db.serial(async tx => {
       const reference=await tx.bill.findFirst({where:{id:billId,customerId:customer.id}});ensure(reference,404,'NOT_FOUND','账单不存在');await lockOrder(tx,reference.orderId);
       const bill=await tx.bill.findUniqueOrThrow({where:{id:billId}}),order=await tx.order.findUniqueOrThrow({where:{id:bill.orderId}});
-      if(bill.type===designationBillType||bill.type===drawMinimumBill||advanceBill(bill,order))ensure(selected&&selected.appId===customer.appId&&order.originAppId===customer.appId&&selected.merchantId,
+      if(bill.type===designationBillType||drawTerminalBill(bill.type)||advanceBill(bill,order)||drawMileageBill(bill,order))ensure(selected&&selected.appId===customer.appId&&order.originAppId===customer.appId&&selected.merchantId,
         409,'PAYMENT_APP_MISMATCH','请从本单原小程序支付并核对收款商户');
       const pair=await initialItems(tx,bill,order,this.paymentGuards.bind(this),attempt);
       if(!pair)await this.paymentGuards(tx,bill,order);
@@ -446,7 +452,9 @@ export class BillingController {
     const input = z.object({ decision: z.enum(['APPROVED','REJECTED']), note: text }).parse(body);
     return this.db.serial(async tx => { await requireCurrentStaff(tx,request.admin,'bills'); const ref=await tx.bill.findUniqueOrThrow({where:{id},select:{orderId:true}}); await lockOrder(tx,ref.orderId); const bill = await tx.bill.findUnique({ where: { id } }); ensure(!bill?.idempotencyKey?.startsWith('luxury-customer-charge:'),409,'CUSTOMER_CHARGE_MANAGED','请从本单事故及违约费用核定办理'); ensure(bill?.status === 'DRAFT' && ['EXTRA_FEE','RETURN_SETTLEMENT','MILEAGE_EXCESS','LUXURY_SCENE','LUXURY_EXTENSION'].includes(bill.type), 409, 'STATE_CONFLICT', '仅附加费用草稿可复核'); await refundStaff(tx,request.admin,bill.createdBy);ensure(bill.createdBy,409,'STAFF_PERSON_UNVERIFIED'); const updated = await tx.bill.update({ where: { id }, data: { status: input.decision === 'APPROVED' ? 'REVIEWED' : 'VOID', reviewedBy: request.admin.id, reviewedAt: new Date(), reviewNote: input.note } }); await audit(tx, request.admin.id, 'REVIEW_FEE', 'bills', id, input); return updated; });
   }
-  @Post('admin/bills/:id/publish') publish(@Param('id') id: string, @Req() request: any) { return this.db.serial(async tx => { await requireCurrentStaff(tx,request.admin,'bills'); const ref=await tx.bill.findUniqueOrThrow({where:{id},select:{orderId:true}}); await lockOrder(tx,ref.orderId); const bill = await tx.bill.findUnique({ where: { id } }); ensure(bill, 404, 'NOT_FOUND', '账单不存在'); ensure(!bill.idempotencyKey?.startsWith('luxury-customer-charge:'),409,'CUSTOMER_CHARGE_MANAGED','请从本单事故及违约费用核定办理'); ensure(!isAutomaticBill(bill.type),409,'BILL_AUTO_PUBLICATION_MANAGED','月租和押金账单由系统在到期日前3天自动发布'); ensure(bill.status === (['EXTRA_FEE','RETURN_SETTLEMENT','MILEAGE_EXCESS','LUXURY_SCENE','LUXURY_EXTENSION'].includes(bill.type) ? 'REVIEWED' : 'DRAFT'), 409, 'STATE_CONFLICT', '费用账单须完成独立复核后发布'); if(['EXTRA_FEE','RETURN_SETTLEMENT','MILEAGE_EXCESS','LUXURY_SCENE','LUXURY_EXTENSION'].includes(bill.type)){await refundStaff(tx,request.admin);await assertIndependentStaffReview(tx,bill.reviewedBy!,[bill.createdBy],'DUAL_APPROVAL');} const order = await tx.order.findUniqueOrThrow({ where: { id: bill.orderId } }); ensure(order.status !== 'CANCELLED', 409, 'ORDER_STATE', '订单已取消'); if(['OFFLINE','ELECTRONIC'].includes(order.contractMode))await requireContractReady(tx,order.id,'PAYMENT'); await guardScenarioCharge(tx,bill); await guardPhysicalReceiptBill(tx,bill); const result = await tx.bill.update({ where: { id }, data: { status: 'PENDING' } }); await audit(tx, request.admin.id, 'PUBLISH', 'bills', id); await notify(tx, bill.customerId, '新账单待支付', '请核对账单并主动支付。', 'bills', id); return result; }); }
+  @Post('admin/bills/:id/publish') publish(@Param('id') id: string, @Req() request: any) { return this.db.serial(async tx => { await requireCurrentStaff(tx,request.admin,'bills'); const ref=await tx.bill.findUniqueOrThrow({where:{id},select:{orderId:true}}); await lockOrder(tx,ref.orderId); const bill = await tx.bill.findUnique({ where: { id } }); ensure(bill, 404, 'NOT_FOUND', '账单不存在'); ensure(!bill.idempotencyKey?.startsWith('luxury-customer-charge:'),409,'CUSTOMER_CHARGE_MANAGED','请从本单事故及违约费用核定办理'); ensure(!isAutomaticBill(bill.type),409,'BILL_AUTO_PUBLICATION_MANAGED','月租和押金账单由系统在到期日前3天自动发布'); ensure(bill.status === (['EXTRA_FEE','RETURN_SETTLEMENT','MILEAGE_EXCESS','LUXURY_SCENE','LUXURY_EXTENSION'].includes(bill.type) ? 'REVIEWED' : 'DRAFT'), 409, 'STATE_CONFLICT', '费用账单须完成独立复核后发布'); if(['EXTRA_FEE','RETURN_SETTLEMENT','MILEAGE_EXCESS','LUXURY_SCENE','LUXURY_EXTENSION'].includes(bill.type)){await refundStaff(tx,request.admin);await assertIndependentStaffReview(tx,bill.reviewedBy!,[bill.createdBy],'DUAL_APPROVAL');} const order = await tx.order.findUniqueOrThrow({ where: { id: bill.orderId } }); ensure(order.status !== 'CANCELLED', 409, 'ORDER_STATE', '订单已取消'); if(['OFFLINE','ELECTRONIC'].includes(order.contractMode))await requireContractReady(tx,order.id,'PAYMENT'); await guardScenarioCharge(tx,bill); await guardPhysicalReceiptBill(tx,bill);
+    if(drawMileageBill(bill,order))await guardDrawMileage(tx,bill,order,new Date(),'PUBLISH');
+    const result = await tx.bill.update({ where: { id }, data: { status: 'PENDING' } }); await audit(tx, request.admin.id, 'PUBLISH', 'bills', id); await notify(tx, bill.customerId, '新账单待支付', '请核对账单并主动支付。', 'bills', id); return result; }); }
   @Post('admin/refunds') requestRefund(@Body() body: any, @Req() request: any) {
     const input = z.object({ paymentId: text, obligationId:text.optional(),amount: money.positive(), reason: text, idempotencyKey: key }).strict().parse(body);
     return this.db.serial(async tx => { await requireCurrentStaff(tx,request.admin,'bills');

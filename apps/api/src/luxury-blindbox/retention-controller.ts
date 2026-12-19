@@ -2,6 +2,7 @@ import {Body,Controller,Get,Inject,Param,Post,Req} from '@nestjs/common';
 import {Db} from '../common/db';
 import {z} from 'zod';
 import {audit} from '../common/data';
+import {runBillingCommand} from './billing-conflict';
 import {lockOrder} from '../offline-documents/readiness';
 import {ensure} from '../common/errors';
 import {requireCurrentStaff} from '../auth/staff-session';
@@ -54,9 +55,10 @@ export class BlindBoxRetentionController{
  }
  @Post('admin/luxury/blind-box/orders/:orderId/custodies/:custodyId/rotation-settlement/settle')
  reviewAndSettle(@Param('orderId') id:string,@Param('custodyId') cid:string,@Body() body:unknown,@Req() req:any){
-  requireBlindBoxInitialEnabled();return this.db.serial(async tx=>{
+  return runBillingCommand(this.db,'rotation',async(tx,race)=>{
+   requireBlindBoxInitialEnabled();
    const actor=await staffActor(tx,req,true);await requireCurrentStaff(tx,req.admin,'bills',true);
-   return settleRotationReview(tx,id,cid,actor.id,new Date(),body);
+   return settleRotationReview(tx,id,cid,actor.id,new Date(),body,race);
   });
  }
  @Get('customer/luxury/blind-box/orders/:orderId/rotation-settlements')
@@ -87,9 +89,10 @@ export class BlindBoxRetentionController{
  }
  @Post('admin/luxury/blind-box/orders/:orderId/retentions/:id/settle')
  settle(@Param('orderId') orderId:string,@Param('id') id:string,@Req() req:any){
-  requireBlindBoxInitialEnabled();return this.db.serial(async tx=>{
+  return runBillingCommand(this.db,'retention',async(tx,race)=>{
+   requireBlindBoxInitialEnabled();
    const staff=await staffActor(tx,req,true);await requireCurrentStaff(tx,req.admin,'bills',true);
-   const result=await settleRetention(tx,orderId,id,staff.id,new Date());
+   const result=await settleRetention(tx,orderId,id,staff.id,new Date(),race);
    return {billId:result.billId,actualMinutes:result.source.actualMinutes,amountFen:result.source.amount};
   });
  }

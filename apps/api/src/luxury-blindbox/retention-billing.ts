@@ -1,3 +1,4 @@
+import {checkRecoveredBill,type BillCollision} from './billing-conflict';
 import {ensure} from '../common/errors';
 import {audit} from '../common/data';
 import {canonicalHash} from '../customers/types';
@@ -40,13 +41,21 @@ async function actualRetention(tx:any,orderId:string,custodyId:string,now:Date){
   returnId:c.returnHandoverId,receiptId:c.receiptEventId,receiptHash:receipt.factHash,returnedAt:c.returnedAt.toISOString(),terms,actualMinutes:priced.retention.actualMinutes,amount:priced.retention.amountFen};
  return {source,sourceHash:canonicalHash(source)};
 }
-export async function settleRetention(tx:any,orderId:string,id:string,actorId:string,now:Date){
+export async function settleRetention(tx:any,orderId:string,id:string,actorId:string,now:Date,race?:BillCollision){
  await lockOrder(tx,orderId);
  const row=await tx.luxuryBlindBoxRetention.findFirst({where:{id,orderId,status:'EFFECTIVE'}});
  ensure(row,409,'BLIND_BOX_RETENTION_ARCHIVE','请核对已生效的留用确认单');
  const {source,sourceHash}=await actualRetention(tx,orderId,row.custodyId,now);
  const prior=await tx.luxuryBlindBoxRetentionSettlement.findUnique({where:{custodyId:row.custodyId}});
- if(prior){ensure(prior.sourceHash===sourceHash,409,'BLIND_BOX_RETENTION_BILL_REVIEW','实际归还或留用依据已更正，原账单需先复核');return prior;}
+ if(prior){
+  ensure(prior.sourceHash===sourceHash&&canonicalHash(prior.source)===sourceHash&&prior.orderId===orderId&&
+   prior.customerId===source.customerId&&Boolean(prior.billId)===(source.amount>0),
+   409,'BLIND_BOX_RETENTION_BILL_REVIEW','实际归还或留用依据已更正，原账单需先复核');
+  if(race&&prior.billId)await checkRecoveredBill(tx,race,{id:prior.billId,orderId,customerId:source.customerId,
+   amount:source.amount,type:retentionBillType,idempotencyKey:'b04:'+row.custodyId});
+  return prior;
+ }
+ if(race)throw race;
  let billId=null;
  if(source.amount>0){
   const count=await tx.bill.aggregate({where:{orderId,type:retentionBillType},_max:{sequence:true}});

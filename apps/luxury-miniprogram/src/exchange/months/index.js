@@ -27,7 +27,7 @@ Page({
    if(!active())return;
    const view=calendar(response);
    this.setData({view,loading:false,openMonth:view.focus,openNotice:view.historyOnly?'':view.reminders?.find(row=>!row.read)?.id||''});
-   await Promise.all([view.flex&&['EXPIRED','USED'].includes(view.state)?this.loadSheet(response,active):null,
+   await Promise.all([view.flex&&['EXPIRED','USED','TERMINATED','PAUSED','RETURNED'].includes(view.state)?this.loadSheet(response,active):null,
     view.needsAdvance?this.loadAdvance(view,active):null,
     view.flex&&['ACTIVE','PAUSED','RETURNED'].includes(view.state)?this.loadPause(active):null,
     view.flex&&view.state==='PAUSED'?this.loadResume(active):null]);
@@ -41,6 +41,7 @@ Page({
    const response=await service.drawMaturity(this.orderId);
    if(!active())return;
    const sheet=maturityView(row,response);
+   if(sheet.state==='WAITING'&&['PAUSED','RETURNED'].includes(row.balance.state))return;
    this.proposal=sheet.accept?{revision:response.revision,sourceHash:response.sourceHash,row}:null;
    this.setData({sheet,sheetExpanded:sheet.accept});
   }catch(e){
@@ -61,17 +62,17 @@ Page({
   this.setData({objection,hasNote:!!objection.trim()});
  },
  objectSheet(){return this.replySheet('OBJECT');},
- acceptSheet(){return this.replySheet('ACCEPT');},
+ acceptSheet(){return this.replySheet(this.data.sheet?.exit?'ACCEPT_EXIT':'ACCEPT');},
  async replySheet(action){
   const s=this.data.sheet,p=this.proposal;
   if(!this.visible||this.data.busy||!s?.accept||!p||!this.current())return;
-  const accept=action==='ACCEPT',note=this.data.objection.trim(),seq=this.serial;
+  const accept=action==='ACCEPT'||action==='ACCEPT_EXIT',note=this.data.objection.trim(),seq=this.serial;
   if(accept&&this.data.asking||!accept&&(!note||note.length>800))return;
   const active=()=>this.visible&&seq===this.serial&&this.current();
   this.setData({busy:true,sheetError:''});
   try{
-   const title=accept?'确认本单结算明细？':'提交异议？';
-   const body=accept?'应补订阅费 '+s.charge+'，其中保证金冲抵 '+s.use+'。'+
+   const title=accept?(s.exit?'确认解除整笔订阅？':'确认本单结算明细？'):'提交异议？';
+   const body=accept&&s.exit?'剩余 '+s.ended+' 将终止，不能再恢复。解除补偿 '+s.charge+(s.lastMonth?'，应退订阅费 '+s.rentRefund+'，末月额度 '+s.lastMonth.allowance+' 公里，超出部分另计':'')+'，应退保证金 '+s.refund+'。本次不会自动收付款。':accept?'应补订阅费 '+s.charge+'，其中保证金冲抵 '+s.use+'。'+
     (s.hasDue?'还需补交 '+s.due:'拟退保证金 '+s.refund)+'。本次不会付款。':'运营将按你的说明重新核对，当前明细暂停确认。';
    if(!await confirm(title,body)||!active())return;
    const result=await service.drawMaturity(this.orderId,{action,revision:p.revision,sourceHash:p.sourceHash,
@@ -79,8 +80,9 @@ Page({
    if(!active())return;
    const next=maturityView(p.row,result);
    if(result.revision!==p.revision+1||next.state!==(accept?'ACCEPTED':'OBJECTED')||
-     JSON.stringify(next.detail)!==JSON.stringify(s.detail)||s.note!==next.note||!accept&&next.customerNote!==note)throw Error('changed');
+     JSON.stringify(next.detail)!==JSON.stringify(s.detail)||JSON.stringify(next.lastMonth)!==JSON.stringify(s.lastMonth)||s.note!==next.note||!accept&&next.customerNote!==note)throw Error('changed');
    this.proposal=null;
+   if(accept&&s.exit)return this.reload();
    this.setData({sheet:next,asking:false,objection:'',hasNote:false,sheetExpanded:false});
   }catch(e){
    if(!active())return;

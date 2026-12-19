@@ -1,8 +1,8 @@
-import type {Prisma} from '@prisma/client';
+import type {DocumentArchive,LuxuryBlindBoxDesignationSigning,Prisma} from '@prisma/client';
 import {ensure} from '../common/errors';
 import {checkoutAvailability} from './designation-checkout-policy';
 import {canonicalHash} from '../customers/types';
-import {loadElectronicArchiveProof} from '../electronic-documents/archive';
+import {proofInclude,verifiedArchiveProof} from '../electronic-documents/archive';
 import type {ElectronicPreparationContext} from '../electronic-documents/prepare';
 import {readDesignationDisclosure} from './designation-disclosure';
 import {designationKinds,designationLabels,designationSubject,type DesignationKind} from './designation-document-kinds';
@@ -50,15 +50,15 @@ export async function designationPreparation(tx:Tx,kind:DesignationKind,id:strin
 }
 
 // Archive provider evidence as it was signed. A late callback cannot reopen or extend a reservation.
-async function frozenProof(tx:Tx,id:string,task:Bound,now:Date){
- const proof=await loadElectronicArchiveProof(tx,task.archiveVersionId,now);
- const version=await tx.archiveVersion.findUniqueOrThrow({where:{id:task.archiveVersionId},include:{archive:true,electronicTask:true}});
- const signing=await tx.luxuryBlindBoxDesignationSigning.findUniqueOrThrow({where:{id}});
- const f=signing.source as unknown as DesignationSource,doc=documentSnapshot(f,id,task.kind),a=version.archive;
+type Version=Prisma.ArchiveVersionGetPayload<{include:typeof proofInclude}>;
+function frozenProof(a:DocumentArchive,version:Version,signing:LuxuryBlindBoxDesignationSigning,task:Bound,now:Date){
+ const proof=verifiedArchiveProof(version,now),id=signing.id;
+ const f=signing.source as unknown as DesignationSource,doc=documentSnapshot(f,id,task.kind);
  const participants=signingParties(f,task.kind);
  const snap=version.scopeSnapshot as {designationDocument?:unknown;templateHash?:string};
  ensure(proof&&proof.taskId===task.id&&proof.kind===task.kind&&proof.businessHash===task.businessHash&&
   a.kind===task.kind&&a.subjectId===id&&a.subjectType===designationSubject&&a.orderId===task.orderId&&a.ownerId===f.ownerId&&
+  version.archiveId===a.id&&task.archiveVersionId===version.id&&
   a.currentApprovedVersionId===version.id&&version.templateId===doc.template.id&&version.templateVersion===doc.template.version&&
   snap.templateHash===doc.bodyHash&&version.businessSnapshotHash===task.businessHash&&version.electronicTask?.contractId===task.contractId&&
   version.electronicTask.id===task.id&&task.orderId===f.orderId&&task.customerId===f.customerId&&signing.offerId===f.offerId&&
@@ -66,12 +66,13 @@ async function frozenProof(tx:Tx,id:string,task:Bound,now:Date){
   canonicalHash(snap.designationDocument??null)===task.businessHash&&canonicalHash(version.partiesSnapshot)===canonicalHash(participants)&&
   proof.parties.length===participants.length&&participants.every(p=>proof.parties.some(q=>q.role===p.role&&q.subjectId===p.partyId&&q.mode==='MANUAL')),
   409,'BLIND_BOX_DESIGNATION_ARCHIVE','本次文书与原报价、实际出租方或归档文件不符');
- return {version,proof};
+ return proof;
 }
 
 export async function archiveDesignation(tx:Tx,task:Bound){
- const version=await tx.archiveVersion.findUniqueOrThrow({where:{id:task.archiveVersionId},include:{archive:true}});
- const {proof}=await frozenProof(tx,version.archive.subjectId,task,new Date());
+ const version=await tx.archiveVersion.findUniqueOrThrow({where:{id:task.archiveVersionId},include:{archive:true,...proofInclude}});
+ const signing=await tx.luxuryBlindBoxDesignationSigning.findUniqueOrThrow({where:{id:version.archive.subjectId}});
+ const proof=frozenProof(version.archive,version,signing,task,new Date());
  const updated=await tx.contract.updateMany({where:{id:task.contractId,orderId:task.orderId,customerId:task.customerId,kind:task.kind,
    executionMode:'ELECTRONIC',documentHash:task.businessHash,documentId:version.templateId,offlineArchiveId:version.archiveId,
    OR:[{signedFileId:null},{signedFileId:proof.finalFile.id}]},data:{status:'SIGNED',signedFileId:proof.finalFile.id}});
@@ -87,17 +88,25 @@ export async function archivedDesignation(tx:Tx,id:string,at:Date){
 }
 
 export async function checkedArchives(tx:Tx,id:string,at:Date,f:DesignationSource){
- const result=[];
- for(const kind of documentsFor(f)){
-  const archive=await tx.documentArchive.findUnique({where:{subjectType_subjectId_kind:key(id,kind)}});
-  const task=archive?.currentApprovedVersionId?await tx.electronicSigningTask.findUnique({
-   where:{archiveVersionId:archive.currentApprovedVersionId},include:{contract:true}}):null;
-  const c=task?.contract;
-  ensure(archive&&task&&task.status==='ARCHIVED'&&task.archivedAt&&task.archivedAt<=at&&c?.status==='SIGNED'&&c.id===task.contractId&&
+ const result=[],kinds=documentsFor(f);
+ // Only the approved versions of the B03 / B04 / B05 documents for this signing.
+ // Keep the contractual order even if the database returns a different order.
+ const archives=await tx.documentArchive.findMany({
+  where:{subjectType:designationSubject,subjectId:id,kind:{in:kinds}},
+  include:{currentApprovedVersion:{include:{
+   files:proofInclude.files,electronicTask:{include:{...proofInclude.electronicTask.include,contract:true}}
+  }}}
+ });
+ const signing=await tx.luxuryBlindBoxDesignationSigning.findUnique({where:{id}});
+ if(signing)unchangedSource(signing.id===id&&canonicalHash(f)===signing.sourceHash);
+ for(const kind of kinds){
+  const archive=archives.find(a=>a.kind===kind),version=archive?.currentApprovedVersion;
+  const task=version?.electronicTask,c=task?.contract;
+  ensure(signing&&archive&&version&&task&&task.status==='ARCHIVED'&&task.archivedAt&&task.archivedAt<=at&&c?.status==='SIGNED'&&c.id===task.contractId&&
    task.kind===kind&&task.orderId===f.orderId&&task.customerId===f.customerId&&c.kind===kind&&c.offlineArchiveId===archive.id&&
    c.documentHash===task.businessHash&&c.executionMode==='ELECTRONIC'&&c.orderId===f.orderId&&c.customerId===f.customerId,
    409,'BLIND_BOX_DESIGNATION_DOCUMENT_REQUIRED','请完成本报价 '+designationLabels[kind].code+' 的全部签署与归档');
-  const {version,proof}=await frozenProof(tx,id,{...task,kind,orderId:f.orderId,customerId:f.customerId,contractId:c.id},at);
+  const proof=frozenProof(archive,version,signing,{...task,kind,orderId:f.orderId,customerId:f.customerId,contractId:c.id},at);
   unchangedSource(proof.finalFile.id===c.signedFileId&&version.templateId===c.documentId&&version.templateVersion===c.templateVersion&&
    proof.parties.every(p=>Date.parse(p.providerSignedAt)>=Date.parse(f.receivedAt)&&Date.parse(p.providerSignedAt)<Date.parse(f.manifest.expiresAt)));
   result.push({kind,taskId:task.id,contractId:c.id,versionId:version.id,hash:task.businessHash});

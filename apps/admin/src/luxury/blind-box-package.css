@@ -24,3 +24,12 @@
  margin: 4px 0 0;
  padding-inline-start: 1.35em;
 }
+
+.lc-draw-terms { margin-block: 12px 8px; max-width: 840px; overflow-x: auto; }
+.lc-draw-terms table { min-width: 590px; font-variant-numeric: tabular-nums; }
+.lc-grid.lc-draw-terms :is(th,td):nth-child(n+4) { text-align: right!important; white-space: nowrap; }
+.lc-draw-terms tbody td:last-child { font-weight: 600; }
+.lc-editor .lc-warn[role=status] { color: #9c5412; }
+.lc-editor .luxury-package-fields input:not([type=checkbox]) { box-sizing: border-box; font: inherit; color: var(--lc-ink); border: 1px solid var(--lc-border); border-radius: 5px; padding: 7px 10px; min-width: 0; width: 100%; }
+.lc-editor .luxury-package-fields input:focus-visible { outline: 2px solid #1677ff; outline-offset: -1px; }
+.lc-editor .luxury-package-fields input:disabled { background: #f6f8fb; }

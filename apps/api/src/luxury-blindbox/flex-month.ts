@@ -20,7 +20,9 @@ export async function fundedDelivery(tx:Tx,orderId:string,at:Date,resumed=false)
  const {balance}=await flexAccount(tx,proof,at,false);
  ensure((resumed?balance.state==='PAUSED'&&balance.earliestResumeAt&&+at>=balance.earliestResumeAt:balance.state==='RETURNED')&&balance.totalLeftMs&&balance.paidLeftMs&&!balance.unpaidUsedMs&&balance.expiresAt&&+at<balance.expiresAt,
   409,'DRAW_ADVANCE_REQUIRED','请先核对当前订阅月的预付余额和实际交还');
- return {balance,reservationId:proof.r.id};
+ // Only used inside the delivery transaction. The replay above also verified
+ // the order's signed subscription and complete physical exchange history.
+ return {balance,reservationId:proof.r.id,signed:proof.signed};
 }
 
 export async function reconnectMonth(tx:Tx,a:VehicleAssignment,source:Awaited<ReturnType<typeof fundedDelivery>>){
