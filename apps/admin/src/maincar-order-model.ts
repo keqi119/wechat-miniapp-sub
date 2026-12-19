@@ -21,7 +21,7 @@ type Checks={
  realName:boolean;transactions:boolean;noticeValid:boolean;qualified:boolean;contactAddress:string;profileHash:string;drivingYears?:number;
  documents:{identityFront:string|null;identityBack:string|null;drivingLicense:string|null};
  qualification:{id:string;revision:number;status:string;licenseExpires?:string;licenseLongTerm?:boolean}|null;
- insurance:{covered:boolean;policies:Policy[]};credit:{authorized:boolean;version:number;at:string};
+ insurance:{covered:boolean;policies:Policy[];checked?:boolean;currentValid?:boolean|null;startsAt?:string;endsAt?:string;issues?:{message:string}[]};credit:{authorized:boolean;version:number;at:string};
  stock:{available:boolean;issues:string[];ownerName?:string;plateNumber?:string;mileageKm:number;city:string;year:number};
 };
 export type DirectOrder={
@@ -57,10 +57,10 @@ export function reviewProblems(row:DirectOrder){
  if(!c.noticeValid)issues.push('客户确认的下单须知已变化');
  if(!c.realName)issues.push('客户尚未完成实名核验');
  if(!c.credit.authorized)issues.push('本单未取得有效信用核验授权');
- if(!c.insurance.covered)issues.push('保险及披露材料未覆盖首月');
- if(!c.stock.available)issues.push(...(c.stock.issues.length?c.stock.issues:['首月车辆档期待核对']));
+ if(!c.insurance.covered)issues.push(...(c.insurance.issues?.length?c.insurance.issues.map(issue=>issue.message):['首月保险与披露材料未核实']));
+ if(!c.stock.available)issues.push(...(c.stock.issues.length?c.stock.issues:['首月履约条件未核实']));
  if(needsDocuments(c)&&(!c.documents.identityFront||!c.documents.identityBack||!c.documents.drivingLicense))issues.push('身份证两面和驾驶证尚未齐全');
- return issues;
+ return [...new Set(issues)];
 }
 const required=(s:string,title:string,n=500)=>{
  const value=s.trim();if(!value||value.length>n)throw Error('请填写'+title+'，不超过'+n+'字');return value;

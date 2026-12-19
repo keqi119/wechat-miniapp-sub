@@ -18,13 +18,25 @@ function pathId(id) { if (!hasText(id)) throw failure('VALIDATION','缺少业务
 function ready(r) {
   check(typeof r?.ready === 'boolean' && Array.isArray(r.blockers) && r.blockers.every(b=>hasText(b?.code)&&hasText(b.message)) && r.ready === (r.blockers.length===0));
 }
+// Only display customer-facing descriptions known to this client. The detailed
+// policy evidence, timestamps of gaps and other users' holds stay in operations.
+const customerReasons=new Set([
+ '本车的保险披露资料尚未齐备。','所选时段的保险未连续覆盖首月 30 天。','本车的保险资料待核实。',
+ '所选时段车辆已被占用，请更换起租日。','所选时段车辆有维修或保养安排。','车辆供车授权或出租方资料待核实。',
+ '车辆状况尚未通过核验。','车型方案正在更新，请稍后重新核对。','车辆交付条件待核实。','暂无已核实的交付车辆，请联系运营核对。',
+ '订阅须知和预留规则正在更新，暂不能提交订单。','本车型的合同和换用规则正在更新，暂不能提交订单。','车型方案已变化，请稍后重新选择。',
+]);
+function customerReason(text,fallback='车辆交付条件待核实。'){
+ const parts=typeof text==='string'?text.split('。').filter(Boolean).map(s=>s+'。'):[];
+ return parts.length&&parts.every(s=>customerReasons.has(s))?parts.join(''):fallback;
+}
 function customerReadiness(state,submitted=false) {
   const messages={
     MAINCAR_TRANSACTION_NOT_READY:submitted?'平台正在核对首车及交付安排。请在申请进度中查看后续方案。':'提交申请后，平台会核对首车和交付安排。收到方案后再确认签约。',
     MAINCAR_OFFER_UNAVAILABLE:'本方案暂无可申请车源，请稍后查看或返回展厅选择其他车型。',
     MAINCAR_TRANSACTIONS_DISABLED:'平台暂未开放新主驾订单，请稍后再试。'
   };
-  return {...state,blockers:state.blockers.map(b=>({...b,message:Object.prototype.hasOwnProperty.call(messages,b.code)?messages[b.code]:b.message}))};
+  return {...state,blockers:state.blockers.map(b=>({...b,message:b.code==='MAINCAR_OFFER_UNAVAILABLE'?customerReason(b.message,messages[b.code]):Object.prototype.hasOwnProperty.call(messages,b.code)?messages[b.code]:b.message}))};
 }
 function document(ref) { return hasText(ref?.documentId) && positive(ref.version) && hash(ref.contentHash); }
 function sceneScope(s) {
@@ -237,4 +249,4 @@ function createMainCarApi(config, request, platform) {
     },requests+'/'+pathId(id)+'/cancel')
   };
 }
-module.exports={offerView,requestView,createMainCarApi,sceneTransport};
+module.exports={offerView,requestView,createMainCarApi,sceneTransport,customerReason};

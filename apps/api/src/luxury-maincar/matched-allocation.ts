@@ -15,14 +15,14 @@ type Tx=Prisma.TransactionClient;
 type Request={id:string;revision:number;status:string;requestedStartDate:string;offerSnapshot:unknown;offerVersionId:string};
 type PickCar={vehicleId:string;vehicleRevision:number;stockHash:string;idempotencyKey:string};
 
-export async function availableModelChoices(tx:Tx,snapshot:MainCarSnapshot,startDay:string,onlyId?:string,proof?:CoverageProof){
- const rows=await readModelCandidates(tx,snapshot,startDay,onlyId,proof);
+export async function availableModelChoices(tx:Tx,snapshot:MainCarSnapshot,startDay:string,onlyId?:string,proof?:CoverageProof,now=new Date(),findings?:import('./stock-diagnosis').StockReview){
+ const rows=await readModelCandidates(tx,snapshot,startDay,onlyId,proof,now,findings);
  const choices=[];
  for(const car of rows){
   try{
    const needsPlan=car.link!=='ACTIVE';
-   if(needsPlan)await requireMainCarStockAgreement(tx,car.vehicleId,startDay,1,true,true);
-   else await eligibleMainCarStock(tx,snapshot,car.vehicleId,startDay,undefined,1);
+   if(needsPlan)await requireMainCarStockAgreement(tx,car.vehicleId,startDay,1,true,true,now);
+   else await eligibleMainCarStock(tx,snapshot,car.vehicleId,startDay,undefined,1,now,proof,findings);
    const stockHash=canonicalHash({selection:car.selectionHash,snapshot:snapshot.snapshotHash,needsPlan});
    choices.push({vehicleId:car.vehicleId,title:car.title,plateNumber:car.plateNumber,
     year:car.year,vehicleRevision:car.vehicleRevision,needsPlan,stockHash});
@@ -30,6 +30,8 @@ export async function availableModelChoices(tx:Tx,snapshot:MainCarSnapshot,start
    // A changed authorization or a mismatched plan disqualifies this vehicle,
    // but must not turn connectivity failures into an empty catalogue.
    if(!(error instanceof HttpException&&[400,404,409].includes(error.getStatus())))throw error;
+   const finding=findings?.get(car.vehicleId),issue=(error.getResponse() as any)?.error;
+   if(finding&&!finding.blockers.length&&issue?.message)findings?.set(car.vehicleId,{...finding,blockers:[{code:issue.code,message:issue.message,target:'supply'}]});
   }
  }
  return choices;
@@ -57,9 +59,9 @@ export async function readRequestStock(tx:Tx,actor:StaffActor,requestId:string){
 
 // Called only inside the request confirmation command, after locking customer
 // and vehicle. A new plan and its hold must commit or roll back together.
-export async function bindMatchedPlan(tx:Tx,actor:StaffActor,row:Request,snapshot:MainCarSnapshot,pick:PickCar){
+export async function bindMatchedPlan(tx:Tx,actor:StaffActor,row:Request,snapshot:MainCarSnapshot,pick:PickCar,now=new Date()){
  await rights(tx,actor,true);
- const [car]=await availableModelChoices(tx,snapshot,row.requestedStartDate,pick.vehicleId);
+ const [car]=await availableModelChoices(tx,snapshot,row.requestedStartDate,pick.vehicleId,undefined,now);
  ensure(car&&car.vehicleRevision===pick.vehicleRevision&&car.stockHash===pick.stockHash,409,
   'REVISION_CONFLICT','车辆、共享范围或档期有变化，请重新选择实车');
  if(car.needsPlan){

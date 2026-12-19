@@ -142,8 +142,6 @@ test('multipart registration routes enforce cookie/Origin/CSRF and expose only s
  let who:any={...actor,active:true};s.tx.adminSession={findUnique:async({where}:any)=>where.id===tokenHash(session)?{id:where.id,admin:who,authVersion:2,csrfToken:'synthetic-registration-csrf',expiresAt:new Date(Date.now()+60000)}:null};
  @Module({controllers:[InsuranceController],providers:[{provide:Db,useValue:s.tx},InsuranceService,{provide:APP_GUARD,useClass:Access}]})class RegistrationHttpModule{}
  const failures:any[]=[],filter=new Errors();const app=await NestFactory.create(RegistrationHttpModule,{logger:false});app.setGlobalPrefix('api');app.use(cookieParser());app.useGlobalFilters({catch(e:any,host:any){failures.push(e);filter.catch(e,host);}});process.env.ADMIN_ORIGIN=origin;
- // The isolated test workspace is inside .runtime; Express otherwise hides all files below that dot-directory.
- app.use((_req:any,res:any,next:any)=>{const send=res.sendFile.bind(res);res.sendFile=(path:string)=>send(path,{dotfiles:'allow'});next();});
  try{
   await app.listen(0,'127.0.0.1');const base=await app.getUrl(),path=base+'/api/admin/insurance-policies/registrations';
   const form=(input:any=body(),extra=false)=>{const data=new FormData();data.set('input',JSON.stringify(input));data.append('files',new Blob([bytes],{type:'application/pdf'}),'保单.pdf');if(extra)data.set('unexpected','1');return data;};

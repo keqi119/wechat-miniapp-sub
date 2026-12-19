@@ -88,7 +88,7 @@ export async function publishHandoverRecord(tx:any,id:string,actorId:string) {
  const reference=await tx.handover.findUnique({where:{id}});ensure(reference,404,'NOT_FOUND','交接单不存在');await lockOrder(tx,reference.orderId);const item=await tx.handover.findUnique({where:{id}});ensure(item?.status==='DRAFT',409,'STATE_CONFLICT','交接单不可发布');
  await assertNotAssetFiles(tx,handoverFileIds(item));
  if(item.changeId&&isOnlineHandover(item))await guardSwapHandover(tx,item);
- if(['OFFLINE','ELECTRONIC'].includes(item.executionMode)&&item.type==='DELIVERY')ensure(await deliveryReady(tx,item.orderId,item.executionMode==='ELECTRONIC'?item.actualAt??undefined:undefined),409,'HANDOVER_NOT_READY','合同、资金或保障资料已变化，请处理后发布交车查验');
+ if(['OFFLINE','ELECTRONIC'].includes(item.executionMode)&&item.type==='DELIVERY')ensure(await deliveryReady(tx,item.orderId,item.executionMode==='ELECTRONIC'?item.actualAt??undefined:undefined,'STAFF'),409,'HANDOVER_NOT_READY','合同、资金或保障资料已变化，请处理后发布交车查验');
  const online=isOnlineHandover(item)?await freezeOnlineRecord(tx,item,actorId):{};
  const updated=await tx.handover.update({where:{id},data:{status:'PUBLISHED',...online}});
  await audit(tx,actorId,'PUBLISH','handovers',id);await notify(tx,item.customerId,'请核对交接事实','阅读交接证据，确认或提出异议。','handovers',id);return updated;

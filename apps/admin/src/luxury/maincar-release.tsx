@@ -6,21 +6,24 @@ import {scopeWrite,sameScope} from './scene-scope-model';
 import type {PricingVersion} from '../luxury-product-publishing';
 import {mainCarTerms,validTermFees,type TermMonthlyFees} from './term-pricing';
 import {useRead,type Execute} from './workspace';
+import {vehicleBlockerLink} from './offer-publish-checks';
+import {GuidanceLink} from '../guidance-link';
+import {vehicleStatus,coverageRange,type VehicleStatus,type CoverageRange} from './stock-status';
 import './maincar-release.css';
 
 type Blocker={code:string;message:string};
 export const actions={KEEP:'已关联',CREATE:'发布时自动关联',PUBLISH:'发布时确认关联',BLOCKED:'不可纳入履约'};
 type StockMode='SELECTED'|'MODEL';
 export type ScopeReview={currentId:string|null;currentVersion?:number;added:string[];removed:string[]};
-type Plan={
+type Plan=CoverageRange&{
  r8FromOfferVersionId?:string;
  currentId?:string|null;sceneModelDefinitionIds?:string[];
- stockMode?:StockMode;skipped?:{id:string;title?:string;plateNumber?:string;blockers:Blocker[]}[];
+ stockMode?:StockMode;skipped?:(VehicleStatus&{id:string;title?:string;plateNumber?:string;blockers:Blocker[]})[];
  productId:string;productVersionId:string;priceVersion:number;priceStatus:string;revision:number;planHash:string;
  baseId:string;baseVersion:number;baseRevision?:number;baseStatus:string;append:boolean;visible:boolean;title:string;canPublish:boolean;
  termMonthlyFees:TermMonthlyFees;termDepositAmounts:TermMonthlyFees;allowedModels:number|null;
  documentRelease?:'R4'|'R7'|'R8';documents:string[];sceneModels:string[];conditionStandard:string;specialRestrictions?:string;
- blockers:Blocker[];vehicles:{id:string;title?:string;plateNumber?:string;action:keyof typeof actions;blockers:Blocker[]}[];
+ blockers:Blocker[];vehicles:(VehicleStatus&{id:string;title?:string;plateNumber?:string;action:keyof typeof actions;blockers:Blocker[]})[];
 };
 
 function ReleaseYears({source,offers,baseId,models}:{source:PricingVersion;offers:Offer[];baseId:string;models?:Model[]}){
@@ -155,13 +158,21 @@ export function ReleaseReview({source,locked,close,execute,offers,models,draft,s
      <p>{plan.stockMode==='MODEL'?'按约定年款匹配已授权共享的合格实车，保留停供、隐藏及人工排除。':'发布时自动关联勾选的实车，无需逐车上架。若要扩大范围，可切换为按车型自动匹配。'}</p>
     </div>}
     <h3>履约车辆 · {plan.vehicles.length} 台</h3>
+    {plan.startsAt&&<p className="lc-release-note">首月核验　{coverageRange(plan)}</p>}
     {plan.vehicles.map(row=><div key={row.id} className="lc-release-row">
      <span>{row.title||'待核对车辆'} {row.plateNumber}</span><b>{row.blockers.length?actions.BLOCKED:actions[row.action]}</b>
-     {row.blockers.map(msg=><p role="alert" key={msg.code}>{msg.message}</p>)}
+     {row.occupancy&&<p>{vehicleStatus(row)}</p>}
+     {row.blockers.map(msg=>{
+      const link=vehicleBlockerLink(row.id,plan.productVersionId,msg);
+      return <p role="alert" key={msg.code+msg.message}>{msg.message}　<GuidanceLink href={link.href}>{link.action}</GuidanceLink></p>;
+     })}
     </div>)}
     {!!plan.skipped?.length&&<details className="lc-stock-omitted">
      <summary>未纳入 · {plan.skipped.length} 台</summary>
-     {plan.skipped.map(car=><p key={car.id}>{car.plateNumber||car.title||'待核对车辆'} · {car.blockers.map(row=>row.message).join('、')}</p>)}
+     {plan.skipped.map(car=><p key={car.id}>{car.plateNumber||car.title||'待核对车辆'} · {car.occupancy&&vehicleStatus(car)}
+      {car.blockers.map(issue=>{const link=vehicleBlockerLink(car.id,plan.productVersionId,issue);
+       return <span key={issue.code+issue.message}><br/>{issue.message}　<GuidanceLink href={link.href}>{link.action}</GuidanceLink></span>;
+      })}</p>)}
     </details>}
     <details><summary>换用范围与文书 · {plan.allowedModels===null?'待核对':plan.allowedModels===0?'仅主驾':plan.allowedModels+' 个车型'}</summary>
      <p>{plan.sceneModels.join('、')||'仅限主驾'}</p><p>车况标准　{plan.conditionStandard}</p>

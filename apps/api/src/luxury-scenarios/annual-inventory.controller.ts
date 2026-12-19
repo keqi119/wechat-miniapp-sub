@@ -1,3 +1,4 @@
+import {reviewVehicleMonth} from '../luxury-maincar/model-supply';
 import {readVehicleSchedule} from '../vehicles/schedule';
 import type {StaffActor} from '../auth/staff.types';
 import {changeVehicleSupply,readVehicleSupply} from '../vehicles/luxury-supply';
@@ -9,6 +10,10 @@ import {readAnnualInventory} from './annual-inventory-source';
 @Controller()
 export class LuxuryAnnualInventoryController{
  constructor(@Inject(Db) private readonly db:Db){}
+ @Get('admin/luxury/inventory/vehicles/:id/first-month')
+ firstMonth(@Param('id') id:string,@Req() req:unknown,@Query() query:unknown){
+  return this.db.serial(async tx=>reviewVehicleMonth(tx,await staffActor(tx,req,false),id,query));
+ }
  @Get('admin/luxury/inventory/vehicles/:id/supply')
  supply(@Param('id') id:string,@Req() req:{admin:StaffActor}){
   return this.db.serial(tx=>readVehicleSupply(tx,req.admin,id));

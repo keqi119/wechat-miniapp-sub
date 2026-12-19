@@ -1,3 +1,5 @@
+import {supplyWindow} from '../luxury-maincar/model-supply';
+import {stockMessages,type SupplyIssue} from '../luxury-maincar/stock-diagnosis';
 import {checkoutCoverage} from './coverage';
 import {HttpException} from '@nestjs/common';
 import {z} from 'zod';
@@ -51,51 +53,67 @@ export async function sharingFacts(tx:any,vehicleId:string,snapshot:MainCarSnaps
   title:lessor.sharingNotice.title,content:lessor.sharingNotice.content,version:lessor.sharingNotice.version};
 }
 // Both views must use the same day, period, owner and insurance checks.
-async function eligibleChoices(tx:any,input:Pick,onlyId?:string){
+async function eligibleChoices(tx:any,input:Pick,onlyId?:string,now=new Date(),staffReview=false){
  const day=input.requestedStartDate;
- ensure(day>=shanghaiDay(new Date()),400,'INVALID_START_DATE','起租日须为今天或以后的日期');
+ ensure(day>=shanghaiDay(now),400,'INVALID_START_DATE','起租日须为今天或以后的日期');
  const source=await tx.mainCarOfferVersion.findUnique({where:{id:input.offerVersionId}});
  ensure(source&&(await visibleMainCarVersions(tx)).includes(source.id),409,'MAINCAR_OFFER_UNAVAILABLE','商品已下架或版本已更新');
  const base=assertMainCarSnapshot(source.snapshot);
  const snapshot=freezeMonthlyApplication(base,input.subscriptionMonths,input.offerSnapshotHash);
  const docs=await orderDocuments(tx);
  const ids:string[]=[],proof=new Map<string,string[]>();
- const eligible=await assessMainCarOffer(tx,source,day,1,false,ids,proof);
+ const eligible=await assessMainCarOffer(tx,source,day,1,false,ids,proof,now,staffReview);
  const gate=checkoutReadiness(snapshot,docs.ready,eligible.sourceReady);
  const blockers=gate.blockers.map(b=>b.message);
+ const stockReview=eligible.stockReview;
+ const missing:SupplyIssue[]=[];
+ const {startsAt,endsAt}=supplyWindow(day,now);
+ const coverageWindow={startsAt:startsAt.toISOString(),endsAt:endsAt.toISOString()};
  const available=eligible.available?[...new Set(ids)].filter(v=>!onlyId||onlyId===v):[];
  const cars=available.length?await tx.vehicle.findMany({where:{id:{in:available},virtualAcceptanceScopeId:null},
   include:{assetProfile:true,modelDefinition:{select:{brand:true,name:true}}},orderBy:[{year:'desc'},{mileageKm:'asc'},{id:'asc'}]}):[];
- const insuranceFor=await checkoutCoverage(tx,cars.map((c:any)=>c.id),day,proof);
+ const insuranceFor=await checkoutCoverage(tx,cars.map((c:any)=>c.id),day,proof,now);
  const choices=[];
- let missingSource=false;
  for(const car of cars){
   try{
    const insurance=insuranceFor(car.id);
-   if(!insurance)continue;
+   if(!insurance){
+    missing.push({code:'INSURANCE_UNVERIFIED',message:'保险披露信息未核实',target:'insurance'});continue;
+   }
    const sharing=await sharingFacts(tx,car.id,snapshot,day);
    choices.push({car,insurance,sharing});
   }catch(e){
    if(!(e instanceof HttpException&&[400,404,409].includes(e.getStatus())))throw e;
-   missingSource=true;
+   missing.push({code:'LESSOR',message:'出租方授权或合同材料尚未齐备',target:'documents'});
   }
  }
- if(!choices.length)blockers.push(missingSource?'出租方授权或合同材料尚未齐备':'所选日期暂无满足首月完整档期、保险及交付条件的车辆');
- return {day,docs,snapshot,proof,choices,blockers,sourceReady:eligible.sourceReady,
+ if(!choices.length&&eligible.sourceReady){
+  const reasons=stockMessages([...stockReview.issues,...missing]);
+  blockers.push(...(reasons.length?reasons:['暂无已核实的交付车辆，请联系运营核对。']));
+ }
+ const gateIssues=[
+  ...(!docs.compatible?[{code:'NOTICE',message:'正式下单须知未匹配',target:'rules'}]:[]),
+  ...(!docs.bound?[{code:'BINDING',message:'下单须知与预留时限尚未绑定',target:'settings'}]:[]),
+  ...(!docs.credit?[{code:'CREDIT',message:'信用核验说明尚未启用',target:'rules'}]:[]),
+  ...gate.blockers.filter(b=>b.code!=='MAINCAR_ORDER_NOTICE').map(b=>({...b,target:b.code==='MAINCAR_ORDER_PRODUCT'?'rules':'product'})),
+ ];
+ if(missing.length)stockReview.issues.push(...missing);
+ const transactionsEnabled=process.env.LUXURY_MAINCAR_TRANSACTIONS_ENABLED==='true';
+ return {day,docs,snapshot,proof,choices,blockers,stockReview,gateIssues,coverageWindow,transactionsEnabled,sourceReady:eligible.sourceReady,
   contractReady:!gate.blockers.some(b=>b.code==='MAINCAR_ORDER_PRODUCT')};
 }
 
 // An operator can check a date and price tier without impersonating a
 // customer, generating selection tokens, or receiving insurance / lessor data.
 export async function checkOrderEntry(tx:any,input:Pick){
- const {docs,snapshot,choices,blockers,sourceReady,contractReady}=await eligibleChoices(tx,input);
+ const {docs,snapshot,choices,blockers,sourceReady,contractReady,stockReview,gateIssues,coverageWindow,transactionsEnabled}=await eligibleChoices(tx,input,undefined,new Date(),true);
  return {...input,fees:fees(snapshot),availableCount:choices.length,canSubmit:!blockers.length,blockers,
   noticeVersion:docs.notice?.version??null,noticeReady:docs.compatible,noticeBound:docs.bound,creditReady:!!docs.credit,
-  sourceReady,contractReady};
+  sourceReady,contractReady,stockReview,gateIssues,coverageWindow,transactionsEnabled};
 }
 
-export async function vehicleChoices(tx:any,input:Pick,customerId:string,onlyId?:string){
- const {day,docs,snapshot,proof,choices,blockers}=await eligibleChoices(tx,input,onlyId);
+export async function vehicleChoices(tx:any,input:Pick,customerId:string,onlyId?:string,now=new Date()){
+ const {day,docs,snapshot,proof,choices,blockers,coverageWindow,transactionsEnabled}=await eligibleChoices(tx,input,onlyId,now);
  const items=[];
  for(const {car,insurance,sharing} of choices){
   const facts={id:car.id,insurance,brand:car.modelDefinition?.brand??car.brand,model:car.modelDefinition?.name??car.model,
@@ -106,7 +124,7 @@ export async function vehicleChoices(tx:any,input:Pick,customerId:string,onlyId?
    snapshot:snapshot.snapshotHash,lessor:sharing.lessorHash,settings:docs.settings?.revision??0});
   items.push({...facts,selectionHash,sharing});
  }
- const view={items,fees:fees(snapshot),minimumFeeFen:snapshot.monthlyFeeAmount*3,
+ const view={items,coverageWindow,transactionsEnabled,fees:fees(snapshot),minimumFeeFen:snapshot.monthlyFeeAmount*3,
   firstMonthKm:snapshot.mileagePolicy.monthlyAllowanceKm,excessKmFen:snapshot.excessMileagePriceAmount,
   notice:docs.notice?noticeRef(docs.notice):null,credit:docs.credit?noticeRef(docs.credit):null,
   reviewHours:docs.settings?.reviewHours??24,signingHours:docs.settings?.signingHours??24,

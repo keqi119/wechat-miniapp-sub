@@ -6,13 +6,15 @@ import {Pager,ReadState,useRead} from './workspace';
 import './model-stock.css';
 
 const links={ACTIVE:'已启用',PREVIOUS:'其他版本已启用',MISSING:'尚未关联',STOPPED:'已停止',DRAFT:'履约草稿'};
-type Car={
+import {coverageRange,vehicleStatus,type VehicleStatus,type CoverageRange} from './stock-status';
+
+type Car=VehicleStatus&{
  vehicleId:string;title:string;plateNumber:string|null;year:number|null;ownerName:string|null;
  excluded:boolean;shared:boolean;associated:boolean;link:keyof typeof links;
  releaseAction?:'KEEP'|'CREATE'|'PUBLISH'|'BLOCKED';
  blockers:{code:string;message:string;target:string}[];
 };
-type Review={items:Car[];total:number;page:number;pageSize:number;productVersionId:string;offerVersionId:string|null;offerStatus:string|null;startDate:string;throughDate:string};
+type Review=CoverageRange&{items:Car[];total:number;page:number;pageSize:number;productVersionId:string;offerVersionId:string|null;offerStatus:string|null;startDate:string;throughDate:string};
 type Reference={id:string;version:number;title:string;status:string;policyDraft?:{stockMode?:string}};
 type Props={priceId:string;offerVersionId?:string;references?:Reference[];refreshVersion:number;fixedDate?:string};
 function today(){return new Date(Date.now()+8*3600000).toISOString().slice(0,10);}
@@ -38,9 +40,9 @@ function StockResult({car,priceId,automatic,startDate,screening}:{car:Car;priceI
   <td><GuidanceLink href={target(car,priceId,'overview',startDate)}>{car.plateNumber||car.title}</GuidanceLink>
    <small>{car.year?car.year+' 款':'年款待核对'} · {label}</small></td>
   <td>{car.ownerName||'合作方待核对'}<small>{car.shared?'共享已开启':'共享未开启'} · {status}</small></td>
-  <td>{car.blockers.length?car.blockers.map(b=>{
+  <td>{car.occupancy&&<small>{vehicleStatus(car)}</small>}{car.blockers.length?car.blockers.map(b=>{
    const href=target(car,priceId,b.target,startDate);
-   return <div key={b.code}>{href?<GuidanceLink href={href}>{b.message}</GuidanceLink>:b.message}</div>;
+   return <div key={b.code+b.message}>{href?<GuidanceLink href={href}>{b.message}</GuidanceLink>:b.message}</div>;
   }):issue?<span>{issue}</span>:<span className="model-stock-ok">{screening?'初筛通过':'符合条件'}</span>}</td>
   <td><GuidanceLink href={target(car,priceId,'schedule',startDate)}>档期</GuidanceLink>　<GuidanceLink href={target(car,priceId,'supply',startDate)}>管理车源</GuidanceLink></td>
  </tr>;
@@ -78,14 +80,14 @@ export function ModelStock({priceId,offerVersionId,references=[],refreshVersion,
     <strong>匹配 {data.total} 台</strong>{data.total>20?'本页':''}
     <span>{offer?.status==='DRAFT'?'已勾选':'已关联'} {data.items.filter(c=>c.associated).length} 台</span>
     <span className={fixedDate?undefined:'model-stock-ok'}>{fixedDate?'初筛通过':'符合条件'} {data.items.filter(c=>!c.blockers.length&&(!fixedDate||!intakeIssue(c,automatic))).length} 台</span>
-    <span>核对至 {data.throughDate}（含）</span>
+    <span>{coverageRange(data)}</span>
    </div>
    {data.items.length?<div className="model-stock-table"><table>
     <thead><tr><th>实车 / 商品</th><th>合作方 / 供车状态</th><th>供车条件</th><th>操作</th></tr></thead>
     <tbody>{data.items.map(c=><StockResult screening={!!fixedDate} startDate={data.startDate} automatic={automatic} key={c.vehicleId} car={c} priceId={priceId}/>)}</tbody>
    </table></div>:<p>没有匹配此定价范围的实车。</p>}
    {data.total>20||page>1?<Pager page={page} total={data.total} locked={false} change={setPage}/>:null}
-   <p className="model-stock-note">{fixedDate&&'明细为初筛结果，申请以小程序实时核验为准。'}按所选日期起 30 天核对车况、授权、保险和档期。{offer?.status==='DRAFT'?'发布时自动关联符合条件的已勾选实车，核对不锁车。':automatic?'已关联数按发布清单统计。新增合格实车按车型匹配，确认首车时再锁定。':'关联关系按商品版本显示，核对不锁车。'}{!data.offerVersionId?'请先配置主驾商品的年款和车况范围。':''}</p>
+   <p className="model-stock-note">{fixedDate&&'明细为初筛结果，申请以小程序实时核验为准。'}核对首月连续 30 天的授权、保险及档期。今天从核验时刻起算，交车时按实际交付时间复核。{offer?.status==='DRAFT'?'发布时自动关联符合条件的已勾选实车，核对不锁车。':automatic?'已关联数按发布清单统计。新增合格实车按车型匹配，确认首车时再锁定。':'关联关系按商品版本显示，核对不锁车。'}{!data.offerVersionId?'请先配置主驾商品的年款和车况范围。':''}</p>
   </>}
  </section>;
 }

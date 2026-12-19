@@ -180,3 +180,24 @@ test('主驾直订须知 • 版本号相同而标题或摘要变更时清除选
   assert.match(p.data.error,/须知/);
  }
 });
+
+test('客户端核对北京时间半开区间，拒绝缩短一秒、错日和含内部资料的错误信息',async()=>{
+ const coverageWindow={startsAt:'2099-01-02T14:55:00.000Z',endsAt:'2099-02-01T14:55:00.000Z'};
+ const read=data=>setup(r=>ok(r,data)).api.mainCarVehicles(offer,3,view.requestedStartDate);
+ const prepared={...view,coverageWindow,transactionsEnabled:false};
+ const result=await read(prepared);
+ assert.equal(result.canSubmit,true);assert.equal(result.transactionsEnabled,false);
+ assert.equal(result.coveragePeriod,'2099-01-02 22:55:00 至 2099-02-01 22:55:00');
+ for(const bad of [
+  {startsAt:coverageWindow.startsAt,endsAt:'2099-02-01T14:54:59.000Z'},
+  {startsAt:'2099-01-02T16:00:00.000Z',endsAt:'2099-02-01T16:00:00.000Z'},
+  {startsAt:'invalid',endsAt:'invalid'}])
+  await assert.rejects(read({...prepared,coverageWindow:bad}),{code:'ORDER_DATA'});
+ const blocked=await read({...prepared,canSubmit:false,items:[],blockers:['本车的保险披露资料尚未齐备。','内部保单 SCENARIO-0001 VIN']});
+ assert.ok(blocked.blockers.includes('本车的保险披露资料尚未齐备。'));
+ assert.doesNotMatch(blocked.blockers.join(''),/SCENARIO|VIN|保单|档期/);
+ const wxml=fs.readFileSync(path.join(__dirname,'../src/pages/direct/confirm/index.wxml'),'utf8');
+ assert.match(wxml,/terms\.coveragePeriod/);assert.match(wxml,/签约.*暂未开放/);
+ assert.match(wxml,/开放后才能审核通过并发起签约/);
+ assert.doesNotMatch(wxml,/更换期望起租日，再查该车型档期/);
+});

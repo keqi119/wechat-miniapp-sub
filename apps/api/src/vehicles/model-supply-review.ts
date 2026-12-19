@@ -10,7 +10,7 @@ import {drawSalesVersions} from '../luxury-blindbox/sales-version';
 import {readPublishedBlindBoxPackage} from '../luxury-blindbox/package-service';
 import {readSceneOccupancy} from '../luxury-scenarios/inventory';
 import {readLuxuryAgreementSnapshot} from '../partners/simple-agreements';
-import {customerInsuredVersions} from '../insurance/delivery-coverage';
+import {inspectCustomerCoverage} from '../insurance/delivery-coverage';
 import type {PublicationReadiness} from './publish-readiness';
 import {ensure} from '../common/errors';
 
@@ -83,14 +83,16 @@ export async function reviewSharedSupply(tx:Tx,ready:PublicationReadiness){
   model?.modelYear?readSharedModels(tx,{id,modelDefinitionId:model.id,year:model.modelYear}):[],
   readSceneOccupancy(tx,[id],instant,end),
   readLuxuryAgreementSnapshot(tx,id,{startsAt:instant,endsAt:end}),
-  customerInsuredVersions(tx,id,instant,end),
+  inspectCustomerCoverage(tx,id,instant,end,instant),
  ]);
  if(!matched.length)blockers.push('未匹配可供车的主驾定价或抽卡套餐，请核对车型年款、产品版本及停供设置');
- if(car.reservedOrderId||car.holdId||car.assignments.length||occupancy.some(x=>x.start<end&&x.end>instant))
-  blockers.push('车辆正被占用、预约或维修');
- if(!insurance)blockers.push('保险或披露材料不完整');
+ const overlap=occupancy.filter(x=>x.start<end&&x.end>instant);
+ if(car.reservedOrderId||car.holdId||car.assignments.length||overlap.some(x=>!x.maintenance))blockers.push('车辆正被占用或预留');
+ if(overlap.some(x=>x.maintenance))blockers.push('车辆有维修或保养安排');
+ // Sharing tests the instant only. A first-month start separately checks 720 h.
+ for(const issue of insurance.issues)blockers.push(issue.message.split('，')[0]);
  const owner=agreement?await tx.vehicleOwner.findUnique({where:{id:agreement.ownerId},select:{name:true}}):null;
  if(!owner?.name)blockers.push('未确认有效的合作及供车授权');
- const hash=canonicalHash({id,car,day:ready.publicationDate,matched,insurance,agreement,owner,blockers});
+ const hash=canonicalHash({id,car,day:ready.publicationDate,matched,insurance:insurance.policyVersionIds,agreement,owner,blockers});
  return {allowed:!blockers.length,hash,blockers,sources:matched.map(({line,label,version})=>({line,label,version}))};
 }

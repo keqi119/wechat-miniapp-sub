@@ -1,4 +1,4 @@
-const {sceneTransport}=require('./maincar');
+const {sceneTransport,customerReason}=require('./maincar');
 const {catalogCoverUrl}=require('./luxury-media');
 const root='/customer/luxury/maincar-orders';
 const orderId=id=>typeof id==='string'&&/^MC\d{8}[A-F0-9]{16}$/.test(id);
@@ -11,6 +11,17 @@ function check(value,message='订单信息已更新，请重新核对。'){
 }
 function validateFees(f){
  check(f&&amount(f.monthlyFen)&&f.monthlyFen>0&&amount(f.depositFen)&&f.monthlyFen+f.depositFen===f.totalFen&&f.totalFen<=2147483647);
+}
+function coveragePeriod(day,range){
+ // Older offers only provide nominal service dates. Never convert those
+ // calendar labels to an invented handover time.
+ if(range===undefined)return '';
+ const start=Date.parse(range?.startsAt),end=Date.parse(range?.endsAt);
+ check(Number.isFinite(start)&&Number.isFinite(end)&&end-start===30*86400000&&
+  [range.startsAt,range.endsAt].every(v=>typeof v==='string'&&/(?:Z|[+-]\d\d:\d\d)$/.test(v)));
+ const local=ms=>new Date(ms+8*3600000).toISOString().slice(0,19).replace('T',' ');
+ check(local(start).slice(0,10)===day);
+ return local(start)+' 至 '+local(end);
 }
 function validateView(offer,months,day,data){
  check(data&&validDay(day)&&data.requestedStartDate===day&&data.subscriptionMonths===months&&[3,6,12].includes(months));
@@ -49,7 +60,10 @@ function createMainCarOrdersApi(config,request,platform){
   const q=Object.keys(params).map(k=>k+'='+encodeURIComponent(params[k])).join('&');
   const data=await call('GET',root+'/vehicles?'+q);
   validateView(offer,months,day,data);
-  return {...data,items:data.items.map(v=>{check(checksum(v.selectionHash)&&v.availableDate===day&&checksum(v.sharing?.lessorHash)&&checksum(v.sharing?.noticeHash));return vehicle(v);})};
+  check(data.transactionsEnabled===undefined||typeof data.transactionsEnabled==='boolean');
+  const blockers=[...new Set(data.blockers.map(message=>customerReason(message)))];
+  if(!data.canSubmit&&!blockers.length)blockers.push('车辆交付条件待核实。');
+  return {...data,coveragePeriod:coveragePeriod(day,data.coverageWindow),blockers,items:data.items.map(v=>{check(checksum(v.selectionHash)&&v.availableDate===day&&checksum(v.sharing?.lessorHash)&&checksum(v.sharing?.noticeHash));return vehicle(v);})};
  }
  const pendingMainCarOrder=()=>io.journal().commands.place||null;
  async function exclusive(name,action){

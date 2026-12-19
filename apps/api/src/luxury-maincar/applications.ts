@@ -30,7 +30,8 @@ export async function submitMainCarRequest(tx:any,scope:CustomerBusinessScope,ra
  return archiveCommand(tx,{id:customerId,role:'CUSTOMER'},'maincar-requests:'+appId,'SUBMIT',input,async()=>{
   if(await tx.mainCarOrderSettings.findUnique({where:{id:'MAINCAR'},select:{id:true}}))
     ensure(false,409,'MAINCAR_ORDER_REQUIRED','主驾订阅已升级，请在确认订阅页选择车辆后提交订单');
-  ensure(input.requestedStartDate>=shanghaiDay(new Date()),400,'INVALID_START_DATE','申请起租日须为今日或未来日期');
+  const now=new Date();
+  ensure(input.requestedStartDate>=shanghaiDay(now),400,'INVALID_START_DATE','申请起租日须为今日或未来日期');
   const offer=await tx.mainCarOfferVersion.findUnique({where:{id:input.offerVersionId}});
   ensure(offer&&(await visibleMainCarVersions(tx)).includes(offer.id),409,'MAINCAR_OFFER_UNAVAILABLE','商品已下架或更新，请重新选择');
   const base=assertMainCarSnapshot(offer.snapshot);
@@ -45,7 +46,7 @@ export async function submitMainCarRequest(tx:any,scope:CustomerBusinessScope,ra
   ensure(segmented?Number.isInteger(months)&&months!>=1&&months!<=snapshot.months:input.requestedMonths===undefined||input.requestedMonths===3,400,'MAINCAR_SEGMENT_MONTHS_REQUIRED','请选择本次启用的完整服务月数');
   // Initial requests only. The server rechecks the entire delivery window here
   // and again with the selected VIN locked. No caller-provided exemption flag.
-  ensure(await offerAvailable(tx,offer,input.requestedStartDate,input.billingPolicy?1:months,true),409,'MAINCAR_OFFER_UNAVAILABLE','所选日期暂无符合条件的可用档期或交付安排，请选择其他日期。');
+  ensure(await offerAvailable(tx,offer,input.requestedStartDate,input.billingPolicy?1:months,true,undefined,now),409,'MAINCAR_OFFER_UNAVAILABLE','所选日期暂无符合条件的可用档期或交付安排，请选择其他日期。');
   ensure(!await tx.mainCarRequest.count({where:{customerId,status:{in:activeRequestStates}}}),409,'ACTIVE_APPLICATION','已有进行中的主驾申请');
   await noActiveApplication(tx,customerId);
   await requireCurrentConsents(tx,customerId,['terms','privacy']);
@@ -85,7 +86,7 @@ export async function cancelMainCarRequest(tx:any,scope:CustomerBusinessScope,id
   return requestDto(tx,updated);
  });
 }
-export async function confirmMainCarVehicle(tx:any,actor:StaffActor,id:string,raw:unknown):Promise<MainCarRequestDto>{
+export async function confirmMainCarVehicle(tx:any,actor:StaffActor,id:string,raw:unknown,clock?:Date):Promise<MainCarRequestDto>{
  const input=confirmInput.parse(raw);
  await requireCurrentStaff(tx,actor,'luxury',true);
  const row=await lockRequest(tx,id);
@@ -98,11 +99,12 @@ export async function confirmMainCarVehicle(tx:any,actor:StaffActor,id:string,ra
   await tx.$queryRaw`SELECT id FROM "Customer" WHERE id=${row.customerId} FOR UPDATE`;
   await noActiveApplication(tx,row.customerId);
   await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id=${input.vehicleId} FOR UPDATE`;
-  ensure(row.requestedStartDate>=shanghaiDay(new Date()),409,'INVALID_START_DATE','申请起租日已过，请重新核对起租安排');
+  const now=clock??new Date();
+  ensure(row.requestedStartDate>=shanghaiDay(now),409,'INVALID_START_DATE','申请起租日已过，请重新核对起租安排');
   ensure((snapshot.stockMode==='MODEL')===('stockHash' in input),409,'MAINCAR_SELECTION_REQUIRED','请按签约商品的车源范围重新选择');
-  if('stockHash' in input)await bindMatchedPlan(tx,actor,row,snapshot,input);
+  if('stockHash' in input)await bindMatchedPlan(tx,actor,row,snapshot,input,now);
   const chosen='subscriptionPlanId' in input?input:undefined;
-  const {plan,vehicle,sourceHash}=await eligibleMainCarStock(tx,snapshot,input.vehicleId,row.requestedStartDate,chosen,snapshot.billingPolicy?1:row.requestedMonths??undefined);
+  const {plan,vehicle,sourceHash}=await eligibleMainCarStock(tx,snapshot,input.vehicleId,row.requestedStartDate,chosen,snapshot.billingPolicy?1:row.requestedMonths??undefined,now);
   await requireRequestConsents(tx,row.customerId,row.consents);
   const profile=applicationProfile(await captureCustomerProfileSnapshot(tx,row.customerId,'APPLICATION_SUBMISSION'),null);
   const application=await tx.application.create({data:{businessKind:'LUXURY_MAINCAR',originAppId:row.originAppId,customerId:row.customerId,vehicleId:vehicle.id,subscriptionPlanId:plan.id,profile,consents:row.consents,status:'IN_REVIEW',mainCarSnapshot:snapshot,...(isSegmentedMainCar(snapshot)?{mainCarRequestedMonths:row.requestedMonths}:{}),idempotencyKey:'maincar:'+id,requestHash:hash({requestId:id,snapshotHash:snapshot.snapshotHash,vehicleId:vehicle.id,sourceHash,...(isSegmentedMainCar(snapshot)?{requestedMonths:row.requestedMonths}:{})})}});

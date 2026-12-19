@@ -28,7 +28,7 @@
     <block wx:if="{{entry.firstUseDateCheck}}">
       <button wx:if="{{dateStatus === 'changed'}}" class="inline-link" bindtap="reload">方案已更新，请重新核对<text>刷新 ›</text></button>
       <button wx:elif="{{dateStatus === 'error' || dateStatus === 'unavailable'}}" class="inline-link" bindtap="checkDate">
-        {{dateStatus === 'error' ? '暂时无法核对档期' : '这天起租暂无合适档期，可换一天'}}<text>重查档期 ›</text>
+        {{dateStatus === 'error' ? '暂时无法核对交付条件' : '所选日期未通过车源核验，请重新查询或联系运营'}}<text>重新核对 ›</text>
       </button>
       <view wx:else class="date-check">{{dateStatus === 'checking' ? '正在核对首月档期…' : dateStatus === 'available' ? '首月有可用车源，提交时将再次核对。' : '选择日期后核对首月档期。'}}</view>
     </block>

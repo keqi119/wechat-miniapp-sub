@@ -9,7 +9,7 @@ let browser:Browser,output:{fileName:string;code?:string;source?:string;isEntry?
 const version={id:'v1',productId:'p1',version:1,revision:1,name:'合成主驾产品',status:'PUBLISHED',businessKind:'LUXURY_MAINCAR',configurationVersion:1,publishedBy:'reviewer',publishedAt:'2026-11-26',monthlyFeeAmount:2450000,excessMileagePriceAmount:725,energyDescription:'能源费用据实自理',conditions:'合成适用条件',vehicleIds:[],modelDefinitionIds:['m1'],scarceVehicle:undefined as boolean|undefined};
 const offer={id:'o1',offerId:'offer1',version:1,revision:1,title:'合成主驾商品',status:'DRAFT',description:'合成资料',category:'BUSINESS',yearMin:2026,yearMax:2026,conditionStandard:'合成车况',productVersionId:'v1',modelDefinitionIds:['m1'],vehicleIds:['c1'],policyDraft:{conditionLimits:{allowFireDamage:false,allowFloodDamage:false,allowStructuralDamage:false},specialRestrictions:'无',sceneModelDefinitionIds:[] as string[]}};
 before(async()=>{
- const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {api} from '/src/core';import {LuxuryDocumentLibrary} from '/src/luxury/document-library';import {ProductCatalog} from '/src/luxury/product-catalog';import {LuxuryProductWorkbench} from '/src/luxury/products';import '/src/style.css';import '/src/domain-ui.css';import '/src/ninda-brand.css';api.setSession({user:{id:'staff',username:'synthetic',role:'OPERATIONS',permissions:sessionStorage.getItem('scope-permissions')?JSON.parse(sessionStorage.getItem('scope-permissions')):sessionStorage.getItem('mock-read-only')?['luxury.read','legal-documents.read']:['*']},csrfToken:'mock'});const key=location.hash.slice(1).split('?')[0];createRoot(document.getElementById('root')).render(<main style={{padding:20}}>{key==='legal-documents'?<LuxuryDocumentLibrary productType='LUXURY_SUBSCRIPTION' writable refresh={()=>{}}/>:key.endsWith('-catalog')?<ProductCatalog draw={key==='luxury-draw-catalog'}/>:<LuxuryProductWorkbench center={location.hash.includes('center=1')}/>}</main>);`;
+ const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {api} from '/src/core';import {LuxuryDocumentLibrary} from '/src/luxury/document-library';import {ProductCatalog} from '/src/luxury/product-catalog';import {LuxuryInventoryPage} from '/src/luxury/inventory';import {LuxuryProductWorkbench} from '/src/luxury/products';import '/src/style.css';import '/src/domain-ui.css';import '/src/ninda-brand.css';api.setSession({user:{id:'staff',username:'synthetic',role:'OPERATIONS',permissions:sessionStorage.getItem('scope-permissions')?JSON.parse(sessionStorage.getItem('scope-permissions')):sessionStorage.getItem('mock-read-only')?['luxury.read','legal-documents.read']:['*']},csrfToken:'mock'});const key=location.hash.slice(1).split('?')[0];createRoot(document.getElementById('root')).render(<main style={{padding:20}}>{key==='legal-documents'?<LuxuryDocumentLibrary productType='LUXURY_SUBSCRIPTION' writable refresh={()=>{}}/>:key==='luxury-inventory'?<LuxuryInventoryPage/>:key.endsWith('-catalog')?<ProductCatalog draw={key==='luxury-draw-catalog'}/>:<LuxuryProductWorkbench center={location.hash.includes('center=1')}/>}</main>);`;
  const result=await build({configFile:false,root:fileURLToPath(new URL('..',import.meta.url)),logLevel:'silent',define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api')},plugins:[{name:'luxury-framework-test',resolveId:id=>id==='virtual:framework.tsx'?id:undefined,load:id=>id==='virtual:framework.tsx'?entry:undefined}],build:{write:false,minify:false,rolldownOptions:{input:'virtual:framework.tsx'}}});
  output=((Array.isArray(result)?result[0]:result) as {output:typeof output}).output;
  browser=await chromium.launch({headless:true}).catch((error:Error)=>{if(!error.message.includes("Executable doesn't exist"))throw error;return chromium.launch({channel:'chrome',headless:true});});
@@ -272,10 +272,14 @@ test('direct intake verifies live checkout documents, original figures and actua
       calls.push(months);
       const fee=current.termMonthlyFees[months],deposit=current.termDepositAmounts[months];
       return route.fulfill({json:{offerVersionId:current.id,offerSnapshotHash:current.snapshotHash,
-        subscriptionMonths:months,requestedStartDate:p.get('requestedStartDate'),availableCount:mode==='busy'?0:1,
+        subscriptionMonths:months,requestedStartDate:p.get('requestedStartDate'),availableCount:['busy','gap'].includes(mode)?0:1,
+        ...(mode==='gap'?{stockReview:{checked:1,free:1,currentValid:1,maintenance:0,occupied:0,issues:[
+         {code:'INSURANCE_COMMERCIAL_GAP',message:'商业险保障缺口，2027-01-18 22:55:00 至 2027-01-18 22:55:01（北京时间，截止时刻不含）'},
+         {code:'INSURANCE_COMPULSORY_TRAFFIC_DISCLOSURE',message:'交强险缺少可向客户披露的单车附件'}]},gateIssues:[],transactionsEnabled:false}:
+         mode==='good'?{stockReview:{checked:1,free:1,currentValid:1,maintenance:0,occupied:0,issues:[]},gateIssues:[],transactionsEnabled:false}:{}),
         noticeVersion:2,noticeReady:true,noticeBound:mode!=='notice',creditReady:true,contractReady:true,sourceReady:true,
         fees:{monthlyFen:fee,depositFen:deposit,totalFen:fee+deposit+(mode==='stale'?1:0)},
-        canSubmit:!['busy','notice'].includes(mode),blockers:mode==='notice'?['订阅须知和预留规则正在更新']:mode==='busy'?['所选日期暂无合格车源']:[]}});
+        canSubmit:!['busy','notice','gap'].includes(mode),blockers:mode==='gap'?['保险未连续覆盖首月']:mode==='notice'?['订阅须知和预留规则正在更新']:mode==='busy'?['所选日期暂无合格车源']:[]}});
     });
     const table=page.getByRole('table',{name:'主驾商品列表'});
     await table.getByRole('button',{name:'核对下单'}).click();
@@ -283,6 +287,7 @@ test('direct intake verifies live checkout documents, original figures and actua
     await expect(panel).toContainText('有 1 台可选');
     await expect(panel).toContainText('可提交订单');
     await expect(panel).toContainText('签约未开放');
+    await expect(panel).toContainText('车辆空闲 · 当前保险有效');
     await expect(panel).not.toContainText('申请不锁车');
     await panel.getByLabel('订阅周期').selectOption('6');
     await expect(panel).toContainText('107,997.00');
@@ -293,10 +298,16 @@ test('direct intake verifies live checkout documents, original figures and actua
     await page.setViewportSize({width:390,height:844});
     assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await panel.screenshot({path:'.artifacts/center/direct-check-compact.png',animations:'disabled'});
-    for(const [state,expected] of [['busy','所选日期暂无合格车源'],['notice','预留时限未绑定'],['stale','暂时无法核对']]){
+    for(const [state,expected] of [['busy','所选日期暂无合格车源'],['gap','商业险保障缺口'],['notice','预留时限未绑定'],['stale','暂时无法核对']]){
       mode=state;
       await panel.getByRole('button',{name:'重新核对'}).click();
       await expect(panel).toContainText(expected);
+      if(state==='gap'){
+        for(const value of ['车辆空闲','当前保险有效','22:55:01','交强险缺少可向客户披露的单车附件','签约未开放'])await expect(panel).toContainText(value);
+        await expect(panel).not.toContainText('档期冲突');
+        await expect.poll(()=>panel.evaluate(p=>p.scrollWidth<=p.clientWidth+1)).toBeTruthy();
+        await panel.screenshot({path:'.artifacts/center/stock-gap.png',animations:'disabled'});
+      }
       await expect(panel).not.toContainText('可提交订单');
     }
   }finally{await page.close();}
@@ -351,10 +362,10 @@ test('intake checks the customer date while preserving the sale, pricing and ord
   });
   const table=page.getByRole('table',{name:'主驾商品列表'});
   await expect(table).toContainText('2018 款');
-  await expect(table).toContainText('今日档期');assert.equal(calls.length,0);
+  await expect(table).toContainText('车源条件未核实');await expect(table).not.toContainText('今日档期');assert.equal(calls.length,0);
   await table.getByRole('button',{name:'核对申请'}).click();
   const panel=page.getByRole('region',{name:'主驾申请核对'});
-  await expect(panel).toContainText('当日暂无合格档期');
+  await expect(panel).toContainText('所选日期未通过车源核验');
   await expect(panel).toContainText('须知第 2 版');await expect(panel).toContainText('新交易未开放');
   await expect(panel).not.toContainText('保险');
   await panel.getByRole('button',{name:'查看车源明细'}).click();
@@ -369,7 +380,7 @@ test('intake checks the customer date while preserving the sale, pricing and ord
   await expect(panel).toContainText('当日可提交申请');
   await expect(panel).not.toContainText('有预约、占用或维修');
   await expect(panel).toContainText('新交易未开放');
-  await expect(table).toContainText('今日档期');
+  await expect(table).toContainText('车源条件未核实');await expect(table).not.toContainText('今日档期');
   for(const width of [1440,1050,768,390]){
    await page.setViewportSize({width,height:850});
    assert.equal(await panel.evaluate(e=>e.scrollWidth>e.clientWidth+1),false);
@@ -2268,5 +2279,103 @@ test('R8 主驾直订 • 旧版仍启用时分别核对六份及单份下单须
   await page.getByRole('button',{name:'仅登记下单须知草稿'}).click();
   await expect(group).toContainText('已登记主驾下单须知');
   assert.deepEqual(docPosts,['/api/admin/luxury/maincar/r8/document-drafts','/api/admin/luxury/application-notices/maincar-order-draft'].map(path=>({path,keys:['idempotencyKey']})));
+ }finally{await page.close();}
+});
+test('inventory day checks its own first month and drops stale or failed results without granting more access',async()=>{
+ const day=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+ const startsAt=day+'T22:55:00+08:00',endsAt=new Date(Date.parse(startsAt)+30*86400000).toISOString();
+ const car={vehicleId:'gt',title:'合成欧陆 GT',plateNumber:null,modelDefinitionId:'m1',intervals:[]};
+ const gap={code:'COMMERCIAL_GAP',target:'insurance',message:'商业险保障缺口，明日 22:55:00 至 22:55:01（北京时间）'};
+ const page=await fixture('#luxury-product-workbench?center=1');
+ let mode='gap',calls=0;
+ try{
+  await page.route('**/api/admin/luxury/blind-box/rotation-tasks',r=>r.fulfill({json:{items:[]}}));
+  await page.route('**/api/admin/luxury/inventory?**',r=>r.fulfill({json:{year:Number(day.slice(0,4)),asOf:startsAt,vehicles:[car],pendingBookings:[],bookingEnabled:false}}));
+  await page.route('**/api/admin/luxury/inventory/vehicles/gt/first-month?**',r=>{
+   calls++;
+   assert.equal(new URL(r.request().url()).searchParams.get('startDate'),day);
+   assert.equal(r.request().method(),'GET');
+   if(mode==='error')return r.fulfill({status:503,json:{error:{message:'synthetic failure'}}});
+   return r.fulfill({json:{...car,startDate:mode==='stale'?'2000-01-01':day,startsAt,endsAt,currentValid:true,
+    occupancy:mode==='repair'?'MAINTENANCE':'FREE',blockers:mode==='repair'?[{code:'MAINTENANCE',message:'车辆检修'}]:[gap]}});
+  });
+  await page.goto('https://luxury-framework.test/#luxury-inventory?startDate='+day);
+  await page.reload();
+  const open=page.getByRole('button',{name:/合成欧陆 GT.*空闲/});
+  await open.click();
+  const panel=page.getByRole('region',{name:'主驾首月核验'});
+  for(const term of ['车辆空闲','当前保险有效','商业险保障缺口','22:55:01','截止时刻不含'])await expect(panel).toContainText(term);
+  await expect(panel.getByRole('link',{name:'核对保险与披露附件'})).toHaveAttribute('href',/record=gt.*insurance/);
+  assert.ok(await panel.evaluate(p=>p.scrollWidth<=p.clientWidth+1));
+  await panel.screenshot({path:'.artifacts/center/inventory-month.png',animations:'disabled'});
+  for(const value of ['error','repair','stale']){
+   mode=value;
+   await panel.getByRole('button',{name:'重新核对'}).click();
+   await expect(panel).toContainText(mode==='repair'?'维修或保养':'未核实');
+   await expect(panel).not.toContainText('商业险保障缺口');
+   await expect(panel).not.toContainText('车辆空闲');
+  }
+  assert.equal(calls,4);
+  await page.evaluate(()=>sessionStorage.setItem('scope-permissions',JSON.stringify(['luxury.read','vehicles.read','goods.read'])));
+  await page.reload();await open.click();
+  await expect(page.getByRole('link',{name:'查看车辆档案'})).toBeVisible();
+  await expect(panel).toHaveCount(0);assert.equal(calls,4);
+ }finally{await page.close();}
+});
+test('direct intake still diagnoses a free vehicle and all independent stops when its price is suspended',async()=>{
+ const source={code:'MAINCAR_ORDER_SOURCE',message:'车型方案已变化，请稍后重新选择。'};
+ const offer={...intakeOffer,canApply:false,checkoutMode:'MAINCAR_ORDER_V1',documentRelease:'R8',
+  applicationCheck:{...testGate,sourceReady:false},firstUseDateCheck:undefined,
+  checkoutReadiness:{ready:false,blockers:[source]}};
+ const page=await fixture('#luxury-maincar-catalog',undefined,{offers:[offer],versions:[{...intakePrice,status:'SUSPENDED'}]});
+ try{
+  await page.route('**/api/public/legal/luxury-application',r=>r.fulfill({json:sampleNotice}));
+  await page.route('**/api/public/luxury/maincar-offers/o1',r=>r.fulfill({json:offer}));
+  await page.route('**/api/admin/luxury/maincar-orders/vehicle-check?**',r=>{
+   const p=new URL(r.request().url()).searchParams;
+   assert.equal(r.request().method(),'GET');
+   return r.fulfill({json:{offerVersionId:offer.id,offerSnapshotHash:offer.snapshotHash,requestedStartDate:p.get('requestedStartDate'),
+    subscriptionMonths:3,fees:{monthlyFen:3899900,depositFen:7799800,totalFen:11699700},
+    stockReview:{checked:1,free:1,currentValid:1,maintenance:0,occupied:0,issues:[
+      {code:'INSURANCE_COMMERCIAL_DISCLOSURE',message:'商业险缺少可向客户披露的单车附件'}]},
+    gateIssues:[source],sourceReady:false,noticeReady:true,noticeBound:true,creditReady:true,contractReady:true,
+    transactionsEnabled:false,noticeVersion:2,canSubmit:false,blockers:[source.message],availableCount:0}});
+  });
+  await page.getByRole('table',{name:'主驾商品列表'}).getByRole('button',{name:'核对下单'}).click();
+  const panel=page.getByRole('region',{name:'主驾下单核对'});
+  await expect(panel).toContainText('商业险缺少可向客户披露的单车附件');
+  for(const term of ['车辆空闲','当前保险有效','定价已停用','签约未开放'])await expect(panel).toContainText(term);
+  await expect(panel.getByRole('link',{name:'核对产品版本'})).toBeVisible();
+  await expect(panel).not.toContainText(/无合格车源|档期冲突|可提交订单/);
+  await panel.screenshot({path:'.artifacts/center/independent-stops.png',animations:'disabled'});
+ }finally{await page.close();}
+});
+test('future inventory allows checking a known local handover second without changing a reservation',async()=>{
+ const day=new Date(Date.now()+32*3600000).toISOString().slice(0,10);
+ const page=await fixture('#luxury-product-workbench?center=1');
+ const calls:string[]=[];
+ try{
+  await page.route('**/api/admin/luxury/blind-box/rotation-tasks',r=>r.fulfill({json:{items:[]}}));
+  await page.route('**/api/admin/luxury/inventory?**',r=>r.fulfill({json:{year:Number(day.slice(0,4)),asOf:new Date().toISOString(),vehicles:[
+   {vehicleId:'gt',title:'合成欧陆 GT',plateNumber:null,modelDefinitionId:'m1',intervals:[]}],pendingBookings:[],bookingEnabled:false}}));
+  await page.route('**/api/admin/luxury/inventory/vehicles/gt/first-month?**',r=>{
+   const p=new URL(r.request().url()).searchParams;
+   assert.equal(p.get('startDate'),day);assert.equal(r.request().method(),'GET');
+   const time=p.get('deliveryTime')||'00:00:00';
+   const startsAt=day+'T'+time+'+08:00',endsAt=new Date(Date.parse(startsAt)+30*86400000).toISOString();
+   calls.push(time);
+   return r.fulfill({json:{vehicleId:'gt',startDate:day,startsAt,endsAt,currentValid:true,occupancy:'FREE',blockers:[]}});
+  });
+  await page.goto('https://luxury-framework.test/#luxury-inventory?startDate='+day);await page.reload();
+  await page.getByRole('button',{name:/合成欧陆 GT.*空闲/}).click();
+  const panel=page.getByRole('region',{name:'主驾首月核验'});
+  await expect(panel).toContainText(day+' 00:00:00');
+  await panel.getByLabel('约定交付时间').fill('13:05:26');
+  await panel.getByRole('button',{name:'按约定时间核对'}).click();
+  await expect(panel).toContainText(day+' 13:05:26');
+  await panel.screenshot({path:'.artifacts/center/inventory-time.png',animations:'disabled'});
+  await panel.getByRole('button',{name:'按日期核对'}).click();
+  await expect(panel).toContainText(day+' 00:00:00');
+  assert.deepEqual(calls,['00:00:00','13:05:26','00:00:00']);
  }finally{await page.close();}
 });

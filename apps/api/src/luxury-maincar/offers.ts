@@ -19,6 +19,8 @@ import {requirePublicationReady,type PublicationReview} from '../vehicles/publis
 import {draftInput,publishInput,firstUseQuery,offerQuery,sceneScopeInput,policyDraft} from './types';
 import {releaseBase} from './release-base';
 import {buildMainCarSnapshot,assertMainCarSnapshot,isSegmentedMainCar,sceneModelsFromIds} from './policy';
+import {stockSummary,type StockReview,type SupplyIssue} from './stock-diagnosis';
+import {initialDeliveryAvailable,reviewRejectedVehicles,supplyWindow,type CoverageProof} from './model-supply';
 import {eligibleMainCarStock} from './holds';
 import {availableModelChoices} from './matched-allocation';
 import {mainCarCatalogState,visibleMainCarVersions} from './catalog-settings';
@@ -96,10 +98,22 @@ export async function offerPriceIsCurrent(tx:any,row:{productVersionId:string}){
 }
 // Source eligibility and availability on one date are separate. A blocked day
 // must not conceal another date, nor may a disabled price open date selection.
-export async function assessMainCarOffer(tx:any,row:any,startDay=shanghaiDay(new Date()),requestedMonths?:number,reportTemplateBlockers=false,availableVehicleIds?:string[],proof?:import('./model-supply').CoverageProof){
- const inactive={available:false,sourceReady:false};
- if(row.status!=='PUBLISHED')return inactive;
- if(await tx.mainCarOfferVersion.count({where:{offerId:row.offerId,version:{gt:row.version},status:'PUBLISHED'}}))return inactive;
+function stockFailure(error:unknown):SupplyIssue{
+ const value=error instanceof HttpException?(error.getResponse() as any)?.error:null;
+ const code=typeof value?.code==='string'?value.code:'UNVERIFIED';
+ const message=typeof value?.message==='string'?value.message:'车源条件未核实';
+ const target=/AUTHORITY|PARTNER|OWNER|LESSOR|COOPERATION|AGREEMENT/.test(code)?'documents':
+  /POLICY|TEMPLATE|R4|DOCUMENT/.test(code)?'rules':/PLAN|LISTING|STOCK/.test(code)?'supply':'product';
+ return {code,message,target};
+}
+export async function assessMainCarOffer(tx:any,row:any,startDay?:string,requestedMonths?:number,reportTemplateBlockers=false,
+ availableVehicleIds?:string[],proof?:CoverageProof,now=new Date(),staffReview=false){
+ const day=startDay??shanghaiDay(now);
+ const findings:StockReview=new Map(),extra:SupplyIssue[]=[];
+ const result=(available:boolean,sourceReady:boolean)=>({available,sourceReady,
+  stockReview:stockSummary([...findings.values()],extra)});
+ if(row.status!=='PUBLISHED')return result(false,false);
+ if(await tx.mainCarOfferVersion.count({where:{offerId:row.offerId,version:{gt:row.version},status:'PUBLISHED'}}))return result(false,false);
  let snapshot;
  try{
   snapshot=await checkOfferSources(tx,row,true);
@@ -108,38 +122,60 @@ export async function assessMainCarOffer(tx:any,row:any,startDay=shanghaiDay(new
    const code=(error.getResponse() as any)?.error?.code;
    if(['MAINCAR_TEMPLATE_REQUIRED','MAINCAR_TEMPLATE_INVALID','SCENE_TEMPLATE_REQUIRED'].includes(code))throw error;
   }
-  if(businessBlock(error))return inactive;
-  throw error;
+  if(!businessBlock(error))throw error;
+  extra.push(stockFailure(error));
+  // A pricing or document stop does not tell staff whether the actual cars
+  // are free or insured. Only diagnose a validated, frozen catalog scope.
+  const scope=staffReview?catalogSnapshot(row):null;
+  if(scope){
+   const ids=scope.stockMode==='MODEL'
+    ?(await tx.vehicle.findMany({where:{modelDefinitionId:{in:scope.modelDefinitionIds},virtualAcceptanceScopeId:null},select:{id:true}})).map((v:{id:string})=>v.id)
+    :scope.vehicleIds;
+   await reviewRejectedVehicles(tx,scope,ids,supplyWindow(day,now),now,findings);
+  }
+  return result(false,false);
  }
  try{
   if(snapshot.stockMode==='MODEL'){
-   const choices=await availableModelChoices(tx,snapshot,startDay,undefined,proof);
+   const choices=await availableModelChoices(tx,snapshot,day,undefined,proof,now,findings);
    availableVehicleIds?.push(...choices.map(car=>car.vehicleId));
-   return {available:choices.length>0,sourceReady:true};
+   return result(choices.length>0,true);
   }
   const months=requestedMonths??(snapshot.termMonthlyFees?1:undefined);
-  const matches=availableVehicleIds??[];
+  const matches=availableVehicleIds??[],failed=new Map<string,SupplyIssue>();
   for(const id of snapshot.vehicleIds){
    try{
-    await eligibleMainCarStock(tx,snapshot,id,startDay,undefined,months);
+    await eligibleMainCarStock(tx,snapshot,id,day,undefined,months,now,proof,findings);
     matches.push(id);
     if(!availableVehicleIds)break;
-   }catch(error){if(!businessBlock(error))throw error;}
+   }catch(error){
+    if(!businessBlock(error))throw error;
+    failed.set(id,stockFailure(error));
+   }
   }
-  return {available:matches.length>0,sourceReady:true};
+  if(snapshot.termMonthlyFees&&failed.size){
+   await reviewRejectedVehicles(tx,snapshot,[...failed.keys()],supplyWindow(day,now),now,findings);
+   for(const [id,why] of failed){
+    // A single generic exception cannot explain insurance, holds or maintenance.
+    const facts=findings.get(id);
+    if(why.code==='VEHICLE_UNAVAILABLE'&&facts?.blockers.length)continue;
+    extra.push(why);
+   }
+  }
+  return result(matches.length>0,true);
  }catch(error){
-  if(businessBlock(error))return {available:false,sourceReady:true};
-  throw error;
+  if(!businessBlock(error))throw error;
+  extra.push(stockFailure(error));return result(false,true);
  }
 }
-
-export async function offerAvailable(tx:any,row:any,startDay?:string,requestedMonths?:number,reportTemplateBlockers=false,availableVehicleIds?:string[]){
- return (await assessMainCarOffer(tx,row,startDay,requestedMonths,reportTemplateBlockers,availableVehicleIds)).available;
+export async function offerAvailable(tx:any,row:any,startDay?:string,requestedMonths?:number,reportTemplateBlockers=false,availableVehicleIds?:string[],now=new Date()){
+ return (await assessMainCarOffer(tx,row,startDay,requestedMonths,reportTemplateBlockers,availableVehicleIds,undefined,now)).available;
 }
 
 export async function firstUseAvailability(tx:any,id:string,raw:unknown){
  const {requestedStartDate,offerSnapshotHash}=firstUseQuery.parse(raw);
- ensure(requestedStartDate>=shanghaiDay(new Date()),400,'INVALID_START_DATE','请选择今天或以后的起租日期。');
+ const now=new Date();
+ ensure(requestedStartDate>=shanghaiDay(now),400,'INVALID_START_DATE','请选择今天或以后的起租日期。');
  const row=await tx.mainCarOfferVersion.findFirst({where:{id,status:'PUBLISHED'}});
  ensure(row&&(await mainCarCatalogState(tx))(row.id)==='VISIBLE',404,'NOT_FOUND','商品已下架或更新，请重新选择。');
  const snapshot=catalogSnapshot(row);
@@ -147,7 +183,7 @@ export async function firstUseAvailability(tx:any,id:string,raw:unknown){
   409,'MAINCAR_SOURCE_CHANGED','方案已更新，请重新读取。');
  // All monthly tiers require one first period. Check the same complete window
  // as submission without exposing a VIN, reserving stock or creating a request.
- const result=await assessMainCarOffer(tx,row,requestedStartDate,1);
+ const result=await assessMainCarOffer(tx,row,requestedStartDate,1,false,undefined,undefined,now);
  ensure(result.sourceReady,409,'MAINCAR_SOURCE_CHANGED','方案已更新，请重新读取。');
  return {offerVersionId:row.id,offerSnapshotHash,requestedStartDate,available:result.available};
 }
@@ -217,7 +253,7 @@ async function appendDraft(tx:any,actor:StaffActor,input:ReturnType<typeof draft
   await audit(tx,actor.id,'CREATE','maincar-offers',row.id,{offerId,version});
   return offerDto(row,false,true);
 }
-export async function publishMainCarOffer(tx:any,actor:StaffActor,raw:unknown,review?:PublicationReview):Promise<MainCarOfferDto>{
+export async function publishMainCarOffer(tx:any,actor:StaffActor,raw:unknown,review?:PublicationReview,checkedAt?:Date):Promise<MainCarOfferDto>{
  const input=publishInput.parse(raw);
  await requireCurrentStaff(tx,actor,'luxury',true);
  await requireCurrentStaff(tx,actor,'goods',true);
@@ -226,10 +262,19 @@ export async function publishMainCarOffer(tx:any,actor:StaffActor,raw:unknown,re
   const row=await tx.mainCarOfferVersion.findUnique({where:{id:input.offerVersionId}});
   ensure(row,404,'NOT_FOUND','主驾商品不存在');
   ensure(row.revision===input.revision&&row.status==='DRAFT'&&!await tx.mainCarOfferVersion.count({where:{offerId:row.offerId,version:{gt:row.version},status:{not:'VOIDED'}}}),409,'REVISION_CONFLICT','仅可发布最新有效草稿');
-  const snapshot=await snapshotFromSources(tx,row,'publish'),models=new Set<string>(),now=new Date(),today=shanghaiDay(now);
+  const snapshot=await snapshotFromSources(tx,row,'publish'),models=new Set<string>(),now=checkedAt??new Date(),today=shanghaiDay(now);
   for(const id of [...snapshot.vehicleIds].sort()){
    await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id=${id} FOR UPDATE`;
-   const {vehicle,listingId}=await eligibleMainCarStock(tx,snapshot,id,today);
+   const {vehicle,listingId}=await eligibleMainCarStock(tx,snapshot,id,today,undefined,undefined,now);
+   // The combined release has just rechecked this set in the same transaction.
+   // A standalone publication must apply those same first-month gates itself.
+   if(!review&&snapshot.termMonthlyFees){
+    const facts:StockReview=new Map();
+    const ready=await initialDeliveryAvailable(tx,snapshot,supplyWindow(today,now),id,undefined,now,undefined,facts);
+    const issues=facts.get(id)?.blockers??[];
+    ensure(ready,409,issues.some(b=>b.target==='insurance')?'MAINCAR_COVERAGE_REQUIRED':'MAINCAR_STOCK_REQUIRED',
+     issues.map(b=>b.message).join('；')||'未核实首月可用车源，请重新核对');
+   }
    await requirePublicationReady(tx,id,listingId,now,review);
    models.add(vehicle.modelDefinitionId);
   }
@@ -307,8 +352,8 @@ export async function listMainCarOffers(tx:any,raw:unknown,staff:boolean){
  const items=await Promise.all(rows.map(async(row:any)=>{
   const availableVehicleIds=staff&&row.status==='PUBLISHED'?[] as string[]:undefined;
   const catalogState=state&&row.status==='PUBLISHED'?state(row.id):undefined;
-  const {available,sourceReady}=await assessMainCarOffer(tx,row,day,undefined,false,availableVehicleIds);
-  const offer={...offerDto(row,available&&(!staff||catalogState==='VISIBLE'),staff,sourceReady,needsCheck(row)?context:undefined),...(catalogState?{catalogState}:{}),
+  const {available,sourceReady,stockReview}=await assessMainCarOffer(tx,row,day,undefined,false,availableVehicleIds,undefined,now,staff&&catalogState==='VISIBLE');
+  const offer={...offerDto(row,available&&(!staff||catalogState==='VISIBLE'),staff,sourceReady,needsCheck(row)?context:undefined,stockReview),...(catalogState?{catalogState}:{}),
     ...(direct&&(!staff||needsCheck(row))&&row.snapshot?.termMonthlyFees?{checkoutMode:'MAINCAR_ORDER_V1',checkoutReadiness:checkoutReadiness(row.snapshot,direct.ready,sourceReady)}:{}),
     ...(availableVehicleIds?{availableVehicleIds}:{})};
   const terms=published.get(row.id);

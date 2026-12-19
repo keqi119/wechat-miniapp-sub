@@ -1,5 +1,7 @@
 import {useCallback,useMemo,useState} from 'react';
-import {api} from '../core';
+import {api,can} from '../core';
+import {resourceHref} from '../modules/navigation';
+import {coverageRange,vehicleStatus,validIssues,beijingSecond,type CoverageRange,type StockIssue,type VehicleStatus} from './stock-status';
 import {supplyHref} from '../vehicle-supply-model';
 import {GuidanceLink} from '../guidance-link';
 import {Drawer} from '../ui';
@@ -88,7 +90,7 @@ function Inventory(){
 
  return <section className="luxury-inventory" aria-label="豪车库存">
   <header className="luxury-inventory-toolbar">
-   <div><h1>豪车库存</h1>{read.value&&<p>{fleet.length} 台实车 · {timeLabel(read.value.asOf)} 更新</p>}{bookingsClosed&&<p role="status">新场景预约尚未开放</p>}</div>
+   <div><h1>豪车库存</h1>{read.value&&<p>{fleet.length} 台实车 · {beijingSecond(read.value.asOf)} 更新</p>}{bookingsClosed&&<p role="status">新场景预约尚未开放</p>}</div>
    <div className="luxury-inventory-tools">
     <button className="button" aria-label="上一年" disabled={year<=2000} onClick={()=>chooseYear(year-1)}>‹</button>
     <strong role="status">{year} 年</strong>
@@ -124,7 +126,7 @@ function Inventory(){
    </section>
    <section className="panel luxury-inventory-month" aria-label="逐车月度排期">
     <header><h2>{caption} · 逐车排期</h2><ul className="luxury-inventory-legend">{inventoryStatuses.map(status=><li key={status}><span className="luxury-inventory-chip" data-status={status}>{statusMarks[status]}</span>{statusNames[status]}</li>)}</ul></header>
-    <p>{focusDay&&dayCount>1?'连续 '+dayCount+' 天，按上海时间逐日展示。':''}预计空闲可登记意向，车辆实际释放后可锁车。</p>
+    <p>{focusDay&&dayCount>1?'连续 '+dayCount+' 天，按上海时间逐日展示。':''}空闲表示当前没有排期占用。点开日期可核对主驾首月保险和授权。预计空闲可登记意向，车辆实际释放后可锁车。</p>
     {fleet.length?<div className="luxury-inventory-table-scroll" tabIndex={0} aria-label="滚动查看全部日期和实车"><table>
      <thead><tr><th scope="col">车牌 / 车型</th>{days.map(day=><th scope="col" key={day} data-today={day===today.day} data-chosen={!!focusDay} aria-label={day}>
       {focusDay&&dayCount>1&&(day===focusDay||day.endsWith('-01'))?Number(day.slice(5,7))+'/':''}{Number(day.slice(-2))}<small>{weekdays[new Date(day+'T00:00:00Z').getUTCDay()]}</small>
@@ -159,6 +161,45 @@ function BookingRows({rows,onOpen}:{rows:PendingInventoryBooking[];onOpen:(id:st
  </li>)}</ul>;
 }
 
+type CarMonth=VehicleStatus&CoverageRange&{vehicleId:string;startDate:string;blockers:StockIssue[]};
+function FirstMonth({id,day}:{id:string;day:string}){
+ const [time,edit]=useState(''),[deliveryTime,apply]=useState('');
+ const picked=time.length===5?time+':00':time;
+ const future=day>inventoryToday().day;
+ const changed=picked!==deliveryTime;
+ const read=useRead(useCallback(async(signal?:AbortSignal)=>{
+  const path='/admin/luxury/inventory/vehicles/'+encodeURIComponent(id)+'/first-month?'+new URLSearchParams({startDate:day,...(deliveryTime?{deliveryTime}:{})});
+  const result=await api.request<CarMonth>(path,{permission:'luxury.read',signal,cache:'no-store'});
+  if(result.vehicleId!==id||result.startDate!==day||!validIssues(result.blockers)||
+    !['FREE','OCCUPIED','MAINTENANCE'].includes(result.occupancy??'')||typeof result.currentValid!=='boolean'||
+    !result.startsAt||beijingSecond(result.startsAt).slice(0,10)!==day||
+   deliveryTime&&beijingSecond(result.startsAt)!==day+' '+deliveryTime||coverageRange(result).includes('未核实'))throw Error('未核实首月条件');
+  return result;
+ },[id,day,deliveryTime]));
+ const car=read.value;
+ return <section className="luxury-inventory-appointment" aria-label="主驾首月核验">
+  <h3>主驾首月核验</h3>
+  {future&&<>
+   <div className="luxury-inventory-tools">
+    <label>约定交付时间 <input type="time" step="1" value={time} onChange={e=>edit(e.target.value)}/></label>
+    <button className="text-button" disabled={!picked||!changed} onClick={()=>apply(picked)}>按约定时间核对</button>
+    {(time||deliveryTime)&&<button className="text-button" onClick={()=>{edit('');apply('');}}>按日期核对</button>}
+   </div>
+   <p>未指定时间时按北京时间零点预检。这里的选择不修改预约。</p>
+  </>}
+  {changed?<p>交付时间已变更，请重新核对。</p>:!car?<p>{read.error?'首月条件未核实，请重新核对。':'正在核对实车…'}</p>:<>
+   <strong>{vehicleStatus(car)}</strong>
+   <p>{coverageRange(car)}</p>
+   {car.blockers.map((item,i)=><div key={item.code+i}>{item.message}</div>)}
+   <p>仅核对实车。能否下单还取决于商品范围、定价与文书。</p>
+  </>}
+  <div className="luxury-inventory-day-actions">
+   <button className="text-button" disabled={changed||!read.error&&!car} onClick={read.retry}>重新核对</button>
+   <GuidanceLink href={resourceHref('vehicles',id,'insurance')}>核对保险与披露附件</GuidanceLink>
+  </div>
+ </section>;
+}
+
 function DayDetails({vehicle,day,pending,onOpen,onIntent}:{vehicle:InventoryVehicle;day:string;pending:PendingInventoryBooking[];onOpen:(id:string,vehicleId?:string)=>void;onIntent?:()=>void}){
  const {status,intervals,holdStage}=inventoryDay(vehicle,day);
  const hold=holdStage?vehicle.blindBoxHold:undefined;
@@ -186,6 +227,8 @@ function DayDetails({vehicle,day,pending,onOpen,onIntent}:{vehicle:InventoryVehi
    <strong>{statusNames[item.status]}</strong><time dateTime={item.startAt}>{timeLabel(item.startAt)} 至 {timeLabel(item.endAt)}</time>
    {item.scenarioId&&<button type="button" className="text-button" onClick={()=>onOpen(item.scenarioId!,vehicle.vehicleId)}>查看预约</button>}
   </li>)}</ul>}
+  {day>=inventoryToday().day&&['vehicles.read','goods.read','products.read','luxury.read'].every(p=>can(api.session?.user.permissions??[],p))&&
+   <FirstMonth key={vehicle.vehicleId+day} id={vehicle.vehicleId} day={day}/>}
   <h3>对应车型的待办预约</h3>
   <BookingRows rows={affected} onOpen={id=>onOpen(id,status==='FREE'?vehicle.vehicleId:undefined)}/>
  </div>;

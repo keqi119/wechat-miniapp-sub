@@ -8,6 +8,7 @@ import {canonicalHash} from '../customers/types';
 import {validatePublishedVersion,versionSnapshot} from '../products/snapshot';
 import type {ProductSnapshot} from '../products/types';
 import {requireCurrentLuxuryPricingVersion} from '../products/model-pricing';
+import {checkSelectedStock} from './model-supply';
 import {shanghaiDay} from '../usage/rules';
 import {requireVehicleUnrestricted} from '../vehicles/operational-restrictions';
 import {publicationReadiness,type PublicationReview} from '../vehicles/publish-readiness';
@@ -61,7 +62,7 @@ async function inspectVehicle(tx:any,id:string,criteria:MainCarVehicleCriteria,p
  if(product){
   if(plan)await check(blockers,()=>checkMainCarStockPlan(tx,plan.id,canonicalHash(product)));
   const segmented=product.configurationVersion===3;
-  await check(blockers,()=>requireMainCarStockAgreement(tx,id,shanghaiDay(now),segmented?1:product.months,segmented),{
+  await check(blockers,()=>requireMainCarStockAgreement(tx,id,shanghaiDay(now),segmented?1:product.months,segmented,!!product.termMonthlyFees,now),{
    code:'MAINCAR_COOPERATION_REQUIRED',message:'缺少覆盖起租期的有效合作协议'
   });
  }
@@ -136,11 +137,17 @@ export async function checkMainCarPublication(tx:any,actor:StaffActor,row:any,no
  const criteria:MainCarVehicleCriteria={models:models.filter((model:MainCarVehicleCriteria['models'][number])=>row.modelDefinitionIds.includes(model.id)),yearMin:row.yearMin,yearMax:row.yearMax,vehicleIds:row.vehicleIds,conditionLimits:draft?.conditionLimits};
  const vehicles=[];
  const represented=new Set<string>();
+ const stock=!planned&&productRow?.configurationVersion===3&&productRow.termMonthlyFees&&row.vehicleIds.length
+  ?await checkSelectedStock(tx,productRow,{...criteria,modelDefinitionIds:row.modelDefinitionIds,vehicleIds:row.vehicleIds},now,true):[];
  // Sequential reads keep the preflight bounded for transactions with many vehicles.
  for(const id of row.vehicleIds as string[]){
   const {modelId,...result}=await inspectVehicle(tx,id,criteria,row.productVersionId,product,now,planned?.pending.has(id),planned?.review);
   if(modelId)represented.add(modelId);
-  vehicles.push(result);
+  const car=stock.find(c=>c.vehicleId===id);
+  for(const issue of car?.blockers??[]){
+   if(!result.blockers.some(e=>e.code===issue.code&&e.message===issue.message))result.blockers.push(issue);
+  }
+  vehicles.push({...result,...(car?{occupancy:car.occupancy,currentValid:car.currentValid,currentTypes:car.currentTypes}:{})});
  }
  if(row.vehicleIds.length&&row.modelDefinitionIds.some((id:string)=>!represented.has(id))&&!sourceBlockers.some(row=>row.code==='MAINCAR_MODEL_REQUIRED')){
   sourceBlockers.push({code:'MAINCAR_MODEL_REQUIRED',message:'每项所选车型都需要匹配的实车'});

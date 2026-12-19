@@ -32,8 +32,8 @@ export async function placeOrder(tx:any,scope:CustomerBusinessScope,raw:unknown)
     !await tx.application.count({where:{customerId,businessKind:'LUXURY_MAINCAR',status:{in:['SUBMITTED','IN_REVIEW','NEEDS_INFO','AWAITING_CONFIRMATION']}}}),
     409,'ACTIVE_APPLICATION','已有主驾订单或申请待处理，请在原单继续办理');
   await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id=${input.vehicleId} FOR UPDATE`;
-  const {view,snapshot,settings}=await vehicleChoices(tx,input,customerId,input.vehicleId);
-  ensure(view.canSubmit&&view.credit&&view.notice&&settings,409,'MAINCAR_ORDER_UNAVAILABLE',view.blockers.join('。')||'请重新选择可用车辆');
+  const {view,snapshot,settings}=await vehicleChoices(tx,input,customerId,input.vehicleId,now);
+  ensure(view.canSubmit&&view.credit&&view.notice&&settings,409,'MAINCAR_ORDER_UNAVAILABLE',view.blockers.join('')||'请重新选择可用车辆');
   const selected=view.items[0];
   ensure(selected&&selected.id===input.vehicleId&&selected.selectionHash===input.selectionHash,
    409,'SELECTION_CHANGED','车辆、价格或预留规则已变化，请重新核对');

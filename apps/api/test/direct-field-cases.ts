@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {paidOrder} from './direct-pay-cases';
 import {command} from './seven-module-journey-fixtures';
 import {FilesController} from '../src/files/files';
-export async function startDirect(clock:any,h:any,c:any,input:any){
+export async function startDirect(clock:any,h:any,c:any,input:any,options:{testInsuranceAtActivation?:boolean}={}){
  const {id,root,customer}=await paidOrder(h,c,input);
  const where={orderId:id},tasks=await h.db.fieldHandoverTask.findMany({where});
  assert.equal(tasks.length,1,'automatic pending assignment');
@@ -78,6 +78,19 @@ export async function startDirect(clock:any,h:any,c:any,input:any){
  clock.setTime(+actualAt+20*60000);
  const go=command(facts.revision);
  await h.reject(completeUrl,go,field);
+ if(options.testInsuranceAtActivation){
+  const policy=await h.db.insurancePolicyVersion.findFirstOrThrow({where:{vehicleIds:{has:task.vehicleId},status:'APPROVED'}});
+  const fullEnd=new Date(+actualAt+720*3600000);
+  await h.db.insurancePolicyVersion.update({where:{id:policy.id},data:{endAt:new Date(+fullEnd-1000)}});
+  const blocked=await h.raw(completeUrl,go);
+  assert.equal(blocked.status,409);
+  assert.match(blocked.data.error.message,/保险|商业险|交强险/);
+  assert.match(blocked.data.error.message,/10:07:09.*10:07:10/);
+  assert.doesNotMatch(blocked.data.error.message,/退款|押金|支付/);
+  assert.equal(await h.db.usageAccount.count({where}),0);
+  assert.equal(await h.db.vehicleAssignment.count({where}),0);
+  await h.db.insurancePolicyVersion.update({where:{id:policy.id},data:{endAt:fullEnd}});
+ }
  const complete=await h.post(completeUrl,go);
  assert.deepEqual(await h.post(completeUrl,go),complete);
  assert.equal((await h.get(customer,c)).phase,'ACTIVE');

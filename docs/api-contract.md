@@ -1532,3 +1532,23 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 
 - 返回原四项参数、以整数分计的 `fees.monthlyFen`、`fees.depositFen`、`fees.totalFen`、`availableCount`、`noticeVersion`、`noticeReady`、`noticeBound`、`creditReady`、`sourceReady`、`contractReady`、`canSubmit` 与 `blockers`。合同版次与来源是否有效分开判断。
 - 与客户选车共用日期、实际车况、连续首月档期、出租方授权、保险和文书检查。只返回汇总，禁用缓存。没有客户身份、选车令牌、VIN、车牌、保单、出租方信息或签约材料。读取不创建订单、预留、账单或授权。实际提交时仍需校验客户身份、同意记录和实车条件。签约开关另行核验。
+
+## 1.7.3 主驾首月保险与履约核验
+
+### 范围与时间
+
+- 适用于主驾按月预付的首次用车。未实交撤销后重约，仍按首次用车核验。首月核验从起点起连续 720 小时，使用左闭右开区间。保单起保时刻计入，止保时刻不计入。承保起止、版本生效、批改、撤销与续保都可能形成分界点。不能将非连续区间的时长相加。
+- 同一请求使用同一服务端基准时刻。上海当日从核验时刻开始，忽略核验前已经过去的时段。未来只有起租日时按北京时间零点预检。实车首月预检可指定未来约定交付时刻。实际交付根据交接记录的 `actualAt` 重新检查，不采用运营确认的时间。查询不改变预约与合同。暂停后恢复、后续换用和其他产品沿用各自的规则。
+- 起止时刻以带时区的 ISO 字符串返回，界面按北京时间显示到秒。现有按天的 `startDay` 和 `throughDay` 保留用于计费日的兼容展示，不能代替实际时刻。摘要绑定日期、服务时长、车源和保单版本等事实。仅时钟推进不造成报价或发布预览冲突，确认仍需再次核验可用性和当前版本。
+
+### 后台只读接口
+
+- `GET /admin/luxury/inventory/vehicles/:id/first-month?startDate=YYYY-MM-DD` 仅允许有豪车、车辆、商品和产品四项读取权限的管理员或运营人员。拒绝过去日期、虚拟验收车辆和额外参数。只有未来日期接受可选 `deliveryTime=HH:mm:ss`，按上海本地时间解释。返回 `vehicleId, startDate, checkedAt, startsAt, endsAt, occupancy, currentValid, currentTypes, blockers`。只核实该车，商品是否允许该车、定价和签约条件由商品与订单接口另行核验。
+- `GET /admin/luxury/maincar-stock/:id`、主驾商品发布检查、发布预览和商品列表区分实车占用、当前保障、首月连续性及授权。实车级结果的 `occupancy` 可为 `FREE`、`OCCUPIED`、`MAINTENANCE`。多种原因并存时逐条读取 `blockers`。当前有效的险种在实车核验中使用 `currentTypes` 表示。两险当前有效时，仍可能缺少单车披露附件，或未来保障不足 720 小时。
+- `GET /admin/luxury/maincar-orders/vehicle-check` 沿用原商品版本、摘要、周期和日期。增加 `coverageWindow.{startsAt, endsAt}`、`stockReview`、`gateIssues`、`transactionsEnabled`。库存汇总 `stockReview` 包含 `checked, free, occupied, maintenance, currentValid, issues`。其中 `currentValid` 是车辆数，单车上的同名字段为布尔值。各项门槛和签约开关独立于是否可提交，不得用签约状态推断占用或库存。
+- 单项原因包含 `code, message` 和适用时的 `target`。保险原因使用 `INSURANCE_<险种>_<原因>`，包含 `insuranceType, reason, from, until`。险种为 `COMPULSORY_TRAFFIC` 或 `COMMERCIAL`。原因 `GAP` 表示缺保障，`ORIGINAL` 表示原件不存在或完整性未通过，`DISCLOSURE` 表示缺可单独向该车客户披露的附件，`UNVERIFIED` 表示登记或复核证据不足。接口错误、未知或不完整响应标记为未核实，不能解释为车辆已被占用。
+
+### 客户端与兼容
+
+- `GET /customer/luxury/maincar-orders/vehicles` 返回 `coverageWindow` 与 `transactionsEnabled`，仅展示可公开的提示和对应车辆授权范围内的披露内容。客户提示按允许列表生成，不将后台保单标识、原件路径、缺口明细、内部错误或他人信息转发至客户端。旧的首用按日查询保留布尔值接口。
+- 查询不产生锁车、签署、付款或任何新订单。车辆、保单、证据、商品来源或占用发生改变时，提交与审批仍须依现有授权、幂等和并发规则处理。已签文书及历史订单不重写。

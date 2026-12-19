@@ -39,6 +39,18 @@ export async function deliveryCoverageAt(tx:InsuranceTx,vehicleId:string,product
  return verifiedCoverageAt(tx,vehicleId,vehicle.modelDefinitionId,productVersionId,at,policies);
 }
 
+/** First monthly delivery only. Keep the effective instant and evidence for
+ * the handover, and recheck the entire first service period from that instant. */
+export async function firstDeliveryCoverageAt(tx:InsuranceTx,vehicleId:string,productVersionId:string,actualAt:Date):Promise<CoverageResult>{
+ const effective=await deliveryCoverageAt(tx,vehicleId,productVersionId,actualAt);
+ if(effective.blockers.some(b=>!b.code.startsWith('DELIVERY_INSURANCE_')))return effective;
+ const period=await inspectCustomerCoverage(tx,vehicleId,actualAt,new Date(+actualAt+30*86400000),actualAt);
+ if(period.ready)return effective;
+ return {...effective,ready:false,blockers:period.issues.map(issue=>({
+  code:issue.code,label:issue.message,resourceType:'vehicles',resourceId:vehicleId,
+ }))};
+}
+
 const policiesForVehicle=(tx:InsuranceTx,vehicleId:string)=>tx.insurancePolicy.findMany({
  where:{versions:{some:{vehicleIds:{has:vehicleId}}}},include:{versions:true},
 });
@@ -117,23 +129,98 @@ export async function customerInsuranceWindows(tx:InsuranceTx,vehicleId:string,s
  return windows;
 }
 
-async function verifiedCoverageAt(tx:InsuranceTx,vehicleId:string,modelDefinitionId:string|null,productVersionId:string,at:Date,policies:PolicyVersions):Promise<CoverageResult>{
+type Reason='GAP'|'ORIGINAL'|'DISCLOSURE'|'UNVERIFIED';
+type Kind=(typeof requiredTypes)[number][0];
+type CoverageIssue={code:string;target:'insurance';insuranceType:Kind;reason:Reason;from:string;until:string;message:string};
+type PointDetails={
+ active:Set<string>;verified:Set<string>;unverified:Set<string>;undisclosed:Set<string>;
+ fileChecks:Map<string,Promise<boolean>>;
+};
+function details(fileChecks:PointDetails['fileChecks']):PointDetails{
+ return {active:new Set(),verified:new Set(),unverified:new Set(),undisclosed:new Set(),fileChecks};
+}
+function beijing(at:number){
+ return new Date(at+8*3600000).toISOString().slice(0,19).replace('T',' ');
+}
+function coverageIssue(type:Kind,label:string,reason:Reason,start:number,end:number):CoverageIssue{
+ const detail={
+  GAP:'保障缺口',ORIGINAL:'保单原件缺失或校验未通过',
+  DISCLOSURE:'缺少可向客户披露的单车附件',UNVERIFIED:'登记或复核证据不完整',
+ }[reason];
+ const range=beijing(start)+' 至 '+beijing(end)+'（北京时间，截止时刻不含）';
+ return {code:'INSURANCE_'+type+'_'+reason,target:'insurance',insuranceType:type,reason,
+  from:new Date(start).toISOString(),until:new Date(end).toISOString(),message:label+detail+'，'+range};
+}
+
+// Policy validity, original evidence and permission to disclose a single car are
+// separate facts. Check each half-open interval once, including endorsements.
+// No policy numbers, IDs or attachment metadata go into the issues.
+export async function inspectCustomerCoverage(tx:InsuranceTx,vehicleId:string,startsAt:Date,endsAt:Date,now:Date){
+ const data=await coverageTimeline(tx,vehicleId,startsAt,endsAt);
+ if(!data||!Number.isFinite(+now))throw new Error('INSURANCE_WINDOW_UNVERIFIED');
+ const {vehicle,policies,dates}=data,files:PointDetails['fileChecks']=new Map();
+ const spans=new Map<string,{type:Kind;label:string;reason:Reason;start:number;end:number}>();
+ const issues:CoverageIssue[]=[],versions=new Set<string>();
+ async function point(at:Date){
+  const info=details(files);
+  const result=await verifiedCoverageAt(tx,vehicleId,vehicle.modelDefinitionId,'',at,policies,info);
+  return {info,result};
+ }
+ let current:PointDetails|undefined;
+ for(let i=0;i+1<dates.length;i++){
+  const start=dates[i],end=dates[i+1],{info,result}=await point(new Date(start));
+  if(+now>=start&&+now<end)current=info;
+  for(const id of result.policyVersionIds)versions.add(id);
+  for(const [type,label] of requiredTypes){
+   const why:Reason|null=!info.verified.has(type)?
+    (info.active.has(type)?info.unverified.has(type)?'UNVERIFIED':'ORIGINAL':'GAP'):
+    info.undisclosed.has(type)?'DISCLOSURE':null;
+   if(!why)continue;
+   const key=type+why,prior=spans.get(key);
+   if(prior?.end===start){prior.end=end;continue;}
+   if(prior)issues.push(coverageIssue(type,label,why,prior.start,prior.end));
+   spans.set(key,{type,label,reason:why,start,end});
+  }
+ }
+ for(const {type,label,reason,start,end} of spans.values())issues.push(coverageIssue(type,label,reason,start,end));
+ issues.sort((a,b)=>a.from.localeCompare(b.from)||a.code.localeCompare(b.code));
+ const present=current??(await point(now)).info;
+ const currentTypes=requiredTypes.filter(([type])=>present.verified.has(type)).map(([type])=>type);
+ return {ready:issues.length===0,currentValid:currentTypes.length===requiredTypes.length,currentTypes,issues,
+  policyVersionIds:issues.length?[]:[...versions].sort()};
+}
+
+async function verifiedCoverageAt(tx:InsuranceTx,vehicleId:string,modelDefinitionId:string|null,productVersionId:string,at:Date,policies:PolicyVersions,info?:PointDetails):Promise<CoverageResult>{
  const blockers:CoverageResult['blockers']=[],policyVersionIds:string[]=[],requirementIds:string[]=[],types=new Set<string>();
  for(const policy of policies){
   const v:any=effectivePolicyVersion(policy.versions,at);if(!v||!v.vehicleIds?.includes(vehicleId)||v.changeKind==='CANCELLATION'||new Date(v.startAt)>at||new Date(v.endAt)<=at)continue;
-  if(!evaluateCoverage({vehicleId,modelDefinitionId,productVersionId,requirements:[],versions:policy.versions},at).ready)continue;
   const classified=coveredPolicyCodes(v);
+  if(info)for(const type of classified)info.active.add(type);
+  if(!evaluateCoverage({vehicleId,modelDefinitionId,productVersionId,requirements:[],versions:policy.versions},at).ready){
+   if(info&&Array.isArray(v.fileIds)&&v.fileIds.length)for(const type of classified)info.unverified.add(type);
+   continue;
+  }
   if(!classified.some(type=>requiredTypes.some(([required])=>required===type)))continue;
   const ids:string[]=v.fileIds;if(new Set(ids).size!==ids.length)continue;
   const [files,bindings]=await Promise.all([tx.storedFile.findMany({where:{id:{in:ids}}}),tx.insurancePolicyFile.findMany({where:{policyId:policy.id,fileId:{in:ids}}})]);
   if(files.length!==ids.length)continue;let valid=true;
   for(const f of files){
    const b=bindings.find(row=>row.fileId===f.id),frozen=v.status==='REGISTERED'?v.registrationSnapshot.files.find((row:any)=>row.id===f.id):null;
-   if(!b||b.policyId!==policy.id||!b.vehicleIds.some(id=>v.vehicleIds.includes(id))||f.purpose!=='insurance'||f.customerId||!f.adminId||f.adminId!==b.uploadedBy||frozen&&(frozen.sha256!==f.sha256||frozen.size!==f.size||frozen.mimeType!==f.mimeType||!frozen.vehicleIds.every((id:string)=>b.vehicleIds.includes(id)))||!await originalIsIntact(f)){valid=false;break;}
+   if(!b||b.policyId!==policy.id||!b.vehicleIds.some(id=>v.vehicleIds.includes(id))||f.purpose!=='insurance'||f.customerId||!f.adminId||f.adminId!==b.uploadedBy||frozen&&(frozen.sha256!==f.sha256||frozen.size!==f.size||frozen.mimeType!==f.mimeType||!frozen.vehicleIds.every((id:string)=>b.vehicleIds.includes(id)))){valid=false;break;}
+   const intact=info?.fileChecks.get(f.id)??originalIsIntact(f);
+   info?.fileChecks.set(f.id,intact);
+   if(!await intact){valid=false;break;}
   }
   const ownFiles=bindings.filter(b=>b.vehicleIds.includes(vehicleId)).map(b=>b.fileId);
   if(!ownFiles.length||v.status==='APPROVED'&&!v.reviewChecks?.some((proof:any)=>proof.vehicleId===vehicleId&&ownFiles.includes(proof.fileId)))valid=false;
-  if(valid){for(const type of classified)types.add(type);policyVersionIds.push(v.id);}
+  if(valid){
+   const canDisclose=singleVehicleDisclosureFiles(bindings,vehicleId).length>0;
+   for(const type of classified){
+    types.add(type);info?.verified.add(type);
+    if(!canDisclose)info?.undisclosed.add(type);
+   }
+   policyVersionIds.push(v.id);
+  }
  }
  for(const [type,label] of requiredTypes)if(!types.has(type))blockers.push({code:'DELIVERY_INSURANCE_'+type+'_REQUIRED',label:`交付前请补齐实际交付时有效的${label}及保单原件，并完成登记或复核`,resourceType:'vehicles',resourceId:vehicleId});
  return{ready:!blockers.length,blockers,policyVersionIds,requirementIds};

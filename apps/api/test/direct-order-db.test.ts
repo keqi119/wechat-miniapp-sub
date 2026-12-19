@@ -19,6 +19,9 @@ test('主驾直订 • 同车同价同单，独立授权，原单补件，拒绝
   const unprepared=await h.get(staffCheck());
   assert.equal(unprepared.canSubmit,false);
   assert.equal(unprepared.noticeBound,false);
+  assert.ok(unprepared.gateIssues.some((b:any)=>b.code==='BINDING'));
+  assert.equal(original.stockReview.free,1);
+  assert.equal('stockReview' in catalogue,false);assert.equal('gateIssues' in catalogue,false);
   assert.equal(unprepared.contractReady,true);
   assert.equal(unprepared.availableCount,1);
   const empty=await h.get(optionRoute(input),c);
@@ -40,7 +43,10 @@ test('主驾直订 • 同车同价同单，独立授权，原单补件，拒绝
     assert.deepEqual(check,{offerVersionId:input.offerVersionId,offerSnapshotHash:input.offerSnapshotHash,
       requestedStartDate:input.requestedStartDate,subscriptionMonths:months,availableCount:client.items.length,
       canSubmit:client.canSubmit,fees:client.fees,blockers:client.blockers,noticeVersion:client.notice.version,
-      noticeReady:true,noticeBound:true,creditReady:true,sourceReady:true,contractReady:true});
+      noticeReady:true,noticeBound:true,creditReady:true,sourceReady:true,contractReady:true,transactionsEnabled:true,gateIssues:[],
+     stockReview:{checked:1,free:1,occupied:0,maintenance:0,currentValid:1,issues:[]},coverageWindow:client.coverageWindow});
+   assert.equal(Date.parse(check.coverageWindow.endsAt)-Date.parse(check.coverageWindow.startsAt),720*3600000);
+   assert.equal('stockReview' in client,false);assert.equal('gateIssues' in client,false);
   }
   assert.equal(await h.db.mainCarCheckout.count({where:{customerId:c.id}}),0);
   const profile='/admin/vehicle-assets/'+(await h.get(optionRoute(input),c)).items[0].id;
@@ -91,6 +97,9 @@ test('主驾直订 • 同车同价同单，独立授权，原单补件，拒绝
  assert.equal((await h.get(optionRoute(input),other)).items.length,0);
  const busy=await h.get(staffCheck());
   assert.equal(busy.availableCount,0);
+  assert.equal(busy.stockReview.occupied,1);
+  assert.ok(busy.stockReview.issues.some((b:any)=>b.code==='OCCUPIED'));
+  assert.match(busy.blockers.join(' '),/占用/);
   assert.equal(busy.canSubmit,false);
   assert.deepEqual(busy.blockers,(await h.get(optionRoute(input),other)).blockers);
   const admin=ops+'/'+first.id,mine=orders+'/'+first.id;
@@ -172,4 +181,55 @@ test('直订授权 • 拒绝或撤回不自动拒单，原单重新授权，老
  assert.equal(rescind.phase,'PENDING_REVIEW');
  await h.post(path+'/cancel',command(rescind.revision),c);
  await h.reject('/customer/luxury/maincar-requests',input,c,'MAINCAR_ORDER_REQUIRED');
+}));
+
+test('直订 • 当日已起保、真实时钟前进、未来差一秒、签约开关与占用分开核实',opts,async t=>sample(t,async(h,c,input)=>{
+ await configure(h);
+ const day='2026-12-17',at=new Date(day+'T22:55:00+08:00');
+ t.mock.timers.setTime(+at);
+ const url=optionRoute(input,3,day),admin=ops+'/vehicle-check?'+url.split('?')[1];
+ const id=(await h.get(url,c)).items[0].id;
+ const policy=await h.db.insurancePolicyVersion.findFirstOrThrow({where:{vehicleIds:{has:id},status:'APPROVED'}});
+ const update=(data:object)=>h.db.insurancePolicyVersion.update({where:{id:policy.id},data});
+ const begin=new Date(day+'T22:34:29+08:00'),end=new Date(+at+720*3600000);
+ const prior=process.env.LUXURY_MAINCAR_TRANSACTIONS_ENABLED;
+ try{
+  process.env.LUXURY_MAINCAR_TRANSACTIONS_ENABLED='false';
+  await update({startAt:begin,endAt:end});
+  const ok=await h.get(admin,h.maker),initial=await h.get(url,c);
+  assert.equal(ok.transactionsEnabled,false);assert.equal(ok.canSubmit,true);
+  assert.equal(ok.stockReview.free,1);assert.equal(ok.stockReview.currentValid,1);
+  assert.equal(initial.canSubmit,true);assert.equal(initial.transactionsEnabled,false);
+  assert.deepEqual(initial.coverageWindow,{startsAt:at.toISOString(),endsAt:end.toISOString()});
+  t.mock.timers.tick(1000);
+  const gap=await h.get(admin,h.maker),blocked=await h.get(url,c);
+  assert.equal(gap.canSubmit,false);
+  assert.equal(gap.stockReview.free,1);assert.equal(gap.stockReview.currentValid,1);
+  assert.ok(gap.stockReview.issues.some((b:any)=>b.reason==='GAP'&&b.from===end.toISOString()&&Date.parse(b.until)-Date.parse(b.from)===1000));
+  assert.equal(blocked.items.length,0);assert.match(blocked.blockers.join(''),/保险/);
+  assert.doesNotMatch(JSON.stringify(blocked.blockers),/档期|商业险|交强险|保单|2026|2027/);
+  const offer=await h.db.mainCarOfferVersion.findUniqueOrThrow({where:{id:input.offerVersionId}});
+  await h.db.productVersion.update({where:{id:offer.productVersionId},data:{status:'SUSPENDED'}});
+  const separate=await h.get(admin,h.maker);
+  assert.equal(separate.canSubmit,false);
+  assert.equal(separate.sourceReady,false);
+  assert.equal(separate.availableCount,0);
+  assert.equal(separate.stockReview.free,1,JSON.stringify(separate.stockReview));
+  assert.ok(separate.stockReview.issues.some((b:any)=>b.reason==='GAP'));
+  assert.ok(separate.stockReview.issues.some((b:any)=>/定价|产品|价格/.test(b.message)));
+  const adminDetail=await h.get('/admin/luxury/maincar-offers/'+offer.id,h.maker);
+  assert.equal(adminDetail.stockReview.free,1);
+  const privateDetail=await h.get('/public/luxury/maincar-offers/'+offer.id,c);
+  assert.equal(privateDetail.canApply,false);assert.equal('stockReview' in privateDetail,false);
+  assert.doesNotMatch(JSON.stringify(privateDetail.applicationReadiness),/2026|保单|车辆有预约/);
+  await h.db.productVersion.update({where:{id:offer.productVersionId},data:{status:'PUBLISHED'}});
+  await update({endAt:policy.endAt});
+  const a=await h.get(url,c);
+  t.mock.timers.tick(42000);
+  const b=await h.get(url,c);
+  assert.equal(b.items[0].selectionHash,a.items[0].selectionHash);
+  assert.equal((await h.get(ops+'/vehicle-check?'+optionRoute(input,3,'2026-12-18').split('?')[1],h.maker)).canSubmit,true);
+ }finally{
+  if(prior===undefined)delete process.env.LUXURY_MAINCAR_TRANSACTIONS_ENABLED;else process.env.LUXURY_MAINCAR_TRANSACTIONS_ENABLED=prior;
+ }
 }));

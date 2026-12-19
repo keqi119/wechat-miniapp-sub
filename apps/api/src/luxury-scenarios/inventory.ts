@@ -16,7 +16,7 @@ import {DAY_MS} from './pricing-types';
 
 type InventoryRange={fromDate:string;throughDate:string;start:Date;end:Date};
 type BookingWindow={earliest:Date;latestEnd:Date};
-type Interval={vehicleId:string;start:Date;end:Date;planned?:{start:Date;end:Date};holdId?:string};
+type Interval={vehicleId:string;start:Date;end:Date;planned?:{start:Date;end:Date};holdId?:string;maintenance?:boolean};
 type CarAvailability={vehicleId:string;validFrom:string|null;validUntil:string|null;authorizedFrom?:Date;authorizedUntil?:Date;orderId?:string|null;holdId?:string|null;assignmentChangeId?:string|null;phase?:'PUBLISHED'|'IN_USE'|'RESERVED'};
 const startOfDay=(day:string)=>new Date(day+'T00:00:00+08:00');
 function inventoryDate(date:string){
@@ -65,9 +65,9 @@ export async function readSceneOccupancy(tx:Prisma.TransactionClient,vehicleIds:
    return s.vehicleId&&release>start?[{vehicleId:s.vehicleId,start:fromServiceDate(s.startDate),end:release}]:[];
   }),
   ...scheduled.flatMap(s=>{
-   if(activeWork.includes(s.status))return [{vehicleId:s.vehicleId,start,end}];
+   if(activeWork.includes(s.status))return [{vehicleId:s.vehicleId,start,end,maintenance:true}];
    if(!s.scheduledAt)return [];
-   const day=startOfDay(shanghaiDay(s.scheduledAt));return [{vehicleId:s.vehicleId,start:day,end:new Date(+day+DAY_MS)}];
+   const day=startOfDay(shanghaiDay(s.scheduledAt));return [{vehicleId:s.vehicleId,start:day,end:new Date(+day+DAY_MS),maintenance:true}];
   }),
  ];
 }

@@ -33,6 +33,12 @@ async function createV2Offer(h:JourneyHarness){
  const admin='/admin/luxury/maincar-offers';
  const candidate=await h.post(admin,{...command(),...offer,productVersionId:stored.id,
   policyDraft:{...policy,monthlyPolicyDocumentId:quarterPolicyDocumentId,scenePolicyDocumentId,sceneModelDefinitionIds:[]}});
+ const preflight=await h.get(admin+'/'+candidate.id+'/publish-checks');
+ assert.equal(preflight.vehicles[0].occupancy,'FREE');
+ assert.deepEqual(preflight.vehicles[0].blockers.filter((b:any)=>b.reason==='GAP').map((b:any)=>b.insuranceType).sort(),['COMMERCIAL','COMPULSORY_TRAFFIC']);
+ await h.reject(admin+'/'+candidate.id+'/publish',command(candidate.revision),h.reviewer,'MAINCAR_COVERAGE_REQUIRED');
+ const {sceneInsurance}=await import('./luxury-scenario-fixture');
+ await sceneInsurance(h,vehicle.id);
  const live=await h.post(admin+'/'+candidate.id+'/publish',command(candidate.revision),h.reviewer);
  const customer=await mainCarCustomer(h,'月付主驾');
  const publicPath='/public/luxury/maincar-offers/',releases='/admin/luxury/maincar-releases/';
@@ -57,8 +63,6 @@ test('三档改价发布与履约绑定整单生效，手工开关、历史记�
   const nextRates={3:4050000,6:3800000,12:3600000};
   const append=async()=>h.post(versions,{...command((await h.get(productPath)).revision),...draft,monthlyFeeAmount:nextRates[3],termMonthlyFees:nextRates,termDepositAmounts});
   const next=await append(),url=releases+next.id;
-  const {sceneInsurance}=await import('./luxury-scenario-fixture');
-  await sceneInsurance(h,vehicle.id);
   const initial=await h.get(url);
   const request=(view:any)=>({...command(view.revision),planHash:view.planHash});
   assert.equal(initial.baseId,live.id);
@@ -173,7 +177,12 @@ test('三档改价发布与履约绑定整单生效，手工开关、历史记�
   await h.db.insurancePolicyVersion.update({where:{id:coverage.id},data:{endAt:new Date(Date.now()+10*86400000)}});
   const missingInsurance=await preview();
   assert.equal(missingInsurance.vehicles[0].action,'CREATE');
-  assert.ok(missingInsurance.vehicles[0].blockers.some((b:any)=>b.code==='INSURANCE'),'selected stock needs effective coverage');
+  assert.equal(missingInsurance.vehicles[0].occupancy,'FREE');
+  assert.equal(missingInsurance.vehicles[0].currentValid,true);
+  const gaps=missingInsurance.vehicles[0].blockers.filter((b:any)=>b.reason==='GAP');
+  assert.deepEqual(gaps.map((b:any)=>b.code).sort(),['INSURANCE_COMMERCIAL_GAP','INSURANCE_COMPULSORY_TRAFFIC_GAP']);
+  assert.ok(gaps.every((g:any)=>g.from&&g.until&&g.target==='insurance'&&g.message.includes('北京时间')));
+  assert.equal(missingInsurance.planHash,(await preview()).planHash,'time-dependent display ranges do not invalidate a review');
   await h.reject(selectedUrl,selectedRequest(missingInsurance),h.maker,'MAINCAR_RELEASE_BLOCKED');
   await h.db.insurancePolicyVersion.update({where:{id:coverage.id},data:{endAt:coverage.endAt}});
   const {shanghaiDay}=await import('../src/usage/rules');
@@ -314,8 +323,6 @@ test('文书换版 • 原三档 V2 商品只追加 R8，定价、共享库存�
   process.env.LUXURY_MAINCAR_TRANSACTIONS_ENABLED='false';
   await h.start();
   const {vehicle,stored,live,admin,rates,releases,termDepositAmounts}=await createV2Offer(h);
-  const {sceneInsurance}=await import('./luxury-scenario-fixture');
-  await sceneInsurance(h,vehicle.id);
   const before=await h.db.mainCarOfferVersion.findUniqueOrThrow({where:{id:live.id}});
   const inventory=()=>h.db.vehicleListing.findMany({where:{vehicleId:vehicle.id},orderBy:{id:'asc'}});
   const prices=()=>h.db.productVersion.findMany({where:{productId:stored.productId},orderBy:{id:'asc'}});

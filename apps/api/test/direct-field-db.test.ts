@@ -5,7 +5,7 @@ import {sample} from './direct-order-cases';
 import {startDirect} from './direct-field-cases';
 const opts={skip:process.env.NODE_ENV!=='test'||missingDocuments('maincar','maincarR7','maincarR8','orderNotice')};
 test('直订 • 两笔已核清自动建唯一交车任务，指派、Handover Field、微信确认、按实交时刻一次起租',opts,async t=>sample(t,async(h,c,input)=>{
- const {id,actualAt}=await startDirect(t.mock.timers,h,c,input);
+ const {id,actualAt}=await startDirect(t.mock.timers,h,c,input,{testInsuranceAtActivation:true});
  const view=await h.get('/admin/luxury/subscriptions/'+id+'/confirmation-forms',h.reviewer);
  assert.equal(view.templateVersion,'R8');
  const find=(type:string,key:string)=>view.forms.find((f:any)=>f.type===type).rows.find((r:any)=>r.key===key).value;
@@ -25,4 +25,22 @@ test('直订 • 两笔已核清自动建唯一交车任务，指派、Handover 
   assert.ok(times.includes(label+'：'+stamp(when)),label);
  assert.doesNotMatch(find('SEGMENT','paused'),/实际扣减月数/);
  assert.ok(!JSON.stringify(view.forms).includes('M06 · R4 条款清单'));
+}));
+test('直订 • 未来交付预检从约定日开始，实交时刻仍需独立覆盖完整首月',opts,async t=>sample(t,async(h,c,input)=>{
+ const {paidOrder}=await import('./direct-pay-cases');
+ const {id}=await paidOrder(h,c,input);
+ const {vehicleId}=await h.db.order.findUniqueOrThrow({where:{id}});
+ const planned=new Date(input.requestedStartDate+'T00:00:00+08:00');
+ assert.ok(planned>new Date());
+ const period=720*3600000;
+ const p=await h.db.insurancePolicyVersion.findFirstOrThrow({where:{vehicleIds:{has:vehicleId},status:'APPROVED'}});
+ await h.db.insurancePolicyVersion.update({where:{id:p.id},data:{startAt:planned,endAt:new Date(+planned+period)}});
+ const {readDeliveryBusinessReady}=await import('../src/orders/business-gates');
+ const preview=await readDeliveryBusinessReady(h.db,id);
+ assert.ok(preview.ready,JSON.stringify(preview.blockers));
+ assert.equal(preview.coverageEvidence?.checkedAt,planned.toISOString());
+ const early=await readDeliveryBusinessReady(h.db,id,new Date(+planned-1000));
+ assert.ok(early.blockers.some(b=>b.label.includes('保障缺口')));
+ const later=await readDeliveryBusinessReady(h.db,id,new Date(+planned+1000));
+ assert.ok(later.blockers.some(b=>b.label.includes('保障缺口')));
 }));

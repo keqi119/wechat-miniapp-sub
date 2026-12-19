@@ -23,16 +23,18 @@ export function catalogSnapshot(row:any){
   throw error;
  }
 }
-export function offerDto(row:any,ready:boolean,staff=false,sourceReady=ready,context?:ApplicationContext){
+import {stockMessages,type stockSummary} from './stock-diagnosis';
+export function offerDto(row:any,ready:boolean,staff=false,sourceReady=ready,context?:ApplicationContext,stockReview?:ReturnType<typeof stockSummary>){
  const snapshot=catalogSnapshot(row);
  if(!staff)ensure(snapshot,404,'NOT_FOUND','商品不存在');
+ const reason=stockReview&&stockMessages(stockReview.issues).join('')||'当前没有已核实的可用车源';
  const base={id:row.id,offerId:row.offerId,version:row.version,revision:row.revision,status:row.status,title:row.title,description:row.description,category:row.category,
   modelDefinitionIds:row.modelDefinitionIds,yearMin:row.yearMin,yearMax:row.yearMax,conditionStandard:row.conditionStandard,canApply:ready,
-  applicationReadiness:{ready,blockers:ready?[]:[{code:'MAINCAR_OFFER_UNAVAILABLE',message:'当前无可申请的已核定车源'}]},orderReadiness:mainCarOrderReadiness};
+  applicationReadiness:{ready,blockers:ready?[]:[{code:'MAINCAR_OFFER_UNAVAILABLE',message:reason}]},orderReadiness:mainCarOrderReadiness};
  const billingPolicy=snapshot?.termMonthlyFees&&isSegmentedMainCar(snapshot)?monthlyBillingPolicy:null;
  const applicationCheck=staff&&context?{...context,billingPolicy,sourceReady}:undefined;
  return {...base,...(!staff&&billingPolicy?{applicationBillingPolicy:billingPolicy,checkoutMode:'MAINCAR_ORDER_V1',...(sourceReady?{firstUseDateCheck:true}:{})}:{}),
-  ...(applicationCheck?{applicationCheck}:{}),...(snapshot?customerOfferSnapshot(snapshot):{}),
+  ...(applicationCheck?{applicationCheck,...(stockReview?{stockReview}:{})}:{}),...(snapshot?customerOfferSnapshot(snapshot):{}),
   ...(staff?{documentRelease:snapshot?.documentRelease??null,productVersionId:row.productVersionId,vehicleIds:row.vehicleIds,policyDraft:row.policyDraft,publishedAt:row.publishedAt}: {})};
 }
 export async function requestDto(tx:any,row:any,staff=false){
