@@ -3,6 +3,7 @@ import {api} from './core';
 import {ErrorNotice} from './ui';
 import {beijingTime,exactTime,yuan,type Identity} from './partner-fixed-rent-model';
 import {RentDraft,validPosting,type Posting} from './rent-draft';
+import {TerminalFigures,validTerminalRent,type TerminalRent} from './service-terminal';
 import './service-rent.css';
 
 const reasons={
@@ -15,7 +16,7 @@ const reasons={
 };
 type Line={source:string;assignmentId:string;ownerId:string;agreementVersionId:string;vehicleId:string;mode:string;partnerRateBps:number;
  from:string;to:string;durationMs:number;basisFen:number;partnerFen:number;platformFen:number;digest:string};
-type Month={posting?:Posting;rule?:'R4_DRAW_CALENDAR';from?:string;to?:string;billingMs?:number;
+type Month={terminal?:TerminalRent;posting?:Posting;rule?:'R4_DRAW_CALENDAR'|'R5_DRAW_30D';gapMs?:number;from?:string;to?:string;billingMs?:number;
  month:number;state:keyof typeof reasons;billId:string;billSequence:number;grossFen:number;cashFen:number;depositFen:number;
  usedMs:number;coveredMs:number;vehicleMs:number;basisFen:number;partnerFen:number;lines:Line[];sourceHash:string};
 export type IdentityWithRate=Identity&{partnerRateBps:number};
@@ -32,18 +33,27 @@ function validated(r:Result,i:IdentityWithRate,f:Focus){
  if(!r||r.orderId!==f.orderId||r.assignmentId!==f.assignmentId||r.agreementVersionId!==i.agreementVersionId||
   r.ownerId!==i.ownerId||r.vehicleId!==i.vehicleId||r.vin!==i.vin||r.partnerRateBps!==i.partnerRateBps||
   !uint(i.partnerRateBps)||i.partnerRateBps>10000||!Array.isArray(r.months)||!r.months.length)throw changed;
- const calendar=draw(f.source);
+ const isDraw=draw(f.source);
  let previous=0,priorEnd=0;
  const bills=new Set<string>();
  for(const m of r.months){
   if(!m||(m.posting!==undefined&&(m.state!=='READY'||!validPosting(m.posting))))throw changed;
   const duration=durationOf(m),left=Date.parse(m.from??''),right=Date.parse(m.to??'');
-  if(calendar){
-   if(m.rule!=='R4_DRAW_CALENDAR'||m.month!==m.billSequence||!uint(m.billingMs!)||duration!==right-left||
-    duration%day!==0||duration<28*day||duration>31*day||left>=Date.parse(f.returnedAt)||right<=Date.parse(f.deliveredAt)||
+  if(m.terminal!==undefined){
+   if(m!==r.months.at(-1)||m.depositFen!==0||!validTerminalRent(m.terminal,m))throw changed;
+   if(isDraw?(m.rule!=='R5_DRAW_30D'||m.terminal.line!==undefined):m.terminal.line!=='MAINCAR')throw changed;
+  }
+  if(isDraw){
+   if(m.rule!==r.months[0].rule||m.month!==m.billSequence||!uint(m.billingMs!)||
+    !Number.isFinite(left)||!Number.isFinite(right)||right<=left||left>=Date.parse(f.returnedAt)||right<=Date.parse(f.deliveredAt)||
     (priorEnd&&(previous+1!==m.month||priorEnd!==left)))throw changed;
+   if(m.rule==='R5_DRAW_30D'){
+    if(duration!==30*day||!uint(m.gapMs!)||!m.usedMs||right-left!==m.usedMs+m.gapMs!||m.depositFen||
+     !m.terminal&&m.state!=='FUNDS'&&(m.state==='INCOMPLETE')!==(m.usedMs<duration))throw changed;
+   }else if(m.rule!=='R4_DRAW_CALENDAR'||m.gapMs!==undefined||duration!==right-left||
+    duration%day!==0||duration<28*day||duration>31*day)throw changed;
    priorEnd=right;
-  }else if(m.rule!==undefined||m.from!==undefined||m.to!==undefined||m.billingMs!==undefined)throw changed;
+  }else if(m.rule!==undefined||m.from!==undefined||m.to!==undefined||m.billingMs!==undefined||m.gapMs!==undefined)throw changed;
   if(!Object.hasOwn(reasons,m.state)||!m.billId||bills.has(m.billId)||!digest(m.sourceHash)||
    ![m.month,m.billSequence,m.grossFen,m.cashFen,m.depositFen,m.usedMs,m.coveredMs,m.vehicleMs,m.basisFen,m.partnerFen].every(uint)||
    m.month<=previous||m.month>12||!m.grossFen||m.grossFen>2147483647||m.cashFen+m.depositFen>m.grossFen||
@@ -54,13 +64,13 @@ function validated(r:Result,i:IdentityWithRate,f:Focus){
    if(m.lines.length||m.vehicleMs||m.basisFen||m.partnerFen)throw changed;
    continue;
   }
-  if(m.coveredMs!==duration||!m.lines.some(l=>l.assignmentId===f.assignmentId&&l.digest===f.digest&&l.source===f.source))throw changed;
-  if(calendar&&(m.depositFen||m.cashFen!==m.grossFen))throw changed;
+  if(m.coveredMs!==(m.terminal?m.usedMs:duration)||!m.lines.some(l=>l.assignmentId===f.assignmentId&&l.digest===f.digest&&l.source===f.source))throw changed;
+  if(isDraw&&(m.depositFen||m.cashFen!==m.grossFen))throw changed;
   let ms=0,basis=0,share=0,last=0;
   const ids=new Set<string>();
   for(const row of m.lines){
    const a=Date.parse(row.from),b=Date.parse(row.to);
-   if(calendar){
+   if(isDraw){
     if(!draw(row.source)||a<left||b>right)throw changed;
     if(row.assignmentId===f.assignmentId&&
      (a!==Math.max(left,Date.parse(f.deliveredAt))||b!==Math.min(right,Date.parse(f.returnedAt))))throw changed;
@@ -77,12 +87,19 @@ function validated(r:Result,i:IdentityWithRate,f:Focus){
 }
 function Preview({m,identity,focus}:{m:Month}&Props){
  const {partnerRateBps:rate,ownerId,vehicleId,agreementVersionId}=identity;
- const ready=m.state==='READY',duration=durationOf(m),calendar=m.rule==='R4_DRAW_CALENDAR';
- const reason=calendar&&m.state==='INCOMPLETE'?'原签服务月尚未结束，请在本月结束并完成交接后核对。':reasons[m.state];
+ const ready=m.state==='READY',duration=durationOf(m),calendar=m.rule==='R4_DRAW_CALENDAR',flex=m.rule==='R5_DRAW_30D';
+ const reason=m.state!=='INCOMPLETE'?reasons[m.state]:calendar?'原签服务月尚未结束，请在本月结束并完成交接后核对。'
+  :flex?'本月实际用车未满 30 天，暂不计算分成。':reasons.INCOMPLETE;
  return <article className="service-month">
   <div className="service-title"><strong>第 {m.month} 个服务月</strong><span>原账单　{m.billId}</span></div>
-  {calendar&&<div className="service-calendar">
-   <strong>原签服务月　{exactTime(duration)}</strong>
+  {m.terminal?.line==='MAINCAR'&&<div className="service-calendar">
+   <strong>主驾末月按实际履约归集</strong>
+   <span>只计算已交付时段，未用月费、补偿和新增超里程费单独核对。</span>
+  </div>}
+  {(calendar||flex)&&<div className="service-calendar">
+   <strong>{m.terminal?'末月按实际履约归集':flex?'累计用车 30 天为一个服务月':'原签服务月　'+exactTime(duration)}</strong>
+   {flex&&!ready&&!m.terminal&&<span>已用 {exactTime(m.usedMs)}</span>}
+   {flex&&!!m.gapMs&&<span>交还至再交付间隔 {exactTime(m.gapMs)}不计时</span>}
    <span>{beijingTime(m.from!)} 至 {beijingTime(m.to!)} <small>北京时间</small></span>
   </div>}
   {ready?<div className="service-figures">
@@ -92,17 +109,18 @@ function Preview({m,identity,focus}:{m:Month}&Props){
   </div>:<p className="rent-warning">{reason}</p>}
   <div className="service-source">
    <span>签约月费　{yuan(m.grossFen)}</span>
-   {m.state!=='FUNDS'&&<><span>实收租金　{yuan(m.cashFen)}</span>{!calendar&&<span>保证金核销　{yuan(m.depositFen)}</span>}</>}
-   {!ready&&<span>已核交接　{exactTime(m.coveredMs)} / {exactTime(duration)}</span>}
+   {m.state!=='FUNDS'&&<><span>{m.terminal?'原收订阅费':'实收租金'}　{yuan(m.cashFen)}</span>{!m.rule&&!m.terminal&&<span>保证金核销　{yuan(m.depositFen)}</span>}</>}
+   {!ready&&<span>已核交接　{exactTime(m.coveredMs)} / {exactTime(m.terminal?m.usedMs:duration)}</span>}
   </div>
-  {ready&&m.vehicleMs<duration&&<p className="service-remainder">
-   其余 {exactTime(duration-m.vehicleMs)}的租金 {yuan(m.cashFen+m.depositFen-m.basisFen)} 归入其他车辆或约定。
+  {m.terminal&&<TerminalFigures t={m.terminal} usedMs={m.usedMs}/>}
+  {ready&&m.vehicleMs<m.usedMs&&<p className="service-remainder">
+   其余 {exactTime(m.usedMs-m.vehicleMs)}的租金 {yuan((m.terminal?.eligibleFen??(m.cashFen+m.depositFen))-m.basisFen)} 归入其他车辆或约定。
   </p>}
   {ready&&m.lines.map((r,n)=><div className="service-period" key={r.assignmentId}>
    <div><strong>本车第 {n+1} 段　{exactTime(r.durationMs)}</strong><span>{beijingTime(r.from)} 至 {beijingTime(r.to)}</span></div>
    <div><span>计入租金　{yuan(r.basisFen)}</span><span>分成　{yuan(r.partnerFen)}</span></div>
   </div>)}
-  <footer>{calendar?'仅计基础月租。轮换和指定换车不重启服务月。':'每个服务月累计用车 30 天，暂停期间不计时。'}{ready?'按本车各段分别计算到分后合计。试算不产生付款。':'待核实后再计算本车分成。'}</footer>
+  <footer>{m.rule?'仅计基础月租。轮换和指定换车不重启服务月。':'每个服务月累计用车 30 天，暂停期间不计时。'}{ready?'按本车各段分别计算到分后合计。试算不产生付款。':'待核实后再计算本车分成。'}</footer>
   {ready&&m.posting&&<RentDraft posting={m.posting} ownerId={ownerId} amount={m.partnerFen}
    item={{vehicleId,agreementVersionId,assignmentId:focus.assignmentId,month:m.month,sourceHash:m.sourceHash}}/>}
  </article>;

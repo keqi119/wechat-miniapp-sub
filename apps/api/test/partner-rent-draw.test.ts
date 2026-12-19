@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {canonicalHash} from '../src/customers/types';
 import {signedMonths,drawMonth,drawPeriodsTouched} from '../src/partners/rent-draw-month';
-import type {ServiceSupply} from '../src/partners/rent-service-month';
+import {elapsedClock,serviceMonthsTouched,serviceSlots,type ServiceSupply} from '../src/partners/rent-service-month';
+import {flexDeadline,flexMillis} from '../src/luxury-blindbox/flex-policy';
 
 const day=86400000;
 const iso=(md:string)=>Date.parse('2028-'+md+'T15:43:11.000+08:00');
@@ -20,6 +21,29 @@ const funds={verified:true,billId:'fee-2',billSequence:2,grossFen:3100000,cashFe
  payments:[{kind:'CASH' as const,occurredAt:new Date(begin-10000).toISOString(),sourceHash:canonicalHash('r'),paymentId:'p',id:'p',amountFen:3100000}]};
 const project=(change:any={})=>drawMonth({orderId:'order',customerId:'c',slot:calendar[1],supplies:[first,second],funds,now:finish,...change});
 const bad=(e:any)=>e.getResponse?.().error?.code==='C03_MONTH_SOURCE';
+
+test('R5 按原签用量时钟累计，月底、换车重启及第 13 个月仍沿用原档，超额交还不延长权益',()=>{
+ const t=flexMillis.period;
+ const a=begin+10*day,b=begin+25*day;
+ const row=(segmentId:string,from:number,to:number)=>({segmentId,deliveredAt:new Date(from),returnedAt:new Date(to)});
+ const result=(n:number,legs:ReturnType<typeof row>[])=>elapsedClock(legs,new Date(flexDeadline(begin,n)),n,t,begin+500*day);
+ const clock=result(3,[row('A',begin,a),row('B',b,b+30*day)]);
+ const late=supply('B',b,b+30*day);
+ const drive={...late.drive,segmentId:'B'};
+ assert.deepEqual(serviceMonthsTouched(clock,drive),[1,2]);
+ assert.deepEqual(serviceSlots(clock,[1]),[{start:begin,end:a},{start:b,end:b+20*day}]);
+ assert.deepEqual(serviceSlots(clock,[2]),[{start:b+20*day,end:b+30*day}]);
+ assert.throws(()=>result(3,[row('A',begin,a),row('B',a-1,b)]),bad);
+ assert.throws(()=>result(3,[row('A',begin,a),row('A',b,b+20*day)]),bad);
+ const resumed=begin+380*day;
+ const lateLeg=[row('A',begin,begin+t),row('B',resumed,resumed+t)];
+ assert.throws(()=>result(6,lateLeg),bad);
+ assert.deepEqual(serviceSlots(result(12,lateLeg),[2]),[{start:resumed,end:resumed+t}]);
+ assert.equal(result(3,[row('A',begin,begin+91*day)])[0].end,begin+90*day);
+ const limit=flexDeadline(begin,12);
+ assert.equal(result(12,[lateLeg[0],row('B',limit-day,limit+1)])[1].end,limit);
+});
+
 
 test('抽卡服务月保留北京时间与原签月末锚点，既有服务月不会在第 720 小时重启',()=>{
  assert.deepEqual(calendar.map(r=>[r.month,r.start,r.end]),[

@@ -9,7 +9,7 @@ const day=86400000;
 const fee=3899900,deposit=7799800;
 
 type ExitCause='PERSONAL'|'STATUTORY'|'EXPIRED';
-export async function exerciseCustomerExit(t:TestContext,cause:ExitCause,km:number,directCheckout=false){
+export async function exerciseCustomerExit(t:TestContext,cause:ExitCause,km:number,scope:'CUSTOMER'|'WITH_PARTNER',directCheckout=false){
  const clock=t.mock.timers;
  clock.enable({apis:['Date'],now:new Date('2026-12-17T10:00:00+08:00')});
  await segmentedJourney(clock,async(h,order,customer,main)=>{
@@ -55,6 +55,10 @@ export async function exerciseCustomerExit(t:TestContext,cause:ExitCause,km:numb
   const frozenMeter=await db.usagePeriod.findUniqueOrThrow(periodWhere);
   assert.equal(frozenMeter.usedKm,km);
   assert.equal(frozenMeter.baseUsedKm,km);
+  const a=await db.vehicleAssignment.findFirstOrThrow({where:{...where,status:'CLOSED'}});
+  const binding=await db.partnerAgreementVehicle.findUniqueOrThrow({where:{vehicleId:a.vehicleId}});
+  const query=new URLSearchParams({vehicleId:a.vehicleId,agreementVersionId:binding.agreementVersionId,assignmentId:a.id});
+  const report=()=>h.get('/admin/partners/'+binding.ownerId+'/service-rent?'+query);
   const shortMonth=async()=>{
    assert.equal((await current()).status,'COMPLETED');
    assert.equal(h.externalCalls+h.esignCalls+h.realSmsSends,0);
@@ -63,7 +67,53 @@ export async function exerciseCustomerExit(t:TestContext,cause:ExitCause,km:numb
    assert.equal(refunds._sum.amount??0,expected);
    const visible=await h.get('/customer/records/orders/'+order.id,customer);
    assert.equal(visible.status,'COMPLETED');
+   if(scope==='CUSTOMER')return;
+   const result=await report();
+   assert.equal(result.orderId,order.id);
+   assert.equal(result.months.length,1);
+   const [m]=result.months;
+   assert.equal(m.state,'READY');
+   assert.equal(m.posting.state,'ELIGIBLE');
+   assert.equal(m.terminal.kind,cause==='EXPIRED'?'EXPIRED':'EXIT');
+   assert.equal(m.usedMs,10*day);
+   assert.equal(m.vehicleMs,10*day);
+   assert.equal(m.grossFen,fee);
+   assert.equal(m.cashFen,fee);
+   assert.equal(m.terminal.returnedFen,cause==='EXPIRED'?0:2599933);
+   assert.equal(m.terminal.excludedFen,cause==='EXPIRED'?2599933:0);
+   assert.equal(m.basisFen,1299967);
+   assert.equal(m.partnerFen,987975);
+   assert.equal(m.terminal.eligibleFen,m.basisFen);
+   assert.equal(m.lines.length,1);
+   assert.equal(m.lines[0].source,'MAIN');
+   assert.equal(m.lines[0].assignmentId,a.id);
+   const {mainTerminalRent}=await import('../src/partners/rent-main-terminal');
+   const {billBalanceInclude}=await import('../src/billing/bill-balance');
+   const real=await current(),s=await db.luxurySubscription.findUniqueOrThrow({where});
+   const bill=await db.bill.findUniqueOrThrow({where:{id:m.billId},include:billBalanceInclude});
+   const old={...real,finalPlanSnapshot:{mainCarSnapshot:{}}};
+   assert.equal(await mainTerminalRent(db,old,s,bill,1,10*day,new Date()),undefined);
+   assert.equal(await mainTerminalRent(db,{...real,status:'SETTLING'},s,bill,1,10*day,new Date()),undefined);
+   const invalid=(e:any)=>e?.getResponse?.().error?.code==='C03_MONTH_SOURCE';
+   await assert.rejects(mainTerminalRent(db,real,s,bill,1,10*day-1,new Date()),invalid);
+   if(cause==='PERSONAL'){
+    const changedPayment={...bill,payments:bill.payments.map((p:any)=>({...p,providerTransactionId:'changed-'+p.id}))};
+    await assert.rejects(mainTerminalRent(db,real,s,changedPayment,1,10*day,new Date()),invalid);
+    await assert.rejects(mainTerminalRent(db,real,s,{...bill,segmentReductions:[]},1,10*day,new Date()),invalid);
+    const missing={...bill,payments:bill.payments.map((p:any)=>({...p,refunds:[]}))};
+    await assert.rejects(mainTerminalRent(db,real,s,missing,1,10*day,new Date()),invalid);
+   }
+   const {team,payBaseMonths}=await import('./partner-base-statement-fixture');
+   const staff=await team(db,binding.ownerId);
+   const rows=await payBaseMonths(staff,result);
+   assert.equal(rows.length,1);
+   assert.equal(rows[0].partnerFen,987975);
+   const replay=(await report()).months[0];
+   assert.equal(replay.posting.state,'CLAIMED');
+   assert.equal(replay.sourceHash,m.sourceHash);
+   assert.equal(h.externalCalls+h.esignCalls+h.realSmsSends,0);
   };
+  if(scope==='WITH_PARTNER'&&km===697)assert.equal((await report()).months[0].state,'INCOMPLETE','暂停不得提前确认未用月费');
   if(cause==='EXPIRED'){
    const expiry=Date.parse(first.validUntil);
    await fresh(expiry);
@@ -143,6 +193,7 @@ export async function exerciseCustomerExit(t:TestContext,cause:ExitCause,km:numb
     const interim=await h.get(admin+'/finance',h.finance);
     assert.ok(interim.closure.blockers.some((b:any)=>(b.code||b)==='SUBSCRIPTION_REFUND_PENDING'));
     assert.equal(interim.financials.paidRentAmount,earned);
+    if(scope==='WITH_PARTNER'&&km===697)assert.notEqual((await report()).months[0].state,'READY','仍有客户退补时不得出合作商月结');
    }
   }
   const finance=await h.get(admin+'/finance',h.finance);

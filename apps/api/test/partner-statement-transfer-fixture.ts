@@ -31,6 +31,7 @@ export async function verifyTransfers(db:Db,controller:PartnerSettlementControll
   assert.deepEqual(admin?.paymentProgress,current.paymentProgress);
   for(const key of [suffix,'transactionId','receiptSha256','proofHash','evidenceFileIds','transfers','00000000000000'])
    assert.ok(!JSON.stringify([current,detail]).includes(key));
+  assert.ok(detail.paymentProgress,'合作商明细必须反映已核对的付款进度');
   return detail.paymentProgress;
  };
  await assert.rejects(portal.settlement(viewer,otherOwner,id),error('PARTNER_ACCESS_DENIED'));

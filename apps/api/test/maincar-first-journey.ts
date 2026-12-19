@@ -14,19 +14,21 @@ import {BillingService} from '../src/billing/billing';
 const day=86400000;
 const fee=3899900,deposit=7799800;
 
-type Phase='PAUSE_APPROVED'|'PAUSED'|'RESERVED'|'RESUMED'|'SCENE_OUT'|'SCENE_BACK'|'DUE_2'|'MONTH_2'|'DUE_3'|'MONTH_3'|'RETURNED'|'MATURITY'|'REFUND_READY'|'CLOSED';
+type Phase='PAUSE_APPROVED'|'PAUSED'|'RESERVED'|'RESUMED'|'SCENE_OUT'|'SCENE_BACK'|'DUE_2'|'MONTH_2'|'DUE_3'|'MONTH_3'|'RETURNED'|'MATURITY'|'REFUND_READY'|'CLOSED'|'RECONCILED';
 export type MainCarCheck={
  phase:Phase;orderId:string;requestId:string;orderStatus:string;model:string|null;vehicleId:string|null;
  paidMs:number;remainingMs:number;usedMs:number;receivedFen:number;returnedFen:number;excessFen:number;
+ partnerReceipts:{id:string;ownerId:string;vehicleId:string;kind:string;fen:number;settlementId:string}[];
 };
 type Observation=Pick<FirstOrderExample,'submit'|'staffAction'|'checkpoint'>&{
- directCheckout?:boolean;
+ through?:'CUSTOMER_CLOSED';directCheckout?:boolean;
  inspect?:(state:MainCarCheck)=>Promise<void>;
 };
 
 // Test-only observation points are outside the write transactions. Each can
 // pause the synthetic clock without holding a database lock or advancing time.
 export async function exerciseFirstOrder(t:TestContext,overLimit:boolean,observe:Observation={}){
+ const customerOnly=observe.through==='CUSTOMER_CLOSED';
  let requestId='';
  const example={...firstMainCar.example,submit:observe.submit,staffAction:observe.staffAction,
   async checkpoint(phase:Parameters<NonNullable<FirstOrderExample['checkpoint']>>[0],ids:Record<string,string>){
@@ -64,10 +66,26 @@ export async function exerciseFirstOrder(t:TestContext,overLimit:boolean,observe
    const gross=await db.payment.aggregate({where:{bill:where,status:'SUCCEEDED'},_sum:{amount:true}});
    const refunds=await db.refund.aggregate({where:{obligation:where,status:'SUCCEEDED'},_sum:{amount:true}});
    const excess=await db.bill.aggregate({where:{...where,type:'MILEAGE_EXCESS',status:{not:'VOID'}},_sum:{amount:true}});
+   const claims=customerOnly?[]:await db.partnerSettlementLine.findMany({where:{...where,rentClaimKey:{not:null}},
+    select:{settlementId:true,ownerId:true,sourceSnapshot:true,sourceType:true,payableAmount:true}});
+   const receipts=customerOnly?[]:await db.partnerSettlementPayment.findMany({
+    where:{settlementId:{in:claims.map((c:{settlementId:string})=>c.settlementId)},reconciledAt:{not:null}},
+    select:{id:true,ownerId:true,settlementId:true,amount:true},orderBy:{id:'asc'}
+   });
+   const partnerReceipts:MainCarCheck['partnerReceipts']=[];
+   for(const {id,settlementId,ownerId,amount} of receipts){
+    const source=claims.filter((c:{settlementId:string})=>c.settlementId===settlementId);
+    assert.equal(source.length,1);
+    const [c]=source,agreement=c.sourceSnapshot.preview.agreement;
+    assert.ok(agreement.vehicleId&&agreement.ownerId===ownerId&&c.ownerId===ownerId);
+    assert.equal(c.payableAmount,amount);
+    partnerReceipts.push({id,settlementId,ownerId,vehicleId:agreement.vehicleId,kind:c.sourceType,fen:amount});
+   }
    assert.equal(h.externalCalls+h.esignCalls+h.realSmsSends,0);
    await observe.inspect({phase,orderId:order.id,requestId,orderStatus:record.status,model:vehicle?.model??null,
     vehicleId:vehicle?.id??null,paidMs:item.monthlyPayment.prepaidRemainingMs,remainingMs:item.monthlyUse.remainingMs,
     usedMs:item.monthlyUse.usedMs,receivedFen:gross._sum.amount??0,returnedFen:refunds._sum.amount??0,excessFen:excess._sum.amount??0,
+    partnerReceipts
    });
   };
   const scan=()=>db.serial(async(tx:any)=>ensureNextMonthlyRent(tx,await tx.order.findUniqueOrThrow({where:{id:order.id}}),new Date()));
@@ -159,6 +177,8 @@ export async function exerciseFirstOrder(t:TestContext,overLimit:boolean,observe
   assert.equal((await db.vehicle.findUniqueOrThrow({where:{id:scene.vehicleId}})).model,'Urus');
   assert.equal(assignments.filter((a:any)=>a.vehicleId===main.id).length,3);
   assert.equal(assignments.find((a:any)=>a.status==='ACTIVE').vehicleId,main.id);
+  const binding=await db.partnerAgreementVehicle.findUniqueOrThrow({where:{vehicleId:scene.vehicleId}});
+  const ref=new URLSearchParams({agreementVersionId:binding.agreementVersionId,vehicleId:scene.vehicleId,assignmentId:scene.id});
   // Customer closure must be independently testable before partner statements ship.
   const sceneBills=await db.bill.findMany({where:{...where,type:'LUXURY_SCENE',status:{not:'VOID'}},include:{scenarioQuote:true}});
   assert.equal(sceneBills.length,1);
@@ -170,6 +190,22 @@ export async function exerciseFirstOrder(t:TestContext,overLimit:boolean,observe
   assert.equal(terms.price.serviceFeeFen,80000);
   assert.equal(charge.amount,320009);
   assert.equal(charge.status,'PAID');
+  const checkSceneStatement=async()=>{
+   const report=await h.get('/admin/partners/'+binding.ownerId+'/scene-rent?'+ref);
+   assert.equal(report.orderId,order.id);
+   assert.equal(report.result.state,'READY');
+   const [line]=report.result.lines;
+   assert.equal(line.dailyUpgradeFen,80003);
+   assert.equal(line.chargedDays,3);
+   assert.equal(line.basisFen,240009);
+   assert.equal(line.serviceFen,80000);
+   assert.equal(line.partnerFen,182407);
+   assert.equal(line.platformFen,57602);
+   assert.equal((await db.bill.findUniqueOrThrow({where:{id:line.billId}})).amount,320009);
+   assert.equal(line.billId,charge.id);
+   return line;
+  };
+  const line=customerOnly?undefined:await checkSceneStatement();
   assert.equal((await read()).monthlyPayment.nextDueAt,resumed.monthlyPayment.nextDueAt);
   await inspect('SCENE_BACK');
 
@@ -293,6 +329,43 @@ export async function exerciseFirstOrder(t:TestContext,overLimit:boolean,observe
   assert.equal(h.payment.providerCalls,calls);
   assert.equal(await db.payment.count({where:{billId:depositBill.id}}),1);
 
+  if(customerOnly)return;
+  assert.ok(line);
+  const {team,payBaseMonths,exerciseSceneStatement}=await import('./partner-base-statement-fixture');
+  const loadScene=()=>h.get('/admin/partners/'+binding.ownerId+'/scene-rent?'+ref);
+  const last=assignments.find((a:any)=>a.status==='ACTIVE');
+  const baseReport=async(a:any)=>{
+   const terms=await db.partnerAgreementVehicle.findUniqueOrThrow({where:{vehicleId:a.vehicleId}});
+   const q=new URLSearchParams({vehicleId:a.vehicleId,agreementVersionId:terms.agreementVersionId,assignmentId:a.id});
+   return h.get('/admin/partners/'+terms.ownerId+'/service-rent?'+q);
+  };
+  const primary=await baseReport(last),alternate=await baseReport(scene);
+  assert.equal(primary.orderId,order.id);
+  assert.equal(alternate.orderId,order.id);
+  assert.deepEqual(primary.months.map((m:any)=>m.vehicleMs),[27*day,30*day,30*day]);
+  assert.deepEqual(alternate.months.map((m:any)=>m.vehicleMs),[3*day]);
+  assert.deepEqual(primary.months.map((m:any)=>m.basisFen),[3509910,fee,fee]);
+  assert.equal(alternate.months[0].basisFen,389990);
+  assert.equal(alternate.months[0].billId,primary.months[0].billId);
+  const mainTeam=await team(db,primary.ownerId);
+  const extraTeam=primary.ownerId===alternate.ownerId?mainTeam:await team(db,alternate.ownerId);
+  const paid=[...await payBaseMonths(mainTeam,primary),...await payBaseMonths(extraTeam,alternate)];
+  const rent=await rents();
+  assert.equal(new Set(paid.map(p=>p.id)).size,4);
+  for(const b of rent){
+   const fromBill=paid.filter(row=>row.billId===b.id);
+   assert.equal(fromBill.reduce((n,row)=>n+row.basisFen,0),b.amount);
+   assert.equal(fromBill.reduce((n,row)=>n+row.vehicleMs,0),30*day);
+  }
+  await exerciseSceneStatement(db,loadScene);
+  assert.equal((await loadScene()).result.lines[0].posting.state,'CLAIMED');
+  assert.ok((await baseReport(last)).months.every((m:any)=>m.posting.state==='CLAIMED'));
+  assert.ok((await baseReport(scene)).months.every((m:any)=>m.posting.state==='CLAIMED'));
+  const posted=await db.partnerSettlementLine.findMany({where:{...where,rentClaimKey:{not:null}}});
+  assert.equal(posted.length,5);
+  assert.equal(posted.reduce((n:number,row:any)=>n+row.sourceShareAmount,0),3*fee+line.basisFen);
+  assert.equal(posted.reduce((n:number,row:any)=>n+row.payableAmount,0),paid.reduce((n,row)=>n+row.partnerFen,0)+line.partnerFen);
+  await inspect('RECONCILED');
   assert.equal(h.externalCalls+h.realSmsSends,0);
  },undefined,{...firstMainCar,example,directCheckout:observe.directCheckout});
 }

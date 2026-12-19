@@ -27,7 +27,7 @@ test('R6 real HTTP and local database: simple cooperation, net rental revenue an
    const ownerInput={profile,idempotencyKey:randomUUID()},owner=await h.post('/admin/partners',ownerInput);
    assert.equal((await h.post('/admin/partners',ownerInput)).id,owner.id);
    await h.reject('/admin/partners',{...ownerInput,profile:{...profile,name:'同键不同资料'}},h.maker,'IDEMPOTENCY_CONFLICT');
-   const model=await h.db.modelDefinition.create({data:{brand:'合成宁达',name:`N11-${subjectType}-${randomUUID()}`}});
+   const model=await h.db.modelDefinition.create({data:{brand:'合成宁达',powertrainType:'PURE_ELECTRIC',name:`N11-${subjectType}-${randomUUID()}`}});
    const vehicle=await h.post('/admin/vehicles',{modelDefinitionId:model.id,brand:'合成宁达',model:'本地EV',title:`N11 ${subjectType}合成车辆`,vin:'L'+randomUUID().replaceAll('-','').slice(0,16).toUpperCase(),year:2026,city:'上海',mileageKm:100,description:'全程合成车辆',conditionDisclosure:'合成车况：已检查，无待整备事项',mediaFileIds:[],...command()});
    await h.db.vehicleAssetProfile.create({data:{vehicleId:vehicle.id,registeredOwnerName:owner.name,batteryOwnership:'OWNED',createdBy:h.maker.id,updatedBy:h.maker.id}});
    await h.db.vehicleConditionAssessment.create({data:{vehicleId:vehicle.id,fireDamage:false,floodDamage:false,structuralDamage:false,assessedBy:h.maker.id,createdBy:h.maker.id}});
@@ -254,4 +254,3 @@ test('R6 real HTTP and local database: simple cooperation, net rental revenue an
   assert.equal(h.syntheticSmsSends,2);assert.equal(h.realSmsSends,0);assert.equal(h.externalCalls,0);assert.equal(h.esignCalls,0);assert.equal(h.identityCalls,0);
  }finally{await h.close();}
 });
-

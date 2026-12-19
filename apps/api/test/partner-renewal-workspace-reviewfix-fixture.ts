@@ -9,6 +9,10 @@ import {offlineChangeScope} from '../src/order-changes/agreement-facts';
 /** Real delay preparation/application and paper-chain validation, then explicit synthetic delivered facts. No Db/provider. */
 export async function partnerDelayedLegacyFixture(){
  const f=offlineDelayFixture(true),{tx}=f;
+ tx.orderServiceStage={findMany:async()=>[]};
+ tx.vehicleInspectionFile={count:async()=>0};
+ tx.storedFile.count=async()=>0;
+ tx.electronicFileQuarantine={count:async()=>0};
  const template='每月 {{baseAllowanceKm}} 公里，超额 {{excessPriceYuan}} 元',content='每月 1500 公里，超额 1.50 元';
  Object.assign(f.initial,{usagePolicyVersion:'USAGE_V2',mileagePerMonthKm:1500,excessMileagePriceAmount:150,usagePolicy:{...usageRules,policyVersion:'USAGE_V2',documentId:'usage-doc',documentVersion:1,templateContent:template,templateHash:hash(template),content,hash:hash(content)},productSnapshot:{configurationVersion:2,productId:'original-product',productVersionId:'original-version',version:1,name:'原期产品',swapPolicy:{version:2,period:'TERM',includedCount:2,extraFeeAmount:50000}}});
  (f.initial.lessorSnapshot as any).sharingNotice={id:'sharing',version:1,contentHash:hash('sharing')};
