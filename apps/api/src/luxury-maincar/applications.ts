@@ -4,6 +4,7 @@ import {archiveCommand} from '../offline-documents/command';
 import type {StaffActor} from '../auth/staff.types';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {acceptConsents,requireCurrentConsents} from '../auth/consents';
+import {approvedOrderNotice} from './order-notice';
 import {luxuryApplicationType,requireRequestConsents} from './application-notices';
 import {applicationProfile,captureCustomerProfileSnapshot} from '../customers/profile';
 import {requireBusinessKind} from '../business-scope/policy';
@@ -33,6 +34,11 @@ export async function submitMainCarRequest(tx:any,scope:CustomerBusinessScope,ra
   const offer=await tx.mainCarOfferVersion.findUnique({where:{id:input.offerVersionId}});
   ensure(offer&&(await visibleMainCarVersions(tx)).includes(offer.id),409,'MAINCAR_OFFER_UNAVAILABLE','商品已下架或更新，请重新选择');
   const base=assertMainCarSnapshot(offer.snapshot);
+  // A phased rollout can publish the new product or notice before binding the
+  // reservation settings. Never let a legacy command bypass vehicle selection.
+  ensure(base.documentRelease!=='R8'&&!approvedOrderNotice(await tx.legalDocument.findFirst({
+   where:{type:luxuryApplicationType,status:'PUBLISHED'},orderBy:{version:'desc'},select:{type:true,title:true,content:true}
+  })),409,'MAINCAR_ORDER_REQUIRED','主驾订阅已升级，请在确认订阅页选择车辆后提交订单');
   ensure(!base.termMonthlyFees||input.billingPolicy,409,'MAINCAR_SUBSCRIPTION_TERM_REQUIRED','请更新小程序并选择 3、6 或 12 个月订阅周期');
   const snapshot=input.billingPolicy?freezeMonthlyApplication(base,input.subscriptionMonths,input.offerSnapshotHash):base;
   const segmented=isSegmentedMainCar(snapshot),months=input.subscriptionMonths??input.requestedMonths;

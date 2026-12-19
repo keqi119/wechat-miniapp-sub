@@ -4,8 +4,9 @@ import {FileInterceptor} from '@nestjs/platform-express';
 import {streamFile} from '../files/storage';
 import {drawAlbumScope} from '../luxury-blindbox/package-album';
 import {albumScope,readAlbum,changeAlbum,uploadAlbumImage,readAlbumImage,publicAlbums} from './album-service';
-import {registerApplicationNotices,registerMainCarNotice} from './application-notices';
-import {registerMainCarR4Drafts,registerMainCarR7Drafts} from './r4-registration';
+import {registerApplicationNotices,registerMainCarNotice,registerMainCarOrderNotice} from './application-notices';
+import {registerMainCarR4Drafts,registerMainCarR7Drafts,registerMainCarR8Drafts} from './r4-registration';
+import {orderDocumentStatus} from './order-document-status';
 import {readLuxuryPlatformReadiness} from './platform-readiness';
 import {readRequestStock} from './matched-allocation';
 import {reviewSceneStock} from '../luxury-scenarios/stock-review';
@@ -104,6 +105,10 @@ export class MainCarController{
  releaseAlbum(@Param('versionId') id:string,@Body() body:unknown,@Req() req:any){return this.editAlbum(id,'publish',body,req);}
  @Post('admin/luxury/product-versions/:versionId/album/withdraw')
  withdrawAlbum(@Param('versionId') id:string,@Body() body:unknown,@Req() req:any){return this.editAlbum(id,'withdraw',body,req);}
+ @Post('admin/luxury/application-notices/maincar-order-draft')
+ registerOrderNotice(@Body() input:unknown,@Req() req:any){
+  return this.db.serial(async tx=>registerMainCarOrderNotice(tx,await staffActor(tx,req,false),input));
+ }
  @Post('admin/luxury/application-notices/maincar-draft')
  registerMainCarApplicationNotice(@Body() input:unknown,@Req() req:any){
   return this.db.serial(async tx=>registerMainCarNotice(tx,await staffActor(tx,req,false),input));
@@ -119,6 +124,14 @@ export class MainCarController{
  @Post('admin/luxury/maincar/r7/document-drafts')
  registerR7(@Body() input:unknown,@Req() req:any){
   return this.db.serial(async tx=>registerMainCarR7Drafts(tx,await staffActor(tx,req,false),input));
+ }
+ @Post('admin/luxury/maincar/r8/document-drafts')
+ registerR8(@Body() input:unknown,@Req() req:any){
+  return this.db.serial(async tx=>registerMainCarR8Drafts(tx,await staffActor(tx,req,false),input));
+ }
+ @Get('admin/luxury/maincar/r8/documents')
+ orderDocuments(@Req() req:any){
+  return this.db.serial(async tx=>orderDocumentStatus(tx,await staffActor(tx,req,false)));
  }
  @Get('admin/luxury/maincar-readiness')
  platformReadiness(@Req() req:any){return this.db.serial(async tx=>{await staffActor(tx,req,false);return readLuxuryPlatformReadiness(tx);});}

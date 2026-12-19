@@ -25,3 +25,13 @@
  .ld-list .guidance-link{font-size:13px}
  .ld-list small{display:block}
 }
+
+.ld-list .ld-match,.ld-list .ld-other{display:block;font-size:12px;margin-top:2px}
+.ld-list .ld-match{color:#12714e}
+.ld-list .ld-other{color:#935500}
+.ld-library p.ld-notice{margin:12px 0 4px}
+@media(min-width:541px){
+ .ld-list>[role=row]{grid-template-columns:minmax(0,1fr) 128px 108px;padding-block:8px}
+ .ld-list .ld-match,.ld-list .ld-other{display:inline-block;margin:0 0 0 8px}
+ .ld-library footer{margin-top:12px}
+}

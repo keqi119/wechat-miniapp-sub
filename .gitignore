@@ -34,3 +34,10 @@ docs/evidence/wechat-domain-confirmation.jpg
 /docs/legal/**/*.jpeg
 /docs/legal/**/*.pdf
 /docs/legal/**/*.docx
+/apps/api/src/luxury-maincar/r4-texts.json
+/apps/api/src/luxury-maincar/r7-texts.json
+/apps/api/src/luxury-maincar/r8-texts.json
+/apps/api/src/luxury-maincar/order-notice-r8.json
+/apps/api/src/luxury-blindbox/r4-texts.json
+/apps/api/src/luxury-blindbox/r5-texts.json
+/apps/api/src/luxury-blindbox/approved-launch.json

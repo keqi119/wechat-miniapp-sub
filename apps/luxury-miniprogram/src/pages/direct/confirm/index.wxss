@@ -19,3 +19,4 @@
 .dock {position:fixed;left:0;right:0;bottom:0;background:#0b0d0f;border-top:1rpx solid #2c3033;z-index:2;display:flex;align-items:center;justify-content:space-between;padding:22rpx 40rpx calc(env(safe-area-inset-bottom) + 22rpx);gap:16rpx}
 .sum {display:flex;flex-direction:column;min-width:0}
 .dock .solid {width:42%;margin:0}
+.coverage {white-space:pre-line;margin-bottom:10rpx;color:#e9e6de}

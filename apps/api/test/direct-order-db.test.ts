@@ -1,9 +1,10 @@
+import {missingDocuments} from './private-documents';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {command} from './seven-module-journey-fixtures';
 import {mainCarCustomer} from './maincar-request-fixture';
 import {configure,orders,ops,optionRoute,sample,selection} from './direct-order-cases';
-const opts={skip:process.env.NODE_ENV!=='test'};
+const opts={skip:process.env.NODE_ENV!=='test'||missingDocuments('maincar','maincarR7','maincarR8','orderNotice')};
 
 test('主驾直订 • 同车同价同单，独立授权，原单补件，拒绝/取消释放，旧记录隔离',opts,async t=>sample(t,async(h,c,input)=>{
  const catalogue=await h.get('/public/luxury/maincar-offers/'+input.offerVersionId,c);
@@ -36,7 +37,20 @@ test('主驾直订 • 同车同价同单，独立授权，原单补件，拒绝
  assert.ok((await h.get(optionRoute(input,3,'2026-12-17'),c)).items.length);
  await h.reject(optionRoute(input,3,'2026-12-16'),undefined,c,'INVALID_START_DATE');
  assert.equal(view.notice.id,input.consents[0].documentId);
+ for(const [type,ref] of [['luxury-application',view.notice],['luxury-credit-verification',view.credit]]){
+  const live=await h.get('/public/legal/'+type,c);
+  assert.equal(live.id,ref.id); assert.equal(live.title,ref.title);assert.equal(live.version,ref.version);
+  assert.equal(live.contentHash,ref.contentHash);
+ }
  assert.ok(vehicle.photos.length);
+ assert.equal(vehicle.insurance.startDay,input.requestedStartDate);
+ assert.equal(Date.parse(vehicle.insurance.throughDay)-Date.parse(input.requestedStartDate),29*86400000);
+ assert.deepEqual(vehicle.insurance.lines.map((line:any)=>line.kinds),[['交强险','商业险']]);
+ assert.equal(vehicle.insurance.lines[0].insurer,'合成保险');
+ assert.doesNotMatch(JSON.stringify(vehicle.insurance),/policyNumber|policyId|versionId|policyholder|insuredParty|fileId|vin|storagePath|terms|customerId/i);
+ assert.equal(view.firstMonthKm,2000);
+ assert.equal(view.excessKmFen,1500);
+ assert.equal(view.minimumFeeFen,11699700);
  assert.doesNotMatch(JSON.stringify(view),/"(vin|plateNumber|ownerId|adminId|creditCode|subscriptionPlanId|storagePath|adminNotes|agreementId)"/);
  const body=selection(input,view);
  await h.reject(orders,{...body,monthlyFen:1},c);

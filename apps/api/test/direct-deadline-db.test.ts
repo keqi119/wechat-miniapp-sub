@@ -1,3 +1,4 @@
+import {missingDocuments} from './private-documents';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sample,optionRoute} from './direct-order-cases';
@@ -5,7 +6,7 @@ import {uploadOne} from './direct-sign-cases';
 import {command} from './seven-module-journey-fixtures';
 import {runMainCarJobs} from '../src/maincar-orders/jobs';
 
-const opts={skip:process.env.NODE_ENV!=='test'};
+const opts={skip:process.env.NODE_ENV!=='test'||missingDocuments('maincar','maincarR7','maincarR8','orderNotice')};
 for(const action of ['CANCELLED','EXPIRED'] as const){
  test('直订签约预留 • 仅上传草稿，尚无人发起签署时安全关闭 '+action,opts,async t=>sample(t,async(h,c,input)=>{
   const {base,active,task,count,service}=await uploadOne(h,c,input);

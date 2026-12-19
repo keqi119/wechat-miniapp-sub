@@ -41,10 +41,15 @@
         <view class="specs">
           <view class="line"><text>{{item.year}} 款 · {{item.city}}</text><text class="mark">{{selected === item.id ? '✓ 已选中' : '选择这辆车'}}</text></view>
           <view class="muted">车身 {{item.bodyColor || '待核实'}}　/　内饰 {{item.interiorColor || '待核实'}}</view>
-          <view class="muted">里程 {{item.odometer}}　·　{{item.availableDate}} 可交付</view>
+          <view class="muted">里程 {{item.odometer}}　·　{{item.availableDate}} 有档期</view>
           <view wx:if="{{item.conditionDisclosure}}" class="muted">{{item.conditionDisclosure}}</view>
           <view wx:if="{{!item.photos.length}}" class="muted">实车照片待补充</view>
         </view>
+      </view>
+      <view wx:if="{{car && car.insurance}}" class="chapter">
+        <view class="title">首月保险</view>
+        <view class="coverage">{{car.coverage}}</view>
+        <view class="muted">已核对 {{car.insurance.startDay}} 至 {{car.insurance.throughDay}} 的保障。实际保障范围及免赔约定，请在签署前核对本车保险资料。</view>
       </view>
       <view wx:for="{{terms.blockers}}" wx:key="*this" class="alert">{{item}}</view>
       <view wx:if="{{!items.length}}" class="muted">可更换期望起租日，再查该车型档期。</view>
@@ -53,7 +58,9 @@
         <view class="line"><text>首月订阅费</text><text>{{fee.monthly}}</text></view>
         <view class="line"><text>履约保证金</text><text>{{fee.deposit}}</text></view>
         <view class="line emph"><text>合计</text><text class="price">{{fee.total}}</text></view>
-        <view class="muted">每月 30 天，按月预付。签约完成后支付首期，后续月份按约定另付。</view>
+        <view wx:if="{{terms.km && terms.extra}}" class="line muted"><text>每月 {{terms.km}} 公里</text><text>超出 {{terms.extra}} / 公里</text></view>
+        <view class="muted">每累计用车 30 天为一个月，按月预付。签约完成后支付首期。</view>
+        <view wx:if="{{terms.minimum}}" class="muted">三个月最低订阅费合计 {{terms.minimum}}，不含保证金，按月支付。</view>
       </view>
       <view wx:if="{{car && terms.canSubmit}}" class="chapter">
         <view class="title">须知与授权</view>

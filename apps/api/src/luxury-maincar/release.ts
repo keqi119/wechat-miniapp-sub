@@ -100,7 +100,8 @@ async function prepare(tx:Tx,actor:StaffActor,id:string,mode?:'MODEL'|'SELECTED'
   tx.modelDefinition.findMany({where:{id:{in:sceneIds}},select:{id:true,brand:true,name:true,modelYear:true},orderBy:{id:'asc'}}),
   tx.legalDocument.findMany({where:{id:{in:documentIds}},select:{id:true,title:true,version:true,content:true},orderBy:{id:'asc'}}),
  ]);
- const view={productId,productVersionId:id,priceVersion:price.version,priceStatus:price.status,revision:price.revision,
+ const view={...(checks.documentRelease?{documentRelease:checks.documentRelease}:{}),
+  productId,productVersionId:id,priceVersion:price.version,priceStatus:price.status,revision:price.revision,
   baseId:base.id,baseVersion:base.version,baseRevision:base.revision,baseStatus:base.status,append,title,stockMode,skipped,visible:setting?.visible??true,
   currentId:current?.id??null,termMonthlyFees:price.termMonthlyFees,termDepositAmounts:price.termDepositAmounts,
   allowedModels:projected.policyDraft.sceneModelDefinitionIds?.length??null,
@@ -109,7 +110,9 @@ async function prepare(tx:Tx,actor:StaffActor,id:string,mode?:'MODEL'|'SELECTED'
   documents:policies.map(row=>row.title+' · 第 '+row.version+' 版'),conditionStandard,specialRestrictions:projected.policyDraft.specialRestrictions,
   blockers,vehicles:items,canPublish:permissions.every(name=>allowed(actor.role,name,true))&&
    !blockers.length&&items.length>0&&items.every(row=>!row.blockers.length)};
- const planHash=canonicalHash({view,projected,source:versionSnapshot(price),baseRevision:base.revision,
+ // M03 and M04 are shared across editions. Pin every reviewed document,
+ // including the main contract and delivery forms, across preview and publish.
+ const planHash=canonicalHash({view,projected,documentSetHash:checks.documentSetHash??null,source:versionSnapshot(price),baseRevision:base.revision,
   settingsRevision:setting?.revision??0,vehicles,listings,selectedChecks:selected.map(car=>car.selectionHash),policies:policies.map(row=>hash(row))});
  return {preview:{...view,planHash},base,links,projected,review};
 }
@@ -126,7 +129,7 @@ export async function releaseMainCar(tx:Tx,actor:StaffActor,id:string,raw:unknow
  await tx.$queryRaw`SELECT id FROM "ProductVersion" WHERE id=${id} FOR UPDATE`;
  return archiveCommand(tx,actor,'maincar-release:'+id,'RELEASE',input,async()=>{
   const {preview,base,links,projected,review}=await prepare(tx,actor,id,input.stockMode);
-  ensure(input.revision===preview.revision&&input.planHash===preview.planHash,409,'REVISION_CONFLICT','定价、商品或车源状态已变化，请重新预览');
+  ensure(input.revision===preview.revision&&input.planHash===preview.planHash,409,'REVISION_CONFLICT','定价、商品、文书或车源状态已变化，请重新预览');
   ensure(preview.canPublish,409,'MAINCAR_RELEASE_BLOCKED','尚有项目阻止发布，请先核对车源和文书');
   const key=(step:string,item='')=>hash(['maincar-release',actor.id,id,input.idempotencyKey,step,item]);
   if(preview.priceStatus==='DRAFT'){
@@ -146,7 +149,7 @@ export async function releaseMainCar(tx:Tx,actor:StaffActor,id:string,raw:unknow
   },preview.stockMode==='MODEL'):base;
   const result=await publishMainCarOffer(tx,actor,{offerVersionId:offer.id,revision:offer.revision,idempotencyKey:key('offer')},review);
   const receipt={id:result.id,productId:preview.productId,productVersionId:id,version:result.version,
-   visible:preview.visible,stockCount:links.length,stockMode:preview.stockMode,planHash:input.planHash};
+   visible:preview.visible,stockCount:links.length,stockMode:preview.stockMode,...(preview.documentRelease?{documentRelease:preview.documentRelease}:{}),planHash:input.planHash};
   await audit(tx,actor.id,'RELEASE','maincar-release',result.id,receipt);
   return receipt;
  });

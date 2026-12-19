@@ -1,3 +1,4 @@
+import {missingDocuments} from './private-documents';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {sample} from './direct-order-cases';
@@ -6,7 +7,7 @@ import {payRequest} from './direct-pay-cases';
 import {CustomerESignOnboardingService} from '../src/esign/customer-esign-onboarding.service';
 import {runMainCarJobs} from '../src/maincar-orders/jobs';
 
-const opts={skip:process.env.NODE_ENV!=='test'};
+const opts={skip:process.env.NODE_ENV!=='test'||missingDocuments('maincar','maincarR7','maincarR8','orderNotice')};
 async function stale(h:any,c:any,certificate=false){
  const accounts=h.app.get(CustomerESignOnboardingService);
  const expired=new Date(Date.now()-86400001);

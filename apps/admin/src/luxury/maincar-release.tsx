@@ -18,7 +18,7 @@ type Plan={
  productId:string;productVersionId:string;priceVersion:number;priceStatus:string;revision:number;planHash:string;
  baseId:string;baseVersion:number;baseRevision?:number;baseStatus:string;append:boolean;visible:boolean;title:string;canPublish:boolean;
  termMonthlyFees:TermMonthlyFees;termDepositAmounts:TermMonthlyFees;allowedModels:number|null;
- documents:string[];sceneModels:string[];conditionStandard:string;specialRestrictions?:string;
+ documentRelease?:'R4'|'R7'|'R8';documents:string[];sceneModels:string[];conditionStandard:string;specialRestrictions?:string;
  blockers:Blocker[];vehicles:{id:string;title?:string;plateNumber?:string;action:keyof typeof actions;blockers:Blocker[]}[];
 };
 
@@ -50,6 +50,7 @@ export async function readReleasePlan(source:PricingVersion,stockMode?:StockMode
   throw Error('商品草稿或履约车辆已变化，请刷新后重新核对。');
  const validBlockers=(items:Blocker[])=>Array.isArray(items)&&items.every(b=>typeof b?.code==='string'&&typeof b.message==='string'&&b.message.trim());
  if(stockMode&&plan.stockMode!==stockMode||plan.stockMode!==undefined&&(!['SELECTED','MODEL'].includes(plan.stockMode)||!Array.isArray(plan.skipped))||
+    plan.documentRelease!==undefined&&!['R4','R7','R8'].includes(plan.documentRelease)||
     plan.productId!==source.productId||plan.productVersionId!==source.id||plan.revision!==source.revision||
     plan.priceStatus!==source.status||plan.priceVersion!==source.version||!plan.baseId||
     !/^[a-f0-9]{64}$/.test(plan.planHash)||typeof plan.visible!=='boolean'||!validTermFees(plan.termMonthlyFees)||
@@ -101,7 +102,8 @@ export function ReleaseReview({source,locked,close,execute,offers,models,draft,s
     <p role="status">正在核对定价、商品和实车…</p>:<>
     <div className="lc-governance">对客商品名</div>
     <h3 className="lc-good-name">{plan.title}</h3>
-    <div className="lc-good-name lc-governance">内部定价方案 · {source.name}</div>
+    <div className="lc-good-name lc-governance">内部定价方案 · {source.name}
+     {plan.documentRelease&&<span>　主驾合同 {plan.documentRelease}{plan.documentRelease==='R8'?' · 直订':' · 历史规则'}</span>}</div>
     <div className="lc-release-impact">
      <span>{plan.append?'沿用第 '+plan.baseVersion+' 版商品'+(plan.baseStatus==='DRAFT'?'草稿':'')+'配置并追加新版':'发布第 '+plan.baseVersion+' 版商品草稿'}</span>
      <strong data-visible={plan.visible}>{plan.visible?'发布后对客展示':'保留下架状态'}</strong>

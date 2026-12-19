@@ -9,8 +9,9 @@ const notice={id:'notice',version:2,title:'主驾订阅须知',contentHash:hash}
 const document=(ref,type)=>({...ref,content:'合成文本',confirmedAt:'2026-12-18T03:00:00Z',status:'PUBLISHED',type});
 const car={id:'c1',brand:'法拉利',model:'488 Spider',year:2018,bodyColor:'黄色',interiorColor:'深棕',city:'上海',
  mileageKm:23000,photos:['/api/public/media/file-01','https://other.invalid/private'],availableDate:'2099-01-02',selectionHash:hash,
+ insurance:{startDay:'2099-01-02',throughDay:'2099-01-31',lines:[{insurer:'合成保险',kinds:['交强险','商业险']}]},
  sharing:{title:'告知',name:'出租人',content:'合成告知',noticeHash:hash,lessorHash:hash}};
-const view={notice,credit,fees,reviewHours:24,signingHours:24,requestedStartDate:'2099-01-02',subscriptionMonths:3,items:[car],canSubmit:true,blockers:[]};
+const view={notice,credit,fees,firstMonthKm:2000,minimumFeeFen:11699700,excessKmFen:1500,reviewHours:24,signingHours:24,requestedStartDate:'2099-01-02',subscriptionMonths:3,items:[car],canSubmit:true,blockers:[]};
 const receipt={id,number:id,phase:'PENDING_REVIEW',label:'待审核',revision:0,expiresAt:'2099-01-03T00:00:00Z'};
 const order={...receipt,vehicle:car,requestedStartDate:view.requestedStartDate,subscriptionMonths:3,fees,credit:{documentId:'credit',version:2},creditDecision:'DECLINE'};
 function setup(send){
@@ -90,6 +91,10 @@ test('确认订阅 • 单车明确选中，多车不代选，日期查车防乱
  const day=value=>p.pickDate({detail:{value}});
  await day('2099-01-02');
  assert.equal(p.data.selected,'c1');
+ assert.equal(p.data.terms.minimum,'¥116,997.00');
+ assert.equal(p.data.terms.km,2000);
+ assert.equal(p.data.terms.extra,'¥15.00');
+ assert.equal(p.data.car.insurance.lines[0].kinds.join('、'),'交强险、商业险');
  assert.equal(p.data.canPlace,false);
  let resolve;
  service.mainCarVehicles=async(o,m,d)=>d==='2099-01-03'?new Promise(r=>resolve=r):{...view,requestedStartDate:d,items:[car,{...car,id:'c2'}].map(v=>({...v,availableDate:d}))};
@@ -150,4 +155,28 @@ test('重试明确显示待核对的原订单期限和起租日，不带入当�
  assert.equal(p.data.pendingElsewhere,true);
  assert.equal(p.data.canPlace,false);
  p.onUnload();
+});
+
+test('直订核对单 • 缺少保险、月里程、最低承诺或首月期间错位时不可提交',async()=>{
+ const changes=[{firstMonthKm:null},{minimumFeeFen:fees.totalFen+1},{excessKmFen:undefined},
+  {items:[{...car,insurance:null}]},{items:[{...car,insurance:{...car.insurance,throughDay:'2099-01-30'}}]},
+  {items:[{...car,insurance:{...car.insurance,lines:[{insurer:'合成保险',kinds:['商业险']}]}}]}];
+ for(const bad of changes){
+  const {api}=setup(r=>ok(r,{...view,...bad}));
+  await assert.rejects(api.mainCarVehicles(offer,3,view.requestedStartDate),{code:'ORDER_DATA'});
+ }
+ const {requiresMainCarDisclosure}=require('../src/utils/quote-disclosure');
+ assert.equal(requiresMainCarDisclosure('R8'),true);
+ assert.equal(requiresMainCarDisclosure('R7'),true);
+ assert.equal(requiresMainCarDisclosure('R9'),false);
+});
+test('主驾直订须知 • 版本号相同而标题或摘要变更时清除选择',async()=>{
+ for(const corrupt of [{title:'旧稿'},{contentHash:'b'.repeat(64)},{contentHash:undefined}]){
+  const service={getContext:()=>({authenticated:true}),getMainCarOffer:async()=>offer,pendingMainCarOrder:()=>null,
+   getLegal:async type=>type==='luxury-application'?{...document(notice,type),...corrupt}:document(credit,type),mainCarVehicles:async()=>view};
+  const {page:p}=screen('confirm',service);
+  p.onLoad({id:'o1',months:'3'});await p.onShow();
+  assert.equal(p.data.canPlace,false);assert.equal(p.data.terms,null);
+  assert.match(p.data.error,/须知/);
+ }
 });

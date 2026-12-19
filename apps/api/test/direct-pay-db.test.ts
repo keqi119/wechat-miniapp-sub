@@ -1,8 +1,9 @@
+import {missingDocuments} from './private-documents';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sample} from './direct-order-cases';
 import {payRequest,paidOrder} from './direct-pay-cases';
-const opts={skip:process.env.NODE_ENV!=='test'};
+const opts={skip:process.env.NODE_ENV!=='test'||missingDocuments('maincar','maincarR7','maincarR8','orderNotice')};
 test('直订首期 • 一个微信支付请求分别核销月费与保证金，重放、乱序及原路退款',opts,async t=>sample(t,async(h,c,input)=>{
  const {id,deposit,paymentId,event,billing}=await paidOrder(h,c,input);
  const refund=await h.db.refund.create({data:{paymentId:deposit.id,customerId:c.id,requestedBy:h.maker.id,approvedBy:h.reviewer.id,reason:'合成保证金部分原路退回',status:'PROCESSING',amount:50000},include:{payment:true}});

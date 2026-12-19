@@ -4,7 +4,7 @@ import { locationCapabilities } from '../applications/handover-location';
 import { Controller, Get, Inject, Param, Query } from '@nestjs/common';
 import { Db } from '../common/db';
 import { ensure } from '../common/errors';
-import { fen, pagination } from '../common/data';
+import { fen, hash, pagination } from '../common/data';
 import {productVersionInclude} from '../products/types';
 import {newOrderContractMode} from '../offline-documents/mode';
 import {catalogAppDisplay,catalogPlanSource} from './app-display';
@@ -72,7 +72,17 @@ export class CatalogController {
     return {vehicle:view,plans,report:catalogVehicleReport(v,view)};
   }
   @Get('model-definitions') async models() { const items = await this.db.modelDefinition.findMany({ orderBy: { brand: 'asc' } }); return { items, total: items.length, page: 1, pageSize: items.length }; }
-  @Get('legal/:type') async legal(@Param('type') type: string) { const doc = await this.db.legalDocument.findFirst({ where: { type, status: 'PUBLISHED', ...(luxuryNoticeTypes.includes(type)?{confirmedAt:{not:null}}:{}) }, orderBy: { version: 'desc' } }); ensure(doc, 404, 'NOT_FOUND', '正式协议尚未发布'); return doc; }
+  @Get('legal/:type') async legal(@Param('type') type: string) {
+    const doc = await this.db.legalDocument.findFirst({
+      where: { type, status: 'PUBLISHED', ...(luxuryNoticeTypes.includes(type) ? { confirmedAt: { not: null } } : {}) },
+      orderBy: { version: 'desc' }
+    });
+    ensure(doc, 404, 'NOT_FOUND', '正式协议尚未发布');
+    // The checkout references the exact version and digest. Do not accept a
+    // preview or a cached title after an operator switches the active document.
+    return type === 'luxury-application' || type === 'luxury-credit-verification'
+      ? { ...doc, contentHash: hash(doc.content) } : doc;
+  }
 }
 
 export function catalogVehicleReport(v:any,view:any){

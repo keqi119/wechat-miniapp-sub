@@ -12,7 +12,7 @@ import {command} from './seven-module-journey-fixtures';
 import {missingDocuments} from './private-documents';
 
 test('同一 VIN · 主驾直订与 R5 抽卡并发争用、释放和改选，历史命令不能解除新占用',
- {skip:process.env.NODE_ENV!=='test'||missingDocuments('maincar','maincarR7','drawFlex','launch')},t=>sample(t,async(h,c,input)=>{
+ {skip:process.env.NODE_ENV!=='test'||missingDocuments('maincar','maincarR7','maincarR8','orderNotice','drawFlex','launch')},t=>sample(t,async(h,c,input)=>{
   const documents:string[]=[];
   let packageId:string|undefined;
   try{

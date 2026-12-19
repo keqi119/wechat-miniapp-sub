@@ -45,12 +45,13 @@ export async function activateLegalTemplate(tx:any,id:string,raw:unknown,actor:S
   if(document.type===simpleCooperationDocumentType)validateSimpleCooperationTemplateBody(document.content);
   if(isSceneTemplateType(document.type))validateSceneTemplateContent(document.content,document.type);
   if(document.type===schedulingType)validateSchedulingContent(document.content);
-  if(isMainCarTemplateType(document.type))validateMainCarTemplateContent(document.content);
+  if(isMainCarTemplateType(document.type))validateMainCarTemplateContent(document.content,document.type);
   if(v31){const parsed=validateV31Template(JSON.parse(document.content));ensure(document.type===v31TemplateType(parsed.kind),409,'V31_TEMPLATE_INVALID','正文类型不匹配');}
   const reviewed=reviewedMainCarDocument(document.type);
   if(reviewed&&([r4MileageType,r4SegmentType,r4ConfirmationType].includes(document.type)||document.title===reviewed.title)){
    const verified=document.title===reviewed.title&&(
-    document.content===reviewed.content||document.content===reviewedMainCarDocument(document.type,'R7')?.content);
+    document.content===reviewed.content||document.content===reviewedMainCarDocument(document.type,'R7')?.content||
+    document.content===reviewedMainCarDocument(document.type,'R8')?.content);
    ensure(verified,409,'MAINCAR_R4_CHANGED',reviewed.code+' 与审定的主驾正文不一致，请重新登记草稿');
   }
   const monthly=[monthlyMainCarDocumentType,currentMonthlyMainCarDocumentType,r4MileageType].includes(document.type),scene=[sceneDocumentType,currentSceneDocumentType,dailyRentSceneDocumentType].includes(document.type);

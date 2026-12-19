@@ -23,10 +23,11 @@ export async function requireDailyRentMainCarTemplate(tx:any){
  ensure(rows.length===1&&rows[0].type===dailyRentMainCarTemplateType,409,'MAINCAR_TEMPLATE_REQUIRED','请先核定并发布一份支持场景临租日价的主驾订阅合同');
  mainCarBody(rows[0]);
 }
-export function validateMainCarTemplateContent(content:string){
+export function validateMainCarTemplateContent(content:string,expectedType?:string){
  let raw:unknown;try{raw=JSON.parse(content);}catch{}
  const parsed=z.union([approvedBody,segmentedBody,approvedBody.extend({schema:z.literal(currentSegmentedMainCarTemplateType)}),approvedBody.extend({schema:z.literal(dailyRentMainCarTemplateType)})]).safeParse(raw);
  ensure(parsed.success,409,'MAINCAR_TEMPLATE_INVALID','主驾合同正文与签署主体配置不完整');
+ ensure(expectedType===undefined||parsed.data.schema===expectedType,400,'VALIDATION','主驾合同正文与文书类型不匹配，请重新核对版本');
  return parsed.data;
 }
 export function mainCarApplication(app:any){

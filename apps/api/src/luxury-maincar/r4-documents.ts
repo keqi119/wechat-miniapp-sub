@@ -12,6 +12,8 @@ const original=privateRelease(['M01','M02','M03','M04','M05','M06'] as const,
 
 const monthly=privateRelease(['M01','M02','M03','M04','M05','M06'] as const,
  '41668906864ae43dca529de65f1a89d70a5708622e643621165ab7af3e657a4a',releaseReader(__dirname,'r7-texts.json'),'R7');
+const direct=privateRelease(['M01','M02','M03','M04','M05','M06'] as const,
+ '469a35343c13ab3abc4ceb375ac7f747cd39b5250b0197c570e03671340b582d',releaseReader(__dirname,'r8-texts.json'),'R8');
 export const r4MileageType='usage-policy-luxury-maincar-monthly-v3';
 export const r4SegmentType='luxury-maincar-segment-r4';
 export const r4ConfirmationType='luxury-maincar-confirmation-r4';
@@ -46,9 +48,13 @@ function edition(texts:typeof original){
 }
 export const mainCarR4Documents=edition(original);
 export const mainCarR7Documents=edition(monthly);
+export const mainCarR8Documents=edition(direct);
+function sourceFor(release:MainCarEdition|undefined){
+ return release==='R8'?direct:release==='R7'?monthly:original;
+}
 export function mainCarDocuments(release:MainCarEdition){
  ensure(hasMainCarBundle(release),409,'MAINCAR_SNAPSHOT_INVALID','主驾文书版本不正确');
- return release==='R7'?mainCarR7Documents:mainCarR4Documents;
+ return release==='R8'?mainCarR8Documents:release==='R7'?mainCarR7Documents:mainCarR4Documents;
 }
 export function reviewedMainCarDocument(type:string,release:MainCarEdition='R4'){
  const key=(Object.keys(types) as R4Code[]).find(code=>types[code]===type);
@@ -59,13 +65,18 @@ function documentEdition(doc:Template|undefined,code:R4Code):MainCarEdition|unde
  if(!doc||doc.type!==types[code])return;
  if(doc.content===mainCarR4Documents[code].content)return 'R4';
  if(doc.content===mainCarR7Documents[code].content)return 'R7';
+ if(doc.content===mainCarR8Documents[code].content)return 'R8';
 }
 export function isR4Document(doc:Template|undefined,code:R4Code){
  return documentEdition(doc,code)==='R4';
 }
-export function reviewedPolicyRelease(mileage:Template|undefined,scene:Template|undefined){
- const release=documentEdition(mileage,'M03');
- ensure(release&&documentEdition(scene,'M04')===release,409,'MAINCAR_R4_CHANGED','里程与场景政策须选用同一套已核定的主驾文书');
+// R7 and R8 intentionally share M02, M03 and M04. A new offer follows the
+// published M01. Rebuilding an existing snapshot uses only its own edition.
+export function reviewedPolicyRelease(mileage:Template|undefined,scene:Template|undefined,primary?:Template|MainCarEdition){
+ const release=hasMainCarBundle(primary)?primary:primary?documentEdition(primary,'M01'):documentEdition(mileage,'M03');
+ const expected=release&&mainCarDocuments(release);
+ ensure(release&&expected&&mileage?.type===expected.M03.type&&mileage.content===expected.M03.content&&
+  scene?.type===expected.M04.type&&scene.content===expected.M04.content,409,'MAINCAR_R4_CHANGED','请核对同一版本的主合同、里程与场景规则');
  return release;
 }
 
@@ -95,7 +106,7 @@ export async function readMainCarBundle(tx:Prisma.TransactionClient,release:Main
 export function renderR4Terms(template:Template,body:string,number:string,depositFen:number){
  const main=documentEdition(template,'M01'),scene=documentEdition(template,'M02');
  if(!main&&!scene)return body;
- const texts=(main??scene)==='R7'?monthly:original;
+ const texts=sourceFor(main??scene);
  ensure(Number.isSafeInteger(depositFen)&&depositFen>0&&number?.trim()&&!/[\r\n]/.test(number),
   409,'MAINCAR_R4_FACTS','缺少签约保证金金额或正式编号');
  const amount=(depositFen/100).toFixed(2);
@@ -106,7 +117,7 @@ export function renderR4Terms(template:Template,body:string,number:string,deposi
 export function mainCarSigningBody(template:Template,body:string,number:string,depositFen:number,parties:ArchiveParty[],form?:MainCarForm,otherScene=false){
  const main=documentEdition(template,'M01'),scene=documentEdition(template,'M02');
  if(!main&&!scene)return body;
- const texts=(main??scene)==='R7'?monthly:original;
+ const texts=sourceFor(main??scene);
  if(scene&&otherScene&&!form){
   // Replacement and amendments have their own signed facts, not a new customer-paid swap.
   return renderR4Terms(template,body,number,depositFen).split('\n附件：主驾场景换用确认单')[0];

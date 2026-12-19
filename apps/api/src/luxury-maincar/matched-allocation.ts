@@ -7,7 +7,7 @@ import {ensure} from '../common/errors';
 import {canonicalHash} from '../customers/types';
 import {GoodsService} from '../goods/service';
 import {shanghaiDay} from '../usage/rules';
-import {readModelCandidates} from './model-supply';
+import {readModelCandidates,type CoverageProof} from './model-supply';
 import {assertMainCarSnapshot,type MainCarSnapshot} from './policy';
 import {eligibleMainCarStock,requireMainCarStockAgreement} from './holds';
 
@@ -15,8 +15,8 @@ type Tx=Prisma.TransactionClient;
 type Request={id:string;revision:number;status:string;requestedStartDate:string;offerSnapshot:unknown;offerVersionId:string};
 type PickCar={vehicleId:string;vehicleRevision:number;stockHash:string;idempotencyKey:string};
 
-export async function availableModelChoices(tx:Tx,snapshot:MainCarSnapshot,startDay:string,onlyId?:string){
- const rows=await readModelCandidates(tx,snapshot,startDay,onlyId);
+export async function availableModelChoices(tx:Tx,snapshot:MainCarSnapshot,startDay:string,onlyId?:string,proof?:CoverageProof){
+ const rows=await readModelCandidates(tx,snapshot,startDay,onlyId,proof);
  const choices=[];
  for(const car of rows){
   try{

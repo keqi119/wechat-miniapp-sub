@@ -28,7 +28,7 @@ export function RuleLedger({offer,documents}:{offer?:Offer;documents?:WorkbenchD
  return <div className="lc-review">
   <h3>适用文书</h3>
   <p><GuidanceLink href={documentGroupHref('maincar')}>在合同中心核对主驾合同</GuidanceLink>
-  　<GuidanceLink href={documentGroupHref('notice')}>在合同中心核对申请文书</GuidanceLink></p>
+  　<GuidanceLink href={documentGroupHref('notice')}>在合同中心核对下单须知</GuidanceLink></p>
   <p>{offer?'主驾商品第 '+offer.version+' 版 · '+(offer.status==='PUBLISHED'?'已发布':'草稿'):'待关联商品'}。更换引用前请核对生效版本。历史订单沿用签约时的文本。</p>
   <div className="lc-grid"><table aria-label="文书引用与生效版本"><thead><tr><th>文书</th><th>商品引用</th><th>当前有效版本</th><th>核对结果</th></tr></thead>
    <tbody>{mainCarR4Documents.map(({code,title,type})=>{

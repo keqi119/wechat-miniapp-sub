@@ -1,9 +1,10 @@
+import {missingDocuments} from './private-documents';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sample} from './direct-order-cases';
 import {archiveOne,approved} from './direct-sign-cases';
 import {command} from './seven-module-journey-fixtures';
-const opts={skip:process.env.NODE_ENV!=='test'};
+const opts={skip:process.env.NODE_ENV!=='test'||missingDocuments('maincar','maincarR7','maincarR8','orderNotice')};
 test('三方签约 • 自动发起重试、未归档拦截、归档幂等生成两笔独立首期应收',opts,async t=>sample(t,async(h,c,input)=>{
  const {id,root,expiresAt,customer}=await archiveOne(h,c,input);
  t.mock.timers.setTime(+new Date(expiresAt)+1);
