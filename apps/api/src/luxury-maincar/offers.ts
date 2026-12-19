@@ -1,6 +1,6 @@
 import {checkoutReadiness,orderDocuments} from '../maincar-orders/settings';
 import {hasMainCarBundle} from './document-edition';
-import {luxuryCommercialRevision,mainCarScenePricingRule} from './segmented-policy';
+import {dailyRentMainCarTemplateType,luxuryCommercialRevision,mainCarScenePricingRule} from './segmented-policy';
 import {randomUUID} from 'node:crypto';
 import {HttpException} from '@nestjs/common';
 import {ZodError} from 'zod';
@@ -38,7 +38,9 @@ export {requireMainCarProductSnapshot} from './product-source';
 
 export function readMainCarOfferDocuments(tx:any,row:any){
  const ids=[row.policyDraft?.quarterPolicyDocumentId,row.policyDraft?.monthlyPolicyDocumentId,row.policyDraft?.scenePolicyDocumentId].filter(Boolean);
- return tx.legalDocument.findMany({where:{id:{in:ids}}});
+ const policies={id:{in:ids}};
+ return tx.legalDocument.findMany({where:row.status==='DRAFT'?
+  {OR:[policies,{type:dailyRentMainCarTemplateType,status:'PUBLISHED'}]}:policies});
 }
 
 export function readMainCarOfferModels(tx:any,modelDefinitionIds:string[]){
@@ -94,7 +96,7 @@ export async function offerPriceIsCurrent(tx:any,row:{productVersionId:string}){
 }
 // Source eligibility and availability on one date are separate. A blocked day
 // must not conceal another date, nor may a disabled price open date selection.
-export async function assessMainCarOffer(tx:any,row:any,startDay=shanghaiDay(new Date()),requestedMonths?:number,reportTemplateBlockers=false,availableVehicleIds?:string[]){
+export async function assessMainCarOffer(tx:any,row:any,startDay=shanghaiDay(new Date()),requestedMonths?:number,reportTemplateBlockers=false,availableVehicleIds?:string[],proof?:import('./model-supply').CoverageProof){
  const inactive={available:false,sourceReady:false};
  if(row.status!=='PUBLISHED')return inactive;
  if(await tx.mainCarOfferVersion.count({where:{offerId:row.offerId,version:{gt:row.version},status:'PUBLISHED'}}))return inactive;
@@ -111,7 +113,7 @@ export async function assessMainCarOffer(tx:any,row:any,startDay=shanghaiDay(new
  }
  try{
   if(snapshot.stockMode==='MODEL'){
-   const choices=await availableModelChoices(tx,snapshot,startDay);
+   const choices=await availableModelChoices(tx,snapshot,startDay,undefined,proof);
    availableVehicleIds?.push(...choices.map(car=>car.vehicleId));
    return {available:choices.length>0,sourceReady:true};
   }

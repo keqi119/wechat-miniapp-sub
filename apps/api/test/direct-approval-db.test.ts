@@ -1,9 +1,11 @@
+import {missingDocuments} from './private-documents';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {mainCarForm} from '../src/luxury-maincar/r4-form';
 import {command} from './seven-module-journey-fixtures';
 import {sample} from './direct-order-cases';
 import {submitOne} from './direct-approval-cases';
-const opts={skip:process.env.NODE_ENV!=='test'};
+const opts={skip:process.env.NODE_ENV!=='test'||missingDocuments('maincar','maincarR7','maincarR8','orderNotice')};
 test('后台同单审核 • 交易关闭、保险变化、未授权、过期价格或证件均不能误签，批准后金额不重算',opts,async t=>sample(t,async(h,c,input)=>{
  const {review,data,root,customer,placed}=await submitOne(h,c,input);
  const reviewUrl=root+'/review';
@@ -54,7 +56,12 @@ test('后台同单审核 • 交易关闭、保险变化、未授权、过期价
  assert.equal(order.vehicleId,review.vehicle.id);
  assert.equal(order.finalPlanSnapshot.monthlyFeeAmount,3899900);
  assert.equal(order.finalPlanSnapshot.depositAmount,7799800);
- assert.equal(order.finalPlanSnapshot.mainCarSnapshot.documentRelease,'R7');
+ assert.equal(order.finalPlanSnapshot.mainCarSnapshot.documentRelease,'R8');
+ const {fields}=await mainCarForm(h.db,order);
+ assert.equal(fields['合同编号及版本'][0],'$number');
+ assert.ok(fields['合同编号及版本'][1].startsWith(order.id+'，R8 · '));
+ assert.deepEqual(fields['时长及锁定月费'],['3','38999.00','116997.00']);
+ assert.match(fields['车辆及保险'][0],/2018款/);
  assert.equal(order.finalPlanSnapshot.creditBand,'GE750');
  assert.equal((await h.get(customer,c)).number,order.id);
  assert.equal((await h.get(root)).phase,'PENDING_SIGNATURE');

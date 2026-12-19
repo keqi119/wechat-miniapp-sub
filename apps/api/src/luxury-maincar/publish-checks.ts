@@ -1,4 +1,4 @@
-import {hasMainCarBundle} from './document-edition';
+import {hasMainCarBundle,type MainCarEdition} from './document-edition';
 import {HttpException} from '@nestjs/common';
 import {ZodError} from 'zod';
 import type {StaffActor} from '../auth/staff.types';
@@ -85,6 +85,7 @@ export async function checkMainCarPublication(tx:any,actor:StaffActor,row:any,no
   readMainCarOfferModels(tx,row.status==='DRAFT'?[...new Set<string>([...row.modelDefinitionIds,...(row.policyDraft?.sceneModelDefinitionIds??[])])]:row.modelDefinitionIds),
  ]);
  const sourceBlockers:Blocker[]=[];
+ let reviewed:{documentRelease:MainCarEdition;documentSetHash:string}|undefined;
  const draftPrice=planned&&productRow.status==='DRAFT';
  const product=await check(sourceBlockers,()=>{
   if(!draftPrice)return requireMainCarProductSnapshot(productRow);
@@ -120,7 +121,10 @@ export async function checkMainCarPublication(tx:any,actor:StaffActor,row:any,no
   sourceBlockers.push(...blockers.filter(blocker=>!['MAINCAR_POLICY_UNAPPROVED','MAINCAR_OFFER_INCOMPLETE'].includes(blocker.code)));
   if(snapshot&&mainCarScenePricingRule(snapshot)){
    const edition=snapshot.documentRelease;
-   if(hasMainCarBundle(edition))await check(sourceBlockers,()=>readMainCarBundle(tx,edition));
+   if(hasMainCarBundle(edition)){
+      const refs=await check(sourceBlockers,()=>readMainCarBundle(tx,edition));
+      if(refs)reviewed={documentRelease:edition,documentSetHash:canonicalHash(refs)};
+     }
    await check(sourceBlockers,()=>requireDailyRentMainCarTemplate(tx),{code:'MAINCAR_TEMPLATE_REQUIRED',message:'请先核定并发布支持场景临租日价的主驾订阅合同'});
    await check(sourceBlockers,()=>readSceneTemplate(tx,snapshot),{code:'SCENE_TEMPLATE_REQUIRED',message:'请先核定并发布支持场景临租日价的场景换用确认协议'});
   }
@@ -142,7 +146,7 @@ export async function checkMainCarPublication(tx:any,actor:StaffActor,row:any,no
   sourceBlockers.push({code:'MAINCAR_MODEL_REQUIRED',message:'每项所选车型都需要匹配的实车'});
  }
  return {
-  offerVersionId:row.id,revision:row.revision,latest,
+  offerVersionId:row.id,revision:row.revision,latest,...(planned?reviewed:undefined),
   canPublish:row.status==='DRAFT'&&latest&&allowed(actor.role,'luxury',true)&&allowed(actor.role,'goods',true),
   sourceBlockers,vehicles,
  };

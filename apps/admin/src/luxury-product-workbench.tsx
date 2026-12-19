@@ -208,7 +208,7 @@ export function LuxuryWorkbenchOverview({center=false,scopeResult,inlinePricing,
    <div><span>车型定价产品</span><strong>{count(sourceState.total)}</strong><small>{count(sourceState.currentPublished)} 个已发布分段版本{sourceState.legacyPublished?` · ${sourceState.legacyPublished} 个连续版本待追加`:''}</small></div>
    <div><span>主驾商品</span><strong>{count(offerCounts?.published)}</strong><small>已发布 · {count(offerCounts?.drafts)} 个草稿</small></div>
    <div><span>场景车型</span><strong>{count(availableScenes?.length)}</strong><small>当前可申请</small></div>
-   <div><span>新版文书</span><strong>{count(readyRules)}<em> / 6</em></strong><small>{readyRules==null?'配置状态待读取':`${readyRules} 类已启用 · 日历${ruleLabels[rules[2].state]}`}</small></div>
+   <div><span>主驾文书</span><strong>{count(readyRules)}<em> / 6</em></strong><small>{readyRules==null?'配置状态待读取':`${readyRules} 类已启用 · 日历${ruleLabels[rules[2].state]}`}</small></div>
   </div>
   {settings&&readState(sceneRead)}
   {settings&&<WorkbenchAdmission products={sources.value} refreshVersion={refreshVersion} locked={locked} scenes={sceneRead.value}
@@ -217,12 +217,12 @@ export function LuxuryWorkbenchOverview({center=false,scopeResult,inlinePricing,
   <section className="luxury-workbench-rules" id="luxury-workbench-rules" aria-labelledby="luxury-rules-title">
    <header><div><h2 id="luxury-rules-title">规则配置与当前版本</h2><p>新商品选用配套的里程与场景政策。已签订单按签约版本履行。</p></div><button className="button" disabled={locked} onClick={documentRead.retry}>刷新规则状态</button></header>
    {readState(documentRead)}
-   <section className="luxury-workbench-r4" aria-label="豪车申请文书">
-    <header><strong>申请须知与独立授权</strong>
+   <section className="luxury-workbench-r4" aria-label="豪车须知与授权">
+    <header><strong>主驾下单须知与独立授权</strong>
      <span>抽卡 R5 使用独立申请须知</span>
-     <GuidanceLink href={documentGroupHref('notice')}>在合同中心核对申请文书</GuidanceLink>
+     <GuidanceLink href={documentGroupHref('notice')}>在合同中心核对下单须知</GuidanceLink>
     </header>
-    <p>申请须知用于提交申请。人工核验须客户另行授权，仅用于资格审核。履约保证金按合同载明的固定金额收取。</p>
+    <p>请在合同中心核对主驾下单须知与 R8 的匹配情况。人工信用核验须客户另行授权，仅用于资格审核，不改变已锁定的保证金。</p>
     <div className="luxury-workbench-row-actions">{noticeRules.map(rule=>{
       const row=workbenchRuleState(rule.type,documents);
       const target=row.latest;

@@ -91,3 +91,20 @@ test('已执行场景补充协议不把原出程报价当最新；保留原报�
  for(const key of ['vehicles','dates','upgrade','fees','restoration','mileage']){const r=f.rows.find((r:any)=>r.key===key);assert.equal(r.state,'MISSING');assert.match(r.value,/原出程报价历史参考/);assert.match(r.value,/SIGNED-AMENDMENT-001/);assert.match(r.missingHint,/补充协议/);}
  assert.match(f.rows.find((r:any)=>r.key==='upgrade').value,/1,500.00/);assert.match(f.rows.find((r:any)=>r.key==='dates').value,/2026\/12\/8/);assert.equal(f.status,'DRAFT');
 });
+
+test('R8 原订单交易确认与交付 • 首期、最低承诺和预约确认分别取数，不推定客户确认',()=>{
+ const s:any=source(),id='MC202612190123456789ABCDEF',actualAt='2026-12-20T01:22:00Z';
+ s.order.id=id;
+ Object.assign(s.order.finalPlanSnapshot.mainCarSnapshot,{documentRelease:'R8',billingPolicy:'MONTHLY'});
+ s.checkout={id,orderId:id,customerId:'c1',monthlyFen:3000000,depositFen:5000000,requestedStartDate:'2026-12-20',createdAt:'2026-12-19T00:00:00Z'};
+ s.contracts=[{id:'sub',kind:'SUBSCRIPTION',electronicTask:{archiveVersion:{contractNumber:'OFFICIAL-91'}}}];
+ s.segments=[{id:'seg',sequence:1,deliveryHandoverId:'h1',actualDeliveryAt:actualAt}];
+ s.handovers=[{id:'h1',luxurySegmentId:'seg',type:'DELIVERY',actualAt,status:'OBJECTION_SUBMITTED',customerResponse:'OBJECT',confirmedAt:actualAt}];
+ const form=(kind:string)=>buildConfirmationForms(s).forms.find((t:any)=>t.type===kind)!;
+ const value=(kind:string,key:string)=>form(kind).rows.find((r:any)=>r.key===key)!.value;
+ assert.match(value('TRANSACTION','contract'),/OFFICIAL-91/);
+ assert.match(value('TRANSACTION','price'),/最低承诺.*90,000.00.*首期合计.*80,000.00/);
+ assert.match(value('SEGMENT','contract'),/OFFICIAL-91/);
+ assert.doesNotMatch(value('SEGMENT','handover'),/客户微信确认|运营确认起租/);
+ assert.doesNotMatch(value('SEGMENT','booking'),/预约确认时点/);
+});

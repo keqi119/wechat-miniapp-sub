@@ -7,6 +7,7 @@ import {audit,hash,key} from '../common/data';
 import {ensure} from '../common/errors';
 import {archiveCommand} from '../offline-documents/command';
 import notices from './application-notices.json';
+import {mainCarOrderNotice} from './order-notice';
 
 export const luxuryApplicationType=notices.application.type;
 export const luxuryCreditType=notices.credit.type;
@@ -31,18 +32,21 @@ export async function requireRequestConsents(tx:Prisma.TransactionClient,custome
 }
 
 const inputSchema=z.object({idempotencyKey:key}).strict();
+export function registerMainCarOrderNotice(tx:Prisma.TransactionClient,actor:StaffActor,raw:unknown){
+ return registerNotices(tx,actor,raw,'order');
+}
 export function registerMainCarNotice(tx:Prisma.TransactionClient,actor:StaffActor,raw:unknown){
  return registerNotices(tx,actor,raw,true);
 }
 export function registerApplicationNotices(tx:Prisma.TransactionClient,actor:StaffActor,raw:unknown){
  return registerNotices(tx,actor,raw,false);
 }
-async function registerNotices(tx:Prisma.TransactionClient,actor:StaffActor,raw:unknown,maincarOnly:boolean){
+async function registerNotices(tx:Prisma.TransactionClient,actor:StaffActor,raw:unknown,maincarOnly:boolean|'order'){
  const input=inputSchema.parse(raw);
  await requireCurrentStaff(tx,actor,'legal-documents',true);
- return archiveCommand(tx,actor,'luxury-application-notices',maincarOnly?'REGISTER_MAINCAR_NOTICE':'REGISTER_TEMPLATES',input,async()=>{
+ return archiveCommand(tx,actor,'luxury-application-notices',maincarOnly==='order'?'REGISTER_ORDER_NOTICE':maincarOnly?'REGISTER_MAINCAR_NOTICE':'REGISTER_TEMPLATES',input,async()=>{
   const items=[];
-  for(const {type,title,content} of maincarOnly?[notices.application]:Object.values(notices)){
+  for(const {type,title,content} of maincarOnly==='order'?[mainCarOrderNotice()]:maincarOnly?[notices.application]:Object.values(notices)){
    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'legal-template:'+type}))`;
    const existing=await tx.legalDocument.findMany({where:{type},orderBy:{version:'desc'}});
    const same=(d:typeof existing[number])=>d.title===title&&d.content===content;

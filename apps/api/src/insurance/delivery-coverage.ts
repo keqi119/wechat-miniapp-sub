@@ -9,6 +9,16 @@ import type {CoverageResult,InsuranceTx} from './types';
 import type {InsurancePolicy,InsurancePolicyVersion} from '@prisma/client';
 
 const requiredTypes=[['COMPULSORY_TRAFFIC','交强险'],['COMMERCIAL','商业险']] as const;
+function coveredPolicyCodes(v:Pick<InsurancePolicyVersion,'status'|'policyType'|'coverageItems'>){
+ const explicit=requiredTypes.some(([type])=>type===v.policyType);
+ if(v.status==='REGISTERED'||explicit)return [v.policyType];
+ const items=Array.isArray(v.coverageItems)?v.coverageItems:[];
+ return items.map((item:any)=>item?.code).filter((code:unknown)=>requiredTypes.some(([type])=>type===code));
+}
+export function coverageLabels(v:Parameters<typeof coveredPolicyCodes>[0]){
+ const codes=coveredPolicyCodes(v);
+ return requiredTypes.filter(([type])=>codes.includes(type)).map(([,label])=>label);
+}
 const uploadRoot=resolve(process.env.UPLOAD_DIR||resolve(projectRoot,'var/uploads'));
 async function originalIsIntact(file:any){
  if(!file||!['application/pdf','image/jpeg','image/png'].includes(file.mimeType)||!Number.isSafeInteger(file.size)||file.size<=0||file.size>10*1024*1024||!/^[a-f0-9]{64}$/.test(file.sha256)||typeof file.storagePath!=='string'||!resolve(file.storagePath).startsWith(uploadRoot+sep))return false;
@@ -112,8 +122,7 @@ async function verifiedCoverageAt(tx:InsuranceTx,vehicleId:string,modelDefinitio
  for(const policy of policies){
   const v:any=effectivePolicyVersion(policy.versions,at);if(!v||!v.vehicleIds?.includes(vehicleId)||v.changeKind==='CANCELLATION'||new Date(v.startAt)>at||new Date(v.endAt)<=at)continue;
   if(!evaluateCoverage({vehicleId,modelDefinitionId,productVersionId,requirements:[],versions:policy.versions},at).ready)continue;
-  const explicit=requiredTypes.some(([type])=>type===v.policyType);
-  const classified:string[]=v.status==='REGISTERED'||explicit?[v.policyType]:v.coverageItems.map((item:any)=>item.code).filter((code:string)=>requiredTypes.some(([type])=>type===code));
+  const classified=coveredPolicyCodes(v);
   if(!classified.some(type=>requiredTypes.some(([required])=>required===type)))continue;
   const ids:string[]=v.fileIds;if(new Set(ids).size!==ids.length)continue;
   const [files,bindings]=await Promise.all([tx.storedFile.findMany({where:{id:{in:ids}}}),tx.insurancePolicyFile.findMany({where:{policyId:policy.id,fileId:{in:ids}}})]);

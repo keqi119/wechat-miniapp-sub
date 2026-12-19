@@ -138,6 +138,15 @@ export async function exerciseFirstOrder(t:TestContext,overLimit:boolean,observe
   assert.equal(paused.monthlyUse.status,'PAUSED');
   assert.equal(paused.monthlyPayment.prepaidRemainingMs,20*day);
   assert.equal(paused.monthlyUse.remainingMs,80*day);
+  if(observe.directCheckout){
+   const forms=await h.get('/admin/luxury/subscriptions/'+order.id+'/confirmation-forms',h.reviewer);
+   const rows=forms.forms.find((f:any)=>f.type==='SEGMENT').rows;
+   const value=(key:string)=>rows.find((r:any)=>r.key===key).value;
+   assert.match(value('balance'),/剩余时长：80天/);
+   assert.match(value('balance'),/已付未用：20天/);
+   assert.match(value('calendar'),/暂停申请.*平台同意.*实际收车.*暂停生效/);
+   assert.doesNotMatch(value('calendar'),/恢复实际交付/);
+  }
   assert.equal(paused.depositAvailableAmount,deposit);
   assert.equal(paused.monthlyPayment.nextDueAt,null);
   assert.equal((await current()).currentAssignmentId,null);

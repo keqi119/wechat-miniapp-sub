@@ -37,8 +37,11 @@ export async function mainCarForm(tx:any,order:any):Promise<MainCarForm>{
  const payments=await tx.payment.findMany({where:{bill:{orderId:order.id,customerId:order.customerId,type:{in:['DEPOSIT','DEPOSIT_ADJUSTMENT']}},status:'SUCCEEDED'},orderBy:{id:'asc'}});
  ensure(payments.every((p:any)=>p.succeededAt&&!p.reconciliationRequired),409,'MAINCAR_R4_FACTS','请先核实本单保证金到账时间');
  const versions=Object.entries(b.mainCarContractSource.documents).map(([code,ref]:any)=>code+' 第'+ref.version+'版').join('、');
+ const direct=s.documentRelease==='R8';
+ if(direct)ensure(typeof order.id==='string'&&/^MC[0-9]{8}[0-9A-F]{16}$/.test(order.id),
+  409,'MAINCAR_R4_FACTS','主驾直订缺少有效的业务订单号');
  return {kind:'SUBSCRIPTION',fields:{
-  '合同编号及版本':['$number',versions],
+  '合同编号及版本':['$number',direct?order.id+'，R8 · '+versions:versions],
   '出租方资料':['$owner','$ownerCredential',b.lessorSnapshot.address,b.lessorSnapshot.phone],
   '承租方资料':['$customer','$customerCredential',b.commercialTerms.customerAddress,'$customerContact','$customer'],
   '平台与收退款':[t.platformContact,t.collectionChannel,t.refundPayer],

@@ -3,7 +3,7 @@ export const confirmationTypes={TRANSACTION:'主驾订阅交易确认单',SEGMEN
 export type ConfirmationType=keyof typeof confirmationTypes;
 export type ConfirmationRow={key:string;label:string;value:string;state:'AVAILABLE'|'MISSING'|'NOT_APPLICABLE';source:string;missingHint?:string};
 export type ConfirmationForm={id:string;type:ConfirmationType;title:string;instanceLabel:string;status:'DRAFT'|'READY';missingCount:number;rows:ConfirmationRow[]};
-export type ConfirmationView={schema:'LUXURY_CONFIRMATION_FORMS_V1';templateVersion:'V0.4'|'R4'|'R7';orderId:string;sourceHash:string;generatedAt:string;notice:string;forms:ConfirmationForm[]};
+export type ConfirmationView={schema:'LUXURY_CONFIRMATION_FORMS_V1';templateVersion:'V0.4'|'R4'|'R7'|'R8';orderId:string;sourceHash:string;generatedAt:string;notice:string;forms:ConfirmationForm[]};
 const id=/^[A-Za-z0-9_-]+$/,hash=/^[a-f0-9]{64}$/;
 const text=(v:unknown)=>typeof v==='string',nonempty=(v:unknown)=>text(v)&&!!(v as string).trim();
 export function canReadConfirmationForms(user?:Session['user']){return !!user&&['ADMIN','OPERATIONS','FINANCE'].includes(user.role||'')&&can(user.permissions,'luxury-settlements.read');}
@@ -13,7 +13,7 @@ function validFormId(type:ConfirmationType,value:string){
 }
 export function readConfirmationForms(v:any,orderId:string):ConfirmationView{
  const bad=()=>{throw Error('确认单资料与当前订单或版本不一致，请重新读取。');};
- if(!id.test(orderId)||!v||v.orderId!==orderId||v.schema!=='LUXURY_CONFIRMATION_FORMS_V1'||!['V0.4','R4','R7'].includes(v.templateVersion)||!text(v.sourceHash)||!hash.test(v.sourceHash)||!text(v.generatedAt)||!Number.isFinite(Date.parse(v.generatedAt))||!nonempty(v.notice)||!Array.isArray(v.forms))bad();
+ if(!id.test(orderId)||!v||v.orderId!==orderId||v.schema!=='LUXURY_CONFIRMATION_FORMS_V1'||!['V0.4','R4','R7','R8'].includes(v.templateVersion)||!text(v.sourceHash)||!hash.test(v.sourceHash)||!text(v.generatedAt)||!Number.isFinite(Date.parse(v.generatedAt))||!nonempty(v.notice)||!Array.isArray(v.forms))bad();
  const ids=new Set<string>();
  for(const f of v.forms){
   if(!f||!Object.hasOwn(confirmationTypes,f.type)||!text(f.id)||!validFormId(f.type,f.id)||ids.has(f.id)||!nonempty(f.title)||!nonempty(f.instanceLabel)||!['DRAFT','READY'].includes(f.status)||!Number.isSafeInteger(f.missingCount)||f.missingCount<0||!Array.isArray(f.rows))bad();

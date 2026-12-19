@@ -6,7 +6,7 @@ import type {StaffActor} from '../auth/staff.types';
 import {requireCurrentStaff} from '../auth/staff-session';
 import {ensure} from '../common/errors';
 import {shanghaiDay} from '../usage/rules';
-import {customerInsuredWindow} from '../insurance/delivery-coverage';
+import {customerInsuredVersions} from '../insurance/delivery-coverage';
 import {readLuxuryAgreementSnapshot,readLuxuryReleaseAgreements} from '../partners/simple-agreements';
 import {readSceneOccupancy} from '../luxury-scenarios/inventory';
 import {publicationReadiness,type PublicationReview} from '../vehicles/publish-readiness';
@@ -26,6 +26,9 @@ const input=z.object({
  offerVersionId:id.optional(),page:positive.optional(),pageSize:positive.refine(v=>v<=20).optional(),
 }).strict();
 
+// Populated only during a single checkout selection. Raw policy references
+// never go into inventory DTOs or into the public vehicle snapshot.
+export type CoverageProof=Map<string,string[]>;
 export function supplyWindow(startDate:string){
  const startsAt=new Date(startDate+'T00:00:00+08:00');
  return {startsAt,endsAt:new Date(+startsAt+30*86400000)};
@@ -58,7 +61,7 @@ export async function inspectModelCar(tx:Tx,car:StockCar,criteria:MainCarVehicle
 }
 
 async function inspectCar(tx:Tx,car:StockCar,criteria:MainCarVehicleCriteria,window:Window,occupied:boolean,now:Date,
- review?:PublicationReview,owners?:ReadonlyMap<string,{name:string}|undefined>){
+ review?:PublicationReview,owners?:ReadonlyMap<string,{name:string}|undefined>,proof?:CoverageProof){
  const blockers:Issue[]=[];
  function issue(code:string,message:string,target:string){blockers.push({code,message,target});}
  const {identity,assessed,withinLimits}=mainCarVehicleFacts(criteria,car,false);
@@ -73,7 +76,7 @@ async function inspectCar(tx:Tx,car:StockCar,criteria:MainCarVehicleCriteria,win
   issue('OCCUPIED','有预约、占用或维修','schedule');
  const [ready,insured,owner]=await Promise.all([
   review?review.preflight(tx,car.id,now):publicationReadiness(tx,car.id,undefined,now),
-  customerInsuredWindow(tx,car.id,window.startsAt,window.endsAt),
+  customerInsuredVersions(tx,car.id,window.startsAt,window.endsAt),
   owners?owners.get(car.id):currentOwner(tx,car.id,window),
  ]);
  for(const check of ready.checks){
@@ -81,6 +84,7 @@ async function inspectCar(tx:Tx,car:StockCar,criteria:MainCarVehicleCriteria,win
   issue(check.key,check.messages.join('、')||check.label,check.targetView);
  }
  if(!insured)issue('INSURANCE','保险或披露材料未覆盖所选期间','insurance');
+ else proof?.set(car.id,insured);
  if(!owner?.name)issue('AUTHORITY','合作授权未覆盖所选期间','documents');
  return {blockers,ownerName:owner?.name??null};
 }
@@ -124,7 +128,7 @@ export async function initialDeliveryAvailable(tx:Tx,criteria:MainCarSnapshot,wi
  return false;
 }
 
-async function inspectBatch(tx:Tx,cars:StockCar[],criteria:MainCarVehicleCriteria,price:Price,window:Window,now:Date,explicit?:boolean,review?:PublicationReview){
+async function inspectBatch(tx:Tx,cars:StockCar[],criteria:MainCarVehicleCriteria,price:Price,window:Window,now:Date,explicit?:boolean,review?:PublicationReview,proof?:CoverageProof){
  const ids=cars.map(row=>row.id);
  const [links,usage,owners]=await Promise.all([
   tx.vehicleListing.findMany({where:{vehicleId:{in:ids},productVersion:{productId:price.productId}},
@@ -137,7 +141,7 @@ async function inspectBatch(tx:Tx,cars:StockCar[],criteria:MainCarVehicleCriteri
  await review?.loadCandidates(ids);
  const items=[];
  for(const car of cars){
-  const result=await inspectCar(tx,car,criteria,window,occupied.has(car.id),now,review,owners);
+  const result=await inspectCar(tx,car,criteria,window,occupied.has(car.id),now,review,owners,proof);
   const sources=links.filter(row=>row.vehicleId===car.id);
   const link=supplyLink(price,sources);
   const associated=criteria.vehicleIds.includes(car.id);
@@ -156,7 +160,7 @@ async function inspectBatch(tx:Tx,cars:StockCar[],criteria:MainCarVehicleCriteri
 
 /** The published list documents release-time choices. MODEL is the only opt-in
  * that can use a different approved car on a subsequent request. No write on read. */
-export async function readModelCandidates(tx:Tx,snapshot:MainCarSnapshot,startDay:string,vehicleId?:string){
+export async function readModelCandidates(tx:Tx,snapshot:MainCarSnapshot,startDay:string,vehicleId?:string,proof?:CoverageProof){
  ensure(snapshot.stockMode==='MODEL',409,'MAINCAR_MODEL_REQUIRED','该商品按原关联车辆履约');
  const price=await tx.productVersion.findFirst({where:{id:snapshot.productVersionId,status:'PUBLISHED',businessKind:'LUXURY_MAINCAR'},
   select:{id:true,productId:true,modelDefinitionIds:true,vehicleIds:true,version:true}});
@@ -167,7 +171,7 @@ export async function readModelCandidates(tx:Tx,snapshot:MainCarSnapshot,startDa
    luxurySupply:{isNot:{excluded:true}}},
    orderBy:{id:'asc'},select:fields});
  if(!cars.length)return [];
- const entries=await inspectBatch(tx,cars,snapshot,price,supplyWindow(startDay),new Date());
+ const entries=await inspectBatch(tx,cars,snapshot,price,supplyWindow(startDay),new Date(),undefined,undefined,proof);
  return entries.filter(car=>!car.blockers.length&&car.link!=='DRAFT'&&car.link!=='STOPPED');
 }
 

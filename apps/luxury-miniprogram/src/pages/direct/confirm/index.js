@@ -1,7 +1,7 @@
 const service=require('../../../services/index');
 const {loadSession,sameLoadSession,go,confirm}=require('../../../utils/page');
 const disclosure=require('../../../services/luxury-notice');
-const {today,fees,vehicle,fresh,validError}=require('../common')({loadSession,sameLoadSession});
+const {today,fees,yuan,vehicle,fresh,validError}=require('../common')({loadSession,sameLoadSession});
 
 const clear={notice:false,sharing:false,credit:'',canPlace:false};
 const empty={...clear,items:[],selected:'',car:null,terms:null,fee:null,preview:null,ownerOpen:false};
@@ -64,14 +64,18 @@ Page({
       if(view.canSubmit){
         const [notice,credit]=await Promise.all([disclosure.getNotice(service),disclosure.getNotice(service,disclosure.creditType)]);
         if(!fresh(this,seq))return;
-        const match=(doc,ref)=>doc&&doc.id===ref.id&&doc.version===ref.version&&(!doc.contentHash||doc.contentHash===ref.contentHash);
+        const match=(doc,ref)=>doc&&ref&&doc.id===ref.id&&doc.version===ref.version&&
+          doc.title===ref.title&&!!ref.contentHash&&doc.contentHash===ref.contentHash;
         if(!match(notice,view.notice)||!match(credit,view.credit))throw Error('须知或核验说明已更新，请重新读取。');
         this._docs={notice,credit};
       }
       this._view=view;
-      const items=view.items.map(vehicle),car=items.length===1?items[0]:null;
+      const items=view.items.map(v=>({...vehicle(v),coverage:v.insurance?.lines.map(line=>line.insurer+' · '+line.kinds.join('、')).join('\n')})),
+        car=items.length===1?items[0]:null;
       const {notice,credit,reviewHours,signingHours,blockers,canSubmit}=view;
-      this.setData({loading:false,fee:fees(view.fees),items,terms:{notice,credit,reviewHours,signingHours,blockers,canSubmit},
+      this.setData({loading:false,fee:fees(view.fees),items,terms:{notice,credit,reviewHours,signingHours,blockers,canSubmit,
+          km:view.firstMonthKm,extra:Number.isSafeInteger(view.excessKmFen)?yuan(view.excessKmFen):'',
+          minimum:Number.isSafeInteger(view.minimumFeeFen)?yuan(view.minimumFeeFen):''},
         selected:car?.id||'',car});
     }catch(e){this.failed(e,seq);}
   },

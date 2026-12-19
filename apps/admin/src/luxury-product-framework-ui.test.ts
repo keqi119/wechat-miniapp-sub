@@ -15,7 +15,7 @@ before(async()=>{
  browser=await chromium.launch({headless:true}).catch((error:Error)=>{if(!error.message.includes("Executable doesn't exist"))throw error;return chromium.launch({channel:'chrome',headless:true});});
 });
 after(async()=>{await browser?.close();});
-async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record<string,unknown>[];published?:boolean;failAfterPost?:boolean},options:{reads?:string[];intakeRights?:string[];scope?:ReturnType<typeof scopeFixture>;draftStock?:boolean;yearChoice?:'append'|'mismatch';release?:{calls:any[];reads:number;mode:string};catalogState?:any;catalogCalls?:any[];versionChanges?:any[];wrongPricingRead?:boolean;pool?:any;album?:any;documents?:any[];failOnce?:string;offers?:typeof offer[];failDocuments?:boolean;failOffers?:boolean;versions?:typeof version[];pricingProducts?:{id:string;versions:typeof version[]}[];pricePosts?:unknown[];pricingDraftPosts?:Record<string,unknown>[];failPriceReadback?:boolean;offerPosts?:unknown[];scenes?:unknown[];packageWrites?:any[];packageHistory?:any[];r4Writes?:unknown[];docPosts?:{path:string;keys:string[]}[];readiness?:unknown}={}){
+async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record<string,unknown>[];published?:boolean;failAfterPost?:boolean},options:{r8?:unknown;reads?:string[];intakeRights?:string[];scope?:ReturnType<typeof scopeFixture>;draftStock?:boolean;yearChoice?:'append'|'mismatch';release?:{calls:any[];reads:number;mode:string};catalogState?:any;catalogCalls?:any[];versionChanges?:any[];wrongPricingRead?:boolean;pool?:any;album?:any;documents?:any[];failOnce?:string;offers?:typeof offer[];failDocuments?:boolean;failOffers?:boolean;versions?:typeof version[];pricingProducts?:{id:string;versions:typeof version[]}[];pricePosts?:unknown[];pricingDraftPosts?:Record<string,unknown>[];failPriceReadback?:boolean;offerPosts?:unknown[];scenes?:unknown[];packageWrites?:any[];packageHistory?:any[];r4Writes?:unknown[];docPosts?:{path:string;keys:string[]}[];readiness?:unknown}={}){
  const page=await browser.newPage();page.setDefaultTimeout(5000);
  const saved:unknown[]=[],failures=new Set(options.failOnce?[options.failOnce]:[]);
  const packageBase='/api/admin/luxury/blind-box/packages';
@@ -121,7 +121,7 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
     productId:'p1',productVersionId:'draft-gt',revision:6,title:'合成主驾商品',priceVersion:2,priceStatus:'DRAFT',baseId:'o2',currentId:'o2',baseVersion:2,baseStatus:'PUBLISHED',visible:false,
     ...(matching?{stockMode:model?'MODEL':'SELECTED',skipped:model?[{id:'c3',title:'暂不共享',blockers:[{code:'SHARED_OFF',message:'共享车源未启用'}]}]:[]}:{}),
     append:true,vehicles:[...(model?[{id:'c2',title:'符合条件的新增车',action:'CREATE',blockers:[]}]:[]),{id:'c1',title:'合成实车',action:blocked?'BLOCKED':'CREATE',blockers:blocked?[{code:'MAINCAR_STOCK_DISABLED',message:'未启用共享车源'}]:[]}],
-    allowedModels:2,sceneModels:['测试车型 2026 款','测试车型 2025 款'],documents:['里程政策 · 第 1 版','场景政策 · 第 2 版'],conditionStandard:'合成车况',specialRestrictions:'以核定要求为准',
+    documentRelease:'R8',allowedModels:2,sceneModels:['测试车型 2026 款','测试车型 2025 款'],documents:['里程政策 · 第 1 版','场景政策 · 第 2 版'],conditionStandard:'合成车况',specialRestrictions:'以核定要求为准',
     termMonthlyFees:draft.termMonthlyFees,termDepositAmounts:draft.termDepositAmounts,planHash:(model?'b':'a').repeat(64),canPublish:!blocked,blockers:[],
    }});
   }
@@ -142,6 +142,7 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
    return route.fulfill({json:{items:[],page:1,pageSize:20,total:0,startDate,throughDate:startDate,associated:0,eligible:0,
     productVersionId:url.pathname.split('/').pop(),offerVersionId:url.searchParams.get('offerVersionId')}});
   }
+  if(url.pathname==='/api/admin/luxury/maincar/r8/documents'&&options.r8)return route.fulfill({json:options.r8});
   if(url.pathname==='/api/admin/luxury/maincar-readiness')return route.fulfill({json:options.readiness??{
    documentDraftGroups:{maincar:true,maincarR7:true,notice:true},
    scope:'GLOBAL_CONFIGURATION',orderVerificationRequired:true,existingFulfillmentAffected:false,
@@ -449,6 +450,7 @@ test('model release previews matched stock and excluded reasons, handles switche
   await open.click();
   const mode=dialog.getByLabel('履约车辆范围');
   await expect(mode).toHaveValue('SELECTED');
+  await expect(dialog.getByText('主驾合同 R8 · 直订', {exact:true})).toBeVisible();
   await mode.selectOption('MODEL');
   await expect(dialog).toContainText('履约车辆 · 2 台');
   await expect(dialog).toContainText('符合条件的新增车');
@@ -976,7 +978,7 @@ test('center detail keeps inline changes through five tabs, compares with live a
   await expect(page.getByRole('table',{name:'文书引用与生效版本'})).toContainText('合成里程');
   await expect(page.getByRole('table',{name:'文书引用与生效版本'})).toContainText('版本有变化');
   await expect(page.getByRole('link',{name:'在合同中心核对主驾合同'})).toHaveAttribute('href',/view=maincar-drafts/);
-  await expect(page.getByRole('link',{name:'在合同中心核对申请文书'})).toHaveAttribute('href',/view=notice-drafts/);
+  await expect(page.getByRole('link',{name:'在合同中心核对下单须知'})).toHaveAttribute('href',/view=notice-drafts/);
   await page.getByRole('button',{name:'客户端预览',exact:true}).click();
   await expect(page.getByRole('table',{name:'线上与本次定价'})).toContainText('2,578.01');
   await expect(page.getByRole('table',{name:'线上与本次定价'})).toContainText('2,700.02');
@@ -1237,7 +1239,7 @@ test('maincar R7 registration only sends an idempotent draft command and never a
  const page=await fixture(undefined,undefined,{documents,r4Writes});
  try{
   await expect(page.getByRole('button',{name:'登记主驾 R7 文书'})).toHaveCount(0);
-  await expect(page.getByRole('link',{name:'在合同中心核对申请文书'})).toHaveAttribute('href',/#legal-documents\?productType=LUXURY_SUBSCRIPTION&view=notice-drafts/);
+  await expect(page.getByRole('link',{name:'在合同中心核对下单须知'})).toHaveAttribute('href',/#legal-documents\?productType=LUXURY_SUBSCRIPTION&view=notice-drafts/);
   const dest=page.getByRole('link',{name:'在合同中心核对主驾合同'});
   await expect(dest).toHaveAttribute('href',/#legal-documents\?productType=LUXURY_SUBSCRIPTION&view=maincar-drafts/);
   assert.equal(r4Writes.length,0);
@@ -2067,4 +2069,36 @@ test('overview shows saved rule values and precise destinations on desktop and n
  }finally{await page.close();}
  const failed=await fixture('#luxury-product-workbench',undefined,{failOnce:'/api/admin/legal-documents'});
  try{await failed.setViewportSize({width:1440,height:1000});await expect(failed.getByText('合成配置读取失败，请重试',{exact:false})).toBeVisible();await expect(failed.locator('.luxury-workbench-stats')).toContainText('配置状态待读取');await expect(failed.locator('.luxury-workbench-rule-grid')).not.toContainText('已启用');await expect(failed.getByRole('button',{name:'配置排期日历',exact:true})).toBeDisabled();await failed.screenshot({path:dir+'/error-1440.png',fullPage:true});await failed.getByRole('button',{name:'刷新规则状态',exact:true}).click();await expect(failed.getByText('尚未建立规则版本',{exact:true})).toHaveCount(3);}finally{await failed.close();}
+});
+
+test('R8 主驾直订 • 旧版仍启用时分别核对六份及单份下单须知，登记不夹带启用',async()=>{
+ const docPosts:{path:string;keys:string[]}[]=[];
+ const types=['ELECTRONIC_LUXURY_MAINCAR_SEGMENTED_V3','ELECTRONIC_LUXURY_SEGMENTED_SCENE_V3','usage-policy-luxury-maincar-monthly-v3','luxury-scene-policy-v3','luxury-maincar-segment-r4','luxury-maincar-confirmation-r4','luxury-application','luxury-credit-verification'];
+ const documents=types.map((type,i)=>({type,id:'d'+i,version:1,title:'合成资料',status:'PUBLISHED',confirmedBy:'review',confirmedAt:'2026-12-17'}));
+ const readiness={scope:'GLOBAL_CONFIGURATION',documentDraftGroups:{maincar:true,maincarR7:true,notice:true,maincarNotice:true,maincarR8:true,orderNotice:true}};
+ const items=documents.slice(0,-1).map((d,i)=>({type:d.type,activeId:[1,2,3].includes(i)?d.id:null,draftId:null}));
+ const r8={items,edition:'R8',contractsReady:false,noticeBound:false,noticeReady:false};
+ const page=await fixture('#legal-documents?productType=LUXURY_SUBSCRIPTION&view=maincar-drafts',undefined,{docPosts,readiness,documents,r8});
+ try{
+  const group=page.getByRole('dialog',{name:'豪车配套文书'});
+  await expect(group).toContainText('R8 匹配 3 / 6 份');
+  await expect(group.getByRole('button',{name:'登记主驾 R8 文书'})).toBeInViewport();
+  await expect(group.getByRole('row').filter({hasText:'M01'})).toContainText('其他版本');
+  await expect(group.getByRole('row').filter({hasText:'M02'})).toContainText('已匹配');
+  await expect(group.getByRole('button',{name:'登记主驾 R7 文书'})).toHaveCount(0);
+  await group.screenshot({path:'.artifacts/center/r8-contracts.png',animations:'disabled'});
+  await group.getByRole('button',{name:'登记主驾 R8 文书'}).click();
+  await page.getByRole('button',{name:'登记六份文书草稿'}).click();
+  await expect(group).toContainText('已登记主驾 R8 文书草稿');
+  await group.getByRole('button',{name:/须知与授权/}).click();
+  await expect(group).toContainText('人工信用核验说明');
+  await expect(group.locator('.ld-heading strong')).toHaveText('须知与授权');
+  await expect(group).toContainText('当前下单须知未匹配');
+  await expect(group.getByRole('button',{name:/批量登记|登记主驾申请须知/})).toHaveCount(0);
+  await group.screenshot({path:'.artifacts/center/r8-notice.png',animations:'disabled'});
+  await group.getByRole('button',{name:'登记主驾下单须知',exact:true}).click();
+  await page.getByRole('button',{name:'仅登记下单须知草稿'}).click();
+  await expect(group).toContainText('已登记主驾下单须知');
+  assert.deepEqual(docPosts,['/api/admin/luxury/maincar/r8/document-drafts','/api/admin/luxury/application-notices/maincar-order-draft'].map(path=>({path,keys:['idempotencyKey']})));
+ }finally{await page.close();}
 });

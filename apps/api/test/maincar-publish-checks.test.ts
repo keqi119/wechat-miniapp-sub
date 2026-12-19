@@ -98,7 +98,7 @@ test('允许换用的目标车型不能替代本商品的主驾履约车型',asy
 test('三版场景政策发布前分别显示缺失的主驾及场景正文',async()=>{
  const {tx}=fixture({withDocuments:true});
  tx.mainCarOfferVersion.findUnique=async()=>({...offer,policyDraft:{...offer.policyDraft,sceneModelDefinitionIds:[]}});
- tx.legalDocument.findMany=async({where}:any)=>where.id?documents.map(d=>d.id==='s'?{...d,type:'luxury-scene-policy-v3'}:d):[];
+ tx.legalDocument.findMany=async({where}:any)=>(where.id||where.OR?.some((part:any)=>part.id?.in.includes('s')))?documents.map(d=>d.id==='s'?{...d,type:'luxury-scene-policy-v3'}:d):[];
  const checks=await readMainCarPublishChecks(tx,actor,offer.id);
  assert.ok(checks.sourceBlockers.some(blocker=>blocker.code==='MAINCAR_TEMPLATE_REQUIRED'));
  assert.ok(checks.sourceBlockers.some(blocker=>blocker.code==='SCENE_TEMPLATE_REQUIRED'));

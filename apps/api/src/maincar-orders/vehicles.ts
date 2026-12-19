@@ -1,3 +1,4 @@
+import {checkoutCoverage} from './coverage';
 import {HttpException} from '@nestjs/common';
 import {z} from 'zod';
 import {ensure} from '../common/errors';
@@ -57,22 +58,25 @@ export async function vehicleChoices(tx:any,input:Pick,customerId:string,onlyId?
  const base=assertMainCarSnapshot(source.snapshot);
  const snapshot=freezeMonthlyApplication(base,input.subscriptionMonths,input.offerSnapshotHash);
  const docs=await orderDocuments(tx);
- const ids:string[]=[];
- const eligible=await assessMainCarOffer(tx,source,day,1,false,ids);
+ const ids:string[]=[],proof=new Map<string,string[]>();
+ const eligible=await assessMainCarOffer(tx,source,day,1,false,ids,proof);
  const blockers=checkoutReadiness(snapshot,docs.ready,eligible.sourceReady).blockers.map(b=>b.message);
  const available=eligible.available?[...new Set(ids)].filter(v=>!onlyId||onlyId===v):[];
  const cars=available.length?await tx.vehicle.findMany({where:{id:{in:available},virtualAcceptanceScopeId:null},
   include:{assetProfile:true,modelDefinition:{select:{brand:true,name:true}}},orderBy:[{year:'desc'},{mileageKm:'asc'},{id:'asc'}]}):[];
+ const insuranceFor=await checkoutCoverage(tx,cars.map((c:any)=>c.id),day,proof);
  const items=[];
  let missingSource=false;
  for(const car of cars){
   try{
+   const insurance=insuranceFor(car.id);
+   if(!insurance)continue;
    const sharing=await sharingFacts(tx,car.id,snapshot,day);
-   const facts={id:car.id,brand:car.modelDefinition?.brand??car.brand,model:car.modelDefinition?.name??car.model,
+   const facts={id:car.id,insurance,brand:car.modelDefinition?.brand??car.brand,model:car.modelDefinition?.name??car.model,
     year:car.year,mileageKm:car.mileageKm,city:car.city,bodyColor:car.assetProfile?.bodyColor||null,
     interiorColor:car.assetProfile?.interiorColor||null,conditionDisclosure:car.conditionDisclosure??null,availableDate:day,
     photos:await gallery(tx,[car.coverFileId,...car.mediaFileIds])};
-   const selectionHash=canonicalHash({customerId,facts,vehicleRevision:car.revision,documentRevision:car.documentRevision,
+   const selectionHash=canonicalHash({customerId,facts,coverage:proof.get(car.id),vehicleRevision:car.revision,documentRevision:car.documentRevision,
     snapshot:snapshot.snapshotHash,lessor:sharing.lessorHash,settings:docs.settings?.revision??0});
    items.push({...facts,selectionHash,sharing});
   }catch(e){
@@ -81,7 +85,9 @@ export async function vehicleChoices(tx:any,input:Pick,customerId:string,onlyId?
   }
  }
  if(!items.length)blockers.push(missingSource?'出租方授权或合同材料尚未齐备':'所选日期暂无满足首月完整档期、保险及交付条件的车辆');
- const view={items,fees:fees(snapshot),notice:docs.notice?noticeRef(docs.notice):null,credit:docs.credit?noticeRef(docs.credit):null,
+ const view={items,fees:fees(snapshot),minimumFeeFen:snapshot.monthlyFeeAmount*3,
+  firstMonthKm:snapshot.mileagePolicy.monthlyAllowanceKm,excessKmFen:snapshot.excessMileagePriceAmount,
+  notice:docs.notice?noticeRef(docs.notice):null,credit:docs.credit?noticeRef(docs.credit):null,
   reviewHours:docs.settings?.reviewHours??24,signingHours:docs.settings?.signingHours??24,
   requestedStartDate:day,subscriptionMonths:input.subscriptionMonths,canSubmit:!blockers.length,blockers};
  return {view,snapshot,settings:docs.settings};

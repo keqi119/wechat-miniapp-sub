@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {exerciseFirstOrder,type MainCarCheck} from './maincar-first-journey';
 import {exerciseCustomerExit} from './maincar-exit-journey';
 import {missingDocuments} from './private-documents';
-const skip=process.env.NODE_ENV!=='test'||missingDocuments('maincar');
+const skip=process.env.NODE_ENV!=='test'||missingDocuments('maincar','maincarR7','maincarR8','orderNotice');
 test('直订同单 • 从选车到原路退还保证金，所有里程、暂停和换用按实交时刻计算',{skip},async t=>{
  const trace:MainCarCheck[]=[];
  await exerciseFirstOrder(t,false,{through:'CUSTOMER_CLOSED',directCheckout:true,async inspect(row){trace.push(row);}});

@@ -141,7 +141,7 @@ export class AdminController {
       }
       if(resource==='legal-documents'&&isSceneTemplateType(data.type||previous?.type))validateSceneTemplateContent(data.content??previous?.content,data.type||previous?.type);
       if(resource==='legal-documents'&&(data.type||previous?.type)===schedulingType)(!id||previous?.status==='DRAFT'?validateSchedulingDraftContent:validateSchedulingContent)(data.content??previous?.content);
-      if(resource==='legal-documents'&&isMainCarTemplateType(data.type||previous?.type))validateMainCarTemplateContent(data.content??previous?.content);
+      if(resource==='legal-documents'&&isMainCarTemplateType(data.type||previous?.type))validateMainCarTemplateContent(data.content??previous?.content,data.type||previous?.type);
       if(resource==='legal-documents'&&(data.type||previous?.type)===simpleCooperationDocumentType)validateSimpleCooperationTemplateBody(data.content??previous?.content);
       if(resource==='legal-documents'&&(data.type||previous?.type)?.startsWith('ELECTRONIC_V31_')){const body=validateV31Template(JSON.parse(data.content??previous?.content));ensure((data.type||previous?.type)===v31TemplateType(body.kind),409,'V31_TEMPLATE_INVALID','正文类型不匹配');}
       if (id) { ensure(previous, 404, 'NOT_FOUND', '记录不存在'); if (resource === 'legal-documents') ensure(previous.status === 'DRAFT', 409, 'IMMUTABLE_DOCUMENT', '已发布协议不可修改，请新建版本'); if (resource === 'vehicles') {if(guardedVehicles())validateVehicleIdentity(previous,data);else ensure(!previous.reservedOrderId&&!previous.holdId, 409, 'VEHICLE_RESERVED', '订单占用中的车辆不可修改商业资料');} if (resource === 'users' && request.admin.id === id) ensure(data.active !== false && (!data.role || data.role === 'ADMIN'), 409, 'SELF_LOCKOUT', '不可停用或降级当前管理员'); }

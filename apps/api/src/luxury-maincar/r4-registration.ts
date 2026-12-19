@@ -16,6 +16,9 @@ export async function registerMainCarR4Drafts(tx:Prisma.TransactionClient,actor:
 export async function registerMainCarR7Drafts(tx:Prisma.TransactionClient,actor:StaffActor,raw:unknown):Promise<Result>{
  return registerEdition(tx,actor,raw,'R7');
 }
+export async function registerMainCarR8Drafts(tx:Prisma.TransactionClient,actor:StaffActor,raw:unknown):Promise<Result>{
+ return registerEdition(tx,actor,raw,'R8');
+}
 async function registerEdition(tx:Prisma.TransactionClient,actor:StaffActor,raw:unknown,edition:MainCarEdition):Promise<Result>{
  const input=registration.parse(raw);
  await requireCurrentStaff(tx,actor,'legal-documents',true);

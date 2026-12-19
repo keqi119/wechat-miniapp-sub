@@ -8,7 +8,7 @@ import {hash} from '../common/data';
 import {sameCatalogModel} from './catalog-name';
 import {canonicalHash} from '../customers/types';
 import {offerModelIds,policyDraft} from './types';
-import {isSegmentedMainCar,segmentedMainCarSchema,monthlyMainCarPolicyVersion,monthlyMainCarDocumentType,segmentedCommercialPolicy,legacySegmentedCommercialPolicy,isCurrentLuxuryCommercialPolicy,currentMonthlyMainCarDocumentType,currentSceneDocumentType,dailyRentSceneDocumentType,dailyRentSegmentedCommercialPolicy,luxuryCommercialRevision,mainCarScenePricingRule} from './segmented-policy';
+import {dailyRentMainCarTemplateType,isSegmentedMainCar,segmentedMainCarSchema,monthlyMainCarPolicyVersion,monthlyMainCarDocumentType,segmentedCommercialPolicy,legacySegmentedCommercialPolicy,isCurrentLuxuryCommercialPolicy,currentMonthlyMainCarDocumentType,currentSceneDocumentType,dailyRentSceneDocumentType,dailyRentSegmentedCommercialPolicy,luxuryCommercialRevision,mainCarScenePricingRule} from './segmented-policy';
 import {sceneDailyRentPricingRule,type ScenePricingRule} from '../luxury-scenarios/pricing-types';
 export {isSegmentedMainCar} from './segmented-policy';
 
@@ -62,8 +62,10 @@ export function buildMainCarSnapshot(row:any,product:any,docs:any[],modelSources
  const scenePolicyType=draftSceneDocumentType(docs,draft.scenePolicyDocumentId,current);
  const dailyRent=scenePolicyType===dailyRentSceneDocumentType;
  const r4=dailyRent&&docs.some(doc=>doc.id===draft.monthlyPolicyDocumentId&&doc.type===r4MileageType);
+ const activeContracts=r4&&row.status==='DRAFT'?docs.filter(doc=>doc.type===dailyRentMainCarTemplateType&&doc.status==='PUBLISHED'):[];
+ ensure(activeContracts.length<=1,409,'MAINCAR_R4_CHANGED','存在重复启用的主合同，请先核对文书版本');
  const documentRelease=r4?reviewedPolicyRelease(docs.find(doc=>doc.id===draft.monthlyPolicyDocumentId),
-  docs.find(doc=>doc.id===draft.scenePolicyDocumentId)):undefined;
+  docs.find(doc=>doc.id===draft.scenePolicyDocumentId),row.status==='DRAFT'?activeContracts[0]:row.snapshot?.documentRelease):undefined;
  ensure(!current||segmented,409,'MAINCAR_PRODUCT_TERMS','当前商务规则仅适用于分段主驾产品');
  ensure(product.businessKind==='LUXURY_MAINCAR'&&(product.configurationVersion===undefined||[1,3].includes(product.configurationVersion)),409,'MAINCAR_PRODUCT_UNAPPROVED','主驾须使用对应独立业务产品配置');
  ensure(product.productVersionId===row.productVersionId&&product.minimumTermMonths===3&&(segmented?Number.isInteger(product.months)&&product.months>=3&&product.months<=12&&Number.isInteger(product.mileagePerMonthKm)&&product.mileagePerMonthKm>=0&&product.mileagePerMonthKm<=2147483647:product.months===3&&product.mileagePerMonthKm===1500),409,'MAINCAR_PRODUCT_TERMS','主驾产品期限或里程配置不完整');

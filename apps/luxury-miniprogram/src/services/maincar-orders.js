@@ -18,7 +18,17 @@ function validateView(offer,months,day,data){
  validateFees(data.fees);
  check(price&&price.monthlyFeeAmount===data.fees.monthlyFen&&price.depositAmount===data.fees.depositFen,'费用有变化，请返回订阅方案重新核对。');
  check(Array.isArray(data.items)&&Array.isArray(data.blockers)&&typeof data.canSubmit==='boolean');
- if(data.canSubmit)check(!data.blockers.length&&data.items.length&&data.notice?.id&&data.credit?.id&&
+ if(!data.canSubmit)return;
+ check(amount(data.minimumFeeFen)&&data.minimumFeeFen===3*data.fees.monthlyFen&&
+    amount(data.firstMonthKm)&&data.firstMonthKm>0&&amount(data.excessKmFen));
+ for(const {insurance:v} of data.items){
+  check(v?.startDay===day&&validDay(v.throughDay)&&Date.parse(v.throughDay)-Date.parse(day)===29*86400000&&
+   Array.isArray(v.lines)&&v.lines.every(line=>typeof line?.insurer==='string'&&line.insurer.trim()&&
+    Array.isArray(line.kinds)&&line.kinds.length&&line.kinds.every(k=>k==='交强险'||k==='商业险'))&&
+   ['交强险','商业险'].every(kind=>v.lines.some(line=>line.kinds.includes(kind))));
+ }
+ check(!data.blockers.length&&data.items.length&&data.notice?.id&&data.credit?.id&&
+    checksum(data.notice.contentHash)&&checksum(data.credit.contentHash)&&
     [data.reviewHours,data.signingHours].every(n=>Number.isInteger(n)&&n>0&&n<=720));
 }
 function createMainCarOrdersApi(config,request,platform){

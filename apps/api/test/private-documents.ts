@@ -5,6 +5,8 @@ const files={
  launch:'../src/luxury-blindbox/approved-launch.json',
  maincar:'../src/luxury-maincar/r4-texts.json',
  maincarR7:'../src/luxury-maincar/r7-texts.json',
+ maincarR8:'../src/luxury-maincar/r8-texts.json',
+ orderNotice:'../src/luxury-maincar/order-notice-r8.json',
  blindbox:'../src/luxury-blindbox/r4-texts.json',
  legacy:'../../../docs/legal/drafts/luxury-20261124/subscription-template.json',
  v03:'../../../docs/legal/drafts/luxury-maincar-segmented-20261203/review-documents.json',

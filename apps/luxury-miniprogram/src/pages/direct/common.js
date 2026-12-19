@@ -24,5 +24,5 @@ function validError(page,error) {
   }
   return true;
 }
-return {today,stamp,fees,vehicle,fresh,validError};
+return {today,stamp,fees,yuan,vehicle,fresh,validError};
 };

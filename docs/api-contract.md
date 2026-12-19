@@ -1499,3 +1499,19 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - `POST /owners/:ownerId/fixed-rent`、`/base-rent`、`/scene-rent` 和 `/additional-rent` 分别从已核对的保底、月费、场景和附加收入来源制单，后三者同样位于该合作商路径下。沿用原协议及履约期间的来源校验、幂等键和版本校验。确认、复核、付款及后续调整分开记录。
 - 主驾提前解除后，若应退的未用月费已逐分核实，且实际净额与按各履约段及未用时长分摊的已用金额因取整出现差异，则按实际净额在有效交付段间用最大余数法分配。按原约定分成，逐段保留车辆、协议及时间依据。未用时长不参与已用租金分配。缺少收退款、协议或交接证据时保持拦截。到期失效、抽卡和旧合同分别按原适用规则核对。
 - 后续差异保留原单与原账期，另建调整或追回记录。审核通过和付款核实是不同事实。禁止用制单或界面跳转代替资金到账。
+
+## 1.7.1 主驾直订文书与交接凭据
+
+以下路径沿用现有 API 前缀、身份、业务归属、权限及审计规则。金额统一为分，时间按原接口返回，期望起租日使用上海自然日。
+
+| 方法与路径 | 请求和结果 |
+| --- | --- |
+| `POST /admin/luxury/maincar/r8/document-drafts` | 仅传 `idempotencyKey`。按 M01 至 M06 核对标题和完整正文，复用匹配的启用版或草稿，缺项新建草稿。返回 `items`。不启用。 |
+| `POST /admin/luxury/application-notices/maincar-order-draft` | 仅传 `idempotencyKey`。只登记 `luxury-application` 的直订须知。原信用核验说明、抽卡与电车须知不变。 |
+| `GET /admin/luxury/maincar/r8/documents` | 返回 `edition`、`items[{type,activeId,draftId}]`、`contractsReady`、`noticeReady`、`noticeBound`。编号为空表示没有匹配项。核对权限和正式启用证据，不返回正文。 |
+| `GET /admin/luxury/maincar-readiness` | `documentDraftGroups.maincarR8` 和 `orderNotice` 表示支持相应入口。是否已匹配须读取文书核对结果。 |
+| `GET /public/legal/:type` | 直订须知和独立信用核验说明增加 `contentHash`，取系统 `hash(content)`。客户视图与下单核对相同版本。管理端启用的 `expectedContentHash` 仍按类型、版本、标题、正文共同计算，两者用途不同。 |
+| `GET /admin/luxury/maincar-releases/:id` | 能匹配整套文书时返回 `documentRelease`。预览的 `planHash` 核对整套版本。确认发布前若文书已切换，返回 409 和 `REVISION_CONFLICT`，需重新核对。 |
+| `GET /customer/luxury/maincar-orders/vehicles` | 增加 `minimumFeeFen`、`firstMonthKm`、`excessKmFen`。各车 `insurance` 包含 `startDay`、`throughDay` 和 `lines[{insurer,kinds}]`。保单版本纳入选车校验，客户视图不包含保单号、文件或内部版本标识。 |
+
+主驾直订订单预留沿用 `POST /admin/luxury/maincar-orders/settings`。核对管理员权限、修订号、幂等键及当前正式须知的 ID 和正文摘要。下单仍需独立信用选择、出租方告知及对应版本同意。旧申请路由不能用于绕过直订校验。历史签署文件、老订单按原有快照读取。

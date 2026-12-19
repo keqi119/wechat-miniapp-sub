@@ -1,5 +1,5 @@
 import {monthlyBillingPolicy} from '../src/luxury-maincar/monthly-version';
-import {mainCarR4Documents,mainCarR7Documents,r4MileageType} from '../src/luxury-maincar/r4-documents';
+import {mainCarR4Documents,mainCarR7Documents,mainCarR8Documents,r4MileageType} from '../src/luxury-maincar/r4-documents';
 import {BillingService} from '../src/billing/billing';
 import {publishBillAutomatically} from '../src/billing/auto-publication';
 import {WorkflowsController} from '../src/operations/workflows';
@@ -37,7 +37,7 @@ export type FirstOrderExample={
  checkpoint?:(step:JourneyStep,ids:Record<string,string>)=>Promise<void>;
 };
 
-export async function segmentedJourney(clock:any,afterDelivery?:(h:any,order:any,customer:any,vehicle:any)=>Promise<void>,beforeDelivery?:(h:any,order:any,customer:any,vehicle:any)=>Promise<void>,options:{directCheckout?:boolean;example?:FirstOrderExample;signedRevenue?:boolean;prepaidMonths?:3|6|12;matchedStock?:{deposits:{3:number;6:number;12:number}};commercialV2?:boolean;dailyRent?:boolean;useDefaultContactAddress?:boolean;beforeActivation?:(h:any,order:any,customer:any)=>Promise<void>}={}){
+export async function segmentedJourney(clock:any,afterDelivery?:(h:any,order:any,customer:any,vehicle:any)=>Promise<void>,beforeDelivery?:(h:any,order:any,customer:any,vehicle:any)=>Promise<void>,options:{directCheckout?:boolean;directEdition?:boolean;beforeMatchedRelease?:(h:JourneyHarness,path:string)=>Promise<void>;example?:FirstOrderExample;signedRevenue?:boolean;prepaidMonths?:3|6|12;matchedStock?:{deposits:{3:number;6:number;12:number}};commercialV2?:boolean;dailyRent?:boolean;useDefaultContactAddress?:boolean;beforeActivation?:(h:any,order:any,customer:any)=>Promise<void>}={}){
  const selected=options.prepaidMonths,matched=options.matchedStock;
  const example=options.example;
  if(matched)assert.ok(selected&&options.dailyRent);
@@ -68,6 +68,12 @@ export async function segmentedJourney(clock:any,afterDelivery?:(h:any,order:any
   if(example){
    // Only this harness's synthetic notice. Exercise the actual published text and version check.
    const {type,title,content}=notices.application;
+   if(options.directCheckout||options.directEdition!==undefined){
+    // The generic fixture appends one PUBLISHED row per test. Mirror the real
+    // activation transaction before exercising the unique-version checks.
+    for(const name of [type,notices.credit.type])await h.db.legalDocument.updateMany({
+     where:{type:name,status:'PUBLISHED',id:{not:h.docs[name].id}},data:{status:'RETIRED'}});
+   }
    h.docs[type]=await h.db.legalDocument.update({where:{id:h.docs[type].id},data:{title,content,publishedAt:new Date()}});
   }
   const customer=await mainCarCustomer(h,'分段主驾链路');
@@ -101,7 +107,7 @@ export async function segmentedJourney(clock:any,afterDelivery?:(h:any,order:any
   let template;
   if(options.dailyRent){
    const ids=[offer.policyDraft.quarterPolicyDocumentId,offer.policyDraft.scenePolicyDocumentId];
-   const bundle=example?mainCarR7Documents:mainCarR4Documents;
+   const bundle=options.directCheckout||options.directEdition?mainCarR8Documents:example?mainCarR7Documents:mainCarR4Documents;
    const types=Object.values(bundle).map(d=>d.type);
    await h.db.legalDocument.updateMany({where:{type:{in:types},id:{notIn:ids},status:'PUBLISHED'},data:{status:'RETIRED'}});
    for(const {code,type,content,title} of Object.values(bundle)){
@@ -130,6 +136,7 @@ export async function segmentedJourney(clock:any,afterDelivery?:(h:any,order:any
   await h.db.insurancePolicyVersion.create({data:{policyId:policy.id,version:1,status:'APPROVED',effectiveAt:new Date(Date.now()-86400000),startAt:new Date(Date.now()-86400000),endAt:new Date(Date.now()+366*86400000),policyholder:'合成',insuredParty:'合成',vehicleIds:[vehicle.id],coverageItems:['COMPULSORY_TRAFFIC','COMMERCIAL'].map(code=>({code,label:code,amount:100000000,deductible:'无',terms:'合成保险'})),terms:'合成保险',fileIds:[proof.id],requirementVersionIds:[],reviewChecks:[{vehicleId:vehicle.id,fileId:proof.id,confirmed:true,note:'合成凭据'}],createdBy:h.maker.id,reviewedBy:h.reviewer.id,reviewedAt:new Date()}});
   if(matched){
    const release='/admin/luxury/maincar-releases/'+version.id;
+   await options.beforeMatchedRelease?.(h,release);
    const preview=await h.get(release+'?stockMode=MODEL');
    assert.equal(preview.canPublish,true,JSON.stringify(preview.blockers.concat(preview.vehicles.flatMap((v:any)=>v.blockers),preview.skipped.flatMap((v:any)=>v.blockers))));
    assert.deepEqual(preview.vehicles.map((v:any)=>v.id),[original.id]);

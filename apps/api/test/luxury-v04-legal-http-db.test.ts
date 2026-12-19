@@ -54,7 +54,18 @@ test('V04 reviewed release templates can be created and activated over HTTP with
   for(const before of old)assert.deepEqual(await h.get('/admin/legal-documents/'+before.id,h.reviewer),before,'publishing V2 preserves V1 status and full body');
   const invalid={...current.documents[0],version:await nextVersion(current.documents[0].type)};
   await h.reject('/admin/legal-documents',invalid,h.finance,'FORBIDDEN');
-  await h.reject('/admin/legal-documents',{...invalid,type:'ELECTRONIC_LUXURY_MAINCAR_SEGMENTED_V3'},h.reviewer,'VALIDATION');
+  // A V3 label cannot turn an older approved schema into the new contract.
+  const other='ELECTRONIC_LUXURY_MAINCAR_SEGMENTED_V3';
+  const mislabeled={...invalid,type:other,version:await nextVersion(other)};
+  await h.reject('/admin/legal-documents',mislabeled,h.reviewer,'VALIDATION');
+  // Existing imported drafts must also fail the activation check, even when the
+  // operator supplies the exact stored hash and no competing version exists.
+  const {legalContentHash}=await import('../src/operations/legal-template');
+  const legacyDraft=await h.db.legalDocument.create({data:{type:other,title:'历史错配草稿',status:'DRAFT',
+   content:invalid.content,version:mislabeled.version}});
+  const proof=activation({...legacyDraft,contentHash:legalContentHash(legacyDraft)});
+  await h.reject('/admin/legal-documents/'+legacyDraft.id+'/activate',proof,h.reviewer,'VALIDATION');
+  assert.equal((await h.db.legalDocument.findUniqueOrThrow({where:{id:legacyDraft.id}})).status,'DRAFT');
   const broken={...JSON.parse(invalid.content),requiredSigners:['CUSTOMER','PLATFORM']};
   await h.reject('/admin/legal-documents',{...invalid,content:JSON.stringify(broken)},h.reviewer);
   assert.equal(h.externalCalls,0);assert.equal(h.payment.providerCalls,0);assert.equal(h.esignCalls,0);assert.equal(h.identityCalls,0);

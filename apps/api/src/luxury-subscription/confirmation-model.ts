@@ -30,7 +30,7 @@ const condition=(m:any)=>m.conditionLimits?joined([['allowFireDamage','火烧'],
 function partyText(p:any){return joined([p.name,field('证件/信用代码',p.identityNumber??p.creditCode),field('电话',p.phone)]);}
 function models(main:any){return (main.models??[]).map((v:any)=>joined([v.brand,v.name??v.modelName??v.title,v.modelYear])).join('、');}
 function vehicle(s:any,id:string){const v=s.vehicles.find((x:any)=>x.id===id);return v?joined([v.title,field('VIN',v.vin),field('号牌',v.plateNumber)]):id;}
-function handovers(s:any,rows:any[]){return rows.map(h=>joined([h.id,field('类型',h.type),field('车辆档案编号',h.vehicleId),field('时点',date(h.actualAt)),field('里程',present(h.readingKm)?h.readingKm+' 公里':''),field('状态',h.status),field('客户确认',date(h.confirmedAt)),field('完成',date(h.completedAt)),...handoverChecklistRows(h.checklist).map(v=>`${v.label}：${v.value}`),field('照片/附件',ids(h.fileIds??[]))])).join('\n');}
+function handovers(s:any,rows:any[]){return rows.map(h=>joined([h.id,field('类型',h.type),field('车辆档案编号',h.vehicleId),field('时点',date(h.actualAt)),field('里程',present(h.readingKm)?h.readingKm+' 公里':''),field('状态',h.status),field(s.order.finalPlanSnapshot.mainCarSnapshot?.documentRelease==='R8'&&h.customerResponse==='OBJECT'?'客户异议':'客户确认',date(h.confirmedAt)),field('完成',date(h.completedAt)),...handoverChecklistRows(h.checklist).map(v=>`${v.label}：${v.value}`),field('照片/附件',ids(h.fileIds??[]))])).join('\n');}
 function billText(b:any){return joined([b.id,b.description||display(b.type),field('原应收',cash(b.amount)),field('有效应收',cash(b.balance?.effectiveReceivableAmount)),field('待付',cash(b.balance?.payableAmount)),field('状态',b.status),field('应付日',day(b.dueDate))]);}
 function accidentRow(claims:any[],monthly=false){
  const missing:string[]=[],values=claims.map(c=>{const p=c.source,k=p.calculation,ready=!!c.reviewedAt&&['READY','EXECUTED'].includes(c.status),amount=c.resolutionReviewedAt?c.resolution?.amount:k.amount;
@@ -38,36 +38,80 @@ function accidentRow(claims:any[],monthly=false){
   return joined([c.id,field('事故',p.incident?.serviceRequestId),field('车辆',p.incident?.vehicleId),field('定损依据',p.incident?.assessmentReference),field('定损A',cash(k.assessmentAmount)),field('损失类别',p.incident?.loss),field('30%金额',cash(k.grossAmount)),field('同项已赔',cash(k.sameLossRecoveredAmount)),field(ready?'核定应收':'录入拟计金额（待核定）',cash(amount)),field('线下处理',p.offlineHandling?.note),field('线下处理时点',date(p.offlineHandling?.handledAt)),field('线下处理状态',p.offlineHandling?.status),field('凭据',ids([...(p.evidence??[]),...(p.offlineHandling?.evidence??[])])),field('内部复核',date(c.reviewedAt)),field('App账单',c.billId),ready&&amount===0?'核定应收为零，无需生成收费账单':'',field('状态',c.status)]);
  });return row('accident','事故定损及30%损失',claims.length?[monthly?'全单参考，截至本次读取；非本月结算金额':'当前事故核定记录；是否计入本版最终结算以冻结结算来源为准',...values]:[],source('事故费用核定',claims),missing,!claims.length);
 }
+// R8 links each execution record to its own checkout and service segment.
+// An objection is a response, never evidence that the delivery was accepted.
+function onlineAcceptance(h:any){
+ const c=h?.onlineConfirmation;
+ return h?.customerResponse==='CONFIRM'&&['CUSTOMER_CONFIRMED','COMPLETED'].includes(h.status)&&
+  c?.customerId===h.customerId&&c.handoverId===h.id&&c.revision===h.revision&&
+  c.manifestHash===h.manifestHash&&c.termsAccepted===true?h.confirmedAt:undefined;
+}
+function directBooking(s:any,v:any,hs:any[]){
+ const checkout=s.checkout;
+ const delivery=hs.find((h:any)=>h.id===v?.deliveryHandoverId&&h.type==='DELIVERY');
+ const first=!!v&&v.sequence===1;
+ const earlier=v&&s.segments.some((seg:any)=>seg.sequence<v.sequence&&seg.actualDeliveryAt);
+ const m=s.order.finalPlanSnapshot.mainCarSnapshot;
+ const completed=delivery?.status==='COMPLETED'&&delivery.completedAt;
+ const agreed=onlineAcceptance(delivery);
+ const next=v?.actualReturnAt?s.segments.find((x:any)=>x.sequence>v.sequence&&x.actualDeliveryAt):null;
+ const planned=first?s.order.finalPlanSnapshot.commercialTerms?.handoverArrangement:v?.snapshot?.handoverArrangement;
+ const vehicle=s.vehicles.find((x:any)=>x.id===v?.vehicleId);
+ const formal=s.contracts.find((c:any)=>c.kind==='SUBSCRIPTION'&&c.electronicTask?.archiveVersion?.contractNumber);
+ return {
+  number:formal?.electronicTask.archiveVersion.contractNumber,
+  booking:[field('下单时点',date(checkout?.createdAt)),field('期望起租日',day(checkout?.requestedStartDate)),
+   field('审核通过',date(checkout?.reviewedAt)),...(!first&&v?[field('本段申请时点',date(v.createdAt)),field('申请启用日',day(v.requestedStartDate))]:[]),
+   m.scarceVehicle||m.segmentedPolicy?.scarceVehicle?'稀缺车型':'普通车型',
+   earlier?(m.scarceVehicle||m.segmentedPolicy?.scarceVehicle?'提前 7 个自然日':'提前 3 个工作日'):'首次实际启用有合格档期且可交付时免预约提前量',
+   field('预约确认时点',date(v?.confirmedAt))],
+  handover:[field('约定交付安排',planned),field('实际交付',date(v?.actualDeliveryAt)),
+   field('客户微信确认',date(agreed)),field(earlier?'运营确认交付':'运营确认起租',date(completed||undefined)),
+   field('交接记录',delivery?.id),field('车辆年款',vehicle?.year),
+   ...hs.flatMap((h:any)=>handoverChecklistRows(h.checklist).filter(r=>r.label==='实际交接时间与地点').map(r=>r.value))],
+  pause:[field('暂停申请',date(v?.returnRequestedAt)),field('平台同意',date(v?.pauseApprovedAt)),
+   field('实际收车',date(v?.actualReturnAt)),
+   field('暂停生效',v?.pauseApprovedAt&&v.actualReturnAt?date(v.actualReturnAt):''),
+   field('恢复实际交付',date(next?.actualDeliveryAt))],
+ };
+}
 function transaction(s:any){
  const p=s.order.finalPlanSnapshot,m=p.mainCarSnapshot,sub=s.subscription,c=party(s,'CUSTOMER'),o=party(s,'OWNER'),platform=party(s,'PLATFORM'),t=p.commercialTerms??{},signed=s.contracts.filter((v:any)=>v.kind==='SUBSCRIPTION'),money=s.money;
+ const direct=m.documentRelease==='R8',checkout=direct?s.checkout:null;
+ const terms=direct?t.mainCarR4:null,insurance=terms?.insuranceDetails||t.insuranceDetails;
+ const total=checkout?cash(checkout.monthlyFen+checkout.depositFen):'';
  const ownerMissing=['姓名/名称','证件/信用代码','地址','联系人/电话'].filter((v,i)=>!([o.name,o.identityNumber??o.creditCode,p.lessorSnapshot?.address,o.phone??p.lessorSnapshot?.phone][i]));
  return form('transaction','TRANSACTION','主驾订阅交易确认单','本订单',[
- row('contract','合同编号及版本',signed.map((v:any)=>joined([field('合同编号',v.electronicTask?.archiveVersion?.contractNumber),field('合同记录',v.id),field('模板版本',v.templateVersion),field('状态',v.status),field('正文摘要',v.documentHash)])),source('冻结合同',signed),signed.some((v:any)=>v.electronicTask?.archiveVersion?.contractNumber)?[]:['合同编号尚未冻结；保留合同记录编号供追溯，不将其代填为正式合同编号']),
+ row('contract','合同编号及版本',[...(direct?[field('业务订单号',checkout?.id),'文书版本 R8']:[]),...signed.map((v:any)=>joined([field('合同编号',v.electronicTask?.archiveVersion?.contractNumber),field('合同记录',v.id),field('模板版本',v.templateVersion),field('状态',v.status),field('正文摘要',v.documentHash)]))],source('冻结合同',signed),signed.some((v:any)=>v.electronicTask?.archiveVersion?.contractNumber)?[]:['合同编号尚未冻结；保留合同记录编号供追溯，不将其代填为正式合同编号']),
  row('owner','出租方资料',[partyText(o),field('地址',p.lessorSnapshot?.address),field('联系人/电话',p.lessorSnapshot?.phone)],'订单冻结签署主体/出租方快照',!o.name?['缺出租方冻结资料']:ownerMissing),
  row('customer','承租方资料',[partyText(c),field('地址',t.customerAddress),field('电话',p.customerProfileSnapshot?.mobile),field('邮箱',c.email),field('平台账户',s.order.customerId)],'订单冻结签署主体/客户快照',[...(!c.name?['缺冻结姓名/名称']:[]),...(!c.phone&&!p.customerProfileSnapshot?.mobile?['缺冻结联系电话']:[]),...(!c.identityNumber&&!c.creditCode?['缺冻结证件信息']:[]),...(!t.customerAddress?['缺冻结联系地址']:[]),...(!c.email?['缺冻结邮箱']:[])]),
  row('platform','平台及收款',[partyText(platform),field('收款约定',t.collectionArrangement??t.paymentArrangement)],'订单冻结平台主体及收款条款',['服务联系方式、代收退授权及收款核验依据需核对原合同附件']),
  row('promise','主驾承诺',[models(m),field('年款',m.yearMin!=null?`${m.yearMin}—${m.yearMax}`:''),field('车况',m.conditionStandard),field('车况限制',condition(m)),field('使用区域',t.permittedUse),field('特殊限制',m.specialRestrictions)],'签约主驾商品快照',[...(!models(m)?['缺车型承诺']:[]),...(!t.permittedUse?['缺使用区域约定']:[])]),
- row('price','时长及锁定月费',[`最低付费 3 个月；总可用 ${m.months} 个月`,field('锁定 M',cash(m.monthlyFeeAmount)),field('最低承诺 3×M',cash(m.monthlyFeeAmount*3)),m.billingPolicy?'首月及后续每月预付，30 天为一个订阅月，剩余时长接续使用':'每次启用支付对应月份费'],'签约主驾价格快照'),
+ row('price','时长及锁定月费',[`最低付费 3 个月；总可用 ${m.months} 个月`,field('锁定 M',cash(m.monthlyFeeAmount)),field('最低承诺 3×M',cash(m.monthlyFeeAmount*3)),
+  ...(direct?[field('首月订阅费',cash(checkout?.monthlyFen)),field('履约保证金',cash(checkout?.depositFen)),field('首期合计',total)]:[]),m.billingPolicy?'首月及后续每月预付，30 天为一个订阅月，剩余时长接续使用':'每次启用支付对应月份费'],'签约主驾价格快照'),
  row('effective','生效条件及期限',[...signed.map((v:any)=>`合同 ${v.id}：${display(v.status)}`),field('实际生效时点',date(sub?.contractEffectiveAt)),...(m.billingPolicy?[field('首次实际交付',date(s.monthly?.startedAt)),field('12个月截止',date(s.monthly?.validUntil))]:[field('12个月截止',date(sub?.validUntil))])],'已生效年度资格；未生效时不推算日期',sub?[]:['合同尚未生效，年度资格未建立']),
  row('deposit','保证金',[field(hasMainCarBundle(m.documentRelease)?'合同载明金额':'2×M应收',cash(m.depositAmount)),field('当前可用',cash(money?.depositAvailableAmount)),...(money?.deposits??[]).map((d:any)=>`付款 ${d.paymentId}：实收 ${cash(d.originalAmount)}，可用 ${cash(d.available)}`)],'冻结押金及已核实实际收退款/冲抵事实',money?[]:['尚无已核实保证金余额']),
  row('mileage','月度里程及超额价',[field('每服务月',present(m.mileagePolicy?.monthlyAllowanceKm)?m.mileagePolicy.monthlyAllowanceKm+' 公里':''),field('超额单价',cash(m.excessMileagePriceAmount)),field('里程文书',m.mileagePolicy?.document?.documentId),field('规则版本',m.mileagePolicy?.document?.version)],'签约车型里程快照'),
- row('identity','身份、车辆及保险',[...(hasMainCarBundle(m.documentRelease)?[field('签约首车真实年款',p.mainCarContractSource?.vehicle?.modelYear)]:[]),field('签约首车VIN',p.mainCarContractSource?.vehicle?.vin),field('签约首车号牌',p.mainCarContractSource?.vehicle?.plateNumber),field('出租权限协议版本',p.mainCarContractSource?.agreementVersionId),field('驾驶资格核验记录',p.riskSnapshot?.qualificationId),field('本单风险复核',p.riskSnapshot?.reviewId),field('身份/驾照资料',ids(Object.values(p.customerProfileSnapshot?.documents??{}))),field('保险约定',t.insuranceDetails),field('车辆标识约定',t.vehicleIdentification)],'签约首车、资格核验和商业条款冻结来源',[...(!p.riskSnapshot?.qualificationId?['驾驶资格核验记录待补齐']:[]),...(!p.mainCarContractSource?.agreementVersionId?['出租权限附件待补齐']:[]),...(!t.insuranceDetails?['保险险种/限额/免赔/用途及附件编号未列入冻结商业条款']:[])]),
- row('explanation','重点条款说明',m.billingPolicy?[m.monthlyTermsText,'保险和车辆交接、超里程、恢复保障、事故与违约处理按本单其余约定执行。']:hasMainCarBundle(m.documentRelease)?['最低付费、到期补收、保证金冲抵、整月计费、里程清零；恢复168小时及放假停表；30%定损折旧或重置互斥；严重违约事实与程序、72小时门槛、超速且实际车速达到180公里/小时、违法通知到达后7日及未处理记分超过6分、实际合法催办协办一次500元/分；依约解除、合法收车、全额保证金一次扣收及不足补足；不重复计收。']:['最低付费、到期失效与补收、保证金冲抵、整月计费、里程清零；恢复七自然日与放假停表；定损30%折旧/重置互斥；严重违约三日门槛、收车及2×M违约金；责任与管辖。'],hasMainCarBundle(m.documentRelease)?'M06 · R4 条款清单':'V0.4条款清单',['未由本表生成逐项说明或客户确认，请引用原有说明及确认凭据'])
+ row('identity','身份、车辆及保险',[...(hasMainCarBundle(m.documentRelease)?[field('签约首车真实年款',p.mainCarContractSource?.vehicle?.modelYear)]:[]),field('签约首车VIN',p.mainCarContractSource?.vehicle?.vin),field('签约首车号牌',p.mainCarContractSource?.vehicle?.plateNumber),field('出租权限协议版本',p.mainCarContractSource?.agreementVersionId),field('驾驶资格核验记录',p.riskSnapshot?.qualificationId),field('本单风险复核',p.riskSnapshot?.reviewId),field('身份/驾照资料',ids(Object.values(p.customerProfileSnapshot?.documents??{}))),field('保险约定',insurance),...(direct?[field('保险披露材料',terms?.insuranceReference)]:[]),field('车辆标识约定',t.vehicleIdentification)],'签约首车、资格核验和商业条款冻结来源',[...(!p.riskSnapshot?.qualificationId?['驾驶资格核验记录待补齐']:[]),...(!p.mainCarContractSource?.agreementVersionId?['出租权限附件待补齐']:[]),...(!insurance?['保险险种/限额/免赔/用途及附件编号未列入冻结商业条款']:[])]),
+ row('explanation','重点条款说明',m.billingPolicy?[...(direct?[field('说明及接收凭据',terms?.explanationReference)]:[]),m.monthlyTermsText,'保险和车辆交接、超里程、恢复保障、事故与违约处理按本单其余约定执行。']:hasMainCarBundle(m.documentRelease)?['最低付费、到期补收、保证金冲抵、整月计费、里程清零；恢复168小时及放假停表；30%定损折旧或重置互斥；严重违约事实与程序、72小时门槛、超速且实际车速达到180公里/小时、违法通知到达后7日及未处理记分超过6分、实际合法催办协办一次500元/分；依约解除、合法收车、全额保证金一次扣收及不足补足；不重复计收。']:['最低付费、到期失效与补收、保证金冲抵、整月计费、里程清零；恢复七自然日与放假停表；定损30%折旧/重置互斥；严重违约三日门槛、收车及2×M违约金；责任与管辖。'],direct?'M06 · R8 条款清单':hasMainCarBundle(m.documentRelease)?'M06 · R4 条款清单':'V0.4条款清单',['未由本表生成逐项说明或客户确认，请引用原有说明及确认凭据'])
  ]);
 }
 function duration(ms?:number){return ms==null?'':Math.floor(ms/86400000)+'天 '+Math.floor(ms%86400000/3600000)+'小时 '+Math.floor(ms%3600000/60000)+'分';}
 function segment(s:any,v:any){const m=s.order.finalPlanSnapshot.mainCarSnapshot,sub=s.subscription,money=s.money,hs=v?s.handovers.filter((h:any)=>h.luxurySegmentId===v.id):[],bills=v?s.bills.filter((b:any)=>b.luxurySegmentId===v.id&&b.type==='SUBSCRIPTION'):[],recovery=v?s.recoveries?.find((r:any)=>r.segmentId===v.id&&r.status==='COMPLETED'):null,returning=hs.find((h:any)=>h.id===v?.returnHandoverId),why=recovery?'严重违约解除（已独立复核实物收回）':returning?.segmentReturnReason,calendar=v&&!m.billingPolicy?segmentCalendar(day(v.startDate),v.months):[],capacity=sub&&!m.billingPolicy?segmentCapacity(sub.availableMonths,s.segments):null,available=capacity?.remainingMonths,missing=v?[]:['尚无用车段记录'];
+ const direct=m.documentRelease==='R8'?directBooking(s,v,hs):undefined;
  return form(v?'segment:'+v.id:'segment:missing','SEGMENT','用车段启用及暂停确认单',v?'第 '+v.sequence+' 段':'尚未启用',[
- row('contract','关联合同 / 用车段',[field('合同记录',s.contracts.find((c:any)=>c.kind==='SUBSCRIPTION')?.id),field('用车段',v?.id),m.billingPolicy?'按实际用车时长计，不限定整月':field('完整月数',v?.months)],'本订单合同及用车段',missing),
- row('balance','已用 / 可用 / 付款余额',[...(m.billingPolicy?[field('累计用车',duration(s.monthly?.usedMs)),field('剩余时长',duration(s.monthly?.remainingMs)),field('到期作废',duration(s.monthly?.expiredMs))]:[field('累计实际扣减月数',capacity?.usedMonths),field('已预约月数',capacity?.reservedMonths),field('未预约可用月数',available)]),field('计入最低承诺实付',cash(money?.paidRentAmount)),field('最低承诺未付',cash(money?.minimumShortfallAmount))],'年度资格与实际财务事实',money?missing:['资格或收付款事实尚未建立']),
- row('booking','预约及确认',[field('申请启用日',day(v?.requestedStartDate)),field(v?.sequence===1?'首段记录建立时间':'本段预约申请时间',date(v?.createdAt)),m.segmentedPolicy?.scarceVehicle?'稀缺车型（签约规则）':'普通车型（签约规则）',field('确认时间',date(v?.confirmedAt))],source('用车段（首段初始化时间不代替客户申请时间）',v?[v]:[]),v?.confirmedAt?[]:['预约尚未确认']),
- row('handover','交付及归还',[field('实际起租',date(v?.actualDeliveryAt)),m.billingPolicy?field('暂停批准时点',date(v?.pauseApprovedAt)):field('约定归还日期',day(v?.endDate)),field('首段签约交还安排',v?.sequence===1?s.order.finalPlanSnapshot.commercialTerms?.handoverArrangement:''),...hs.flatMap((h:any)=>handoverChecklistRows(h.checklist).filter(r=>r.label==='实际交接时间与地点').map(r=>r.value))],source('本段交接记录；首段另列原签约安排',hs),v?.actualDeliveryAt?[]:['尚未实际交付']),
+ row('contract','关联合同 / 用车段',[...(direct?[field('合同编号',direct.number),field('业务订单号',s.checkout?.id),field('用车段序号',v?.sequence)]:[]),field('合同记录',s.contracts.find((c:any)=>c.kind==='SUBSCRIPTION')?.id),field('用车段',v?.id),m.billingPolicy?'按实际用车时长计，不限定整月':field('完整月数',v?.months)],'本订单合同及用车段',missing),
+ row('balance','已用 / 可用 / 付款余额',[...(m.billingPolicy?[field('累计用车',duration(s.monthly?.usedMs)),field('剩余时长',duration(s.monthly?.remainingMs)),...(direct?[field('已付未用',duration(s.funding?.prepaidRemainingMs))]:[]),field('到期作废',duration(s.monthly?.expiredMs))]:[field('累计实际扣减月数',capacity?.usedMonths),field('已预约月数',capacity?.reservedMonths),field('未预约可用月数',available)]),field('计入最低承诺实付',cash(money?.paidRentAmount)),field('最低承诺未付',cash(money?.minimumShortfallAmount))],'年度资格与实际财务事实',money?missing:['资格或收付款事实尚未建立']),
+ row('booking','预约及确认',direct?.booking??[field('申请启用日',day(v?.requestedStartDate)),field(v?.sequence===1?'首段记录建立时间':'本段预约申请时间',date(v?.createdAt)),m.segmentedPolicy?.scarceVehicle?'稀缺车型（签约规则）':'普通车型（签约规则）',field('确认时间',date(v?.confirmedAt))],source(direct?'原订单及预约确认记录':'用车段（首段初始化时间不代替客户申请时间）',v?[v]:[]),v?.confirmedAt?[]:['预约尚未确认']),
+ row('handover','交付及归还',direct?.handover??[field('实际起租',date(v?.actualDeliveryAt)),m.billingPolicy?field('暂停批准时点',date(v?.pauseApprovedAt)):field('约定归还日期',day(v?.endDate)),field('首段签约交还安排',v?.sequence===1?s.order.finalPlanSnapshot.commercialTerms?.handoverArrangement:''),...hs.flatMap((h:any)=>handoverChecklistRows(h.checklist).filter(r=>r.label==='实际交接时间与地点').map(r=>r.value))],source('本段交接记录；首段另列原签约安排',hs),v?.actualDeliveryAt?[]:['尚未实际交付']),
  row('fees','本段主驾费用',bills.map(billText),source('本段账单',bills),bills.length?[]:['尚无本段账单']),
- row('calendar','月界及实际暂停',[...calendar.map((c:any)=>`第${c.index}服务月：${c.startDay} 至 ${c.endDayExclusive}（结束时点不含）`),field(m.billingPolicy?'实际收车':'实际收车暂停',date(v?.actualReturnAt))],source('冻结服务月日历及收车',v?[v]:[]),v?.actualReturnAt?[]:['尚未实际收车暂停']),
+ row('calendar',direct?'暂停及恢复记录':'月界及实际暂停',direct?.pause??[...calendar.map((c:any)=>`第${c.index}服务月：${c.startDay} 至 ${c.endDayExclusive}（结束时点不含）`),field(m.billingPolicy?'实际收车':'实际收车暂停',date(v?.actualReturnAt))],source(direct?'暂停申请、批准及真实交还记录':'冻结服务月日历及收车',v?[v]:[]),v?.actualReturnAt?[]:['尚未实际收车暂停']),
  row('allowance','本段月度额度',[field('每服务月公里',m.mileagePolicy?.monthlyAllowanceKm),field('适用规则',m.documentRelease??m.segmentedPolicy?.commercialRevision),field('特殊限制',m.specialRestrictions)],'签约里程规则',missing),
  row('inspection','交还查验记录',[handovers(s,hs)],source('原交接记录',hs),hs.some((h:any)=>h.type==='RETURN'||h.type==='SWAP_RETURN')?[]:['归还查验尚未建立；能源、损伤、照片按原交接附件核验']),
  row('path','暂停 / 整体解除',[field('归还原因',why),field('申请原因',v?.returnRequestReason),field('解除依据',recovery?.terminationId)],source('原归还原因与收回核定',hs),why?[]:['尚未形成经核验的归还/解除路径']),
- row('paused','暂停后状态',[field('本段实际扣减月数',v?.status==='RETURNED'?v.chargedMonths:null),field('当前剩余月数',available),field('当前保证金可用',cash(money?.depositAvailableAmount)),field('年度截止不变',date(sub?.validUntil))],'实际用车段结束及当前年度余额',v?.status==='RETURNED'?[]:['尚未暂停，不预填实际扣减月数'])
+ direct?row('paused','暂停后状态',[field('当前剩余时长',duration(s.monthly?.remainingMs)),field('已付未用',duration(s.funding?.prepaidRemainingMs)),
+  field('当前保证金可用',cash(money?.depositAvailableAmount)),field('年度截止不变',date(s.monthly?.validUntil))],
+  '当前时长及付款余额',v?.actualReturnAt?[]:['尚未实际收车']):row('paused','暂停后状态',[field('本段实际扣减月数',v?.status==='RETURNED'?v.chargedMonths:null),field('当前剩余月数',available),field('当前保证金可用',cash(money?.depositAvailableAmount)),field('年度截止不变',date(sub?.validUntil))],'实际用车段结束及当前年度余额',v?.status==='RETURNED'?[]:['尚未暂停，不预填实际扣减月数'])
  ]);
 }
 function scene(s:any,v:any){const q=v?.confirmedOutboundQuote?.snapshot,p=q?.price,m=v?.mainCarSnapshotJson??s.order.finalPlanSnapshot.mainCarSnapshot,changes=v?.changes??[],hs=s.handovers.filter((h:any)=>changes.some((c:any)=>c.id===h.changeId)||h.id===v?.finalHandoverId),facts=v?.fulfillmentCase?.facts??[],calendar=q?.scheduling?.holidayCalendar,missing=v?[]:['尚无场景换用预约'];

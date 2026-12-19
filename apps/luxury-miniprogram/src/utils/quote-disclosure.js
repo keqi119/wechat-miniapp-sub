@@ -25,6 +25,6 @@ function publicTerms(disclosure){
  return terms;
 }
 function requiresMainCarDisclosure(edition){
- return edition==='R4'||edition==='R7';
+ return edition==='R4'||edition==='R7'||edition==='R8';
 }
 module.exports={quoteDisclosure,publicTerms,requiresMainCarDisclosure};

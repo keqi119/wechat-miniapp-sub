@@ -7,6 +7,7 @@ import {isCurrentLuxuryCommercialPolicy} from '../luxury-maincar/segmented-polic
 import {billBalanceInclude,balanceFromBill} from '../billing/bill-balance';
 import {readSegmentPeriodAllowance} from '../usage/segmented';
 import {monthlySource} from './monthly-source';
+import {monthlyFunding} from './monthly-rent';
 import {isMonthlyMainCar} from './monthly-policy';
 import {subscriptionSource,assertSegmentSource} from './read';
 import {subscriptionMoneyFacts} from './finance';
@@ -63,9 +64,20 @@ export async function readConfirmationForms(tx:any,orderId:string,role='OPERATIO
  const refunds=rawBills.flatMap((b:any)=>b.payments.flatMap((p:any)=>p.refunds.map((r:any)=>({id:r.id,paymentId:p.id,amount:r.amount,status:r.status,succeededAt:r.succeededAt}))));
  const applications=await tx.depositApplication.findMany({where:scope,select:{id:true,amount:true,targetBillId:true,sourcePaymentId:true,settlementId:true,createdAt:true},orderBy:{createdAt:'asc'}});
  const vehicleIds=[...new Set([order.vehicleId,...segments.map((s:any)=>s.vehicleId),...handovers.map((h:any)=>h.vehicleId),...scenes.flatMap((s:any)=>s.confirmedOutboundQuote?.snapshot?.candidates?.map((c:any)=>c.vehicleId)??[])].filter(Boolean))];
- const vehicles=await tx.vehicle.findMany({where:{id:{in:vehicleIds}},select:{id:true,title:true,vin:true,plateNumber:true},orderBy:{id:'asc'}});
+ const vehicles=await tx.vehicle.findMany({where:{id:{in:vehicleIds}},select:{id:true,title:true,vin:true,plateNumber:true,...(order.finalPlanSnapshot.mainCarSnapshot.documentRelease==='R8'?{year:true}:{})},orderBy:{id:'asc'}});
  const money=subscription?await subscriptionMoneyFacts(tx,subscription):null;
- const monthly=subscription&&isMonthlyMainCar(order)?monthlySource(subscription,segments,new Date()).balance:null;
- const data={...(monthly?{monthly}:{}),order,contracts,subscription,segments,scenes,periods,settlements,claims,handovers,recoveries,terminations,bills,payments,refunds,applications,vehicles,money,disclosure:role==='FINANCE'?'MASKED':'FULL'};
+ const snapshot=order.finalPlanSnapshot.mainCarSnapshot;
+ const direct=snapshot.documentRelease==='R8';
+ const checkout=direct?await tx.mainCarCheckout.findFirst({where:{...scope,id:orderId,phase:'APPROVED'},
+  select:{id:true,orderId:true,customerId:true,createdAt:true,requestedStartDate:true,reviewedAt:true,handoverAt:true,
+   activatedAt:true,monthlyFen:true,depositFen:true,subscriptionMonths:true,offerVersionId:true}}):null;
+ if(direct)ensure(checkout&&checkout.monthlyFen===snapshot.monthlyFeeAmount&&checkout.depositFen===snapshot.depositAmount&&
+  checkout.subscriptionMonths===snapshot.months&&checkout.offerVersionId===snapshot.offerVersionId,
+  409,'CONFIRMATION_SOURCE_CHANGED','直订订单与已签约车辆方案不一致，请核对原单');
+ const now=new Date();
+ const funding=direct&&subscription&&isMonthlyMainCar(order)?monthlyFunding(subscription,segments,
+  rawBills.filter((b:any)=>b.type==='SUBSCRIPTION').sort((a:any,b:any)=>a.sequence-b.sequence),now):null;
+ const monthly=funding?.balance??(subscription&&isMonthlyMainCar(order)?monthlySource(subscription,segments,now).balance:null);
+ const data={...(checkout?{checkout}:{}),...(funding?{funding:funding.payment}:{}),...(monthly?{monthly}:{}),order,contracts,subscription,segments,scenes,periods,settlements,claims,handovers,recoveries,terminations,bills,payments,refunds,applications,vehicles,money,disclosure:role==='FINANCE'?'MASKED':'FULL'};
  return buildConfirmationForms(role==='FINANCE'?redactConfirmationSource(data):data);
 }
