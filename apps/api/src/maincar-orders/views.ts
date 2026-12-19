@@ -1,3 +1,4 @@
+import {initialStatus} from './initial-status';
 import {gallery} from './vehicles';
 import {reviewChecks} from './checks';
 import {expireOne,lockCheckout,expirePending} from './reservations';
@@ -19,7 +20,7 @@ export function orderIdentity(row:any,phase=row.phase){
 export async function orderView(tx:any,row:any,staff=false,compact=false){
  const {monthlyFen,depositFen,vehicleSnapshot:v}=row;
  const vehicle={...v,photos:compact?v.photos.slice(0,1):await gallery(tx,v.photos.map((url:string)=>url.split('/').pop()))};
- const progress=await committedStatus(tx,row,staff);
+ const progress=await committedStatus(tx,row,staff,compact);
  const view={...orderIdentity(row,progress.phase),...progress,...(row.phase==='APPROVED'&&progress.phase!=='PENDING_SIGNATURE'?{reason:''}:{}),
   activeSince:row.handoverAt??undefined,confirmedAt:row.activatedAt??undefined,
   createdAt:row.createdAt,requestedStartDate:row.requestedStartDate,subscriptionMonths:row.subscriptionMonths,
@@ -29,7 +30,7 @@ export async function orderView(tx:any,row:any,staff=false,compact=false){
  const customer=await tx.customer.findUniqueOrThrow({where:{id:row.customerId},select:{id:true,name:true,mobile:true}});
  return {...view,customer,...(!compact&&['PENDING_REVIEW','NEEDS_INFO'].includes(row.phase)?{checks:await reviewChecks(tx,row)}:{})};
 }
-async function committedStatus(tx:any,row:any,staff:boolean){
+async function committedStatus(tx:any,row:any,staff:boolean,compact:boolean){
  if(row.phase!=='APPROVED')return {phase:row.phase};
  const order=await tx.order.findFirstOrThrow({where:{id:row.id,customerId:row.customerId,applicationId:row.applicationId},select:{status:true}});
  const phases:Record<string,string>={AWAITING_SIGNATURE:'PENDING_SIGNATURE',AWAITING_PAYMENT:'PENDING_PAYMENT',AWAITING_HANDOVER:'PENDING_ASSIGNMENT',
@@ -55,13 +56,7 @@ async function committedStatus(tx:any,row:any,staff:boolean){
   const current=await tx.vehicleAssignment.findFirst({where:{orderId:row.id,status:'ACTIVE'},select:{startReadingKm:true}});
   return {phase,readingKm:current?.startReadingKm};
  }
- if(phase==='PENDING_PAYMENT'){
-  const receipt=await tx.payment.findFirst({where:{bill:{orderId:row.id},reconciliationRequired:true}});
-  if(receipt)return {phase:'EXCEPTION',issue:staff?'首期已收到，待核对账单及款项':'款项已收到，平台核对中，请勿重复支付'};
-  const bills=await tx.bill.findMany({where:{orderId:row.id,OR:[{type:'SUBSCRIPTION',sequence:1},{type:'DEPOSIT'}]},select:{type:true,amount:true,status:true}});
-  const paid=bills.length>0&&bills.every((b:any)=>b.status==='PAID');
-  return {phase:paid?'EXCEPTION':phase,bills,...(paid?{issue:'两项已核清，正在复核交付条件'}:{})};
- }
+ if(phase==='PENDING_PAYMENT')return initialStatus(tx,row,staff,compact);
  if(phase==='PENDING_SIGNATURE'){
   if(row.reason&&row.expiresAt<=new Date())return {phase:'EXCEPTION',reason:'',issue:row.reason};
   const job=await tx.mainCarOrderJob.findUnique({where:{checkoutId_action:{checkoutId:row.id,action:'START_SIGNATURE'}}});

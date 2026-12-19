@@ -85,6 +85,24 @@ test('运营后台 • 订单列表、预留、审核、指派交接及按实交
  await p.getByLabel('约定交付安排').fill('上海合成交付中心');
  await btn('审核通过并发起签约').click();await expect(state).toHaveText('待签约');
  assert.equal(posted[1].body.revision,6);assert.equal(posted[1].body.decision,'APPROVED');
+ Object.assign(row,{phase:'EXCEPTION',label:'首期待核对',next:'请在本单核对账单及收款记录',issue:'履约保证金账单已作废'});
+ await btn('重新核对').click();await expect(state).toHaveText('首期待核对');
+ await expect(p.getByText('履约保证金账单已作废',{exact:true})).toBeVisible();
+ await expect(btn('指派交接')).toHaveCount(0);
+ Object.assign(row,{label:'交付复核中',next:'请核对交付条件',
+  issue:'首期已核清，商业险保障缺口，2026-12-20 00:00:01 至 2027-01-16 10:00:00（北京时间，截止时刻不含）',
+  bills:[{type:'SUBSCRIPTION',amount:row.fees.monthlyFen,status:'PAID'},{type:'DEPOSIT',amount:row.fees.depositFen,status:'PAID'}]});
+ await btn('重新核对').click();await expect(state).toHaveText('交付复核中');
+ await expect(p.getByText(/商业险保障缺口.*00:00:01/)).toBeVisible();
+ await expect(p.locator('.mc-line').filter({hasText:/已核清/})).toHaveCount(2);
+ assert.equal(posted.length,2);
+ for(const width of [1280,950,390]){
+  await p.setViewportSize({width,height:844});
+  assert.ok(await p.locator('.mc-board').evaluate(el=>el.scrollWidth<=el.clientWidth+2));
+  await screen('initial-'+width);
+ }
+ await p.setViewportSize({width:1470,height:1000});
+ delete row.issue;
  Object.assign(row,{phase:'PENDING_ASSIGNMENT',label:'待安排交付',delivery:{taskId:'task',taskVersion:8}});
  await btn('重新核对').click();await expect(state).toHaveText('待安排交付');
  await p.getByLabel('交接人员',{exact:true}).selectOption('staff');await btn('指派交接').click();await expect(state).toHaveText('待交车');

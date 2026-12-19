@@ -201,3 +201,23 @@ test('客户端核对北京时间半开区间，拒绝缩短一秒、错日和�
  assert.match(wxml,/开放后才能审核通过并发起签约/);
  assert.doesNotMatch(wxml,/更换期望起租日，再查该车型档期/);
 });
+
+test('首期待核对或已核清待交付时显示原单进度，不发起支付请求',async()=>{
+ let current={...order,orderId:id,phase:'EXCEPTION',label:'首期待核对',issue:'首期账单和款项待核对，请勿重复支付'};
+ const {api,native,requests}=setup(r=>ok(r,current));
+ const {page}=screen('order',api);
+ page.onLoad({id});await page.onShow();
+ for(const item of [current,{...current,label:'交付复核中',issue:'首期已核清，正在复核交付条件'}]){
+  current=item;
+  await page.reload();
+  assert.equal(page.data.order.label,item.label);
+  assert.equal(page.data.order.issue,item.issue);
+  await page.pay();
+  await assert.rejects(api.payMainCarInitial(page.data.order));
+ }
+ assert.equal(native.length,0);
+ assert.ok(requests.every(r=>r.method==='GET'));
+ const wxml=fs.readFileSync(path.join(__dirname,'../src/pages/direct/order/index.wxml'),'utf8');
+ assert.match(wxml,/wx:if="\{\{order\.phase==='PENDING_PAYMENT' && !order\.issue\}\}"[^>]*bindtap="pay"/);
+ assert.match(wxml,/\{\{order\.issue\}\}/);
+});
