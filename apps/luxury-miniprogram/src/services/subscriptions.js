@@ -162,4 +162,4 @@ function earlyFinanceView(v,orderId,bookingId){
  if(s)check((s.evidence===undefined||Array.isArray(s.evidence)&&s.evidence.every(f=>text(f.id)&&text(f.name)&&['application/pdf','image/png','image/jpeg'].includes(f.mimeType)))&&s.orderId===orderId&&s.bookingId===bookingId&&text(s.id)&&count(s.revision)&&/^[a-f0-9]{64}$/.test(s.sourceHash)&&s.amounts&&count(s.amounts.chargedDays)&&Object.keys(labels).every(k=>count(s.amounts[k])));
  return {...v,confirmedDays:v.confirmed.confirmedDays,confirmedTotalText:money(v.confirmed.confirmedTotalFen),settlement:s?{...s,statusText:({PROPOSED:'待独立复核',REVIEWED:s.canConfirm?'待本人确认':'已确认，待财务执行',EXECUTED:'已执行，退款以实际到账为准'})[s.status]||s.status,amountRows:Object.entries(labels).map(([key,label])=>({label,value:money(s.amounts[key])})),deadlineText:s.deadline?.dueAt?day(s.deadline.dueAt):'确认后7个工作日，具体日期待核定'}:null};
 }
-module.exports={earlyFinanceView,subscriptionView,monthlyView,subscriptionFinanceView,createSubscriptionApi};
+module.exports={duration,earlyFinanceView,subscriptionView,monthlyView,subscriptionFinanceView,createSubscriptionApi};

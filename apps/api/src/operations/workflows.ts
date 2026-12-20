@@ -105,7 +105,7 @@ export class WorkflowsController {
        await tx.luxuryBlindBoxDesignationTransfer.findUnique({where:{handoverId:id}}))
        return (await import('../luxury-blindbox/designation-transfer-service')).completeDesignationDelivery(tx,item,request.admin.id);
       ensure(!hasR4CustodyTerms(item.order),409,'BLIND_BOX_HANDOVER_REQUIRED','请在随机抽卡订单的实际配车单下办理交接');
-      const firstCheckout=item.type==='DELIVERY'&&await(await import('../maincar-orders/delivery')).directFieldEvidence(tx,item.order,item.fieldTaskId??undefined,item.actualAt!,item);
+      const directDelivery=item.type==='DELIVERY'&&await(await import('../maincar-orders/delivery')).directFieldEvidence(tx,item.order,item.fieldTaskId??undefined,item.actualAt!,item);
       if(item.changeId)return completeSwapHandover(tx,item,request.admin.id);
       if(item.executionMode==='ELECTRONIC'){ensure(isOnlineHandover(item)&&item.status==='CUSTOMER_CONFIRMED',409,'HANDOVER_NOT_READY','须完成本版线上交接确认');await requireOnlineConfirmation(tx,item);await requireElectronicCustomerIdentity(tx,item.customerId);}
       else if(item.executionMode==='OFFLINE')await requireOfflineHandoverReady(tx,item);
@@ -118,7 +118,7 @@ export class WorkflowsController {
       const segmented=isSegmentedOrder(item.order);
       if(item.type==='DELIVERY'){if(item.executionMode==='ELECTRONIC')await activateInitialService(tx,item.orderId,item.id);else await initializeUsage(tx,item.order,item);}else if(segmented)await completeSegmentReturn(tx,item.order,item);else await recordUsageReturn(tx,item.order,item);
       const completedAt=new Date();await archiveOnlineCompletion(tx,item,request.admin.id,completedAt);
-      if(firstCheckout)await tx.mainCarCheckout.update({
+      if(directDelivery==='FIRST')await tx.mainCarCheckout.update({
         where:{id:item.orderId,orderId:item.orderId,phase:'APPROVED',handoverAt:null,activatedAt:null},
         data:{handoverAt:item.actualAt!,activatedAt:completedAt,revision:{increment:1}},
       });
@@ -132,8 +132,8 @@ export class WorkflowsController {
       if(item.type==='RETURN'&&item.order.businessKind==='LUXURY_MAINCAR')await recordScenarioFinalReturn(tx,id);
       if(item.type==='RETURN'&&segmented)await prepareSegmentLateReturnBills(tx,item.order,await tx.luxuryServiceSegment.findUniqueOrThrow({where:{id:item.luxurySegmentId!}}),await tx.handover.findUniqueOrThrow({where:{id}}),request.admin.id);
       const completedTasks=await tx.fieldHandoverTask.updateMany({where:{currentHandoverId:id,status:'ASSIGNED',
-        ...(firstCheckout?{id:item.fieldTaskId!,orderId:item.orderId,vehicleId:item.vehicleId!}:{})},data:{status:'COMPLETED',version:{increment:1}}});
-      if(firstCheckout)ensure(completedTasks.count===1,409,'MAINCAR_HANDOVER_CHANGED','本版交接任务已变更，请重新核对');
+        ...(directDelivery?{id:item.fieldTaskId!,orderId:item.orderId,vehicleId:item.vehicleId!}:{})},data:{status:'COMPLETED',version:{increment:1}}});
+      if(directDelivery)ensure(completedTasks.count===1,409,'MAINCAR_HANDOVER_CHANGED','本版交接任务已变更，请重新核对');
       await audit(tx,request.admin.id,'COMPLETE','handovers',id);return updated;
     }));
   }

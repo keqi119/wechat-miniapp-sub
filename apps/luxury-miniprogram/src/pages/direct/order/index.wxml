@@ -23,6 +23,18 @@
         <button wx:if="{{order.canSign}}" class="solid" disabled="{{busy || checkingOrder || error}}" bindtap="sign">{{order.signingStep==='RESUME'?'继续签署原合同':'查看并签署合同'}}</button>
         <view wx:elif="{{!order.signingStep}}" class="muted">正在准备合同，完成后会自动更新。</view>
       </block>
+      <block wx:if="{{order.balance && !error}}">
+        <view class="line emph"><text>剩余用车时长</text><text>{{order.balance.remaining}}</text></view>
+        <view class="line"><text>其中已付未用</text><text>{{order.balance.prepaid}}</text></view>
+        <view wx:if="{{order.usage.requestedReturnDate}}" class="line"><text>预约收车</text><text>{{order.usage.requestedReturnDate}}</text></view>
+        <view wx:if="{{order.usage.requestedStartDate}}" class="line"><text>预约恢复</text><text>{{order.usage.requestedStartDate}}</text></view>
+        <view wx:if="{{order.usage.deliveryCar}}" class="line"><text>本次交付车辆</text><text>{{order.usage.deliveryCar.brand}} {{order.usage.deliveryCar.model}} {{order.usage.deliveryCar.year}} 款</text></view>
+        <view wx:if="{{order.balance.due}}" class="line"><text>下期付款时间</text><text>{{order.balance.due}}</text></view>
+        <view class="line"><text>有效至</text><text>{{order.balance.until}}</text></view>
+        <view class="muted">截至 {{order.balance.at}}（北京时间）</view>
+      </block>
+      <view wx:elif="{{order.usage && !error}}" class="muted">剩余时长待核对，请查看本单用车记录。</view>
+      <button wx:if="{{order.subscription}}" class="solid" bindtap="accounts" disabled="{{busy || checkingOrder || error}}">本单用车与账单</button>
       <block wx:if="{{order.deliveryTime || order.start}}">
         <view wx:if="{{order.delivery && order.delivery.revision}}" class="line"><text>{{order.delivery.resumed?'本次恢复交接':'电子交接单'}}</text><text>第 {{order.delivery.revision}} 版</text></view>
         <view wx:if="{{order.start}}" class="line"><text>首次交付</text><text>{{order.start}}</text></view>
@@ -33,10 +45,8 @@
       </block>
       <view wx:if="{{order.phase==='CONFIRM_START'}}" class="muted">运营核对后，用车时长按实际交付时间起算。</view>
       <button wx:if="{{order.canConfirmHandover}}" class="solid" disabled="{{busy || checkingOrder || error}}" bindtap="checkHandover">核对电子交接单</button>
-      <block wx:if="{{order.subscription}}">
-        <button class="solid" bindtap="drive">查看用车权益</button>
-      </block>
       <view class="summary">
+        <view wx:if="{{order.start}}" class="eyebrow">下单时车辆</view>
         <image wx:if="{{order.vehicle.photos.length}}" mode="aspectFill" src="{{order.vehicle.photos[0]}}" class="shot" />
         <view class="title">{{order.vehicle.title}}</view>
         <view class="muted">{{order.vehicle.year}} 款　/　{{order.vehicle.city}}　/　下单时里程 {{order.vehicle.odometer}}</view>
@@ -47,7 +57,7 @@
       <view class="line"><text>期望起租</text><text>{{order.requestedStartDate}}</text></view>
       <view class="line"><text>首月订阅费</text><text>{{order.fee.monthly}}</text></view>
       <view class="line"><text>履约保证金</text><text>{{order.fee.deposit}}</text></view>
-      <view class="line emph"><text>首期合计</text><text class="price">{{order.fee.total}}</text></view>
+      <view class="line emph"><text>{{order.start?'原订单首期合计':'首期合计'}}</text><text class="price">{{order.fee.total}}</text></view>
       <button wx:if="{{order.phase==='PENDING_PAYMENT' && !order.issue}}" class="solid" bindtap="pay" disabled="{{busy}}" loading="{{busy}}">微信支付首期合计</button>
       <block wx:if="{{order.review}}">
         <view class="chapter">
@@ -57,7 +67,7 @@
           <button class="outline" bindtap="changeCredit" disabled="{{busy || (order.creditDecision!=='ACCEPT' && !creditTitle)}}">{{order.creditDecision==='ACCEPT'?'撤回授权':'单独同意核验'}}</button>
         </view>
       </block>
-      <button wx:if="{{order.orderId && !order.reserved && order.phase!=='PENDING_PAYMENT'}}" class="outline" bindtap="accounts">账单与履约记录</button>
+      <button wx:if="{{order.orderId && !order.reserved && !order.subscription && order.phase!=='PENDING_PAYMENT'}}" class="outline" disabled="{{busy || checkingOrder || error}}" bindtap="accounts">账单与履约记录</button>
       <button wx:if="{{order.canCancel}}" class="link" disabled="{{busy || checkingOrder || error}}" bindtap="cancel">取消订单</button>
     </block>
     <block wx:elif="{{!loading && !error || items.length}}">

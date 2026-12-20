@@ -26,7 +26,7 @@ async function deliveryIssues(tx:any,order:any,h:any,now:Date){
   else if(h&&h.readingKm<Math.max(order.confirmedMileageKm,vehicle.mileageKm))issues.push('交接里程低于车辆已确认里程');
   if(await tx.orderChange.count({where:{orderId:id,status:{notIn:['APPLIED','CANCELLED','REJECTED']}}}))issues.push('订单变更尚未完成');
   if(!(await readContractReady(tx,id,'DELIVERY')).ready)issues.push('签约归档或合同履约授权待核对');
-  if(!(await readDeliveryFunding(tx,order)).ready)issues.push('首月订阅费或履约保证金到账状态待核对');
+  if(!(await readDeliveryFunding(tx,order)).ready)issues.push(order.serviceAnchor?'本次用车的预付余额和履约保证金待核对':'首月订阅费或履约保证金到账状态待核对');
   const gate=await readDeliveryBusinessReady(tx,id,h?.actualAt,now);
   if(!gate.ready)issues.push(gate.blockers.map(b=>b.label).join('。')||'交付条件未核实');
  }catch(error){
@@ -58,7 +58,7 @@ export async function deliveryProgress(tx:any,row:any,staff:boolean,compact:bool
   if(!pending&&(task.status!=='ASSIGNED'||!task.assigneeId))return review(staff,'现场任务指派信息待核对');
   const issue=!compact&&await deliveryIssues(tx,order,null,now);
   if(issue)return review(staff,issue);
-  return {phase:pending?'PENDING_ASSIGNMENT':'HANDOVER',...(resumed?{label:pending?'恢复交车待安排':'恢复用车待交车'}:{}),delivery:{...assignment,canStart:false}};
+  return {phase:pending?'PENDING_ASSIGNMENT':'HANDOVER',...(resumed?{label:pending?'恢复交车待安排':'恢复用车待交车'}:{}),delivery:{...assignment,...(resumed?{resumed:true}:{}),canStart:false}};
  }
  const state=onlineHandoverReadiness(h,row.customerId);
  const delivery={...assignment,...deliveryRecord(h),...(resumed?{resumed:true}:{})};

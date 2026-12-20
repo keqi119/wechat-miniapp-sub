@@ -1,3 +1,4 @@
+import {useDuration} from './luxury/segmented-model.ts';
 import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
 import {api,date,money,type Page,type Session} from './core';
 import {ErrorNotice,Loading} from './ui';
@@ -116,6 +117,26 @@ function List({access,query,search}:{access:Access;query:{q:string;page:number};
  </section>;
 }
 
+function Usage({usage:u,plate}:{usage:NonNullable<DirectOrder['usage']>;plate?:string}){
+ if(![u.remainingMs,u.prepaidRemainingMs].every(ms=>Number.isSafeInteger(ms)&&ms>=0)||
+    u.prepaidRemainingMs>u.remainingMs||!deliveryTime(u.asOf)||!deliveryTime(u.validUntil))
+  return <div className="mc-alert">用车时长待读取，请重新核对本单。</div>;
+ return <section className="mc-box mc-usage">
+  <div className="mc-line"><h3>本单用车</h3><small>截至 {deliveryTime(u.asOf)}（北京时间）</small></div>
+  <div className="mc-summary">
+   <div><small>剩余用车时长</small><strong>{useDuration(u.remainingMs)}</strong></div>
+   <div><small>其中已付未用</small><strong>{useDuration(u.prepaidRemainingMs)}</strong></div>
+   {u.requestedStartDate&&<div><small>预约恢复</small>{u.requestedStartDate}</div>}
+   {u.requestedReturnDate&&<div><small>预约收车</small>{u.requestedReturnDate}</div>}
+   {u.nextDueAt&&<div><small>下期付款时间</small>{deliveryTime(u.nextDueAt)}</div>}
+   <div><small>有效至</small>{deliveryTime(u.validUntil)}</div>
+  </div>
+  {u.deliveryCar&&<div className="mc-line mc-meta">
+   本次交付车辆　{u.deliveryCar.brand} {u.deliveryCar.model} {u.deliveryCar.year} 款{plate?' · '+plate:''}
+  </div>}
+ </section>;
+}
+
 function Assign({row,busy,execute}:{row:DirectOrder;busy:boolean;execute:Execute}){
  const [staff,select]=useState(''),[note,setNote]=useState(''),[keyword,filter]=useState('');
  const roster=useLive<Page<Assignee>>('/admin/handover-tasks/assignees?pageSize=50&keyword='+encodeURIComponent(keyword.trim()));
@@ -149,7 +170,7 @@ function Detail({id,access}:{id:string;access:Access}){
     <div><small>客户</small><strong>{row.customer.name||'姓名待核对'}</strong> · {row.customer.mobile||'—'}</div>
     <div><small>下单实车</small><strong>{v.brand} {v.model}</strong>　{v.year} 款 · {v.city}</div>
     <div><small>期望起租 / 周期</small>{row.requestedStartDate} · {row.subscriptionMonths} 个月</div>
-    <div><small>首期合计</small><strong>{money(row.fees.totalFen)}</strong></div>
+    <div><small>{row.activeSince?'原订单首期合计':'首期合计'}</small><strong>{money(row.fees.totalFen)}</strong></div>
    </div>
    <div className="mc-line mc-meta">
     <span>月费 {money(row.fees.monthlyFen)}　履约保证金 {money(row.fees.depositFen)}</span>
@@ -161,6 +182,7 @@ function Detail({id,access}:{id:string;access:Access}){
    {row.supplement&&<div className="mc-text">客户补充　{row.supplement}</div>}
    {row.issue&&<div className="mc-alert">{row.issue}</div>}
   </div>
+  {row.usage&&!live.error&&<Usage usage={row.usage} plate={row.reservedPlate}/>}
   {!endStates.includes(row.phase)&&d&&<div className="mc-box">
     <h3>{d.resumed?'本次恢复交接':d.status==='COMPLETED'?'首次交付记录':'交车进度'}{d.revision?' · 交接单第 '+d.revision+' 版':''}</h3>
     {(d.assignee||row.phase==='PENDING_ASSIGNMENT')&&<div className="mc-line">交接人员　{d.assignee||'待指派'}</div>}
@@ -170,8 +192,8 @@ function Detail({id,access}:{id:string;access:Access}){
     {canStartDelivery(row)&&access.start&&<button className="button primary" disabled={locked}
       onClick={()=>void cmd.execute(d.resumed?'确认恢复用车':'确认起租','客户已确认第 '+d.revision+' 版电子交接单。确认后自实际交付时间 '+deliveryTime(d.actualAt)+' 起计时计费，起始里程 '+d.readingKm+' 公里。',key=>deliveryCommand(row,'','',key))}>{d.resumed?'确认恢复用车':'确认起租'}</button>}
   </div>}
-  {!!row.bills?.length&&<section className="mc-box"><h3>首期账单</h3>{row.bills.map(b=><div className="mc-line" key={b.type}>{b.type==='DEPOSIT'?'履约保证金':'首月订阅费'}　{money(b.amount)}　{b.status==='PAID'?'已核清':'待核销'}</div>)}</section>}
-  {row.phase==='PENDING_ASSIGNMENT'&&d?.taskId&&access.assign&&<Assign row={row} busy={locked} execute={cmd.execute}/>}
+  {!row.activeSince&&!!row.bills?.length&&<section className="mc-box"><h3>首期账单</h3>{row.bills.map(b=><div className="mc-line" key={b.type}>{b.type==='DEPOSIT'?'履约保证金':'首月订阅费'}　{money(b.amount)}　{b.status==='PAID'?'已核清':'待核销'}</div>)}</section>}
+  {row.phase==='PENDING_ASSIGNMENT'&&d?.taskId&&access.assign&&<Assign key={d.taskId} row={row} busy={locked} execute={cmd.execute}/>}
   {review&&row.checks&&<MainCarReview key={[id,row.revision,row.checks.profileHash].join(':')} row={row} busy={locked} write={access.write} execute={cmd.execute}/>}
   {row.orderId&&!review&&<div className="mc-actions"><a className="button" href={'#orders?record='+encodeURIComponent(row.orderId)}>履约与账务详情</a></div>}
   {cmd.info}

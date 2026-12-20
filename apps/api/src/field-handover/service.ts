@@ -1,4 +1,3 @@
-import {Prisma} from '@prisma/client';
 import {archiveCommand} from '../offline-documents/command';
 import {requireCurrentAssignment} from '../maincar-orders/delivery';
 import {currentSwapReceipt} from '../vehicle-changes/swap-receipt';
@@ -121,7 +120,11 @@ export class FieldHandoverService {
    const customerId=await this.db.serial(async tx=>{
     const task=await this.assigned(tx,id,actor);
     if(task.type!=='DELIVERY'||task.lastPublishKey===input.idempotencyKey||task.version!==input.version)return;
-    const row=await tx.mainCarCheckout.findFirst({where:{orderId:task.orderId,phase:'APPROVED',order:{is:{status:'AWAITING_HANDOVER',serviceAnchor:{equals:Prisma.DbNull}}}}});
+    if(!task.luxurySegmentId)return;
+    const row=await tx.mainCarCheckout.findFirst({where:{id:task.orderId,orderId:task.orderId,phase:'APPROVED',
+     order:{is:{businessKind:'LUXURY_MAINCAR',status:'AWAITING_HANDOVER',vehicleId:task.vehicleId}}}});
+    if(row&&!await tx.luxuryServiceSegment.findFirst({where:{id:task.luxurySegmentId,orderId:task.orderId,
+     customerId:row.customerId,vehicleId:task.vehicleId,status:'CONFIRMED',deliveryHandoverId:null},select:{id:true}}))return;
     if(!row)return;
     const account=await tx.eSignAccount.findUnique({where:{customerId:row.customerId}});
     if(account?.realNameStatus!=='VERIFIED'||!account.verifiedAt||!account.checkedAt||+account.checkedAt>Date.now()-86400000)return;

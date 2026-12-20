@@ -29,6 +29,9 @@ export type DirectOrder={
  customer:{id:string;name?:string;mobile?:string};createdAt:string;expiresAt:string;requestedStartDate:string;subscriptionMonths:number;
  fees:{monthlyFen:number;depositFen:number;totalFen:number};
  vehicle:{id:string;model:string;brand:string;city:string;year:number;mileageKm:number;bodyColor?:string;interiorColor?:string;conditionDisclosure?:string;photos:string[]};
+ reservedPlate?:string;
+ usage?:{deliveryCar?:{brand:string;model:string;year:number};asOf:string;validUntil:string;remainingMs:number;prepaidRemainingMs:number;nextDueAt:string|null;
+  status:string;requestedStartDate?:string;requestedReturnDate?:string};
  delivery?:{handoverId?:string;taskId?:string;taskVersion?:number;assignee?:string;revision?:number;actualAt?:string;readingKm?:number;status?:string;customerConfirmedAt?:string;canStart?:boolean;resumed?:boolean};
  creditDecision:string;checks?:Checks;confirmedAt?:string;activeSince?:string;readingKm?:number;signingReady?:boolean;signingStep?:string;
  bills?:{type:string;amount:number;status:string}[];

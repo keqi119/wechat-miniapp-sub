@@ -1600,3 +1600,13 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - 首次交付完成后，详情可回读该次已核实的 `delivery.status=COMPLETED` 记录。`activeSince` 为首次实际交付时刻，`delivery.customerConfirmedAt` 为该版客户确认，顶层 `confirmedAt` 为首次运营确认时刻。三者含义独立，计时从实际交付开始。
 - 暂停后再次预约时，待核对的恢复费用引导至当次账单，沿用 `PAUSED`，不再提供首期支付。已确认恢复预约且尚未指派时使用 `PENDING_ASSIGNMENT`。办理本次交接时使用当前任务，交接摘要的 `resumed=true` 区分再次交付，不复用首车回执。原首次起租时间不变。
 - 现场任务交车草稿的 `actualAt` 仍传带时区的 ISO 8601 时间。录入值按北京时间解释，精确到秒，兼容原分钟值。主驾分段交车任务“填入当前北京时间”保留当时的秒数，原已发布回执不重写。
+
+## 1.7.9 主驾直订暂停与同单恢复交付
+
+客户与运营继续读取 `GET /customer/luxury/maincar-orders/:id` 和 `GET /admin/luxury/maincar-orders/:id`。两端共享订单号和原首笔费用。列表只给办理状态及下一步，详情按原订单已签方案、分段记录和账单计算，用户界面按北京时间显示。
+
+- 详情的可选字段 `usage` 包含 `status`、`asOf`、`validUntil`、`remainingMs`、`prepaidRemainingMs`、`nextDueAt`。剩余总时长已经包含已付未用时长，单位均为整数毫秒。日期时间采用 ISO 8601，暂停中没有下一期付款时点时为 null。首期金额只作原订单回顾，恢复有余额时先接续，后续账单仍走本次履约账务。
+- 预约收车或恢复时，`requestedReturnDate` 或 `requestedStartDate` 按业务日返回。已确认恢复车辆时，`usage.deliveryCar` 仅含品牌、车型和实车年款。运营详情可另见 `reservedPlate`。下单时的 `vehicle` 快照和首次真实起租时间 `activeSince` 均保留原值。授权、订单、快照或起租事实异常时不得用预计余量替代核验。
+- 申请暂停和已批准待实际收车均维持 `ACTIVE`，实际收车并获批准后才暂停。恢复申请待确认、取消待核对均可从原单查看。本次已确认但未交车时，按本次交付条件及应收状态进入指派或核对，不重复使用首次任务、首次交接单或首期合计收款入口。
+- 复用本单交付作业及指派、现场、客户确认、运营确认接口。每个确认的用车段使用独立的 `DELIVERY:SEGMENT:<segmentId>` 任务。恢复交付的 `delivery.resumed` 为真。任务须与当前订单、实车和用车段一致。重复命令不重复指派或起算。身份复核暂不可用时返回 `MAINCAR_IDENTITY_REFRESH_PENDING`，保留草稿，可在核实后重试。
+- 确认取消预约时只撤销本次未派发且无交接与材料的系统待派任务。任务版本、指派或证据发生变化时返回 409 `MAINCAR_RESUME_TASK_ACTIVE`，保留原记录。恢复交车按本次实交时间接续，不能覆盖首次交付、已付月份、有效期或原单签约条款。

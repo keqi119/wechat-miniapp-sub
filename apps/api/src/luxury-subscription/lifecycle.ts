@@ -148,7 +148,11 @@ export async function cancelSegment(tx:any,actor:any,orderId:string,segmentId:st
   ensure(['REQUESTED','CONFIRMED','CANCEL_REQUESTED'].includes(segment.status)&&segment.revision===input.revision,409,'REVISION_CONFLICT','预约已变化或已交车');
   ensure(!await tx.handover.count({where:{luxurySegmentId:segmentId,status:{notIn:['SUPERSEDED']}}}),409,'SEGMENT_HANDOVER_PENDING','已有交接证据，请先核对处理后取消');
   const requestOnly=!admin&&segment.status!=='REQUESTED';
-  if(!requestOnly){await cancelSegmentBills(tx,order,segment,actor.id,admin?input:{costAmount:0,evidenceFileIds:[]});
+  if(!requestOnly){
+   if(admin&&segment.status!=='REQUESTED'&&isMonthlyMainCar(order)){
+    await (await import('../maincar-orders/delivery')).cancelPendingResumption(tx,order,segment,actor.id);
+   }
+   await cancelSegmentBills(tx,order,segment,actor.id,admin?input:{costAmount:0,evidenceFileIds:[]});
    if(segment.vehicleId){await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id=${segment.vehicleId} FOR UPDATE`;const vehicle=await tx.vehicle.findUnique({where:{id:segment.vehicleId}});ensure(vehicle?.reservedOrderId===orderId&&vehicle.status==='RESERVED',409,'VEHICLE_OWNERSHIP','预约车辆状态已变化');await tx.vehicle.update({where:{id:vehicle.id},data:{reservedOrderId:null,status:'UNPUBLISHED',revision:{increment:1}}});}
    if(segment.status!=='REQUESTED'){const last=await tx.vehicleAssignment.findFirst({where:{orderId,customerId:s.customerId},orderBy:{startAt:'desc'}});await tx.order.update({where:{id:orderId},data:{status:'ACTIVE',vehicleId:last?.vehicleId??order.finalPlanSnapshot.lessorSnapshot.vehicleId,confirmedMileageKm:last?.endReadingKm??order.confirmedMileageKm,revision:{increment:1}}});}
   }
