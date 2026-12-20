@@ -355,3 +355,22 @@ test('主驾履约 · 余额和恢复预约与原单对应，只跳到本人同�
  const xml=fs.readFileSync(path.join(__dirname,'../src/pages/direct/order/index.wxml'),'utf8');
  for(const title of ['剩余用车时长','其中已付未用','预约收车','预约恢复','本次交付车辆','下单时车辆','本单用车与账单'])assert.ok(xml.includes(title),title);
 });
+
+test('同号场景入口只从已实际交付的本单进入，暂停和结清可以查历史，旧单与换号不能沿用',async()=>{
+ let row={...order,id,orderId:id,number:id,phase:'ACTIVE',activeSince:'2026-12-20T02:07:10Z'};
+ const {page:p,visited,stamp}=screen('order',{getMainCarOrder:async()=>row});
+ p.onLoad({id});await p.onShow();p.openScenes();
+ assert.deepEqual(visited,['/pages/scene-booking/index?from=maincar&orderId='+id]);
+ for(const phase of ['PAUSED','SETTLING','COMPLETED']){
+  row={...row,phase};await p.reload();p.openScenes();assert.equal(visited.at(-1),visited[0]);
+ }
+ assert.equal(visited.length,4);
+ for(const overrides of [{phase:'PENDING_REVIEW'},{phase:'EXCEPTION'},{orderId:'wrong'},{id:'wrong'},{activeSince:null}]){
+  row={...order,id,orderId:id,number:id,phase:'ACTIVE',activeSince:'2026-12-20T02:07:10Z',...overrides};
+  await p.reload();p.openScenes();
+ }
+ row={...row,activeSince:'2026-12-20T02:07:10Z'};await p.reload();p.onHide();p.openScenes();
+ await p.onShow();stamp.customerId='another';p.openScenes();assert.equal(visited.length,4);assert.equal(p.data.order,null);
+ const xml=fs.readFileSync(path.join(__dirname,'../src/pages/direct/order/index.wxml'),'utf8');
+ assert.ok(xml.includes('bindtap="openScenes"')&&xml.includes('本单场景换用')&&xml.includes('本单换用记录'));
+});

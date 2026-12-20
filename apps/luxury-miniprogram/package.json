@@ -1,6 +1,6 @@
 {
   "name": "@independent-platform/luxury-miniprogram",
-  "version": "1.7.9",
+  "version": "1.7.10",
   "private": true,
   "description": "独立豪车订阅小程序，复用真实平台服务",
   "scripts": {
