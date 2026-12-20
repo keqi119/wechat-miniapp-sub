@@ -129,6 +129,11 @@ test('主驾直订 • 同车同价同单，独立授权，原单补件，拒绝
  assert.equal((await h.get(ops+'?queue=open&q='+first.number)).total,0);
  const ended=await h.get(ops+'?queue=closed&q='+first.number);
  assert.equal(ended.total,1);assert.equal(ended.items[0].phase,'REJECTED');
+ const history=await h.get('/admin/orders/desk/records?line=maincar&stage=closed&keyword='+first.number);
+ assert.equal(history.total,1);assert.equal(history.counts.review,0);
+ assert.equal(history.items[0].status,'REJECTED');
+ assert.equal(history.items[0].orderId,null);
+ assert.equal(history.items[0].number,first.number);
  assert.deepEqual(rejected,await h.post(admin+'/review',no));
  assert.equal((await car()).holdId,null);
  assert.equal((await h.get(mine,c)).reason,no.reason);

@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {randomInt,randomUUID} from 'node:crypto';
+import {luxuryAppId} from '../src/business-scope/policy';
 import {JourneyHarness} from './seven-module-journey-fixtures';
 import {persistedStageSwap} from './stage-swap-db-fixture';
 import {canonicalHash} from '../src/customers/types';
@@ -33,6 +34,21 @@ test('guarded order list searches actual car/customer/order before pagination an
  await h.db.vehicleAssignment.create({data:{orderId:order.id,customerId:customer.id,vehicleId:cars[2].id,startAt:new Date('2026-11-01'),endAt:new Date('2026-11-02'),status:'CLOSED',startReadingKm:0}});
  }
  const path=(keyword:string,page=1)=>'/admin/orders?'+new URLSearchParams({keyword,page:String(page),pageSize:'1'});
+ const desk=(keyword:string,line='unclassified',page=1)=>'/admin/orders/desk/records?'+new URLSearchParams({line,keyword,page:String(page),pageSize:'1'});
+ const history=await h.get(desk(tag+' Alice'));
+ assert.equal(history.total,3);assert.equal(history.counts.all,3);assert.equal(history.counts.active,2);assert.equal(history.counts.closed,1);
+ const second=await h.get(desk(tag+' Alice','unclassified',2));assert.notEqual(second.items[0].number,history.items[0].number);
+ assert.equal((await h.get(desk(tag+' Alice','ev'))).total,0);
+ assert.equal((await h.get(desk(tag+'CurrentPlate'))).total,2);
+ assert.equal((await h.get(desk(tag+'Pending'))).total,0);
+ assert.equal((await h.get(desk(tag+'Order1'))).items[0].vehicle,null);
+ assert.equal((await h.get(desk(first.id))).items[0].monthlyFeeAmount,123456);
+ for(const role of [h.finance,h.support]){
+  const safe=(await h.get(desk(first.id),role)).items[0];
+  assert.equal(safe.number,first.id);assert.equal(safe.applicationId,null);assert.equal(safe.phoneHint,null);
+  for(const key of ['cid','serviceAnchor','finalPlanSnapshot','contractMode','effectiveTermsVersionId','mobile','vin'])assert.ok(!(key in safe));
+ }
+ await h.reject(desk(tag),undefined,h.field,'FORBIDDEN');
  const result=await h.get(path(tag.toLowerCase()+'currentvin'));assert.equal(result.total,2);assert.equal(result.items[0].id,ended.id);assert.equal(result.items[0].vehicle.vin,cars[1].vin);
  assert.equal((await h.get(path(tag+'CurrentPlate'))).total,2);
  assert.equal((await h.get(path(tag+'Pending'))).total,0);
@@ -44,6 +60,15 @@ test('guarded order list searches actual car/customer/order before pagination an
  const quote=await h.db.delayQuote.create({data:{changeId:change.id,revision:1,commercialHash:'synthetic',snapshot:{},fundsSnapshot:{},createdBy:h.maker.id}});
  const terms=await h.db.orderTermsVersion.create({data:{orderId:first.id,quoteId:quote.id,version:1,hash:'synthetic',effectiveAt:new Date('2026-10-02'),snapshot:{productSnapshot:{name:'Original frozen'},currentVehicleProductSnapshot:{name:'Current frozen'},months:3,monthlyFeeAmount:234567}}});
  await h.db.order.update({where:{id:first.id},data:{effectiveTermsVersionId:terms.id}});
+ const termQuery=(months:number)=>h.get(desk(first.id)+'&months='+months);
+ const changed=await termQuery(3);
+ assert.equal(changed.total,1,'months filter must follow the effective swap, not the initial 6 months');
+ assert.equal(changed.items[0].months,3);assert.equal(changed.items[0].monthlyFeeAmount,234567);
+ assert.equal(changed.counts.active,1);assert.equal((await termQuery(6)).total,0);
+ await h.db.orderTermsVersion.update({where:{id:terms.id},data:{effectiveAt:new Date('2099-10-02')}});
+ assert.equal((await termQuery(3)).total,0,'scheduled terms must not match');
+ assert.equal((await termQuery(6)).total,0,'unverified head must not silently use the original price');
+ await h.db.orderTermsVersion.update({where:{id:terms.id},data:{effectiveAt:new Date('2026-10-02')}});
  const active=await h.db.vehicleAssignment.findFirstOrThrow({where:{orderId:first.id,status:'ACTIVE'}}),proof=await h.db.handover.findUniqueOrThrow({where:{id:active.deliveryHandoverId!}});
  for(const skew of [60000,300000,300001,600001]){
   const completedAt=new Date(active.startAt.getTime()-skew);await h.db.handover.update({where:{id:proof.id},data:{completedAt}});
@@ -55,7 +80,8 @@ test('guarded order list searches actual car/customer/order before pagination an
  await h.db.handover.update({where:{id:proof.id},data:{completedAt:proof.completedAt}});
  for(const patch of [{status:'DRAFT'},{status:'SUPERSEDED'},{customerId:randomUUID()},{vehicleId:cars[0].id},{assignmentId:randomUUID()},{orderId:ended.id},{actualAt:new Date('2026-10-02')},{completedAt:null}]){
   await h.db.handover.update({where:{id:proof.id},data:patch as any});assert.equal((await h.get(path(first.id))).items[0].vehicle,null,'invalid current delivery '+JSON.stringify(patch));
-  assert.equal((await h.get(path(tag+'CurrentVIN'))).total,1,'corrupt car excluded from search');
+  assert.equal((await h.get(desk(tag+'CurrentVIN'))).total,1);
+ assert.equal((await h.get(path(tag+'CurrentVIN'))).total,1,'corrupt car excluded from search');
   await h.db.handover.update({where:{id:proof.id},data:{status:proof.status,customerId:proof.customerId,vehicleId:proof.vehicleId,assignmentId:proof.assignmentId,orderId:proof.orderId,actualAt:proof.actualAt,completedAt:proof.completedAt}});
  }
  await h.db.vehicleAssignment.update({where:{id:active.id},data:{deliveryHandoverId:randomUUID()}});assert.equal((await h.get(path(first.id))).items[0].vehicle,null,'nonexistent current proof');
@@ -69,6 +95,7 @@ test('guarded order list searches actual car/customer/order before pagination an
  await h.db.handover.update({where:{id:invalidProof.id},data:{status:'SUPERSEDED'}});assert.equal((await h.get(path(ended.id))).items[0].vehicle.id,cars[1].id);
  await h.db.order.update({where:{id:first.id},data:{currentAssignmentId:randomUUID()}});
  assert.equal((await h.get(path(first.id))).items[0].vehicle,null);
+ assert.equal((await h.get(desk(tag+'CurrentVIN'))).total,1);
  assert.equal((await h.get(path(tag+'CurrentVIN'))).total,1,'search shares corrupt-binding pending projection');
  for(const role of [h.finance,h.support]){const safe=(await h.get(path(first.id),role)).items[0];assert.equal('finalPlanSnapshot' in safe,false);assert.equal('mobile' in safe.customer,false);}
  for(const keyword of ["' OR true --",'%','_'])assert.equal((await h.get(path(keyword))).total,0,'literal parameterized search');
@@ -123,6 +150,11 @@ test('active renewal keeps completed swap terms through applied lineage and igno
  for(const skew of [60000,300000,300001,600001]){
   const completedAt=new Date(stamp.getTime()-skew);await h.db.handover.update({where:{id:handover.id},data:{completedAt}});
   const actual=(await h.get(path)).items[0],accepted=skew<=300000;
+  const value=(await h.get('/admin/orders/desk/records?lookup='+order.id)).items[0];
+  assert.equal(value.monthlyFeeAmount,accepted?275000:null);
+  const termView=await h.get('/admin/orders/desk/records?line='+value.line+'&months=12&keyword='+order.id);
+  assert.equal(termView.total,accepted?1:0,'invalid renewal must not count as twelve months when its terms are not shown');
+  assert.equal(value.vehicle,accepted?[car.brand,car.model].join(' '):null);
   assert.equal(actual.vehicle?.id??null,accepted?car.id:null,'swap display clock skew '+skew);
   assert.equal(actual.productName,accepted?'换入冻结产品':null,'renewal swap product clock skew '+skew);
   assert.equal(actual.monthlyFeeAmount,accepted?275000:null,'renewal swap fee clock skew '+skew);
@@ -149,5 +181,61 @@ test('active renewal keeps completed swap terms through applied lineage and igno
  await h.db.order.update({where:{id:order.id},data:{effectiveTermsVersionId:swap.id}});
  await h.db.delayQuote.update({where:{id:quote.id},data:{snapshot:{}}});assert.equal((await h.get(path)).items[0].monthlyFeeAmount,null,'missing frozen quote source is pending, not a request error');
  assert.equal(h.externalCalls+h.esignCalls+h.payment.providerCalls,0);
+ }finally{await h.close();}
+});
+
+test('抽卡申请、报价与正式订单共用一个可追查的业务编号，保留历史拒单和分线权限',{skip:process.env.NODE_ENV!=='test'},async()=>{
+ const h=new JourneyHarness();
+ try{
+  await h.start();
+  const marker='Desk'+h.prefix;
+  const customer=await h.db.customer.create({data:{name:marker,mobile:randomUUID(),profile:{}}});
+  const car=await h.db.vehicle.create({data:{title:marker+'car',brand:'演示',model:'试验车',year:2026,city:'上海',mileageKm:0,vin:marker+'VIN',plateNumber:marker+'Plate'}});
+  const pack=await h.db.luxuryBlindBoxPackageVersion.create({data:{packageKey:'BUSINESS',version:randomInt(10000,99999999),configuration:{},createdBy:h.maker.id}});
+  const snapshot={name:marker+'套餐',monthlyFen:3200000};
+  const shared={customerId:customer.id,appId:luxuryAppId,poolVersionId:pack.id,packageSnapshot:snapshot,packageHash:hash(snapshot),segmentMonths:3};
+  const data={...shared,consents:[],requestedStartDate:'2026-12-23'};
+  const rejected=await h.db.luxuryBlindBoxRequest.create({data:{...data,status:'REJECTED'}});
+  const intake=await h.db.luxuryBlindBoxRequest.create({data});
+  const path='/admin/orders/desk/records?line=draw&keyword=';
+  const records=(keyword:string)=>h.get(path+encodeURIComponent(keyword));
+  const queue=await records(marker);
+  assert.equal(queue.total,2);assert.equal(queue.counts.review,1);assert.equal(queue.counts.closed,1);
+  assert.equal(queue.items.find((r:any)=>r.number===rejected.id)?.status,'REJECTED');
+  const original=queue.items.find((r:any)=>r.number===intake.id);
+  assert.equal(original.source,'draw');assert.equal(original.orderId,null);
+  assert.equal(original.monthlyFeeAmount,3200000);assert.equal(original.months,3);
+  assert.equal((await h.get(path+intake.id,h.finance)).total,0);
+  assert.equal((await h.get(path+intake.id,h.support)).total,0);
+  assert.equal((await h.get(path+marker+'%25')).total,0);
+  const source={customerId:customer.id,originAppId:luxuryAppId,businessKind:'LUXURY_BLIND_BOX',vehicleId:car.id};
+  const application=await h.db.application.create({data:{...source,status:'AWAITING_CONFIRMATION',consents:[],profile:{},blindBoxPackageSnapshot:snapshot,requestHash:hash(marker),idempotencyKey:randomUUID()}});
+  const hold=await h.db.luxuryBlindBoxReservation.create({data:{...shared,vehicleId:car.id,holdId:randomUUID(),supplySnapshot:{},ruleVersionId:randomUUID(),
+   idempotencyKey:randomUUID(),requestHash:hash(marker),startsAt:new Date('2026-12-23'),expiresAt:new Date('2026-12-22'),endsAt:new Date('2027-01-22')}});
+  await h.db.luxuryBlindBoxRequest.update({where:{id:intake.id},data:{applicationId:application.id,reservationId:hold.id,status:'QUOTED',quote:snapshot,quoteHash:hash(snapshot)}});
+  const quote=await records(application.id);
+  assert.equal(quote.total,1);assert.equal(quote.items[0].number,intake.id);
+  assert.equal(quote.items[0].status,'AWAITING_CONFIRMATION');
+  await h.db.application.update({where:{id:application.id},data:{status:'FINAL_PLAN_CONFIRMED'}});
+  await h.db.luxuryBlindBoxRequest.update({where:{id:intake.id},data:{status:'CONFIRMED'}});
+  const order=await h.db.order.create({data:{...source,status:'AWAITING_SIGNATURE',applicationId:application.id,confirmedMileageKm:0,
+   finalPlanSnapshot:{months:3,monthlyFeeAmount:3200000,blindBoxPackageSnapshot:snapshot}}});
+  for(const key of [intake.id,application.id,order.id,car.plateNumber]){
+   const result=await records(key);
+   assert.equal(result.total,1);
+   assert.equal(result.items[0].number,intake.id);
+   assert.equal(result.items[0].orderId,order.id);
+   assert.equal(result.items[0].createdAt,original.createdAt);
+   assert.equal(result.counts.sign,1);assert.equal(result.counts.review,0);
+  }
+  const page=await h.get(path+marker+'&stage=sign&pageSize=1');
+  assert.equal(page.total,1);assert.equal(page.counts.all,2);assert.equal(page.counts.closed,1);
+  assert.equal((await h.get('/admin/orders/desk/records?line=ev&keyword='+marker)).total,0);
+  assert.equal((await h.get(path+intake.id,h.finance)).total,0);
+  const readable=(await h.get(path+order.id,h.finance)).items[0];
+  assert.equal(readable.number,order.id);assert.equal(readable.applicationId,null);
+  assert.equal((await h.get(path+order.id,h.support)).items[0].phoneHint,null);
+  assert.equal(await h.db.bill.count({where:{orderId:order.id}}),0);
+  assert.equal(await h.db.order.count({where:{customerId:customer.id}}),1);
  }finally{await h.close();}
 });

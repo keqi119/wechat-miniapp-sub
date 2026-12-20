@@ -65,14 +65,18 @@ function sameSessionGrants(current:Session,verified:Session){
   &&grants(current.user.permissions)===grants(verified.user.permissions)
   &&grants(current.user.partnerCapabilities)===grants(verified.user.partnerCapabilities);
 }
-export function useQueue<T>(path:string,status:string,page:number,settings?:{finance?:boolean;listPermission?:string;query?:string;orderId?:string;disabled?:boolean;intentScope?:string}){
+export function useQueue<T>(path:string,status:string,page:number,settings?:{finance?:boolean;listPermission?:string;query?:string;orderId?:string;disabled?:boolean;intentScope?:string;detailOnly?:boolean}){
  const [refreshVersion,refresh]=useState(0);
  const finance=settings?.finance===true, permission=finance?'luxury-settlements':'luxury', listPermission=settings?.listPermission||permission+'.read';
  const orderId=settings?.orderId,disabled=settings?.disabled===true;
  const defaultKey=orderQueueKey(permission,path,orderId),key=settings?.intentScope?defaultKey+':'+settings.intentScope:defaultKey;
  const listPath=path+'?page='+page+'&pageSize=20'+(status?'&status='+encodeURIComponent(status):'')+(settings?.query||'')+orderQueueQuery(orderId);
  const read=useCallback(async(signal?:AbortSignal)=>verifyOrderPage(await api.request<Page<T>>(listPath,{permission:listPermission,signal}),orderId),[listPath,listPermission,refreshVersion,orderId]);
- const list=useRead(read);
+ // An embedded record has its own scoped reader. Keep the actual readback
+ // checks for writes and conflict recovery without loading a second list.
+ const detailOnly=!!settings?.detailOnly;
+ const list=useRead(useCallback((signal?:AbortSignal):Promise<Page<T>>=>detailOnly
+  ?Promise.resolve({items:[],page:1,pageSize:20,total:0}):read(signal),[detailOnly,read]));
  const [intent,setIntent]=useState(()=>sessionPendingIntent<LuxuryCommand,Action>(key,()=>new LuxuryCommand()));
  const [,render]=useState(0),mounted=useRef(false),scopedReadback=useRef<AbortController|undefined>(undefined);
  useEffect(()=>{

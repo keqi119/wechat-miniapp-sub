@@ -118,11 +118,13 @@ test('one HTTP order reaches completed only after archived signatures, exact pay
     profile: { name: '合成测试方', subjectType: 'INDIVIDUAL', address: '合成地址', contactPhone: '0000000' }, idempotencyKey: randomUUID(),
   });
   const definition = await db.modelDefinition.create({ data: { brand: '合成', name: 'EV-' + randomUUID(), powertrainType: 'PURE_ELECTRIC' } });
+  const plateNumber='QA'+randomUUID().slice(0,5).toUpperCase();
   const vehicle = await ok('/admin/vehicles', {
     modelDefinitionId: definition.id, coverFileId: cover.id, mediaFileIds: [cover.id],
     vin: 'L' + randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase(), brand: '合成', model: 'EV',
     title: '本地闭环测试车', year: 2026, city: '上海', mileageKm: 118000, conditionDisclosure: '本地合成车辆，无真实交付。',
   });
+  await db.vehicle.update({where:{id:vehicle.id},data:{plateNumber}});
   const agreement = await ok(`/admin/partners/${owner.id}/agreements`, {
     revision: 0, idempotencyKey: randomUUID(), status: 'ACTIVE', title: '本地测试协议',
     fileIds: [proof.id], partnerRateBps: 8000, vehicleIds: [vehicle.id],
@@ -146,6 +148,33 @@ test('one HTTP order reaches completed only after archived signatures, exact pay
   assert.equal(listed.catalogPublished, true);
   const application = await ok('/customer/applications', { vehicleId: vehicle.id, subscriptionPlanId: plan.id, profile: { name: '合成验收客户', drivingYears: 3 }, consents: [{ documentId: legal.application.id, version: legal.application.version }], idempotencyKey: randomUUID() }, 'customer');
   const intakeUrl = '/admin/applications?line=ev&keyword=' + encodeURIComponent(application.id);
+  const unified = (query:string) => ok('/admin/orders/desk/records?line=ev&' + query);
+  const early = await unified('keyword=' + application.id);
+  const checkStage=async (stage:string,status?:string)=>{
+    const page=await unified('keyword='+application.id+'&stage='+stage);
+    assert.equal(page.total,1);assert.equal(page.counts.all,1);
+    assert.equal(page.items[0].number,application.id);
+    if(status)assert.equal(page.items[0].status,status);
+  };
+  assert.equal((await unified('keyword='+encodeURIComponent(plateNumber))).items[0].number,application.id);
+  assert.equal((await unified('keyword='+encodeURIComponent(vehicle.model))).items[0].number,application.id);
+  assert.equal((await unified('keyword='+encodeURIComponent((await db.application.findUniqueOrThrow({where:{id:application.id},include:{customer:true}})).customer.mobile!))).items[0].number,application.id);
+  await expectStatus('/admin/orders/desk/records?line=ev&from=2026-02-30',400);
+  await expectStatus('/admin/orders/desk/records?line=ev&lookup='+application.id,400);
+  await expectStatus('/admin/orders/desk/records?line=ev&stage=APPROVED',400);
+  assert.equal(early.total, 1);
+  assert.equal(early.counts.all, 1);
+  assert.equal(early.counts.review, 1);
+  assert.equal(early.items[0].number, application.id);
+  assert.equal(early.items[0].orderId, null);
+  assert.equal(early.items[0].stage, 'review');
+  assert.equal((await unified('keyword=' + application.id + '&stage=closed')).total, 0);
+  assert.equal((await unified('keyword=' + application.id + '&stage=closed')).counts.review, 1);
+  assert.equal((await unified('keyword=' + application.id + '&page=2&pageSize=1')).items.length, 0);
+  assert.equal((await unified('keyword=' + application.id + '&page=2&pageSize=1')).total, 1);
+  assert.equal((await unified('keyword=' + application.id + '&from=2099-10-01')).total, 0);
+  assert.equal((await unified('keyword=' + application.id + '&to=2000-12-31')).total, 0);
+  assert.equal((await unified('keyword=' + encodeURIComponent('%_'))).total, 0);
   const pending = await ok(intakeUrl + '&queue=open');
   assert.deepEqual(pending.items.map((item: { id: string }) => item.id), [application.id]);
   for (const line of ['maincar', 'draw']) assert.equal((await ok('/admin/applications?line=' + line + '&keyword=' + application.id)).total, 0);
@@ -160,6 +189,16 @@ test('one HTTP order reaches completed only after archived signatures, exact pay
   assert.equal((await ok(intakeUrl)).total, 1);
   const lookup = '/admin/orders?line=ev&keyword=' + encodeURIComponent(order.id);
   const activeOrder = await ok(lookup);
+  for (const id of [order.id, application.id]) {
+    const queue = await unified('keyword=' + id);
+    assert.equal(queue.total, 1);
+    assert.equal(queue.counts.review, 0);
+    assert.equal(queue.counts.sign, 1);
+    assert.equal(queue.items[0].number, application.id);
+    assert.equal(queue.items[0].orderId, order.id);
+    assert.equal(queue.items[0].createdAt, early.items[0].createdAt);
+    assert.deepEqual((await ok('/admin/orders/desk/records?lookup='+id)).items, queue.items);
+  }
   assert.deepEqual(activeOrder.items.map((item: { id: string }) => item.id), [order.id]);
   for (const line of ['maincar', 'draw']) assert.equal((await ok('/admin/orders?line=' + line + '&keyword=' + order.id)).total, 0);
   assert.equal((await ok(`/customer/applications/${application.id}/confirm`, confirmation, 'customer')).id, order.id);
@@ -178,6 +217,7 @@ test('one HTTP order reaches completed only after archived signatures, exact pay
     const bytes = await fetch(base + `/api/customer/files/${signed.signedFileId}`, { headers: { Authorization: `Bearer ${customerToken}` } }); assert.equal(bytes.status, 200); assert.equal(Buffer.from(await bytes.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
   }
   await sign('contracts', contract.id); assert.equal(await state(), 'AWAITING_PAYMENT');
+  await checkStage('pay');
   const bills = await db.bill.findMany({ where: { orderId: order.id }, orderBy: { sequence: 'asc' } });
   assert.equal(bills.length, 13); assert.ok(bills.every(b => b.amount === 1));
   const deposit = bills.find(b => b.type === 'DEPOSIT')!, rent = bills.find(b => b.type === 'SUBSCRIPTION' && b.sequence === 1)!;
@@ -193,8 +233,10 @@ test('one HTTP order reaches completed only after archived signatures, exact pay
     return p.paymentId;
   }
   await pay(rent.id); assert.equal(await state(), 'AWAITING_PAYMENT');
+  await checkStage('pay','PART_PAID');
   await expectStatus('/admin/handovers', 409, { orderId: order.id, type: 'DELIVERY', actualAt: deliveryAt.toISOString(), readingKm: 118000, fileIds: [], checklist: [{ label: '合成核对', value: '押金未支付不得交付' }] });
   const depositPayment = await pay(deposit.id); assert.equal(await state(), 'AWAITING_HANDOVER');
+  await checkStage('delivery');
   const evidenceForm = new FormData(); evidenceForm.set('purpose', 'handover'); evidenceForm.set('file', new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aKe8AAAAASUVORK5CYII=', 'base64')], { type: 'image/png' }), 'synthetic-odometer.png');
   const uploaded = await fetch(base + '/api/customer/files', { method: 'POST', headers: { Authorization: `Bearer ${customerToken}` }, body: evidenceForm }); assert.equal(uploaded.status, 201); const evidence = await uploaded.json() as any;
   async function handover(type: 'DELIVERY' | 'RETURN', actualAt: Date, readingKm: number) {
@@ -207,7 +249,9 @@ test('one HTTP order reaches completed only after archived signatures, exact pay
     return h;
   }
   await handover('DELIVERY', deliveryAt, 118000); assert.equal(await state(), 'ACTIVE');
+  await checkStage('active','ACTIVE');
   await handover('RETURN', returnAt, 118010); assert.equal(await state(), 'SETTLING');
+  await checkStage('settle');
   const usage = await ok(`/customer/orders/${order.id}/usage-account`, undefined, 'customer');
   assert.equal(usage.periods[0].status, 'READY');
   await ok(`/admin/usage-periods/${usage.periods[0].id}/settle`, { revision: usage.periods[0].revision, idempotencyKey: randomUUID() });
@@ -218,12 +262,14 @@ test('one HTTP order reaches completed only after archived signatures, exact pay
   const refund = await ok('/admin/refunds', refundInput); assert.equal((await ok('/admin/refunds', refundInput)).id, refund.id);
   assert.equal((await expectStatus(`/admin/refunds/${refund.id}/approve`, 409, {})).error.code, 'DUAL_APPROVAL');
   await ok(`/admin/refunds/${refund.id}/approve`, {}, 'reviewer');
+  await checkStage('settle','REFUNDING');
   assert.equal((await ok(`/admin/return-settlements/${settlement.id}`)).canComplete, false);
   refunds.get(refund.id)!.complete = true; await ok(`/admin/refunds/${refund.id}/sync`, {}); await ok(`/admin/refunds/${refund.id}/sync`, {});
   settlement = await ok(`/admin/return-settlements/${settlement.id}`); assert.equal(settlement.canComplete, true);
   const finish = { revision: settlement.revision, idempotencyKey: randomUUID() };
   assert.equal((await ok(`/admin/return-settlements/${settlement.id}/complete`, finish)).status, 'COMPLETED');
   assert.equal((await ok(`/admin/return-settlements/${settlement.id}/complete`, finish)).status, 'COMPLETED'); assert.equal(await state(), 'COMPLETED');
+  await checkStage('closed','COMPLETED');
   assert.equal(await db.payment.count({ where: { bill: { orderId: order.id } } }), 2);
   assert.equal(await db.depositEntry.count({ where: { orderId: order.id, type: 'RECEIPT' } }), 1);
   assert.equal(await db.depositEntry.count({ where: { orderId: order.id, type: 'REFUND' } }), 1);

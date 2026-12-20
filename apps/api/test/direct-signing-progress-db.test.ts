@@ -9,6 +9,7 @@ const opts={skip:process.env.NODE_ENV!=='test'||missingDocuments('maincar','main
 test('主驾签约 · 本人已签后只等出租方、平台和归档完成，原单不再提示重签',opts,async t=>sample(t,async(h,c,input)=>{
  const {base,active,service,signed,task,count}=await uploadOne(h,c,input);
  const {customer,root,id}=base;
+ const queue=async()=>(await h.get('/admin/orders/desk/records?lookup='+id)).items[0];
  const owner=async(ownerId:string)=>{
   const account=await h.db.ownerESignAccount.findUniqueOrThrow({where:{ownerId}});
   return {kind:'OWNER' as const,id:account.managerCustomerId,ownerId};
@@ -35,6 +36,7 @@ test('主驾签约 · 本人已签后只等出租方、平台和归档完成，�
  assert.equal(await count(),0);
  assert.equal(waiting.signingReady,false,'客户签署已经核验，不能继续提示本人签约');
  assert.equal(waiting.signingStep,'OWNER');
+ assert.equal((await queue()).status,'SIGN_OWNER');
  assert.equal(waiting.canCancel,false);
  assert.equal(pending.canCancel,true);
  assert.equal(issued.canCancel,false);
@@ -53,9 +55,11 @@ test('主驾签约 · 本人已签后只等出租方、平台和归档完成，�
  assert.equal(await count(),0);
  const platform=await h.get(customer,c);
  assert.equal(platform.signingStep,'PLATFORM');assert.equal(platform.signingReady,false);
+ assert.equal((await queue()).status,'SIGN_PLATFORM');
  assert.match((await h.get(root)).label,/平台/);
  await finish(await submit(await owner(active.platformSubjectId)));
  assert.equal((await task()).status,'ARCHIVED');
+ assert.equal((await queue()).stage,'pay');
  assert.equal(await count(),2);
  for(const x of [await h.get(root),await h.get(customer,c)]){
   assert.equal(x.id,id);assert.equal(x.phase,'PENDING_PAYMENT');

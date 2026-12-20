@@ -46,8 +46,16 @@ test('运营后台 • 订单列表、预留、审核、指派交接及按实交
   if(path==='/api/admin/auth/me')return json({user:{id:'operator',role:'ADMIN',permissions:['*'],username:'演练账号'},csrfToken:'local-only'});
   if(path===base+'/settings')return json({revision:0,reviewHours:24,signingHours:24,ready:false,compatible:false});
   queries.push(path+url.search);
-  if(path===base)return json({items:url.searchParams.get('queue')==='open'&&!row.orderId?[row]:[],total:url.searchParams.get('queue')==='open'&&!row.orderId?1:0,page:1,pageSize:20});
-  if(path==='/api/admin/orders'&&url.searchParams.get('line')==='maincar')return json({items:[{id,createdAt:row.createdAt,vehicle:{...row.vehicle,plateNumber:'合成车牌',vin:'TEST-VEHICLE-01'},vehicleContext:'CONFIRMED',customer:row.customer,status:'AWAITING_SIGNATURE',businessKind:'LUXURY_MAINCAR',directCheckout:true,months:3,productName:'488 Spider',monthlyFeeAmount:3899900}],total:1,page:1,pageSize:12});
+  if(path==='/api/admin/orders/desk/records'){
+   const q=url.searchParams,match=q.get('lookup')||q.get('line')==='maincar';
+   const stage=row.orderId?'sign':'review';
+   const counts={all:0,review:0,sign:0,pay:0,delivery:0,active:0,settle:0,closed:0};
+   if(match){counts.all=1;counts[stage]=1;}
+   const selected=match&&(!q.get('stage')||['all',stage].includes(q.get('stage')!));
+   const single={number:id,customer:row.customer.name,line:'maincar',source:'direct',stage,status:row.phase,orderId:row.orderId??null,
+     applicationId:row.orderId?'qa-origin':null,createdAt:row.createdAt,months:3,monthlyFeeAmount:row.fees.monthlyFen,vehicle:'法拉利 488 Spider',plate:'合成车牌'};
+   return json({items:selected?[single]:[],counts,total:selected?1:0,page:1,pageSize:20});
+  }
   if(path===base+'/'+id)return json(row);
   if(path==='/api/admin/handover-tasks/assignees')return json({items:[{id:'staff',name:'交接甲',username:'test'}],total:1});
   if(path.endsWith('customer-profile'))return route.fulfill({status:409,json:{error:{code:'QA',message:'测试资料暂不可读'}}});
@@ -66,50 +74,32 @@ test('运营后台 • 订单列表、预留、审核、指派交接及按实交
  };
  await p.goto('https://desk.invalid/#applications');
  const nav=p.locator('.page-function-tabs');
- const tab=(name:string)=>nav.getByRole('link',{name,exact:true});
  const line=(name:string)=>p.locator('.ant-menu-submenu').filter({has:p.locator('.ant-menu-submenu-title',{hasText:'订单管理中心'})}).getByRole('menuitem',{name,exact:true});
- await expect(tab('申请')).toHaveAttribute('aria-current','page');
- await expect.poll(()=>queries.some(q=>q.startsWith('/api/admin/applications?')&&q.includes('line=ev')&&q.includes('queue=open'))).toBe(true);
- await expect(p.getByText('电车订阅申请',{exact:true})).toBeVisible();
- await expect(p.getByText('暂无待办理的电车订阅申请')).toBeVisible();
- await expect(p.getByPlaceholder('搜索申请编号、客户名或申请车辆')).toBeVisible();
- await screen('ev-intake');
- await p.getByLabel('筛选业务状态').selectOption('ALL');
- await expect.poll(()=>queries.some(q=>q.startsWith('/api/admin/applications?')&&q.includes('line=ev')&&!q.includes('queue=')&&!q.includes('status='))).toBe(true);
- await tab('正式订单').click();
- await expect.poll(()=>queries.some(q=>q.startsWith('/api/admin/orders?')&&q.includes('line=ev'))).toBe(true);
- await expect(p.getByText('电车订阅订单',{exact:true})).toBeVisible();
+ const filter=(name:string)=>p.getByRole('group',{name:'订单阶段'}).getByRole('button',{name:new RegExp('^'+name)});
+ const opened=async(key:string)=>expect.poll(()=>queries.some(q=>q.startsWith('/api/admin/orders/desk/records?')&&q.includes('line='+key))).toBe(true);
+ await opened('ev');
+ await expect(nav).toHaveCount(0);
+ await expect(p.getByRole('heading',{name:'电车订阅订单',exact:true})).toBeVisible();
+ await expect(p.getByLabel('订单搜索')).toBeVisible();
+ await expect(p.getByRole('group',{name:'订单阶段'}).getByRole('button')).toHaveCount(8);
  await screen('ev-orders');
  await p.getByLabel('历史与待分类').selectOption('orders?line=unclassified');
- await expect.poll(()=>queries.some(q=>q.startsWith('/api/admin/orders?')&&q.includes('line=unclassified'))).toBe(true);
- await expect(nav.getByRole('link')).toHaveText(['申请','正式订单']);
- await tab('申请').click();
- await expect.poll(()=>queries.some(q=>q.startsWith('/api/admin/applications?')&&q.includes('line=unclassified')&&!q.includes('queue='))).toBe(true);
- await line('豪车抽卡订阅').click();
- await expect.poll(()=>queries.some(q=>q.startsWith('/api/admin/luxury/blind-box/requests?')&&q.includes('queue=open'))).toBe(true);
- await expect(p.getByText('暂无待办理的抽卡申请')).toBeVisible();
- const drawFilter=p.getByLabel('申请状态',{exact:false});
- assert.ok((await drawFilter.boundingBox())!.height>=32);
- await screen('draw-intake');
- await p.getByLabel('申请状态',{exact:false}).selectOption('');
- await expect.poll(()=>queries.some(q=>q.startsWith('/api/admin/luxury/blind-box/requests?')&&!q.includes('queue=')&&!q.includes('status='))).toBe(true);
- await expect(tab('申请')).toHaveAttribute('aria-current','page');
- await tab('正式订单').click();
- await expect.poll(()=>queries.some(q=>q.startsWith('/api/admin/orders?')&&q.includes('line=draw'))).toBe(true);
- await expect(p.getByText('豪车抽卡订阅订单',{exact:true})).toBeVisible();
+ await opened('unclassified');
+ await line('豪车抽卡订阅').click();await opened('draw');
+ await expect(p.getByRole('heading',{name:'豪车抽卡订阅订单',exact:true})).toBeVisible();
  await screen('draw-orders');
- await line('豪车主驾订阅').click();
- await expect.poll(()=>queries.some(q=>q.startsWith(base+'?')&&q.includes('queue=open'))).toBe(true);
- await expect(nav.getByRole('link')).toHaveText(['申请','正式订单']);
- await expect(p.getByRole('link',{name:id})).toBeVisible();
- await p.getByLabel('申请进度').selectOption('closed');
- await expect.poll(()=>queries.some(q=>q.startsWith(base+'?')&&q.includes('queue=closed'))).toBe(true);
- await expect(p.getByText('暂无已结束的申请')).toBeVisible();
- await p.getByLabel('申请进度').selectOption('open');
- await expect(p.getByRole('link',{name:id})).toBeVisible();
+ await line('豪车主驾订阅').click();await opened('maincar');
+ await expect(nav).toHaveCount(0);
+ await expect(p.getByRole('link',{name:id,exact:true})).toBeVisible();
+ await expect(filter('待审核')).toContainText('1');
+ await filter('已结束').click();
+ await expect.poll(()=>queries.some(q=>q.includes('line=maincar')&&q.includes('stage=closed'))).toBe(true);
+ await expect(p.getByText('没有符合条件的订单')).toBeVisible();
+ await filter('全部订单').click();
+ await expect(p.getByRole('link',{name:id,exact:true})).toBeVisible();
  await btn('预留设置').click();await expect(btn('保存设置并关联当前须知')).toBeDisabled();
  await btn('收起预留设置').click();await screen('list');
- await p.getByRole('link',{name:'审核',exact:true}).click();
+ await p.getByRole('link',{name:'审核订单',exact:true}).click();
  const state=p.locator('.mc-status');
  await expect(state).toHaveText('待审核');
  await expect(btn('审核通过并发起签约')).toBeDisabled();
@@ -143,22 +133,22 @@ test('运营后台 • 订单列表、预留、审核、指派交接及按实交
  assert.equal(posted[1].body.insuranceHash,'6'.repeat(64));
  assert.ok(!('insuranceChecked' in posted[1].body));
  assert.equal(posted[1].body.revision,6);assert.equal(posted[1].body.decision,'APPROVED');
- await expect(tab('正式订单')).toHaveAttribute('aria-current','page');
- await tab('正式订单').click();
- await expect(p.getByRole('button',{name:id,exact:true})).toBeVisible();
- const action=p.locator('.order-list-table tbody .action-cell').first();
+ await expect(nav).toHaveCount(0);
+ await p.getByRole('link',{name:'返回订单列表',exact:true}).click();
+ const number=p.getByRole('link',{name:id,exact:true});
+ await expect(number).toHaveCount(1);
+ await expect(filter('待签约')).toContainText('1');
+ await expect(filter('待审核')).toContainText('0');
+ const action=p.locator('.od-table tbody .od-action').first();
  for(const width of [1470,1280,950,390]){
   await p.setViewportSize({width,height:900});
   assert.ok(await action.evaluate(cell=>cell.scrollWidth<=cell.clientWidth+1&&Array.from(cell.children).every(link=>
-   link.getBoundingClientRect().right<=cell.getBoundingClientRect().right+1)),'正式订单操作列被截断 '+width);
+   link.getBoundingClientRect().right<=cell.getBoundingClientRect().right+1)),'订单操作列被截断 '+width);
+  await screen('unified-'+width);
  }
  await p.setViewportSize({width:1470,height:1000});
- if(await action.getByText('关闭办理').count()){
-  const cancelLink=await action.getByText('关闭办理').getAttribute('href');
-  assert.ok(cancelLink?.includes('line=maincar')&&cancelLink.includes('tab=orders')&&cancelLink.includes('view=cancellation'));
- }
- await screen('formal-list');
- await p.getByRole('button',{name:id,exact:true}).click();
+ await expect(action.getByRole('link',{name:'查看签署进度'})).toBeVisible();
+ await number.click();
  await expect(state).toHaveText('待签约');
  Object.assign(row,{phase:'PENDING_SIGNATURE',label:'待出租方签署',next:'客户已签署，等待出租方签署',signingReady:false,signingStep:'OWNER',canCancel:false});
  await btn('重新核对').click();await expect(state).toHaveText('待出租方签署');
@@ -276,7 +266,7 @@ test('运营后台 • 订单列表、预留、审核、指派交接及按实交
  for(const word of ['本次结算','部分已退','应退','已退','订阅费','25,999.33','保证金冲抵','39,449.00','待退合计','38,549.00'])
   await expect(summary).toContainText(word);
  await expect(summary).not.toContainText('116,997.00');
- await expect(p.locator('.mc-board a[href="#orders?record='+id+'"]')).toBeVisible();
+ await expect(p.locator('.od-related a[href="#orders?line=maincar&record='+id+'&view=overview"]')).toBeVisible();
  for(const width of [1280,950,390]){
   await p.setViewportSize({width,height:844});await summary.scrollIntoViewIfNeeded();
   await screen('refund-'+width);

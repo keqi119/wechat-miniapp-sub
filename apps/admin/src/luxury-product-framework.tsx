@@ -1,5 +1,7 @@
 import {useCallback,useId,useState,type ReactNode} from 'react';
 import {money} from './core';
+import {GuidanceLink} from './guidance-link';
+import {formalMain} from './order-line-navigation';
 import {directory,ReadState,useRead} from './luxury/workspace';
 import {modelLabel,type Model,type Document} from './luxury/models';
 import {RestorationCalendarEditor} from './luxury/restoration-calendar';
@@ -21,7 +23,7 @@ export function LuxurySceneRules(){return <><SceneCatalog/><section className="p
  <article><h3>车型升级差价</h3><p>日差价 = max(0，目标车型执行月费 − 主驾车型执行月费) ÷ 30，向上取整到 50 元，再乘换用天数。</p><p>商务、性能用于选购分类，可跨分类换用；价格取双方车型及年款的主驾定价。</p></article>
  <article><h3>换用与运输费用</h3><dl><div><dt>完整换用服务费</dt><dd>800 元 / 次，包含换出与返回</dd></div><div><dt>上海外环内板车</dt><dd>0 元</dd></div><div><dt>外环外板车</dt><dd>7.5 元 / 公里 × 确认单距离，不重复乘 2</dd></div></dl></article>
  <article><h3>预约与供给</h3><p>按完整 24 小时预约，3—14 天。须同时核对目标车及返回主驾的供给；主驾到期时直接归还场景车并结清。</p><p>车型、年款、车况与特殊限制组成履约承诺，实际车辆在履约时确认。</p></article>
- <article><h3>规则与订单办理</h3><p>特殊车型的里程、保证金及限制须在商品与规则中单列。场景预约、排期和履约在对应订单详情办理。</p><a className="button" href="#legal-documents">核对场景规则版本</a><a className="button" href="#orders">打开订单列表</a></article>
+ <article><h3>规则与订单办理</h3><p>特殊车型的里程、保证金及限制须在商品与规则中单列。场景预约、排期和履约在对应订单详情办理。</p><a className="button" href="#legal-documents">核对场景规则版本</a><GuidanceLink href={'#'+formalMain}>打开主驾订单</GuidanceLink></article>
  </div></section></>;}
 const ruleKinds=[{type:'usage-policy-luxury-maincar-monthly-v2',title:'月度里程政策',description:'每服务月按产品包含里程核验并结算，同月主驾和场景合计，未用额度不结转。'},{type:'luxury-scene-policy-v2',title:'场景服务政策',description:'恢复期限7个自然日，法定放假日期暂停计时；保留无车租费退还与低价车型差价。'},{type:'luxury-scene-scheduling-v1',title:'场景排期规则',description:'分别核定预约工作日、国务院放假日期、适用车型及稀缺标志。'},{type:'ELECTRONIC_LUXURY_MAINCAR_SEGMENTED_V2',title:'主驾合同模板',description:'核对承诺车型、年款、车况、逐单价格、事故损失与严重违约规则。'},{type:'ELECTRONIC_LUXURY_SEGMENTED_SCENE_V2',title:'场景确认书模板',description:'与本版主驾合同配套，核对换用车辆、费用及恢复期限。'}];
 export function LuxuryUnifiedRules(){

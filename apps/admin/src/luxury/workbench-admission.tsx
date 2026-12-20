@@ -68,7 +68,7 @@ export function WorkbenchAdmission({offers,products,scenes,refreshVersion,locked
   </State>
   <State title={direct?'审核与签约':'正式建单'} ready={main.enabled&&main.ready} value={!main.enabled?'未开放':main.ready?'平台已就绪':'待核对'}
    reason={reasons(main.blockers)||(direct?'客户提交后生成订单并预留车辆。审核通过后方可发起签约。':'仍须核对首车、风控、报价及签约主体。')}>
-   {direct?<GuidanceLink href={home}>查看主驾订单</GuidanceLink>:!main.enabled?<small>请平台管理员开启主驾新交易</small>:main.ready?<GuidanceLink href="#applications">办理申请与报价</GuidanceLink>:go(showRules,'核对规则与文书')}
+   {direct?<GuidanceLink href={home}>查看主驾订单</GuidanceLink>:!main.enabled?<small>请平台管理员开启主驾新交易</small>:main.ready?<GuidanceLink href="#applications?line=maincar">办理旧版主驾报价</GuidanceLink>:go(showRules,'核对规则与文书')}
   </State>
   <State title="场景换用" ready={!scene.enabled||!scene.ready?false:bookable===undefined?undefined:bookable>0}
    value={!scene.enabled?'未开放':!scene.ready?'待核对':bookable===undefined?'待核实':'可预约 '+bookable+' 个'}

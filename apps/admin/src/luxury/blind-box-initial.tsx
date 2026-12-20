@@ -158,8 +158,9 @@ function useCommands(write:boolean,refresh:()=>void){
  return {locked,notice,execute,creation};
 }
 
-export function BlindBoxInitialQueue({refreshVersion,write,onLockedChange,intake=false}:{intake?:boolean;refreshVersion:number;write:boolean;onLockedChange:(value:boolean)=>void}){
- const [selected,setSelected]=useState(selectedRequest);
+export function BlindBoxInitialQueue({refreshVersion,write,onLockedChange,intake=false,detailId}:{detailId?:string;intake?:boolean;refreshVersion:number;write:boolean;onLockedChange:(value:boolean)=>void}){
+ const [current,setSelected]=useState(selectedRequest);
+ const selected=detailId||current;
  const [page,setPage]=useState(1),[status,setStatus]=useState(intake?'OPEN':''),[epoch,reload]=useState(0);
  const refresh=useCallback(()=>reload(n=>n+1),[]);
  const commands=useCommands(write,refresh);
@@ -171,6 +172,7 @@ export function BlindBoxInitialQueue({refreshVersion,write,onLockedChange,intake
   return()=>{window.removeEventListener('hashchange',sync);window.removeEventListener('process-location',sync);};
  },[]);
  const list=useRead(useCallback(async(signal?:AbortSignal)=>{
+  if(detailId)return {items:[],page:1,pageSize:20,total:0};
   const query=new URLSearchParams({page:String(page),pageSize:'20',...(status==='OPEN'?{queue:'open'}:status?{status}:{})});
   const result=await api.request<Page<InitialRequest>>(requestsPath+'?'+query,{permission:'luxury.read',signal});
   if(!Array.isArray(result?.items)||result.page!==page||result.pageSize!==20||!revision(result.total)||
@@ -178,7 +180,7 @@ export function BlindBoxInitialQueue({refreshVersion,write,onLockedChange,intake
    throw Error('盲盒申请列表暂无法核对，请重新读取。');
   }
   return result;
- },[epoch,page,refreshVersion,status]));
+ },[epoch,page,refreshVersion,status,detailId]));
  const detail=useRead(useCallback((signal?:AbortSignal)=>selected?readRequest(selected,signal):Promise.resolve(null),[epoch,refreshVersion,selected]));
  function choose(value:string){
   if(commands.locked)return;
@@ -189,7 +191,7 @@ export function BlindBoxInitialQueue({refreshVersion,write,onLockedChange,intake
  }
  return <section className={intake&&!selected?'mc-board':'luxury-workbench-card'} aria-label="豪车抽卡订阅申请">
   <header><h2>豪车抽卡订阅申请</h2><div className="luxury-workbench-row-actions">
-   {selected?<button type="button" className="button" disabled={commands.locked} onClick={()=>choose('')}>返回申请列表</button>:null}
+   {selected&&!detailId?<button type="button" className="button" disabled={commands.locked} onClick={()=>choose('')}>返回申请列表</button>:null}
    <button type="button" className="button" disabled={commands.locked} onClick={refresh}>刷新{selected?'申请':'列表'}</button>
   </div></header>
   {commands.notice}

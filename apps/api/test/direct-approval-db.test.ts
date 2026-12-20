@@ -8,6 +8,20 @@ import {submitOne} from './direct-approval-cases';
 const opts={skip:process.env.NODE_ENV!=='test'||missingDocuments('maincar','maincarR7','maincarR8','orderNotice')};
 test('后台同单审核 • 交易关闭、保险变化、未授权、过期价格或证件均不能误签，批准后金额不重算',opts,async t=>sample(t,async(h,c,input)=>{
  const {review,data,root,customer,placed}=await submitOne(h,c,input);
+ const unified=(args:string,actor=h.maker)=>h.get('/admin/orders/desk/records?line=maincar&'+args,actor);
+ const early=await unified('keyword='+placed.id);
+ assert.equal(early.total,1);
+ assert.equal(early.items[0].number,placed.id);
+ assert.equal(early.items[0].stage,'review');
+ assert.equal(early.items[0].source,'direct');
+ assert.equal(early.items[0].orderId,null);
+ assert.equal(early.items[0].monthlyFeeAmount,3899900);
+ assert.equal((await unified('keyword='+placed.id,h.finance)).total,0);
+ assert.equal((await unified('keyword='+placed.id,await h.staff('SUPPORT','只读售后'))).total,0);
+ assert.equal((await unified('keyword='+placed.id+'&months=6')).total,0);
+ assert.equal((await unified('keyword='+placed.id+'&months=3')).total,1);
+ assert.equal((await h.get('/admin/orders/desk/records?line=ev&keyword='+placed.id)).total,0);
+ assert.ok(!JSON.stringify(early).includes('documentId'));
  const reviewUrl=root+'/review';
  const queue=(group:string)=>h.get('/admin/luxury/maincar-orders?queue='+group+'&q='+placed.id);
  assert.equal((await queue('open')).total,1);
@@ -70,6 +84,21 @@ test('后台同单审核 • 交易关闭、保险变化、未授权、过期价
  await h.reject(reviewUrl,{...data,...command()},h.reviewer,'REVISION_CONFLICT');
  const order=await h.db.order.findUniqueOrThrow({where:{id:placed.id}});
  assert.equal(order.status,'AWAITING_SIGNATURE');
+ const financeRow=await unified('keyword='+order.id,h.finance);
+ assert.equal(financeRow.items[0].number,order.id);
+ assert.equal(financeRow.items[0].applicationId,null);
+ assert.equal(financeRow.items[0].phoneHint,null);
+ assert.equal((await unified('keyword='+order.applicationId,h.finance)).total,0);
+ for(const ref of [order.id,order.applicationId]){
+  const queue=await unified('keyword='+ref);
+  assert.equal(queue.items[0].number,placed.id);
+  assert.equal(queue.items[0].orderId,order.id);
+  assert.equal(queue.counts.all,1);assert.equal(queue.counts.sign,1);
+  assert.equal(queue.items[0].stage,'sign');
+  assert.equal(queue.items[0].source,'direct');
+  assert.equal(queue.items[0].createdAt,early.items[0].createdAt);
+  assert.equal((await h.get('/admin/orders/desk/records?lookup='+ref)).items[0].number,placed.id);
+ }
  assert.equal(order.customerId,c.id);
  assert.equal(order.vehicleId,review.vehicle.id);
  assert.equal(order.finalPlanSnapshot.monthlyFeeAmount,3899900);

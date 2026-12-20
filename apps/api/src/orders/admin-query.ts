@@ -19,39 +19,12 @@ const positive=(v:unknown)=>Number.isSafeInteger(v)&&Number(v)>0&&Number(v)<=214
 export async function readAdminOrders(tx:Prisma.TransactionClient,actor:StaffActor,query:unknown){
  await requireCurrentStaff(tx,actor,'orders',false);
  const parsed=input.safeParse(query);ensure(parsed.success,400,'VALIDATION','订单查询参数无效');const q=parsed.data;
- const gaps:string[]=[];
- for(const change of await tx.orderChange.findMany({where:{kind:'VEHICLE_CHANGE',status:'SWAP_RETURNED',order:{contractMode:'ELECTRONIC',status:'ACTIVE',currentAssignmentId:null,...(q.keyword?{OR:[{id:{contains:q.keyword,mode:'insensitive'}},{customer:{name:{contains:q.keyword,mode:'insensitive'}}},{vehicle:{OR:[{vin:{contains:q.keyword,mode:'insensitive'}},{plateNumber:{contains:q.keyword,mode:'insensitive'}}]}}]}:{})}}})){
-  try{
-   const receipt=await currentSwapReceipt(tx,change.id,true);if(!receipt)continue;
-   const assignment=await tx.vehicleAssignment.findUnique({where:{id:receipt.assignmentId}});
-   if(!assignment||assignment.status!=='CLOSED'||assignment.orderId!==change.orderId||assignment.customerId!==change.customerId||assignment.vehicleId!==receipt.vehicleId||assignment.returnHandoverId!==change.returnHandoverId||!assignment.deliveryHandoverId)continue;
-   const segment=await tx.usageSegment.findFirst({where:{assignmentId:assignment.id,endHandoverId:change.returnHandoverId}});
-   if(!segment)continue;const source=await swapReceiptMeteringSource(tx,{...segment,assignment});if(source)gaps.push(assignment.id);
-  }catch(error){if(error instanceof HttpException&&error.getStatus()>=400&&error.getStatus()<500)continue;throw error;}
- }
+ const verified=await verifiedOrderVehicle(tx,q);
  const pattern='%'+q.keyword.replace(/[\\%_]/g,'\\$&')+'%';
  const source=Prisma.sql`
  FROM "Order" o JOIN "Customer" c ON c.id=o."customerId"
- LEFT JOIN LATERAL (
-  SELECT a."vehicleId",a.id FROM "VehicleAssignment" a
-  JOIN "Handover" delivered ON delivered.id=a."deliveryHandoverId"
-   AND delivered."orderId"=a."orderId" AND delivered."customerId"=a."customerId"
-   AND delivered."vehicleId"=a."vehicleId" AND delivered."assignmentId"=a.id
-   AND delivered.status='COMPLETED' AND delivered."completedAt" IS NOT NULL
-   AND isfinite(delivered."completedAt") AND isfinite(delivered."actualAt")
-   AND delivered."actualAt"=a."startAt" AND delivered."actualAt"<=delivered."completedAt"+(${handoverClockSkewMs}::double precision * interval '1 millisecond')
-   AND delivered."completedAt"<=${new Date()} AND delivered."readingKm"=a."startReadingKm"
-   AND ((delivered.type='DELIVERY' AND a."changeId" IS NULL AND delivered."changeId" IS NULL)
-    OR (delivered.type='SWAP_DELIVERY' AND a."changeId" IS NOT NULL AND delivered."changeId"=a."changeId"))
-  WHERE a."orderId"=o.id AND a."customerId"=o."customerId"
-  AND ((o."currentAssignmentId" IS NOT NULL AND a.id=o."currentAssignmentId" AND a.status='ACTIVE' AND a."endAt" IS NULL AND a."vehicleId"=o."vehicleId")
-   OR (o."currentAssignmentId" IS NULL AND o.status='ACTIVE' AND a.id IN (${gaps.length?Prisma.join(gaps):Prisma.sql`NULL`}) AND a.status='CLOSED')
-   OR (o."currentAssignmentId" IS NULL AND o.status IN ('COMPLETED','SETTLING') AND a.status='CLOSED' AND a."endAt" IS NOT NULL AND isfinite(a."endAt") AND a."endAt">=a."startAt"))
-  ORDER BY a."startAt" DESC,a.id DESC LIMIT 1
- ) actual ON true
- LEFT JOIN "Vehicle" v ON v.id=CASE WHEN actual."vehicleId" IS NOT NULL THEN actual."vehicleId"
-  WHEN o."currentAssignmentId" IS NULL AND o.status IN ('AWAITING_CONTRACT_REVIEW','AWAITING_SIGNATURE','AWAITING_PAYMENT','AWAITING_HANDOVER')
-   AND NOT EXISTS (SELECT 1 FROM "VehicleAssignment" prior WHERE prior."orderId"=o.id) THEN o."vehicleId" END
+ ${verified.join}
+ LEFT JOIN "Vehicle" v ON v.id=${verified.id}
  WHERE (${q.status??null}::text IS NULL OR o.status::text=${q.status??null})
  ${orderLineFilter(q.line)}
  AND (${q.keyword}='' OR o.id ILIKE ${pattern} OR c.name ILIKE ${pattern} OR v."plateNumber" ILIKE ${pattern} OR v.vin ILIKE ${pattern})`;
@@ -61,11 +34,11 @@ export async function readAdminOrders(tx:Prisma.TransactionClient,actor:StaffAct
  o."finalPlanSnapshot",o."effectiveTermsVersionId",o."contractMode",o."serviceAnchor"
  ${source} ORDER BY o."createdAt" DESC,o.id DESC OFFSET ${(q.page-1)*q.pageSize} LIMIT ${q.pageSize}`);
  const counts=await tx.$queryRaw<{total:bigint}[]>(Prisma.sql`SELECT count(*) AS total ${source}`);
- return{items:await Promise.all(rows.map(async r=>{const terms=await listTerms(tx,r)??{},product=Object.hasOwn(terms,'currentVehicleProductSnapshot')?terms.currentVehicleProductSnapshot:terms.productSnapshot;return{id:r.id,...(q.line==='maincar'?{directCheckout:r.directCheckout}:{}),status:r.status,revision:r.revision,businessKind:r.businessKind,originAppId:r.originAppId,createdAt:r.createdAt,vehicleContext:r.vehicleId?(gaps.includes(r.assignmentId)?'SWAP_RETURNED':['COMPLETED','SETTLING'].includes(r.status)?'LAST':r.status==='ACTIVE'?'CURRENT':'CONFIRMED'):null,customer:{id:r.customerId,name:r.customerName},vehicle:r.vehicleId?{id:r.vehicleId,plateNumber:r.plateNumber,brand:r.brand,model:r.model,vin:r.vin}:null,productName:typeof product?.name==='string'&&product.name.trim()?product.name:r.businessKind==='LUXURY_BLIND_BOX'&&typeof terms.blindBoxPackageSnapshot?.name==='string'?terms.blindBoxPackageSnapshot.name:null,months:positive(terms.months),monthlyFeeAmount:Number.isSafeInteger(terms.monthlyFeeAmount)&&terms.monthlyFeeAmount>=0&&terms.monthlyFeeAmount<=2147483647?terms.monthlyFeeAmount:null};})),total:Number(counts[0].total),page:q.page,pageSize:q.pageSize};
+ return{items:await Promise.all(rows.map(async r=>{const terms=await listTerms(tx,r)??{},product=Object.hasOwn(terms,'currentVehicleProductSnapshot')?terms.currentVehicleProductSnapshot:terms.productSnapshot;return{id:r.id,...(q.line==='maincar'?{directCheckout:r.directCheckout}:{}),status:r.status,revision:r.revision,businessKind:r.businessKind,originAppId:r.originAppId,createdAt:r.createdAt,vehicleContext:r.vehicleId?(verified.gaps.includes(r.assignmentId)?'SWAP_RETURNED':['COMPLETED','SETTLING'].includes(r.status)?'LAST':r.status==='ACTIVE'?'CURRENT':'CONFIRMED'):null,customer:{id:r.customerId,name:r.customerName},vehicle:r.vehicleId?{id:r.vehicleId,plateNumber:r.plateNumber,brand:r.brand,model:r.model,vin:r.vin}:null,productName:typeof product?.name==='string'&&product.name.trim()?product.name:r.businessKind==='LUXURY_BLIND_BOX'&&typeof terms.blindBoxPackageSnapshot?.name==='string'?terms.blindBoxPackageSnapshot.name:null,months:positive(terms.months),monthlyFeeAmount:Number.isSafeInteger(terms.monthlyFeeAmount)&&terms.monthlyFeeAmount>=0&&terms.monthlyFeeAmount<=2147483647?terms.monthlyFeeAmount:null};})),total:Number(counts[0].total),page:q.page,pageSize:q.pageSize};
 }
 
 /** Stage identity is immutable; later applied swaps derive from its activation version. */
-async function listTerms(tx:Prisma.TransactionClient,order:any):Promise<any|null>{
+export async function listTerms(tx:Prisma.TransactionClient,order:any):Promise<any|null>{
  if(!order.effectiveTermsVersionId)return order.finalPlanSnapshot;
  const effective=await tx.orderTermsVersion.findFirst({where:{id:order.effectiveTermsVersionId,orderId:order.id,effectiveAt:{lte:new Date()}}});
  if(!effective)return null;
@@ -102,4 +75,38 @@ async function listTerms(tx:Prisma.TransactionClient,order:any):Promise<any|null
   }
   return terms;
  }catch(error){if(error instanceof HttpException&&error.getStatus()===409)return null;throw error;}
+}
+
+// Shared by the legacy order API and the cross-stage desk. A pending swap,
+// a draft handover or a vehicle from another contract is never a current car.
+export async function verifiedOrderVehicle(tx:Prisma.TransactionClient,q:{keyword:string}){
+ const gaps:string[]=[];
+ for(const change of await tx.orderChange.findMany({where:{kind:'VEHICLE_CHANGE',status:'SWAP_RETURNED',order:{contractMode:'ELECTRONIC',status:'ACTIVE',currentAssignmentId:null,...(q.keyword?{OR:[{id:{contains:q.keyword,mode:'insensitive'}},{customer:{name:{contains:q.keyword,mode:'insensitive'}}},{vehicle:{OR:[{vin:{contains:q.keyword,mode:'insensitive'}},{plateNumber:{contains:q.keyword,mode:'insensitive'}}]}}]}:{})}}})){
+  try{
+   const receipt=await currentSwapReceipt(tx,change.id,true);if(!receipt)continue;
+   const assignment=await tx.vehicleAssignment.findUnique({where:{id:receipt.assignmentId}});
+   if(!assignment||assignment.status!=='CLOSED'||assignment.orderId!==change.orderId||assignment.customerId!==change.customerId||assignment.vehicleId!==receipt.vehicleId||assignment.returnHandoverId!==change.returnHandoverId||!assignment.deliveryHandoverId)continue;
+   const segment=await tx.usageSegment.findFirst({where:{assignmentId:assignment.id,endHandoverId:change.returnHandoverId}});
+   if(!segment)continue;const source=await swapReceiptMeteringSource(tx,{...segment,assignment});if(source)gaps.push(assignment.id);
+  }catch(error){if(error instanceof HttpException&&error.getStatus()>=400&&error.getStatus()<500)continue;throw error;}
+ }
+ return {gaps,join:Prisma.sql` LEFT JOIN LATERAL (
+  SELECT a."vehicleId",a.id FROM "VehicleAssignment" a
+  JOIN "Handover" delivered ON delivered.id=a."deliveryHandoverId"
+   AND delivered."orderId"=a."orderId" AND delivered."customerId"=a."customerId"
+   AND delivered."vehicleId"=a."vehicleId" AND delivered."assignmentId"=a.id
+   AND delivered.status='COMPLETED' AND delivered."completedAt" IS NOT NULL
+   AND isfinite(delivered."completedAt") AND isfinite(delivered."actualAt")
+   AND delivered."actualAt"=a."startAt" AND delivered."actualAt"<=delivered."completedAt"+(${handoverClockSkewMs}::double precision * interval '1 millisecond')
+   AND delivered."completedAt"<=${new Date()} AND delivered."readingKm"=a."startReadingKm"
+   AND ((delivered.type='DELIVERY' AND a."changeId" IS NULL AND delivered."changeId" IS NULL)
+    OR (delivered.type='SWAP_DELIVERY' AND a."changeId" IS NOT NULL AND delivered."changeId"=a."changeId"))
+  WHERE a."orderId"=o.id AND a."customerId"=o."customerId"
+  AND ((o."currentAssignmentId" IS NOT NULL AND a.id=o."currentAssignmentId" AND a.status='ACTIVE' AND a."endAt" IS NULL AND a."vehicleId"=o."vehicleId")
+   OR (o."currentAssignmentId" IS NULL AND o.status='ACTIVE' AND a.id IN (${gaps.length?Prisma.join(gaps):Prisma.sql`NULL`}) AND a.status='CLOSED')
+   OR (o."currentAssignmentId" IS NULL AND o.status IN ('COMPLETED','SETTLING') AND a.status='CLOSED' AND a."endAt" IS NOT NULL AND isfinite(a."endAt") AND a."endAt">=a."startAt"))
+  ORDER BY a."startAt" DESC,a.id DESC LIMIT 1
+ ) actual ON true`,id:Prisma.sql`CASE WHEN actual."vehicleId" IS NOT NULL THEN actual."vehicleId"
+  WHEN o."currentAssignmentId" IS NULL AND o.status IN ('AWAITING_CONTRACT_REVIEW','AWAITING_SIGNATURE','AWAITING_PAYMENT','AWAITING_HANDOVER')
+   AND NOT EXISTS (SELECT 1 FROM "VehicleAssignment" prior WHERE prior."orderId"=o.id) THEN o."vehicleId" END`};
 }

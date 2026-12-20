@@ -1,3 +1,4 @@
+import {readOrderDesk} from '../orders/admin-desk';
 import {r4MileageType,r4SegmentType,r4ConfirmationType} from '../luxury-maincar/r4-documents';
 import {sceneTemplateType,segmentedSceneTemplateType,currentSegmentedSceneTemplateType,dailyRentSceneTemplateType,isSceneTemplateType,validateSceneTemplateContent} from '../luxury-scenarios/scene-template';
 import {blindBoxTemplateTypes} from '../luxury-blindbox/package-documents';
@@ -69,6 +70,9 @@ export class AdminController {
   constructor(@Inject(Db) private db: Db) {}
   @Get(':resource/:id/customer-profile') customerProfile(@Param('resource') resource:string,@Param('id') id:string,@Req() request:any){return this.db.serial(tx=>readRecordCustomerProfile(tx,resource,id,request.admin));}
   @Get(':resource/:id/customer-profile/files/:fileId') async customerProfileFile(@Param('resource') resource:string,@Param('id') id:string,@Param('fileId') fileId:string,@Req() request:any,@Res() response:any){const file=await this.db.serial(tx=>readRecordCustomerProfileFile(tx,resource,id,fileId,request.admin));return streamFile(file,response);}
+  @Get('orders/desk/records') orderDesk(@Query() query:unknown,@Req() request:any){
+    return this.db.serial(tx=>readOrderDesk(tx,request.admin,query));
+  }
   @Get('dashboard') async dashboard(@Req() request: any) {
     const role=request.admin.role,readCount=(resource:string,query:()=>Promise<number>)=>allowed(role,resource,false)?query():Promise.resolve(0);
     const [applications, contracts, bills, handovers, services, recentActivity, refunds, paymentExceptions,workbench] = await Promise.all([
