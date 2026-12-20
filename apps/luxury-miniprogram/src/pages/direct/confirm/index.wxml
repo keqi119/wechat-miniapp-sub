@@ -51,7 +51,7 @@
         <view class="coverage">{{car.coverage}}</view>
         <view wx:if="{{terms.coveragePeriod}}" class="muted">核验时段（北京时间）</view>
         <view wx:if="{{terms.coveragePeriod}}" class="coverage">{{terms.coveragePeriod}}</view>
-        <view class="muted">已核对首月连续 30 天的保障，截止时刻不含。交车时按实际交付时间复核。请在签署前核对本车保障范围和免赔约定。</view>
+        <view class="muted">已核对首月连续 30 天的保障，截止时刻不含。请在签署前核对保障范围和免赔约定。交车时按实际交付时间复核，您可在电子交接单查看并确认接收本车保单。</view>
       </view>
       <view wx:for="{{terms.blockers}}" wx:key="*this" class="alert">{{item}}</view>
       <view wx:if="{{terms.signingClosed}}" class="muted">签约暂未开放。{{terms.canSubmit ? '可提交订单，签约开放后才能审核通过并发起签约。' : ''}}</view>
@@ -68,20 +68,19 @@
         <view class="title">须知与授权</view>
         <view class="muted">提交后为您预留 {{terms.reviewHours}} 小时，审核通过转入 {{terms.signingHours}} 小时签约预留。下单不扣款，交付安排以双方确认为准。</view>
         <view class="ack">
-          <button class="tick" data-key="notice" bindtap="toggle" aria-label="{{notice ? '已同意须知' : '同意须知'}}"><text class="{{notice?'marked':''}}">{{notice?'✓':''}}</text></button>
+          <button class="tick" data-key="notice" aria-role="checkbox" aria-checked="{{notice}}" bindtap="toggle" aria-label="{{notice ? '已同意须知' : '同意须知'}}"><text class="{{notice?'marked':''}}">{{notice?'✓':''}}</text></button>
           <button class="document" data-kind="notice" bindtap="read">我已阅读并同意《{{terms.notice.title}}》<text>　›</text></button>
         </view>
         <view class="ack">
-          <button class="tick" data-key="sharing" bindtap="toggle" aria-label="{{sharing?'已同意信息提供':'同意信息提供'}}"><text class="{{sharing?'marked':''}}">{{sharing?'✓':''}}</text></button>
+          <button class="tick" data-key="sharing" aria-role="checkbox" aria-checked="{{sharing}}" bindtap="toggle" aria-label="{{sharing?'已同意信息提供':'同意信息提供'}}"><text class="{{sharing?'marked':''}}">{{sharing?'✓':''}}</text></button>
           <button class="document" bindtap="read" data-kind="owner">我同意按《{{car.sharing.title}}》向 {{car.sharing.name}} 提供必要信息<text>　{{ownerOpen?'收起':'展开'}}</text></button>
         </view>
         <view wx:if="{{ownerOpen}}" class="muted full">{{car.sharing.content}}</view>
-        <button class="document credit" bindtap="read" data-kind="credit">单独阅读《{{terms.credit.title}}》　›</button>
-        <view class="muted">请选择是否授权信用核验。选择不改变本单保证金。</view>
-        <view class="choices">
-          <button class="tile {{credit==='DECLINE'?'on':''}}" bindtap="creditChoice" data-decision="DECLINE">暂不同意</button>
-          <button class="tile {{credit==='ACCEPT'?'on':''}}" bindtap="creditChoice" data-decision="ACCEPT">单独同意</button>
+        <view class="ack">
+          <button class="tick" data-key="credit" aria-role="checkbox" aria-checked="{{credit==='ACCEPT'}}" bindtap="toggle" aria-label="{{credit==='ACCEPT'?'已同意本单人工信用核验':'同意本单人工信用核验'}}"><text class="{{credit==='ACCEPT'?'marked':''}}">{{credit==='ACCEPT'?'✓':''}}</text></button>
+          <button class="document" data-kind="credit" bindtap="read"><text>选填　</text>我已阅读《{{terms.credit.title}}》，同意本单人工信用核验<text>　›</text></button>
         </view>
+        <view class="muted credit-note">未勾选也可提交订单，可联系运营申请人工处理。信用核验不改变保证金。授权可在「我的 → 隐私与授权管理」查看。</view>
       </view>
       <view class="dock">
         <view class="sum"><text class="sub">{{selected?'首期合计':'请选择实车'}}</text><text class="price">{{fee.total}}</text></view>

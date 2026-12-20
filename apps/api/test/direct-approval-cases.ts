@@ -10,11 +10,11 @@ export async function submitOne(h:any,c:any,input:any){
  const root=ops+'/'+placed.id,customer=orders+'/'+placed.id;
  const review=await h.get(root),qs=await h.get('/admin/customers/'+c.id+'/qualifications');
  const data={...command(placed.revision),decision:'APPROVED',customerPresented:true,band:'GE750',identityChecked:true,
-  drivingQualificationChecked:true,insuranceChecked:true,profileHash:qs.profileHash,qualificationRevision:0,
+  drivingQualificationChecked:true,insuranceHash:review.checks.insurance.disclosureHash,profileHash:qs.profileHash,qualificationRevision:0,
   qualification:{identityFileIds:[c.id+'-identityFront',c.id+'-identityBack'],drivingLicenseFileIds:[c.id+'-drivingLicense'],
    identityLongTerm:true,drivingLicenseLongTerm:true},
   customerAddress:'隔离演练用合成地址',handoverArrangement:'计划'+placedDay(input)+'于合成测试交付中心交付',
-  disclosures:{platformContact:'合成平台联系方式',collectionChannel:'合成代收渠道',refundPayer:'合成退款方',insuranceDetails:'合成主驾保险',insuranceReference:'保险凭证-M',explanationReference:'合成说明记录-M'}};
+  disclosures:{platformContact:'合成平台联系方式',collectionChannel:'合成代收渠道',refundPayer:'合成退款方'}};
  return {placed,data,root,customer,review,view};
 }
 const placedDay=(i:any)=>i.requestedStartDate;

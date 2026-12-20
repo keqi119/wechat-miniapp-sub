@@ -1,3 +1,5 @@
+import {BlindBoxInitialQueue} from './luxury/blind-box-initial';
+import {mainCarRights} from './luxury/models';
 import {useDuration} from './luxury/segmented-model.ts';
 import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
 import {api,date,money,type Page,type Session} from './core';
@@ -78,19 +80,21 @@ function Settings({access}:{access:Access}){
   {access.configure&&<button className="button primary" disabled={!c.compatible||busy} onClick={()=>void execute('确认保存预留设置','请确认已核对第 '+c.notice?.version+' 版的预留、取消和授权规则。新订单将使用 '+v.review+' 小时审核和 '+v.signing+' 小时签约预留。此操作不会打开全局交易。',key=>({path:root+'/settings',body:settingPayload(c,Number(v.review),Number(v.signing),key)}))}>保存设置并关联当前须知</button>}
  </section>;
 }
-function List({access,query,search}:{access:Access;query:{q:string;page:number};search:(q:{q:string;page:number})=>void}){
+function List({access,query,search,closed,changeScope}:{access:Access;closed:boolean;changeScope:(value:boolean)=>void;query:{q:string;page:number};search:(q:{q:string;page:number})=>void}){
  const {q,page}=query;
  const [input,setInput]=useState(q),[settings,toggle]=useState(false);
- const data=useLive<Page<DirectOrder>>(root+'?page='+page+'&pageSize=20&q='+encodeURIComponent(q),20000);
+ const data=useLive<Page<DirectOrder>>(root+'?queue='+(closed?'closed':'open')+'&page='+page+'&pageSize=20&q='+encodeURIComponent(q),20000);
  const items=data.value?.items;
  return <section className="mc-board">
-  <header><h2>主驾订单</h2><div className="mc-actions">
-   <a className="button" href="#luxury-maincar-requests">历史申请</a>
+  <header><h2>豪车主驾订阅申请</h2><div className="mc-actions">
    <button className="button" onClick={()=>toggle(v=>!v)}>{settings?'收起预留设置':'预留设置'}</button>
    <button className="button" onClick={data.refresh}>刷新</button>
   </div></header>
   {settings&&<Settings access={access}/>}
   <form className="mc-search" onSubmit={e=>{e.preventDefault();search({q:input.trim(),page:1});}}>
+   <select aria-label="申请进度" value={closed?'closed':'open'} onChange={e=>{changeScope(e.target.value==='closed');search({q,page:1});}}>
+    <option value="open">待审核及待补件</option><option value="closed">已拒绝、已取消及已失效</option>
+   </select>
    <input aria-label="搜索订单号" placeholder="输入订单号或末几位" maxLength={80} value={input} onChange={e=>setInput(e.target.value)}/>
    <button className="button primary">查询</button><button className="button" type="button" onClick={()=>{setInput('');search({q:'',page:1});}}>重置</button>
    <span>共 {data.value?.total??'—'} 单</span>
@@ -110,7 +114,7 @@ function List({access,query,search}:{access:Access;query:{q:string;page:number};
      <td><a href={deskHref(row.id)}>{access.write&&row.phase==='PENDING_REVIEW'?'审核':'查看'}</a></td>
     </tr>)}</tbody>
    </table>
-   {!items.length&&<div className="mc-blank">{q?'未找到对应订单':'暂无主驾直订订单。此前提交的申请可从「历史申请」续办。'}</div>}
+   {!items.length&&<div className="mc-blank">{q?'未找到对应申请':closed?'暂无已结束的申请':'暂无待审核或待补件的申请。审核通过后可在「正式订单」中查看。'}</div>}
   </div>}
   <div className="mc-pages"><button className="button" disabled={page===1} onClick={()=>search({q,page:page-1})}>上一页</button>
    第 {page} 页 <button className="button" disabled={!data.value||page*20>=data.value.total} onClick={()=>search({q,page:page+1})}>下一页</button></div>
@@ -172,13 +176,24 @@ function Assign({row,busy,execute}:{row:DirectOrder;busy:boolean;execute:Execute
 function Detail({id,access}:{id:string;access:Access}){
  const live=useLive<DirectOrder>(root+'/'+id,12000);
  const {value:row}=live,cmd=useCommand(live.refresh,row);
+ const formal=row?.orderId===id;
+ const list=new URLSearchParams(window.location.hash.split('?')[1]);
+ list.delete('order');if(formal)list.set('tab','orders');
+ useEffect(()=>{
+  if(!row)return;
+  const q=new URLSearchParams(window.location.hash.split('?')[1]);
+  if(q.get('order')!==id||formal===(q.get('tab')==='orders'))return;
+  if(formal)q.set('tab','orders');else q.delete('tab');
+  window.history.replaceState(window.history.state,'','#orders?'+q);
+  window.dispatchEvent(new Event('process-location'));
+ },[formal,id,row]);
  if(!row)return live.error?<ErrorNotice error={live.error} retry={live.refresh}/>:<Loading label="正在读取订单与车辆预留"/>;
  const review=['PENDING_REVIEW','NEEDS_INFO'].includes(row.phase),v=row.vehicle,d=row.delivery;
  const locked=cmd.busy||!!live.error;
  const showRefund=!!row.refundProgress&&['SETTLING','COMPLETED'].includes(row.phase);
  const refund=showRefund&&!live.error?verifiedOrderRefund(row):null;
  return <section className="mc-board">
-  <header><div className="mc-line"><a href={home}>← 订单列表</a><h2>{row.id}</h2><span className="mc-status">{row.label}</span></div>
+  <header><div className="mc-line"><a href={formal?'#orders?'+list:home}>{formal?'← 正式订单':'← 申请列表'}</a><h2>{row.id}</h2><span className="mc-status">{row.label}</span></div>
    <button className="button" disabled={cmd.busy} onClick={live.refresh}>重新核对</button></header>
   {!!live.error&&<ErrorNotice error={live.error} retry={live.refresh}/>}
   <div className="mc-box">
@@ -220,13 +235,19 @@ function Detail({id,access}:{id:string;access:Access}){
 export function OrderHub({hash,user,children}:{hash:string;user:Session['user'];children:ReactNode}){
  const access=orderAccess(user.role,user.permissions),desk=orderDesk(hash);
  const [query,search]=useState({q:'',page:1});
- if(!access.read)return desk?<section className="panel">当前账号没有主驾订单权限。</section>:children;
- if(!desk&&hash.includes('record='))return children;
+ const [closed,changeScope]=useState(false);
+ if(!desk)return children;
+ if(!access.read)return <section className="panel">当前账号没有主驾订单权限。</section>;
  return <>
-  <nav className="mc-tabs" aria-label="订单业务">
-   <a aria-current={!desk?'page':undefined} href="#orders">订单总览</a>
-   <a aria-current={desk?'page':undefined} href={home}>豪车主驾订阅</a>
-  </nav>
-  {!desk?children:desk.order?<Detail key={desk.order} id={desk.order} access={access}/>:<List access={access} query={query} search={search}/>}
+  {desk.order?<Detail key={desk.order} id={desk.order} access={access}/>:<List access={access} query={query} search={search} closed={closed} changeScope={changeScope}/>}
  </>;
+}
+
+export function DrawApplications({user}:{user:Session['user']}){
+ const rights=mainCarRights(user);
+ const [,lock]=useState(false);
+ if(!rights.read)return <p role="alert">当前账号没有抽卡申请权限。</p>;
+ return <div className="luxury-maincar"><section className="luxury-workbench-overview">
+   <BlindBoxInitialQueue intake refreshVersion={0} write={rights.write} onLockedChange={lock}/>
+ </section></div>;
 }

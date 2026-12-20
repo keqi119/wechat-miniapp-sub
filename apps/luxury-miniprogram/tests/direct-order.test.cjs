@@ -106,13 +106,17 @@ test('确认订阅 • 单车明确选中，多车不代选，日期查车防乱
  p.onHide?.();await p.onShow();
  assert.equal(p.data.selected,'c1');
  p.toggle(tap('key','notice'));p.toggle(tap('key','sharing'));
- assert.equal(p.data.canPlace,false);
- p.creditChoice(tap('decision','DECLINE'));assert.equal(p.data.canPlace,true);
+ assert.equal(p.data.canPlace,true);assert.equal(p.data.credit,'DECLINE');
+ p.read(tap('kind','credit'));assert.equal(p.data.credit,'DECLINE');
+ p.toggle(tap('key','credit'));assert.equal(p.data.credit,'ACCEPT');
+ assert.equal(p.data.notice,true);assert.equal(p.data.sharing,true);
+ p.toggle(tap('key','credit'));assert.equal(p.data.credit,'DECLINE');
+ p.toggle(tap('key','credit'));
  p.choose(tap('id','c2'));assert.equal(p.data.canPlace,false);
  p.choose(tap('id','c1'));
  if(!p.data.notice)p.toggle(tap('key','notice'));
  if(!p.data.sharing)p.toggle(tap('key','sharing'));
- p.creditChoice(tap('decision','DECLINE'));
+ assert.equal(p.data.credit,'DECLINE');
  await Promise.all([p.place(),p.place()]);
  assert.equal(submit,1);
  assert.equal(visited.at(-1),'/pages/direct/order/index?id='+id);
@@ -424,4 +428,52 @@ test('同单结算 • 仍在暂停的本单收到结算单后直接核对，不
  await p.reload();assert.equal(p.data.order.accountLabel,'本单用车与账单');
  const xml=fs.readFileSync(path.join(__dirname,'../src/pages/direct/order/index.wxml'),'utf8');
  assert.equal(xml.match(/{{order.accountLabel}}/g)?.length,2);
+});
+
+test('信用核验独立勾选，订单保留授权状态，隐私管理可在原订单之外按单撤回',async()=>{
+ const pagePath=name=>fs.readFileSync(path.join(__dirname,'../src/pages',name,'index.wxml'),'utf8');
+ const content=pagePath('direct/confirm');
+ assert.equal((content.match(/class="tick"/g)||[]).length,3);
+ assert.match(content,/data-key="credit"/);assert.match(content,/未勾选/);
+ assert.doesNotMatch(content,/暂不同意|creditChoice/);
+ assert.doesNotMatch(pagePath('direct/order'),/>撤回授权<|changeCredit/);
+ assert.match(pagePath('mine'),/隐私与授权管理/);
+ const card={id,revision:2,creditDecision:'ACCEPT',credit:{documentId:credit.id,version:credit.version},acceptedAt:'2026-12-17T10:15:00Z',canAuthorize:false};
+ let current={...card},writes=[],finish;
+ const service={getContext:()=>({authenticated:true}),getCreditAuthorizations:async()=>({items:[current],total:1,page:1}),
+  updateMainCarOrder:async(r,name,data)=>{writes.push([r.id,r.revision,name,data.credit]);current={...r,creditDecision:'WITHDRAW',revision:3,withdrawnAt:'2026-12-19T18:07:00Z'};}};
+ const {page:p,stamp}=screen('privacy',service);
+ p.onLoad();await p.onShow();
+ assert.equal(p.data.items[0].id,id);assert.equal(writes.length,0);
+ await p.change(tap('id','stale'));assert.equal(writes.length,0);
+ await Promise.all([p.change(tap('id',id)),p.change(tap('id',id))]);
+ assert.deepEqual(JSON.parse(JSON.stringify(writes)),[[id,2,'credit',{...card.credit,decision:'WITHDRAW'}]]);
+ assert.equal(p.data.items[0].creditDecision,'WITHDRAW');
+ await p.change(tap('id',id));assert.equal(writes.length,1);
+ service.getCreditAuthorizations=()=>new Promise(resolve=>finish=resolve);
+ const stale=p.reload();stamp.token='changed';finish({items:[card],total:1,page:1});await stale;
+ assert.equal(p.data.items.length,0);
+});
+test('授权管理独立接口按会话读取并拒收异常记录',async()=>{
+ const row={id,revision:1,model:'合成车型',creditDecision:'ACCEPT',credit:{documentId:credit.id,version:1},
+  acceptedAt:'2026-12-16T00:00:00Z',canAuthorize:false,createdAt:'2026-12-16T00:00:00Z'};
+ const source=setup(r=>ok(r,{page:1,total:1,items:[row]}));
+ assert.equal((await source.api.getCreditAuthorizations()).items[0].id,id);
+ assert.ok(source.requests[0].url.endsWith(root+'/credit-authorizations?page=1'));
+ assert.equal(source.requests[0].method,'GET');
+ const wrong=setup(r=>ok(r,{page:1,total:1,items:[{...row,creditDecision:'bad'}]}));
+ await assert.rejects(wrong.api.getCreditAuthorizations());
+});
+
+test('确认订阅、授权管理共用高对比度正文，三项单独勾选，保险电子件随交车提供',()=>{
+ const src=file=>fs.readFileSync(path.resolve(__dirname,'../src/pages/direct/',file),'utf8');
+ const styles=src('layout.wxss').replace(/\s+/g,'');
+ assert.match(styles,/\.folio\{[^}]*color:#f6f6f4/);
+ assert.match(styles,/min-height:max\(44px,94rpx\)/);
+ const body=src('confirm/index.wxml');
+ assert.equal((body.match(/aria-role="checkbox"/g)||[]).length,3);
+ assert.equal((body.match(/aria-checked=/g)||[]).length,3);
+ assert.match(body,/电子交接单.*保单/);
+ assert.match(body,/可选/);
+ assert.ok(body.indexOf('首期费用')<body.indexOf('须知与授权'));
 });

@@ -20,12 +20,14 @@ export function coverageLabels(v:Parameters<typeof coveredPolicyCodes>[0]){
  return requiredTypes.filter(([type])=>codes.includes(type)).map(([,label])=>label);
 }
 const uploadRoot=resolve(process.env.UPLOAD_DIR||resolve(projectRoot,'var/uploads'));
-async function originalIsIntact(file:any){
+async function originalIsIntact(file:any){return !!await verifiedPolicyBytes(file);}
+// Use the same storage boundary, file-type and digest check for archived copies.
+export async function verifiedPolicyBytes(file:any):Promise<Buffer|false>{
  if(!file||!['application/pdf','image/jpeg','image/png'].includes(file.mimeType)||!Number.isSafeInteger(file.size)||file.size<=0||file.size>10*1024*1024||!/^[a-f0-9]{64}$/.test(file.sha256)||typeof file.storagePath!=='string'||!resolve(file.storagePath).startsWith(uploadRoot+sep))return false;
  try{
   const [root,path]=await Promise.all([fs.realpath(uploadRoot),fs.realpath(file.storagePath)]);
   if(!path.startsWith(root+sep))return false;const stat=await fs.stat(path);if(!stat.isFile()||stat.size!==file.size)return false;
-  const bytes=await fs.readFile(path);return bytes.length===file.size&&validMime(bytes,file.mimeType)&&createHash('sha256').update(bytes).digest('hex')===file.sha256;
+  const bytes=await fs.readFile(path);return bytes.length===file.size&&validMime(bytes,file.mimeType)&&createHash('sha256').update(bytes).digest('hex')===file.sha256?bytes:false;
  }catch{return false;}
 }
 

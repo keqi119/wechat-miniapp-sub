@@ -54,7 +54,7 @@ export function leaseRange(start:Date|string,months:number){
  return{startDate:day,endDate:new Date(schedule.at(-1)!.endDate.getTime()-86400000).toISOString().slice(0,10)};
 }
 /** This gate is evaluated after risk approval, never while creating a candidate. */
-export async function quoteReady(tx:any,applicationId:string,planRevision:number):Promise<QuoteGate>{
+export async function quoteReady(tx:any,applicationId:string,planRevision:number,direct?:{id:string;reviewer:string}):Promise<QuoteGate>{
  const blockers:Blocker[]=[];
  await tx.$queryRaw`SELECT id FROM "Application" WHERE id = ${applicationId} FOR UPDATE`;
  const app=await tx.application.findUnique({where:{id:applicationId}}),plan=await tx.finalPlan.findFirst({where:{applicationId},orderBy:{revision:'desc'}});
@@ -73,7 +73,7 @@ export async function quoteReady(tx:any,applicationId:string,planRevision:number
  try{
   const range=leaseRange(plan.startDate,plan.months);lessorSnapshot=plan.contractMode==='ELECTRONIC'?await buildElectronicLessorSnapshot(tx,app.vehicleId,range,mainCarSigningKind(app),app.mainCarSnapshot?.billingPolicy?dateSpan(plannedMonthlyPeriod(range.startDate,plan.months)):undefined):await buildOfflineLessorSnapshot(tx,app.vehicleId,range);
   if(mainCarApplication(app)){
-   const gate=await readMainCarReadiness(tx,{application:app,plan,mainCarSnapshot:app.mainCarSnapshot});
+   const gate=await readMainCarReadiness(tx,{application:app,plan,mainCarSnapshot:app.mainCarSnapshot},direct);
    ensure(gate.ready,409,gate.blockers[0]?.code||'MAINCAR_NOT_READY',gate.blockers[0]?.message);
    lessorSnapshot={...lessorSnapshot,mainCarContractSource:plan.lessorSnapshot.mainCarContractSource} as any;
   }

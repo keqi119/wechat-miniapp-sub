@@ -1,3 +1,4 @@
+import {orderLine,orderLineFilter} from './admin-lines';
 import {currentSwapReceipt,swapReceiptMeteringSource} from '../vehicle-changes/swap-receipt';
 import {HttpException} from '@nestjs/common';
 import {canonicalHash} from '../customers/types';
@@ -10,7 +11,7 @@ import {z} from 'zod';
 import {requireCurrentStaff} from '../auth/staff-session';
 import type {StaffActor} from '../auth/staff.types';
 import {ensure} from '../common/errors';
-const input=z.object({keyword:z.string().trim().max(100).refine(s=>!/[\x00-\x1f\x7f]/.test(s)).default(''),status:z.nativeEnum(OrderStatus).optional(),page:z.coerce.number().int().min(1).max(10000).default(1),pageSize:z.coerce.number().int().min(1).max(100).default(20)}).strict();
+const input=z.object({line:orderLine.optional(),keyword:z.string().trim().max(100).refine(s=>!/[\x00-\x1f\x7f]/.test(s)).default(''),status:z.nativeEnum(OrderStatus).optional(),page:z.coerce.number().int().min(1).max(10000).default(1),pageSize:z.coerce.number().int().min(1).max(100).default(20)}).strict();
 // guardSwapHandover accepts actualAt up to server time + five minutes.
 const handoverClockSkewMs=300000;
 const positive=(v:unknown)=>Number.isSafeInteger(v)&&Number(v)>0&&Number(v)<=2147483647?Number(v):null;
@@ -52,13 +53,15 @@ export async function readAdminOrders(tx:Prisma.TransactionClient,actor:StaffAct
   WHEN o."currentAssignmentId" IS NULL AND o.status IN ('AWAITING_CONTRACT_REVIEW','AWAITING_SIGNATURE','AWAITING_PAYMENT','AWAITING_HANDOVER')
    AND NOT EXISTS (SELECT 1 FROM "VehicleAssignment" prior WHERE prior."orderId"=o.id) THEN o."vehicleId" END
  WHERE (${q.status??null}::text IS NULL OR o.status::text=${q.status??null})
+ ${orderLineFilter(q.line)}
  AND (${q.keyword}='' OR o.id ILIKE ${pattern} OR c.name ILIKE ${pattern} OR v."plateNumber" ILIKE ${pattern} OR v.vin ILIKE ${pattern})`;
  const rows=await tx.$queryRaw<any[]>(Prisma.sql`SELECT o.id,o.status,o.revision,o."businessKind",o."originAppId",o."createdAt",c.id AS "customerId",c.name AS "customerName",
  actual.id AS "assignmentId",v.id AS "vehicleId",v."plateNumber",v.brand,v.model,v.vin,
+ ${q.line==='maincar'?Prisma.sql`EXISTS (SELECT 1 FROM "MainCarCheckout" mc WHERE mc."orderId"=o.id AND mc.id=o.id AND mc."customerId"=o."customerId") AS "directCheckout",`:Prisma.empty}
  o."finalPlanSnapshot",o."effectiveTermsVersionId",o."contractMode",o."serviceAnchor"
  ${source} ORDER BY o."createdAt" DESC,o.id DESC OFFSET ${(q.page-1)*q.pageSize} LIMIT ${q.pageSize}`);
  const counts=await tx.$queryRaw<{total:bigint}[]>(Prisma.sql`SELECT count(*) AS total ${source}`);
- return{items:await Promise.all(rows.map(async r=>{const terms=await listTerms(tx,r)??{},product=Object.hasOwn(terms,'currentVehicleProductSnapshot')?terms.currentVehicleProductSnapshot:terms.productSnapshot;return{id:r.id,status:r.status,revision:r.revision,businessKind:r.businessKind,originAppId:r.originAppId,createdAt:r.createdAt,vehicleContext:r.vehicleId?(gaps.includes(r.assignmentId)?'SWAP_RETURNED':['COMPLETED','SETTLING'].includes(r.status)?'LAST':r.status==='ACTIVE'?'CURRENT':'CONFIRMED'):null,customer:{id:r.customerId,name:r.customerName},vehicle:r.vehicleId?{id:r.vehicleId,plateNumber:r.plateNumber,brand:r.brand,model:r.model,vin:r.vin}:null,productName:typeof product?.name==='string'&&product.name.trim()?product.name:null,months:positive(terms.months),monthlyFeeAmount:Number.isSafeInteger(terms.monthlyFeeAmount)&&terms.monthlyFeeAmount>=0&&terms.monthlyFeeAmount<=2147483647?terms.monthlyFeeAmount:null};})),total:Number(counts[0].total),page:q.page,pageSize:q.pageSize};
+ return{items:await Promise.all(rows.map(async r=>{const terms=await listTerms(tx,r)??{},product=Object.hasOwn(terms,'currentVehicleProductSnapshot')?terms.currentVehicleProductSnapshot:terms.productSnapshot;return{id:r.id,...(q.line==='maincar'?{directCheckout:r.directCheckout}:{}),status:r.status,revision:r.revision,businessKind:r.businessKind,originAppId:r.originAppId,createdAt:r.createdAt,vehicleContext:r.vehicleId?(gaps.includes(r.assignmentId)?'SWAP_RETURNED':['COMPLETED','SETTLING'].includes(r.status)?'LAST':r.status==='ACTIVE'?'CURRENT':'CONFIRMED'):null,customer:{id:r.customerId,name:r.customerName},vehicle:r.vehicleId?{id:r.vehicleId,plateNumber:r.plateNumber,brand:r.brand,model:r.model,vin:r.vin}:null,productName:typeof product?.name==='string'&&product.name.trim()?product.name:r.businessKind==='LUXURY_BLIND_BOX'&&typeof terms.blindBoxPackageSnapshot?.name==='string'?terms.blindBoxPackageSnapshot.name:null,months:positive(terms.months),monthlyFeeAmount:Number.isSafeInteger(terms.monthlyFeeAmount)&&terms.monthlyFeeAmount>=0&&terms.monthlyFeeAmount<=2147483647?terms.monthlyFeeAmount:null};})),total:Number(counts[0].total),page:q.page,pageSize:q.pageSize};
 }
 
 /** Stage identity is immutable; later applied swaps derive from its activation version. */

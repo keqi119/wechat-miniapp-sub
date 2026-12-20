@@ -95,3 +95,28 @@ test('late StrictMode setup response cannot restore private facts after the newe
  await mock(page,p=>{if(p==='/admin/field-tasks')return{items:[task()],total:1};reads++;return reads===1?earlier:failure(404,'NOT_FOUND');});
  try{await page.goto(origin+'/field.html');await page.locator('.task-card').click();await expect.poll(()=>reads).toBe(2);await expect(page.getByRole('button',{name:'重新读取',exact:true})).toBeVisible();release(task());await expect(page.getByRole('heading',{name:'现场记录',exact:true})).toHaveCount(0);await page.waitForTimeout(100);await expect(page.getByText('当前私有材料.pdf',{exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'重新读取',exact:true})).toBeVisible();}finally{release(task());await page.close();}
 });
+
+test('保单变化只允许原任务重新出具保单，交车事实不可编辑',async()=>{
+ const page=await browser.newPage({viewport:{width:390,height:844}});
+ const row:any={...task('DELIVERY'),canEdit:false,contractMode:'ELECTRONIC',vehicleAssignmentId:null,
+   handover:{id:'facts',status:'CUSTOMER_CONFIRMED',revision:1,manifestHash:'a'.repeat(64),confirmationMode:'ONLINE_RECORD'},
+   insuranceUpdate:{required:true,insuranceHash:'b'.repeat(64)}};
+ const sent:any[]=[];
+ await mock(page,(path,method,body)=>{
+  if(method==='GET')return path==='/admin/field-tasks'?{items:[row],total:1}:row;
+  sent.push({path,method,body});row.version++;delete row.insuranceUpdate;
+  row.handover={...row.handover,id:'next',revision:2,status:'PUBLISHED'};return row;
+ });
+ try{
+  await open(page);
+  const issue=page.getByRole('button',{name:'更新保单并重新出具交接单'});
+  await expect(issue).toBeVisible();await expect(page.getByRole('button',{name:'保存草稿'})).toHaveCount(0);
+  page.once('dialog',d=>d.dismiss());await issue.click();assert.equal(sent.length,0);
+  page.once('dialog',d=>d.accept());await issue.click();
+  await expect(issue).toHaveCount(0);assert.equal(sent.length,1);
+  assert.equal(sent[0].path,'/admin/field-tasks/task/refresh-insurance');
+  assert.equal(sent[0].body.version,3);assert.equal(sent[0].body.checked,true);
+  assert.equal(sent[0].body.insuranceHash,'b'.repeat(64));assert.equal(sent[0].body.manifestHash,'a'.repeat(64));
+  assert.ok(!('draft' in sent[0].body));
+ }finally{await page.close();}
+});

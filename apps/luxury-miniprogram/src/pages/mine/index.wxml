@@ -27,6 +27,7 @@
       <button class="drive-link" bindtap="openBlindBox">我的抽卡申请</button>
       <button class="drive-link" bindtap="openProgress">历史套餐申请</button>
       <button class="drive-link" bindtap="openPoints">我的积分</button>
+      <button class="drive-link" bindtap="openPrivacy">隐私与授权管理</button>
       <button class="drive-link" bindtap="openSettings">账户与协议</button>
     </view>
   </view>

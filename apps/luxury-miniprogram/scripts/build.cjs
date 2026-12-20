@@ -66,6 +66,7 @@ function build(options={}){
  fs.writeFileSync(path.join(destination,'config.js'),'module.exports = Object.freeze('+JSON.stringify(config,null,2)+');\n');
  const app=JSON.parse(fs.readFileSync(path.join(destination,'app.json'),'utf8'));
  require('./tab-stage.cjs').assemble(destination,app);
+ require('./handover-insurance.cjs').install(destination);
  applyNight(destination,sharedPages);
  const project=JSON.parse(fs.readFileSync(path.join(BASE,'project.config.json'),'utf8'));Object.assign(project,{appid:config.appId,projectname:'豪车订阅独立小程序',description:'独立豪车订阅入口'});
  configureGallery(project,destination);

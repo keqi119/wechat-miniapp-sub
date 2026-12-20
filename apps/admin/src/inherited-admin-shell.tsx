@@ -68,7 +68,8 @@ export function InheritedAdminShell(props: InheritedAdminShellProps) {
 }
 
 function ShellState({ navigation, route, userId, userName, roleLabel, onNavigate, onLogout, children, onContentClick }: InheritedAdminShellProps) {
-  const routeKey = route.replace(/^#/, '').split('?')[0];
+  const current = route.replace(/^#/, '');
+  const routeKey = navigation.some(m=>m.views.some(v=>v.key===current))?current:current.split('?')[0];
   const groupKeys = useMemo(() => navigation.filter(item => item.views.length > 0).map(item => groupKey(item.key)), [navigation]);
   const allowedGroups = useMemo(() => new Set(groupKeys), [groupKeys]);
   const leafKeys = useMemo(() => new Set(navigation.flatMap(item => item.views.length ? item.views.map(view => view.key) : [item.key])), [navigation]);
@@ -124,7 +125,7 @@ function ShellState({ navigation, route, userId, userName, roleLabel, onNavigate
 
   const items: MenuProps['items'] = navigation.map(item => item.views.length ? {
     key: groupKey(item.key), label: item.label, icon: <span aria-hidden="true">{navigationIcon(item.key)}</span>,
-    children: item.views.map(view => ({ key: view.key, label: view.label, icon: <span aria-hidden="true">{navigationIcon(view.key)}</span> })),
+    children: item.views.map(view => ({ key: view.key, label: view.label, icon: <span aria-hidden="true">{navigationIcon(view.key.split('?')[0])}</span> })),
   } : { key: item.key, label: item.label, icon: <span aria-hidden="true">{navigationIcon(item.key)}</span> });
 
   return <Layout className="inherited-admin-shell">

@@ -71,6 +71,11 @@ test('R6 real HTTP and local database: simple cooperation, net rental revenue an
    await h.post(`/admin/insurance-policies/${policy.id}/versions/${policy.versions[0].id}/review`,policyReview,h.reviewer);
 
    const app=await h.post('/customer/applications',{vehicleId:vehicle.id,subscriptionPlanId:plan.id,profile:{name:`合成${subjectType}承租人`,drivingYears:5,fileIds:[customerProof.id]},consents:[{documentId:h.docs.application.id,version:h.docs.application.version}],idempotencyKey:randomUUID()},customer);
+   const pendingUrl='/admin/applications?line=ev&queue=open&keyword='+app.id;
+   const received=await h.get(pendingUrl);
+   assert.equal(received.total,1);assert.equal(received.items[0].id,app.id);
+   assert.equal((await h.get('/admin/applications?line=maincar&keyword='+app.id)).total,0);
+   assert.equal((await h.get('/admin/applications?line=draw&keyword='+app.id)).total,0);
    await h.post(`/admin/applications/${app.id}/review`,{decision:'IN_REVIEW',note:'开始核对合成申请'});
    const qualificationState=await h.get(`/admin/customers/${customer.id}/qualifications`),qualificationInput={...command(),profileHash:qualificationState.profileHash,verificationSource:'MANUAL',identityFileIds:[customerDocuments.identityFront.id,customerDocuments.identityBack.id],drivingLicenseFileIds:[customerDocuments.drivingLicense.id],identityExpiresAt:'2035-01-01T00:00:00.000Z',drivingLicenseExpiresAt:'2035-01-01T00:00:00.000Z'};
    await h.reject(`/admin/customers/${customer.id}/qualifications`,{...qualificationInput,identityFileIds:[foreignProof.id]},h.maker,'QUALIFICATION_MATERIALS_REQUIRED');
@@ -102,6 +107,12 @@ test('R6 real HTTP and local database: simple cooperation, net rental revenue an
    const order=await h.post(`/customer/applications/${app.id}/confirm`,confirm,customer);
    assert.equal(order.status,'AWAITING_CONTRACT_REVIEW');assert.equal(order.contractMode,'OFFLINE');
    assert.equal((await h.post(`/customer/applications/${app.id}/confirm`,confirm,customer)).id,order.id);
+   assert.equal((await h.get(pendingUrl)).total,0);
+   const formal=await h.get('/admin/orders?line=ev&keyword='+order.id);
+   assert.equal(formal.total,1);assert.equal(formal.items[0].id,order.id);
+   assert.equal((await h.get('/admin/orders?line=maincar&keyword='+order.id)).total,0);
+   assert.equal((await h.get('/admin/orders?line=draw&keyword='+order.id)).total,0);
+   assert.equal((await h.get('/admin/applications?line=ev&keyword='+app.id)).total,1);
    const stored=await h.db.order.findUniqueOrThrow({where:{id:order.id}}),snapshot=stored.finalPlanSnapshot as any;
    assert.deepEqual(snapshot.productSnapshot,frozenProduct);assert.deepEqual(snapshot.usagePolicy,frozenPolicy);assert.equal(snapshot.usagePolicyVersion,final.usagePolicyVersion);
    assert.equal(snapshot.revenueRuleSnapshot.versionId,rule.id);assert.equal(snapshot.productSnapshot.productVersionId,product.id);assert.equal(snapshot.riskSnapshot.applicationId,app.id);

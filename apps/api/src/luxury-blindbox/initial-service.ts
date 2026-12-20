@@ -1,3 +1,4 @@
+import {z} from 'zod';
 import {requireDrawSalesVersion} from './sales-version';
 import {requireListedPackage} from '../luxury-maincar/catalog-settings';
 import type {LuxuryBlindBoxRequest,Prisma} from '@prisma/client';
@@ -84,10 +85,11 @@ export async function initialRequestView(tx:InitialTx,row:LuxuryBlindBoxRequest,
  };
 }
 
+const staffRequestList=listInitialBlindBoxInput.extend({queue:z.literal('open').optional()}).refine(q=>!q.queue||!q.status);
 export async function listInitialBlindBoxRequests(tx:InitialTx,raw:unknown,owner?:BlindBoxReservationOwner){
  if(owner)requireInitialScope(owner);
- const {page,pageSize,status}=listInitialBlindBoxInput.parse(raw);
- const where={appId:luxuryAppId,...(owner?{customerId:owner.customerId}:{}),...(status?{status}:{})};
+ const {page,pageSize,status,queue}=owner?{...listInitialBlindBoxInput.parse(raw),queue:undefined}:staffRequestList.parse(raw);
+ const where={appId:luxuryAppId,...(owner?{customerId:owner.customerId}:{}),...(queue?{status:{in:openBlindBoxInitialStatuses}}:status?{status}:{})};
  const [rows,total]=await Promise.all([
   tx.luxuryBlindBoxRequest.findMany({where,orderBy:[{createdAt:'desc'},{id:'desc'}],skip:(page-1)*pageSize,take:pageSize}),
   tx.luxuryBlindBoxRequest.count({where}),

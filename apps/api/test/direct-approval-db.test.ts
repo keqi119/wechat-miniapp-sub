@@ -9,6 +9,10 @@ const opts={skip:process.env.NODE_ENV!=='test'||missingDocuments('maincar','main
 test('后台同单审核 • 交易关闭、保险变化、未授权、过期价格或证件均不能误签，批准后金额不重算',opts,async t=>sample(t,async(h,c,input)=>{
  const {review,data,root,customer,placed}=await submitOne(h,c,input);
  const reviewUrl=root+'/review';
+ const queue=(group:string)=>h.get('/admin/luxury/maincar-orders?queue='+group+'&q='+placed.id);
+ assert.equal((await queue('open')).total,1);
+ assert.equal((await queue('closed')).total,0);
+ await h.reject('/customer/luxury/maincar-orders?queue=open',undefined,c);
  assert.equal(review.checks.stock.available,true);
  assert.equal(review.checks.insurance.covered,true);
  assert.equal(review.checks.credit.authorized,true);
@@ -36,7 +40,11 @@ test('后台同单审核 • 交易关闭、保险变化、未授权、过期价
  await h.reject(reviewUrl,{...data,customerPresented:false},h.reviewer);
  await h.reject(reviewUrl,{...data,band:'LT650'},h.reviewer,'CREDIT_MANUAL_REVIEW');
  await h.reject(reviewUrl,{...data,profileHash:'a'.repeat(64)},h.reviewer,'REVISION_CONFLICT');
- await h.reject(reviewUrl,{...data,insuranceChecked:false},h.reviewer);
+ assert.match(data.insuranceHash,/^[0-9a-f]{64}$/);
+ assert.ok(review.checks.insurance.policies.every((p:any)=>p.fileCount>0&&p.kinds.length));
+ await h.reject(reviewUrl,{...data,insuranceChecked:true},h.reviewer);
+ await h.reject(reviewUrl,{...data,disclosures:{...data.disclosures,insuranceDetails:'手工披露'}},h.reviewer);
+ await h.reject(reviewUrl,{...data,insuranceHash:'0'.repeat(64)},h.reviewer,'MAINCAR_DISCLOSURE_CHANGED');
  await assertIntact();
  const policy=await h.db.insurancePolicyFile.findFirstOrThrow({where:{vehicleIds:{has:held.id}}});
  const cover=await h.db.insurancePolicyVersion.findFirstOrThrow({where:{policyId:policy.policyId}});
@@ -45,10 +53,20 @@ test('后台同单审核 • 交易关闭、保险变化、未授权、过期价
  await h.reject(reviewUrl,data,h.reviewer,'MAINCAR_ORDER_INSURANCE');
  await assertIntact();
  await h.db.insurancePolicyVersion.update({where:{id:cover.id},data:{endAt:cover.endAt}});
+ await h.db.insurancePolicyVersion.update({where:{id:cover.id},data:{policyNumberSnapshot:'变更后的合成编号'}});
+ await h.reject(reviewUrl,data,h.reviewer,'MAINCAR_DISCLOSURE_CHANGED');
+ await assertIntact();
+ await h.db.insurancePolicyVersion.update({where:{id:cover.id},data:{policyNumberSnapshot:cover.policyNumberSnapshot}});
  const confirmed=await h.post(reviewUrl,data,h.reviewer);
  assert.deepEqual(confirmed,await h.post(reviewUrl,data,h.reviewer));
  assert.equal(confirmed.phase,'PENDING_SIGNATURE');
  assert.equal(confirmed.number,placed.number);
+ assert.equal((await queue('open')).total,0);
+ assert.equal((await queue('closed')).total,0);
+ const formal=await h.get('/admin/orders?line=maincar&keyword='+placed.id);
+ assert.equal(formal.total,1);assert.equal(formal.items[0].id,placed.id);assert.equal(formal.items[0].directCheckout,true);
+ assert.equal((await h.get('/admin/orders?line=ev&keyword='+placed.id)).total,0);
+ assert.equal((await h.get('/admin/applications?line=maincar&keyword='+(await h.db.order.findUniqueOrThrow({where:{id:placed.id}})).applicationId)).total,0);
  await h.reject(reviewUrl,{...data,...command()},h.reviewer,'REVISION_CONFLICT');
  const order=await h.db.order.findUniqueOrThrow({where:{id:placed.id}});
  assert.equal(order.status,'AWAITING_SIGNATURE');
@@ -62,6 +80,13 @@ test('后台同单审核 • 交易关闭、保险变化、未授权、过期价
  assert.ok(fields['合同编号及版本'][1].startsWith(order.id+'，R8 · '));
  assert.deepEqual(fields['时长及锁定月费'],['3','38999.00','116997.00']);
  assert.match(fields['车辆及保险'][0],/2018款/);
+ const facts=order.finalPlanSnapshot.commercialTerms.mainCarR4;
+ assert.match(facts.insuranceDetails,/交强险/);assert.match(facts.insuranceDetails,/商业险/);
+ for(const p of review.checks.insurance.policies)assert.ok(facts.insuranceReference.includes(p.policyNumberSnapshot));
+ assert.match(facts.explanationReference,/须知第.+版/);assert.doesNotMatch(facts.explanationReference,/已接收|已告知/);
+ const snapshot=(await h.db.mainCarCheckout.findUniqueOrThrow({where:{id:order.id}})).reviewSnapshot;
+ assert.equal(snapshot.insuranceDisclosure.hash,data.insuranceHash);
+ assert.ok(fields['车辆及保险'][1].includes(facts.insuranceReference));
  assert.equal(order.finalPlanSnapshot.creditBand,'GE750');
  assert.equal((await h.get(customer,c)).number,order.id);
  assert.equal((await h.get(root)).phase,'PENDING_SIGNATURE');

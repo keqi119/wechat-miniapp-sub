@@ -74,7 +74,7 @@
           <view class="title">信用核验</view>
           <view class="muted">{{order.creditDecision==='ACCEPT'?'已单独授权':order.creditDecision==='WITHDRAW'?'已撤回授权':'尚未授权'}}，保证金保持不变。</view>
           <button class="document" bindtap="readCredit">{{creditTitle || '阅读信用核验说明'}}　›</button>
-          <button class="outline" bindtap="changeCredit" disabled="{{busy || (order.creditDecision!=='ACCEPT' && !creditTitle)}}">{{order.creditDecision==='ACCEPT'?'撤回授权':'单独同意核验'}}</button>
+          <view wx:if="{{order.creditDecision!=='ACCEPT'}}" class="muted">如需人工处理，请联系运营。授权可在「我的 · 隐私与授权管理」办理。</view>
         </view>
       </block>
       <button wx:if="{{order.orderId && !order.reserved && !order.subscription && !order.focusSettlement && order.phase!=='PENDING_PAYMENT'}}" class="outline" disabled="{{busy || checkingOrder || error}}" bindtap="accounts">{{order.accountLabel}}</button>

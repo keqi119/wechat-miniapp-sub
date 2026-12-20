@@ -71,14 +71,23 @@ export class WorkflowsController {
     return this.db.serial(tx=>checkedHandoverCommand(tx,request.admin,id,'REVISE',body,()=>reviseHandoverRecord(tx,id,input,request.admin.id)));
   }
   @Post('admin/handovers/:id/publish') publishHandover(@Param('id') id:string,@Req() request:any,@Body()body:any={}) {return this.db.serial(tx=>checkedHandoverCommand(tx,request.admin,id,'PUBLISH',body,()=>publishHandoverRecord(tx,id,request.admin.id)));}
-  @Get('customer/handovers/:id') async getHandover(@Param('id') id: string, @Req() request: any) { const item = await this.db.handover.findFirst({ where: { id, customerId: request.customer.id, status: { not: 'DRAFT' } } }); ensure(item, 404, 'NOT_FOUND', '交接单不存在'); await assertNotAssetFiles(this.db,handoverFileIds(item)); const evidence = await this.db.storedFile.findMany({ where: { id: { in: item.fileIds } }, select: { id: true, name: true, mimeType: true, size: true } }); const vehicle=item.vehicleId?await this.db.vehicle.findUnique({where:{id:item.vehicleId}}):null;const signingReadiness=await customerHandoverSigningReadiness(this.db,request.customer.id,item,this.policies,this.signingSettings);const safe=customerHandoverDTO(item);return { ...safe, checklist:handoverChecklistView(safe.checklist), vehicleTitle:vehicle?.title??null, evidence:evidence.map(f=>({id:f.id,name:f.name,mimeType:f.mimeType,size:f.size})), signingReadiness }; }
+  private async policyAccess(tx:any,item:any,req:any){
+    if(!item.onlineRecordSnapshot?.insurance)return;
+    const {assertOnlineRecord}=await import('./online-handover');
+    const {customerScope}=await import('../luxury-maincar/controller');
+    const {requirePolicyOwner}=await import('../maincar-orders/handover-insurance');
+    assertOnlineRecord(item);
+    await requirePolicyOwner(tx,item,await customerScope(tx,req));
+  }
+  @Get('customer/handovers/:id') async getHandover(@Param('id') id: string, @Req() request: any) { const item = await this.db.handover.findFirst({ where: { id, customerId: request.customer.id, status: { not: 'DRAFT' } } }); ensure(item, 404, 'NOT_FOUND', '交接单不存在'); await this.policyAccess(this.db,item,request); await assertNotAssetFiles(this.db,handoverFileIds(item)); const evidence = await this.db.storedFile.findMany({ where: { id: { in: item.fileIds } }, select: { id: true, name: true, mimeType: true, size: true } }); const vehicle=item.vehicleId?await this.db.vehicle.findUnique({where:{id:item.vehicleId}}):null;const signingReadiness=await customerHandoverSigningReadiness(this.db,request.customer.id,item,this.policies,this.signingSettings);const safe=customerHandoverDTO(item);return { ...safe, checklist:handoverChecklistView(safe.checklist), vehicleTitle:vehicle?.title??null, evidence:evidence.map(f=>({id:f.id,name:f.name,mimeType:f.mimeType,size:f.size})), signingReadiness }; }
   @Post('customer/handovers/:id/confirm') confirmHandover(@Param('id') id: string, @Body() body: any, @Req() request: any) { return this.respond(id, body, request, false); }
   @Post('customer/handovers/:id/object') objectHandover(@Param('id') id: string, @Body() body: any, @Req() request: any) { return this.respond(id, body, request, true); }
   private respond(id:string,body:any,request:any,object:boolean){
-    const input=z.object({manifestHash:text,readFileIds:fileIds,reason:z.string().max(2000).default(''),fileIds,idempotencyKey:key,revision:z.number().int().positive().optional(),documentId:text.optional(),termsVersion:text.optional(),termsHash:text.optional(),termsAccepted:z.boolean().optional()}).parse(body);
+    const input=z.object({manifestHash:text,readFileIds:fileIds,reason:z.string().max(2000).default(''),fileIds,idempotencyKey:key,revision:z.number().int().positive().optional(),documentId:text.optional(),termsVersion:text.optional(),termsHash:text.optional(),termsAccepted:z.boolean().optional(),insuranceHash:z.string().regex(/^[0-9a-f]{64}$/).optional(),insuranceReceived:z.boolean().optional()}).parse(body);
     return this.db.serial(async tx=>{
       const reference=await tx.handover.findFirst({where:{id,customerId:request.customer.id}});ensure(reference,404,'NOT_FOUND','交接单不存在');await lockOrder(tx,reference.orderId);
       const item=await tx.handover.findFirst({where:{id,customerId:request.customer.id}});ensure(item,404,'NOT_FOUND','交接单不存在');ensure(item.manifestHash===input.manifestHash,409,'MANIFEST_CONFLICT','交接证据已更新');await assertNotAssetFiles(tx,handoverFileIds(item));
+      await this.policyAccess(tx,item,request);
       const online=isOnlineHandover(item);
       if(online)ensure(input.revision===item.revision,409,'MANIFEST_CONFLICT','交接版本已更新，请更新小程序并重新读取');
       if(item.responseKey){ensure(item.responseKey===input.idempotencyKey&&item.customerResponse===(object?'OBJECT':'CONFIRM')&&(item.responseReason||'')===input.reason&&hash(item.responseFileIds)===hash(input.fileIds)&&(!online||(item.onlineConfirmation as any)?.requestHash===hash(input)),409,'IDEMPOTENCY_CONFLICT','交接单已经响应');return customerHandoverDTO(item);}
@@ -90,7 +99,7 @@ export class WorkflowsController {
       else if(online){confirmation=onlineConfirmationData(item,input,request.customer.id);await requireOnlineEvidence(tx,item);await requireEvidenceOpened(tx,item,request.customer.id);await requireCurrentQualification(tx,item.customerId);if(responseOrder!.contractMode==='ELECTRONIC')await requireElectronicCustomerIdentity(tx,item.customerId);}
       else ensure(item.fileIds.every(f=>input.readFileIds.includes(f)),400,'EVIDENCE_UNREAD','请阅读全部交接证据');
       await ownedFiles(tx,input.fileIds,request.customer.id);
-      const updated=await tx.handover.update({where:{id},data:{status:object?'OBJECTION_SUBMITTED':'CUSTOMER_CONFIRMED',customerResponse:object?'OBJECT':'CONFIRM',responseReason:input.reason,responseFileIds:input.fileIds,responseKey:input.idempotencyKey,confirmedAt:object?null:new Date(),...(online?{onlineConfirmation:confirmation}:{})}});
+      const updated=await tx.handover.update({where:{id},data:{status:object?'OBJECTION_SUBMITTED':'CUSTOMER_CONFIRMED',customerResponse:object?'OBJECT':'CONFIRM',responseReason:input.reason,responseFileIds:input.fileIds,responseKey:input.idempotencyKey,confirmedAt:object?null:confirmation?.insuranceReceived?new Date(confirmation.confirmedAt):new Date(),...(online?{onlineConfirmation:confirmation}:{})}});
       await audit(tx,request.customer.id,object?'OBJECT':'CONFIRM_FACTS','handovers',id,{manifestHash:input.manifestHash,...(online?{onlineConfirmation:confirmation}:{})},'CUSTOMER');return customerHandoverDTO(updated);
     });
   }

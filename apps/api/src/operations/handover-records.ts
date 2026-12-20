@@ -1,4 +1,6 @@
-import {newHandoverMode,isOnlineHandover,freezeOnlineRecord} from './online-handover';
+import {canonicalHash} from '../customers/types';
+import {freezeDeliveryInsurance} from '../maincar-orders/handover-insurance';
+import {assertOnlineRecord,newHandoverMode,isOnlineHandover,freezeOnlineRecord} from './online-handover';
 import {isSegmentedOrder} from '../luxury-subscription/rules';
 import {startAt,dayValue} from '../luxury-subscription/rules';
 import {segmentReturnReasonInput} from '../luxury-subscription/types';
@@ -92,4 +94,56 @@ export async function publishHandoverRecord(tx:any,id:string,actorId:string) {
  const online=isOnlineHandover(item)?await freezeOnlineRecord(tx,item,actorId):{};
  const updated=await tx.handover.update({where:{id},data:{status:'PUBLISHED',...online}});
  await audit(tx,actorId,'PUBLISH','handovers',id);await notify(tx,item.customerId,'请核对交接事实','阅读交接证据，确认或提出异议。','handovers',id);return updated;
+}
+
+// A correction to insurance alone must never unlock the field evidence editor.
+// No editable facts or document IDs are accepted from the operator.
+export async function changedDeliveryInsurance(tx:any,order:any,h:any){
+ if(!h?.onlineRecordSnapshot?.insurance||!['PUBLISHED','CUSTOMER_CONFIRMED'].includes(h.status)
+    ||!['DELIVERY','SWAP_DELIVERY'].includes(h.type)||h.completedAt)return;
+ const snapshot=assertOnlineRecord(h);
+ const latest=await freezeDeliveryInsurance(tx,h,order);
+ ensure(latest&&latest.vin===snapshot.insurance.vin&&latest.first===snapshot.insurance.first,409,
+  'MAINCAR_POLICY_SOURCE','实车或交接批次已变化，无法只更新电子保单');
+ return latest.hash!==snapshot.insurance.hash?{required:true,insuranceHash:latest.hash}:undefined;
+}
+
+export async function refreshDeliveryInsurance(tx:any,task:any,order:any,old:any,actorId:string,manifestHash:string,insuranceHash:string){
+ ensure(old&&old.id===task.currentHandoverId&&old.fieldTaskId===task.id&&old.manifestHash===manifestHash&&
+  task.orderId===order.id&&task.assigneeId===actorId&&old.orderId===order.id&&old.customerId===order.customerId&&
+  old.vehicleId===task.vehicleId&&old.type===task.type,409,'VERSION_CONFLICT','交接任务或交接单版本已变化，请刷新');
+ const change=await changedDeliveryInsurance(tx,order,old);
+ ensure(change,409,'INSURANCE_UPDATE_NOT_REQUIRED','本版无待更新的交接保单');
+ ensure(change.insuranceHash===insuranceHash,409,'MAINCAR_DISCLOSURE_CHANGED','本车保险又有变化，请刷新后重新核对');
+ if(old.type==='DELIVERY'){
+  await (await import('../maincar-orders/delivery')).directFieldEvidence(tx,order,task.id,old.actualAt,old);
+  await guardHandoverOrder(tx,order,old.type,old.readingKm,true);
+ }else{
+  const {change,q}=await guardSwapHandover(tx,old);
+  ensure(change.kind==='LUXURY_SCENE'&&change.deliveryHandoverId===old.id&&task.quoteId===q.id,409,'FIELD_SWAP_SOURCE_CHANGED','换用交付任务已变化');
+  await (await import('../vehicle-changes/offline-physical-source')).requireSwapFieldCompletion(tx,old,change,q);
+ }
+ await checkFiles(tx,old.fileIds,old.customerId,task.id);
+ const previous=assertOnlineRecord(old);
+ const next=await tx.handover.create({data:{
+  orderId:old.orderId,customerId:old.customerId,type:old.type,fieldTaskId:old.fieldTaskId,changeId:old.changeId,
+  vehicleId:old.vehicleId,assignmentId:old.assignmentId,luxurySegmentId:old.luxurySegmentId,actualAt:old.actualAt,
+  readingKm:old.readingKm,fileIds:old.fileIds,checklist:old.checklist,confirmationMode:old.confirmationMode,
+  executionMode:old.executionMode,manifestHash:previous.sourceHash,previousHandoverId:old.id,revision:old.revision+1,
+  resolvedBy:actorId,resolutionNote:'仅更新本车保单，交车事实及现场材料沿用原版，须由客户重新确认'
+ }});
+ const updated=await tx.handover.updateMany({where:{id:old.id,status:old.status,manifestHash,completedAt:null},data:{status:'SUPERSEDED'}});
+ ensure(updated.count===1,409,'VERSION_CONFLICT','原交接单已有新进度，请重新核对');
+ if(old.changeId){
+  const pointer=await tx.orderChange.updateMany({where:{id:old.changeId,deliveryHandoverId:old.id},data:{deliveryHandoverId:next.id,revision:{increment:1}}});
+  ensure(pointer.count===1,409,'FIELD_SWAP_SOURCE_CHANGED','换用交付已经变化');
+ }
+ const issued=await publishHandoverRecord(tx,next.id,actorId);
+ const now=assertOnlineRecord(issued);
+ ensure(now.insurance?.hash===insuranceHash&&canonicalHash(previous.evidence)===canonicalHash(now.evidence)&&
+   previous.termsHash===now.termsHash&&previous.documentId===now.documentId&&canonicalHash(previous.parties)===canonicalHash(now.parties),
+   409,'MAINCAR_DISCLOSURE_CHANGED','保单以外的交接材料也有变化，须先核对交接事实和条款');
+ await audit(tx,actorId,'REFRESH_INSURANCE','handovers',old.id,{nextHandoverId:next.id,manifestHash,
+  previousInsuranceHash:previous.insurance.hash,insuranceHash,previousStatus:old.status,fieldTaskId:task.id});
+ return next.id;
 }

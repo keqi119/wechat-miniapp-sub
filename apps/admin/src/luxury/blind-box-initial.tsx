@@ -158,9 +158,9 @@ function useCommands(write:boolean,refresh:()=>void){
  return {locked,notice,execute,creation};
 }
 
-export function BlindBoxInitialQueue({refreshVersion,write,onLockedChange}:{refreshVersion:number;write:boolean;onLockedChange:(value:boolean)=>void}){
+export function BlindBoxInitialQueue({refreshVersion,write,onLockedChange,intake=false}:{intake?:boolean;refreshVersion:number;write:boolean;onLockedChange:(value:boolean)=>void}){
  const [selected,setSelected]=useState(selectedRequest);
- const [page,setPage]=useState(1),[status,setStatus]=useState(''),[epoch,reload]=useState(0);
+ const [page,setPage]=useState(1),[status,setStatus]=useState(intake?'OPEN':''),[epoch,reload]=useState(0);
  const refresh=useCallback(()=>reload(n=>n+1),[]);
  const commands=useCommands(write,refresh);
  useEffect(()=>{onLockedChange(commands.locked);return()=>onLockedChange(false);},[commands.locked,onLockedChange]);
@@ -171,7 +171,7 @@ export function BlindBoxInitialQueue({refreshVersion,write,onLockedChange}:{refr
   return()=>{window.removeEventListener('hashchange',sync);window.removeEventListener('process-location',sync);};
  },[]);
  const list=useRead(useCallback(async(signal?:AbortSignal)=>{
-  const query=new URLSearchParams({page:String(page),pageSize:'20',...(status?{status}:{})});
+  const query=new URLSearchParams({page:String(page),pageSize:'20',...(status==='OPEN'?{queue:'open'}:status?{status}:{})});
   const result=await api.request<Page<InitialRequest>>(requestsPath+'?'+query,{permission:'luxury.read',signal});
   if(!Array.isArray(result?.items)||result.page!==page||result.pageSize!==20||!revision(result.total)||
     result.items.length>result.pageSize||new Set(result.items.map(row=>validateRequest(row).id)).size!==result.items.length){
@@ -187,22 +187,22 @@ export function BlindBoxInitialQueue({refreshVersion,write,onLockedChange}:{refr
   window.history.replaceState(window.history.state,'',route+'?'+params);
   setSelected(value);
  }
- return <section className="luxury-workbench-card" aria-label="盲盒首单申请">
-  <header><h2>盲盒首单申请</h2><div className="luxury-workbench-row-actions">
+ return <section className={intake&&!selected?'mc-board':'luxury-workbench-card'} aria-label="豪车抽卡订阅申请">
+  <header><h2>豪车抽卡订阅申请</h2><div className="luxury-workbench-row-actions">
    {selected?<button type="button" className="button" disabled={commands.locked} onClick={()=>choose('')}>返回申请列表</button>:null}
    <button type="button" className="button" disabled={commands.locked} onClick={refresh}>刷新{selected?'申请':'列表'}</button>
   </div></header>
   {commands.notice}
   {selected?detail.value?<InitialDetail key={detail.value.id+':'+detail.value.revision} row={detail.value} write={write}
    locked={commands.locked} execute={commands.execute} createdId={commands.creation?.requestId===selected?commands.creation.id:undefined}/>:<ReadState {...detail}/>:
-   <><label>申请状态 <select value={status} disabled={commands.locked} onChange={e=>{setStatus(e.target.value);setPage(1);}}>
-    <option value="">全部状态</option>{Object.entries(statusNames).map(([value,label])=><option key={value} value={value}>{label}</option>)}
-   </select></label>
-   {!list.value?<ReadState {...list}/>:list.value.items.length?<><div className="luxury-publishing-table"><table aria-label="盲盒首单申请列表">
+   <><div className={intake?'mc-search':undefined}><label htmlFor="draw-intake-status">申请状态</label><select id="draw-intake-status" value={status} disabled={commands.locked} onChange={e=>{setStatus(e.target.value);setPage(1);}}>
+    <option value="OPEN">待办理</option><option value="">全部状态</option>{Object.entries(statusNames).map(([value,label])=><option key={value} value={value}>{label}</option>)}
+   </select>{intake&&<span>共 {list.value?.total??'—'} 笔</span>}</div>
+   {!list.value?<ReadState {...list}/>:list.value.items.length?<><div className={intake?'mc-grid':'luxury-publishing-table'}><table aria-label="豪车抽卡申请列表">
     <thead><tr><th scope="col">订阅包</th><th scope="col">客户编号</th><th scope="col">期望档期</th><th scope="col">申请状态</th><th scope="col">提交时间</th><th scope="col">操作</th></tr></thead>
     <tbody>{list.value.items.map(row=><tr key={row.id}><th scope="row">{row.packageName}</th><td>{row.customerId}</td><td>{row.requestedStartDate} · {row.segmentMonths} 个月</td>
      <td>{statusNames[row.status]}</td><td>{date(row.createdAt)}</td><td><button type="button" className="button" disabled={commands.locked} onClick={()=>choose(row.id)}>查看申请</button></td></tr>)}</tbody>
-   </table></div><Pager page={page} total={list.value.total} locked={commands.locked} change={setPage}/></>:<p>当前状态暂无申请。</p>}</>}
+   </table></div><Pager page={page} total={list.value.total} locked={commands.locked} change={setPage}/></>:intake?<div className="mc-grid"><div className="mc-blank">{status==='OPEN'?<><strong>暂无待办理的抽卡申请</strong><br/>选择「全部状态」可查历史申请，已建单的业务可在「正式订单」中办理。</>:'当前状态暂无申请。'}</div></div>:<p>当前状态暂无申请。</p>}</>}
  </section>;
 }
 

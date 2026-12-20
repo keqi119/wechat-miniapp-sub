@@ -126,6 +126,9 @@ test('主驾直订 • 同车同价同单，独立授权，原单补件，拒绝
  const no={...command(again.revision),decision:'REJECTED',reason:'合成验收拒绝'};
  const rejected=await h.post(admin+'/review',no);
  assert.equal(rejected.phase,'REJECTED');
+ assert.equal((await h.get(ops+'?queue=open&q='+first.number)).total,0);
+ const ended=await h.get(ops+'?queue=closed&q='+first.number);
+ assert.equal(ended.total,1);assert.equal(ended.items[0].phase,'REJECTED');
  assert.deepEqual(rejected,await h.post(admin+'/review',no));
  assert.equal((await car()).holdId,null);
  assert.equal((await h.get(mine,c)).reason,no.reason);

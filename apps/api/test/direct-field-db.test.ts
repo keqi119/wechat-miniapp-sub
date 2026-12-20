@@ -12,13 +12,26 @@ test('直订 • 两笔已核清自动建唯一交车任务，指派、Handover 
  const stamp=(d:Date)=>d.toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
  assert.ok(find('TRANSACTION','contract').includes(id));
  assert.ok(find('TRANSACTION','price').includes('首期合计'));
- assert.ok(find('TRANSACTION','identity').includes('保险凭证-M'));
- assert.ok(find('TRANSACTION','explanation').includes('合成说明记录-M'));
+ assert.ok(find('TRANSACTION','identity').includes('保单 '));
+ assert.ok(find('TRANSACTION','explanation').includes('下单须知第'));
  assert.ok(find('SEGMENT','contract').includes(id));
  assert.ok(find('SEGMENT','booking').includes('下单时点'));
  assert.ok(find('SEGMENT','booking').includes('期望起租日'));
  assert.ok(find('SEGMENT','booking').includes('审核通过'));
  const check=await h.db.handover.findFirstOrThrow({where:{orderId:id,type:'DELIVERY',status:'COMPLETED'}});
+ const {insurance}=check.onlineRecordSnapshot;
+ assert.equal(check.onlineConfirmation.insuranceHash,insurance.hash);
+ assert.equal(check.onlineConfirmation.insuranceReceived,true);
+ assert.ok(check.onlineConfirmation.insuranceFiles.length);
+ assert.equal(check.onlineConfirmation.confirmedAt,check.confirmedAt.toISOString());
+ assert.equal(insurance.actualAt,actualAt.toISOString());
+ const ref=insurance.policies[0].files[0],read='/customer/luxury/maincar-orders/'+id+'/handovers/'+check.id+'/insurance/'+ref.key+'?manifestHash='+check.manifestHash;
+ assert.equal((await h.raw(read,undefined,c)).status,200,'完成后仍可查看本人确认的本车电子件');
+ const {verifiedPolicyBytes}=await import('../src/insurance/delivery-coverage');
+ const archived=await h.db.storedFile.findUniqueOrThrow({where:{id:ref.id}});
+ assert.ok(Buffer.isBuffer(await verifiedPolicyBytes(archived)));
+ assert.equal(await verifiedPolicyBytes({...archived,sha256:'e'.repeat(64)}),false);
+ assert.equal(await verifiedPolicyBytes({...archived,mimeType:archived.mimeType==='image/png'?'application/pdf':'image/png'}),false);
  assert.ok(+check.confirmedAt>+actualAt&&+check.completedAt>+check.confirmedAt);
  const times=find('SEGMENT','handover');
  for(const [label,when] of [['实际交付',actualAt],['客户微信确认',check.confirmedAt],['运营确认起租',check.completedAt]] as const)

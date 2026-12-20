@@ -100,6 +100,23 @@ export async function orderOperator(tx:any,actor:StaffActor,write:boolean){
  ensure(['ADMIN','OPERATIONS'].includes(current.role),403,'FORBIDDEN','请由有主驾订单权限的运营人员办理');
 }
 
+// Privacy access is read-only and independent of stock, expiry and settlement.
+const privacyQuery=z.object({page:z.coerce.number().int().min(1).max(50000).default(1)}).strict();
+export async function listCreditAuthorizations(tx:any,scope:CustomerBusinessScope,raw:unknown){
+ requireBusinessKind(scope,'LUXURY_MAINCAR');
+ const {page}=privacyQuery.parse(raw),pageSize=15,now=new Date();
+ const where={customerId:scope.customerId,originAppId:scope.appId};
+ const rows=await tx.mainCarCheckout.findMany({where,orderBy:[{createdAt:'desc'},{id:'desc'}],skip:(page-1)*pageSize,take:pageSize,
+  select:{id:true,revision:true,credit:true,createdAt:true,phase:true,expiresAt:true,vehicleSnapshot:true}});
+ const items=rows.map((row:any)=>{
+  const {decision,at,acceptedAt,documentId,version}=row.credit;
+  return {id:row.id,revision:row.revision,createdAt:row.createdAt,model:row.vehicleSnapshot.model,
+   creditDecision:decision,credit:{documentId,version},acceptedAt:decision==='ACCEPT'?at:acceptedAt??null,
+   withdrawnAt:decision==='WITHDRAW'?at:null,canAuthorize:decision!=='ACCEPT'&&pending.includes(row.phase)&&row.expiresAt>now};
+ });
+ return {page,pageSize,items,total:await tx.mainCarCheckout.count({where})};
+}
+
 // An independent, revocable credit consent. No decision can extend the hold,
 // replace the selected vehicle or rewrite the locked deposit.
 const creditChange=commandInput.extend({credit:placeInput.shape.credit.extend({
@@ -109,20 +126,30 @@ export async function updateCredit(tx:any,scope:CustomerBusinessScope,id:string,
  const input=creditChange.parse(raw);
  const row=await lockCheckout(tx,id,scope.customerId,scope.appId);
  return archiveCommand(tx,{id:scope.customerId,role:'CUSTOMER'},'maincar-order:'+id,'CREDIT',input,async()=>{
-  currentOrder(row,input.revision);
   const now=new Date();
-  ensure(row.expiresAt>now,409,'CHECKOUT_EXPIRED','订单预留已过期');
   const next=input.credit;
+  ensure(row.revision===input.revision,409,'REVISION_CONFLICT','当前授权或订单已更新，请重新核对');
   let digest=row.credit.hash;
   if(next.decision==='WITHDRAW'){
    ensure(row.credit.decision==='ACCEPT'&&row.credit.documentId===next.documentId&&row.credit.version===next.version,
     409,'CONSENT_VERSION','原授权已变化，请重新核对');
+   if(row.applicationId){
+    // Stop further verification against this consent. Issued terms, billing,
+    // prior verification and the signed risk snapshot are immutable.
+    const change=await tx.creditConsent.updateMany({where:{applicationId:row.applicationId,customerId:scope.customerId,
+     documentId:next.documentId,version:next.version,status:'ACCEPTED',idempotencyKey:hash(['maincar-direct',row.id,'consent'])},
+     data:{status:'WITHDRAWN',withdrawnAt:now,withdrawalKey:input.idempotencyKey}});
+    ensure(change.count===1,409,'CONSENT_VERSION','原核验授权已变化，请刷新后核对本单');
+   }
   }else{
+   currentOrder(row,input.revision);
+   ensure(row.expiresAt>now,409,'CHECKOUT_EXPIRED','订单预留已过期');
+   ensure(row.credit.decision!=='ACCEPT',409,'CONSENT_VERSION','本单已授权。如需变更，请先撤回原授权');
    const {credit}=await orderDocuments(tx);
    ensure(credit?.id===next.documentId&&credit.version===next.version,409,'CONSENT_VERSION','核验说明有更新，请重新阅读');
    digest=hash(credit.content);
   }
-  const credit={...next,at:now.toISOString(),hash:digest};
+  const credit={...next,at:now.toISOString(),hash:digest,...(next.decision==='WITHDRAW'?{acceptedAt:row.credit.at}:{})};
   const updated=await tx.mainCarCheckout.update({where:{id,revision:row.revision},data:{credit,revision:{increment:1}}});
   await audit(tx,scope.customerId,'CREDIT_'+next.decision,'maincar-orders',id,{from:row.credit,to:credit},'CUSTOMER');
   return orderIdentity(updated);

@@ -11,7 +11,7 @@ import {lockCheckout,expireOne,pending} from './reservations';
 import {MainCarJobBatch,type JobCursors} from './job-batch';
 import {withdrawDirect} from './signing-expiry';
 import {requireCurrentStaff} from '../auth/staff-session';
-import {requireMainCarTransactions} from '../luxury-maincar/readiness';
+import {requireOrderSigning,reviewGrant,signingReviewScope} from './signing-review';
 
 type Signing=Pick<ElectronicDocumentService,'start'|'prepare'>;
 const runStates=['PENDING','RETRY','RUNNING'];
@@ -27,6 +27,7 @@ async function startSignature(db:Db,signing:Signing,reference:{id:string;checkou
     data:{phase:'BLOCKED',leaseKey:null,lastError:'MAINCAR_SIGNING_EXPIRED'}});
    return;
   }
+  if(process.env.LUXURY_MAINCAR_TRANSACTIONS_ENABLED!=='true'&&!reviewGrant(row,row.reviewedBy,now))return;
   const claimed=await tx.mainCarOrderJob.updateMany({where:{id,phase:{in:runStates},runAfter:{lte:now}},
    data:{leaseKey,attempts:{increment:1},phase:'RUNNING',runAfter:new Date(+now+leaseMs)}});
   if(!claimed.count)return;
@@ -35,8 +36,10 @@ async function startSignature(db:Db,signing:Signing,reference:{id:string;checkou
  if(!claim)return;
  let error:string|null=null;
  try{
-  requireMainCarTransactions();
-  await db.serial(async tx=>{
+  const checkLease=()=>db.serial(async tx=>{
+   const row=await lockCheckout(tx,checkoutId);
+   ensure(row.phase==='APPROVED'&&row.orderId===checkoutId&&row.reviewedBy===claim.reviewer&&row.expiresAt>new Date(),409,'MAINCAR_SIGNING_EXPIRED','签约预留或审核人已变化');
+   requireOrderSigning(row,claim.reviewer);
    const actor=await tx.adminUser.findUniqueOrThrow({where:{id:claim.reviewer}});
    await requireCurrentStaff(tx,actor,'orders',true);
    await requireCurrentStaff(tx,actor,'electronic-documents',true);
@@ -44,6 +47,7 @@ async function startSignature(db:Db,signing:Signing,reference:{id:string;checkou
    const order=await tx.order.findUniqueOrThrow({where:{id:checkoutId}});
    ensure(order.businessKind==='LUXURY_MAINCAR'&&order.status==='AWAITING_SIGNATURE',409,'ORDER_STATE','签约状态已变化');
   });
+  await checkLease();
   const actor={kind:'ADMIN' as const,id:claim.reviewer};
   const task=await signing.prepare(actor,{kind:'SUBSCRIPTION',resourceId:checkoutId,revision:0,idempotencyKey:hash([id,'prepare'])});
   const pending=await db.electronicSigningTask.findUniqueOrThrow({where:{id:task.id}});
@@ -51,6 +55,7 @@ async function startSignature(db:Db,signing:Signing,reference:{id:string;checkou
   if(pending.uploadStatus!=='UPLOADED'&&pending.status!=='ARCHIVED'){
    const leased=await db.mainCarOrderJob.findFirst({where:{id,phase:'RUNNING',leaseKey,runAfter:{gt:new Date()}}});
    ensure(leased,409,'SIGNATURE_LEASE','发起签约任务已交由其他工作进程处理');
+   await checkLease();
    await signing.start(actor,task.id,{revision:pending.revision,idempotencyKey:hash([id,'start',pending.revision])});
   }
   const after=await db.electronicSigningTask.findUniqueOrThrow({where:{id:task.id}});
@@ -84,9 +89,11 @@ export async function runMainCarJobs(db:Db,signing?:Signing,opts:{only?:string;a
   const current=await lockCheckout(tx,row.id);
   if(current.phase==='APPROVED')await withdrawDirect(tx,current,now);
  }));
- if(signing&&process.env.LUXURY_MAINCAR_TRANSACTIONS_ENABLED==='true'){
+ const enabled=process.env.LUXURY_MAINCAR_TRANSACTIONS_ENABLED==='true';
+ const target=enabled?opts.only:signingReviewScope(now)?.checkoutId;
+ if(signing&&(enabled||target&&(!opts.only||opts.only===target))){
   await batch.run<{id:string;checkoutId:string}>('signature',8,page=>db.mainCarOrderJob.findMany({
-   where:{...(opts.only?{checkoutId:opts.only}:{}),phase:{in:runStates},action:'START_SIGNATURE',runAfter:{lte:now}},
+   where:{...(target?{checkoutId:target}:{}),phase:{in:runStates},action:'START_SIGNATURE',runAfter:{lte:now}},
    orderBy:[{runAfter:'asc'},{id:'asc'}],select:{id:true,checkoutId:true},...page
   }),item=>startSignature(db,signing,item));
  }

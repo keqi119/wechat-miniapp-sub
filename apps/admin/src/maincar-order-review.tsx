@@ -6,7 +6,7 @@ import {qualificationValidityLabel} from './qualification-validity';
 import {bands,fields,initialReview,needsDocuments,reviewProblems,reviewPayload,root,type DirectOrder,type Review,type Decision} from './maincar-order-model.ts';
 
 export type Execute=(title:string,description:string,command:(key:string)=>{path:string;body:object})=>Promise<void>;
-const policyTypes:Record<string,string>={COMPULSORY:'交强险',COMMERCIAL:'商业险',COMMERCIAL_AUTO:'商业险',TRAFFIC_COMPULSORY:'交强险'};
+const policyTypes:Record<string,string>={COMPULSORY_TRAFFIC:'交强险',COMPULSORY:'交强险',COMMERCIAL:'商业险',COMMERCIAL_AUTO:'商业险',TRAFFIC_COMPULSORY:'交强险'};
 function Validity({doc,title,value,change}:{doc:'identity'|'drivingLicense';title:string;value:Review;change:(change:Partial<Review>)=>void}){
  const mode=`${doc}Validity` as const,expires=`${doc}ExpiresAt` as const;
  return <label>{title}有效期至<span className="mc-valid">
@@ -20,17 +20,19 @@ export function MainCarReview({row,busy,write,execute}:{row:DirectOrder;busy:boo
  const [form,set]=useState(()=>initialReview(row));
  const change=(patch:Partial<Review>)=>set(old=>({...old,...patch}));
  const needs=needsDocuments(c),problems=reviewProblems(row),waiting=row.phase==='NEEDS_INFO';
+ const limited=c.signingReview&&!c.transactions;
  const decide=(decision:Decision)=>{
   const approve=decision==='APPROVED';
   const label=approve?'审核通过并发起签约':decision==='REJECTED'?'拒绝订单':'退回补充资料';
-  const summary=approve?'将按本单已选车辆、价格和披露材料自动发起正式签约。请确认资料均已核对。':
+  const summary=approve?(limited?'订单 '+row.number+' 将向签署方发出真实签约请求。仅限本单，收付款仍未开放。请确认资料均已核对。':'将按本单已选车辆、价格和保单记录自动发起正式签约。请确认资料均已核对。'):
    (decision==='REJECTED'?'将结束订单并释放车辆预留。':'客户可在原单补充资料，预留截止时间不变。')+'\n客户将看到「'+form.reason.trim()+'」';
   return execute(label,summary,key=>({path:root+'/'+row.id+'/review',body:reviewPayload(row,decision,form,key)}));
  };
- function ack(field:'identityChecked'|'drivingQualificationChecked'|'insuranceChecked'|'customerPresented',label:string){
+ function ack(field:'identityChecked'|'drivingQualificationChecked'|'customerPresented',label:string){
   return <label className="mc-check"><input type="checkbox" checked={form[field]} onChange={e=>change({[field]:e.target.checked})}/>{label}</label>;
  }
  return <>
+  {limited&&<div role="alert" className="mc-alert"><strong>仅本单可发起真实签约</strong>　审核通过将通知签署方。平台交易与收付款仍未开放。</div>}
   {problems.length>0&&<div role="status" className="mc-alert"><strong>签约前待处理</strong><ul>{problems.map(p=><li key={p}>{p}</li>)}</ul></div>}
   <div className="mc-columns">
    <section className="mc-box">
@@ -53,7 +55,7 @@ export function MainCarReview({row,busy,write,execute}:{row:DirectOrder;busy:boo
        {ack('customerPresented','已当面核对客户本人主动出示的页面')}
        <p className="mc-text">仅记录档位，不留分数或截图。核验结果不改变本单保证金。</p>
        {['LT650','UNVERIFIABLE'].includes(form.band)&&<div className="mc-alert">需进一步人工复核，暂不能发起签约。</div>}
-     </>:<p className="mc-text">客户可在微信「主驾订单」内查看并自主选择。请勿代替客户授权。</p>}
+     </>:<p className="mc-text">请联系客户安排人工处理。未授权前不可核验信用或代为同意。</p>}
     </fieldset>
    </section>
    <section className="mc-box">
@@ -65,13 +67,10 @@ export function MainCarReview({row,busy,write,execute}:{row:DirectOrder;busy:boo
     {c.insurance.startsAt&&<div className="mc-text">首月核验　{coverageRange(c.insurance)}</div>}
     {!c.insurance.covered&&<a href={resourceHref('vehicles',row.vehicle.id,'insurance')}>核对保单与披露附件</a>}
     {c.insurance.policies.map(policy=><div key={policy.id} className="mc-policy">
-     <strong>{policyTypes[policy.policyType]||'车辆保险'} · {policy.insurerSnapshot}</strong>　{policy.policyNumberSnapshot}
+     <strong>{policy.kinds?.join('、')||policyTypes[policy.policyType]||'车辆保险'} · {policy.insurerSnapshot}</strong>　{policy.policyNumberSnapshot}　{policy.version&&<>第 {policy.version} 版</>} {policy.fileCount&&<>· 本车附件 {policy.fileCount} 份</>}
      <div>{beijingSecond(policy.startAt)} 至 {beijingSecond(policy.endAt)}（北京时，截止时刻不含）</div>
     </div>)}
-    <fieldset disabled={busy||!write||waiting}>
-     {fields.slice(3).map(([k,label])=><label key={k}>{label}<input maxLength={500} value={form[k]} onChange={e=>change({[k]:e.target.value})}/></label>)}
-     {ack('insuranceChecked','已核对被保车辆、保障期限、保险责任和告知记录')}
-    </fieldset>
+    <p className="mc-text">签前保险信息从本车保单自动带入。交车时按实车和交付时点重新核验，由客户在电子交接单中查看保单并确认接收。</p>
    </section>
   </div>
   {write&&!waiting&&<section className="mc-box">
@@ -81,7 +80,7 @@ export function MainCarReview({row,busy,write,execute}:{row:DirectOrder;busy:boo
      <label>约定交付安排<input maxLength={1000} value={form.handoverArrangement} onChange={e=>change({handoverArrangement:e.target.value})} placeholder="与客户核实的交车时间、地点及方式"/></label>
     </fieldset>
     <fieldset className="mc-trio" disabled={busy}>
-      {fields.slice(0,3).map(([k,label])=><label key={k}>{label}<input maxLength={500} value={form[k]} onChange={e=>change({[k]:e.target.value})}/></label>)}
+      {fields.map(([k,label])=><label key={k}>{label}<input maxLength={500} value={form[k]} onChange={e=>change({[k]:e.target.value})}/></label>)}
     </fieldset>
   </section>}
   {write&&<section className="mc-box mc-decision">

@@ -16,23 +16,23 @@ import {commandInput} from '../luxury-maincar/types';
 import {r4OrderTerms} from '../luxury-maincar/r4-terms';
 import {luxuryApplicationType} from '../luxury-maincar/application-notices';
 import {confirmMainCarVehicle} from '../luxury-maincar/applications';
-import {requireMainCarTransactions} from '../luxury-maincar/readiness';
+import {requireOrderSigning,requireSigningConsent} from './signing-review';
 import {availableModelChoices} from '../luxury-maincar/matched-allocation';
 import {requireMainCarStockPlan} from '../luxury-maincar/holds';
 import {archiveCommand} from '../offline-documents/command';
 import {orderIdentity} from './views';
 import {sharingFacts} from './vehicles';
-import {reviewChecks} from './checks';
+import {reviewChecks,reviewFacts} from './checks';
 import {lockCheckout,currentOrder,releasePending} from './reservations';
 
 const required=z.string().trim().min(1).max(1000);
 const approveInput=commandInput.extend({
- decision:z.literal('APPROVED'),identityChecked:z.literal(true),drivingQualificationChecked:z.literal(true),insuranceChecked:z.literal(true),
+ decision:z.literal('APPROVED'),confirmSigningReview:z.literal(true).optional(),identityChecked:z.literal(true),drivingQualificationChecked:z.literal(true),insuranceHash:z.string().regex(/^[a-f0-9]{64}$/),
  customerPresented:z.literal(true),band:z.enum(['GE750','B700_749','B650_699','LT650','UNVERIFIABLE']),
  profileHash:z.string().regex(/^[a-f0-9]{64}$/),qualificationRevision:z.number().int().nonnegative(),
  qualification:z.object({identityFileIds:z.array(required).length(2),drivingLicenseFileIds:z.array(required).length(1),
   identityLongTerm:z.boolean(),drivingLicenseLongTerm:z.boolean(),identityExpiresAt:z.string().nullable().optional(),drivingLicenseExpiresAt:z.string().nullable().optional()}).strict().optional(),
- customerAddress:required,handoverArrangement:required,disclosures:r4OrderTerms,
+ customerAddress:required,handoverArrangement:required,disclosures:r4OrderTerms.pick({platformContact:true,collectionChannel:true,refundPayer:true}).strict(),
 }).strict();
 type Approval=z.infer<typeof approveInput>;
 type Tx=Prisma.TransactionClient;
@@ -94,16 +94,18 @@ export async function approveOrder(tx:Tx,actor:StaffActor,id:string,raw:unknown,
   const now=new Date();
   currentOrder(row,input.revision,['PENDING_REVIEW']);
   ensure(row.expiresAt>now,409,'CHECKOUT_EXPIRED','审核预留已到期');
-  requireMainCarTransactions();
+  const signingReviewHash=requireOrderSigning(row,actor.id,now);
+  requireSigningConsent(signingReviewHash,input.confirmSigningReview);
   const {customerId,originAppId:appId,vehicleId}=row;
   await tx.$queryRaw`SELECT id FROM "Customer" WHERE id=${customerId} FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id=${vehicleId} FOR UPDATE`;
-  const checks=await reviewChecks(tx,row,now);
+  const {checks,proofForSigning}=await reviewFacts(tx,row,now);
   ensure(checks.noticeValid,409,'CONSENT_VERSION','下单须知已变更，请由客户重新核对');
   ensure(checks.credit.authorized,409,'CREDIT_CONSENT_REQUIRED','须先取得本单客户单独同意的有效信用核验授权');
   await requireCurrentConsents(tx,customerId,['terms','privacy',luxuryApplicationType]);
   ensure(checks.realName,409,'CUSTOMER_IDENTITY_REQUIRED','请客户完成实名认证');
-  ensure(checks.insurance.covered,409,'MAINCAR_ORDER_INSURANCE',checks.insurance.issues.map(i=>i.message).join('。')||'首月保险与披露证据未核实');
+  ensure(proofForSigning&&checks.insurance.covered,409,'MAINCAR_ORDER_INSURANCE',checks.insurance.issues.map(i=>i.message).join('。')||'首月保险与披露证据未核实');
+  ensure(proofForSigning.disclosure.hash===input.insuranceHash,409,'MAINCAR_DISCLOSURE_CHANGED','实车或保单电子件已变化，请刷新后重新核对');
   ensure(checks.stock.available,409,'VEHICLE_UNAVAILABLE',checks.stock.issues.join('。'));
   const sharing=await sharingFacts(tx,vehicleId,row.offerSnapshot,row.requestedStartDate);
   ensure(sharing.lessorHash===row.ownerSharing.lessorHash&&sharing.noticeHash===row.ownerSharing.noticeHash,409,'OWNER_LESSOR_CHANGED','出租方授权或告知已变化，请由客户重新确认');
@@ -121,7 +123,7 @@ export async function approveOrder(tx:Tx,actor:StaffActor,id:string,raw:unknown,
   const {depositKind,...values}=defaults.values;
   const candidate=await ApplicationsController.createFinalPlan(tx,actor,applicationId,{...values,
    idempotencyKey:tag(id,'plan'),revision:app.revision,creditVerificationId:verification.id,startDate:row.requestedStartDate,
-   commercialTerms:{...values.commercialTerms,customerAddress:input.customerAddress,handoverArrangement:input.handoverArrangement,mainCarR4:input.disclosures}});
+   commercialTerms:{...values.commercialTerms,customerAddress:input.customerAddress,handoverArrangement:input.handoverArrangement,mainCarR4:{...input.disclosures,...proofForSigning.terms}}});
   const plan=candidate.finalPlan;
   ensure(plan,409,'MAINCAR_ORDER_CHANGED','未能生成签约方案');
   await new RiskReviewService().assess(tx,actor,applicationId,{idempotencyKey:tag(id,'risk'),revision:candidate.revision,
@@ -131,7 +133,7 @@ export async function approveOrder(tx:Tx,actor:StaffActor,id:string,raw:unknown,
    {revision:candidate.revision,commercialHash:plan.commercialHash,ownerSharing:row.ownerSharing},
    {id,reviewer:actor.id,acceptedAt:row.ownerSharing.acceptedAt});
   ensure(order.id===id,409,'MAINCAR_ORDER_CHANGED','审核订单编号不一致');
-  const snapshot={inputHash:canonicalHash(input),qualificationId,verificationId:verification.id,policyIds:checks.insurance.policies.map((p:any)=>p.id),
+  const snapshot={...(signingReviewHash?{signingReviewHash}:{}),inputHash:canonicalHash(input),insuranceDisclosure:proofForSigning.disclosure,qualificationId,verificationId:verification.id,policyIds:checks.insurance.policies.map((p:any)=>p.id),
    commercialHash:plan.commercialHash,documentRelease:row.offerSnapshot.documentRelease};
   const result=await tx.mainCarCheckout.update({where:{id,revision:row.revision},data:{orderId:id,applicationId,
    phase:'APPROVED',reviewSnapshot:snapshot,reviewedBy:actor.id,reviewedAt:now,revision:{increment:1},expiresAt:new Date(+now+row.signingHours*3600000)}});

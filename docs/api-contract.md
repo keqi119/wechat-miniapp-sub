@@ -1619,3 +1619,18 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - 结算执行后，已实交起租的详情可返回 `refundProgress`。其中 `orderId` 须与本单一致，`kind` 沿用结算原因。金额均为整数分。订阅费 `rent` 和保证金 `deposit` 各含应退 `dueFen` 与核实已退 `refundedFen`。保证金冲抵 `depositAppliedFen` 单列。待退合计 `remainingFen` 等于两项应退之和减去两项已退之和。原订单 `fees.totalFen` 始终是首期费用合计。
 - `state` 为 `PENDING` 待核实、`PARTIAL` 部分已退、`REFUNDED` 均已退或 `NO_REFUND` 本次无退款。仅本次结算对应的有效原收款及核实成功、未重复的退款回执计入已退。全部退款核实后仍等独立的财务结清核对，订单状态以原单为准。
 - 凭据冲突时只给 `{orderId, state: "REVIEW"}`，不返回金额。缺少该字段时不推算退款。列表不展示退款分项，接口不新增收款、退款渠道或内部凭据标识。历史签约及其他产品线保持原约定。
+
+## 1.7.12 订单分线、主驾信用授权与保单交接
+
+### 运营端列表与历史记录
+
+- `GET /admin/applications` 与 `GET /admin/orders` 可传 `line=ev|maincar|draw|legacy|unclassified`，分别对应电车、主驾、抽卡、历史豪车、归属待核实。按各记录的 `businessKind` 在搜索、计数、分页前筛选。未传时兼容既有查询。车辆动力、名称、当前产品及客户端来源均不能推断存量归属。旧申请详情返回 `businessKind`。
+- 电车申请默认 `line=ev&queue=open`，限未建单且为 `SUBMITTED/IN_REVIEW/NEEDS_INFO/AWAITING_CONFIRMATION` 的申请。抽卡申请用 `GET /admin/luxury/blind-box/requests?queue=open`，范围为 `SUBMITTED/IN_REVIEW/NEEDS_INFO/QUOTED`。两者查询全部时省略队列条件，查询特定状态时单传 `status`，不可与 `queue` 同传。
+- 主驾直订 `GET /admin/luxury/maincar-orders` 支持 `queue=open|closed`，分别查询尚未建单的待审核及待补件、尚未建单的已结束申请。保留原有不传队列的查询和按单号查询。审核成功后以同一编号进入正式订单，正式订单以实际建单记录为准。旧版申请与报价仍按原流程查询，客户接口不新增运营队列参数。各入口沿用原角色和授权。
+
+### 主驾直订
+
+- 下单的人工信用核验选择独立提交。选中为 `ACCEPT`，未选中为 `DECLINE`，不改变锁定价格与保证金。独立授权页 `GET /customer/luxury/maincar-orders/credit-authorizations?page=1` 每页 15 条，仅返回本客户、本小程序的订单标识、车型和授权摘要。原 `POST /customer/luxury/maincar-orders/:id/credit` 接受对应原授权的 `WITHDRAW`，须匹配单号、客户、小程序、修订号、原文书和版本。到期或审核通过后仍可撤回，撤回不重开预留，不追溯修改签约、账务及历史核验。新增授权仍须在有效的待办期内按当前文书确认。
+- 审核通过 `POST /admin/luxury/maincar-orders/:id/review` 须回传本次只读保单核对的 `insuranceHash`。由服务端生成合同中的真实保单引用及签前说明，复核实车、首月连续保障和单车披露附件。保单变化返回冲突并要求刷新。审核不接受运营人员代替客户确认收件。仅当服务端已限定单笔真实签约核验时另须 `confirmSigningReview=true`，匹配审核人、指定订单、锁定方案及原时限，仍须通过权限和签约条件。该能力默认关闭，不开放支付。
+- 新版直订交付单在电子交接记录中冻结所交实车和实际交付时点对应的 `insurance`。客户通过 `GET /customer/luxury/maincar-orders/:orderId/handovers/:handoverId/insurance/:key?manifestHash=...` 逐份读取本单车辆电子件。校验归属、交接版本、保单版本、文件摘要，响应不缓存，不公开内部文件路径。
+- `POST /customer/handovers/:id/confirm` 对含新保单清单的交付要求全部电子件读取记录、`insuranceHash` 和显式 `insuranceReceived=true`。异议不记录接收。客户确认和实际起租均复核版本。保单变化时由指派人员按任务通过 `POST /admin/field-tasks/:id/refresh-insurance` 重新核对出单，保留旧凭据，客户须重新查看并确认。交付事实和时间不变。旧签约快照、其他产品线及无此清单的既有交接沿用原流程。

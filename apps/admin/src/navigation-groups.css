@@ -35,3 +35,17 @@
 .page-function-tabs > a:hover { color: #1677ff; }
 .page-function-tabs > a[aria-current="page"] { border-bottom-color: #1677ff; color: #1677ff; }
 .page-function-tabs > a:focus-visible { outline: 2px solid #1677ff; outline-offset: -3px; border-radius: 2px; }
+
+.page-function-tabs > .order-line-archive {
+  flex: none;
+  align-self: center;
+  margin: 0 8px 0 auto;
+  width: 132px;
+  height: 30px;
+  color: #516685;
+  border: 1px solid #dce5f2;
+  background-color: #fff;
+  border-radius: 5px;
+  font-size: 12px;
+  padding: 0 6px;
+}

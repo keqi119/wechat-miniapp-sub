@@ -28,6 +28,7 @@
 .mc-board fieldset {padding:0;border:0;margin:0;min-width:0}
 .mc-board fieldset label,.mc-board .mc-decision label,.mc-board .mc-pair label,.mc-board .mc-trio label {font-size:13px;margin:8px 0;display:flex;flex-direction:column;gap:5px;min-width:0;text-align:left;color:#374e6a}
 .mc-board input:not([type=checkbox]),.mc-board select {display:block;box-sizing:border-box;width:100%;min-width:0;height:34px;padding:5px 9px;background:white;border:1px solid #d4dce6;border-radius:5px;font-size:14px;color:#192d48}
+.mc-board .mc-search select {width:min(226px,100%)}
 .mc-board .mc-search input:not([type=checkbox]) {width:min(320px,90vw)}
 .mc-board input[type=checkbox] {width:16px;height:16px;margin:0;vertical-align:middle;accent-color:#1677ff}
 .mc-board input:focus,.mc-board select:focus {outline:2px solid #a8cdff;outline-offset:1px}
@@ -59,5 +60,5 @@
 }
 @media(max-width:650px){
  .mc-pair,.mc-summary,.mc-trio {grid-template-columns:1fr}
- .mc-board .mc-search input:not([type=checkbox]) {width:100%}
+ .mc-board .mc-search select,.mc-board .mc-search input:not([type=checkbox]) {width:100%}
 }

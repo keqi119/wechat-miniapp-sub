@@ -1,0 +1,35 @@
+<view class="folio privacy">
+  <view class="title">人工信用核验</view>
+  <block wx:if="{{login}}">
+    <view class="muted">登录后可查看和管理您的授权。</view>
+    <button class="solid" bindtap="profile">登录</button>
+  </block>
+  <block wx:else>
+    <view class="muted">每笔主驾订单单独授权。撤回后停止该授权下的新核验，保证金及原订单预留时间不变。需要人工处理时请联系运营。</view>
+    <button class="document" bindtap="read" disabled="{{busy || loading}}">{{readTitle || '阅读人工信用核验说明'}}　›</button>
+    <view wx:if="{{feedback}}" class="message" role="status">{{feedback}}</view>
+    <view wx:if="{{loading}}" class="muted">正在读取授权记录…</view>
+    <block wx:elif="{{error}}">
+      <view class="muted">{{error}}</view>
+      <button class="outline" bindtap="reload">重新读取</button>
+    </block>
+    <view wx:elif="{{!items.length}}" class="empty muted">暂无授权记录</view>
+    <view wx:for="{{items}}" wx:key="id" class="chapter">
+      <view class="heading"><text>{{item.model}}</text><text class="state">{{item.state}}</text></view>
+      <view class="muted">主驾订单　{{item.id}}</view>
+      <view class="muted">下单于 {{item.date}} · 核验说明第 {{item.credit.version}} 版</view>
+      <view wx:if="{{item.accepted}}" class="muted">授权时间　{{item.accepted}}</view>
+      <view wx:if="{{item.withdrawn}}" class="muted">撤回时间　{{item.withdrawn}}</view>
+      <button wx:if="{{item.creditDecision==='ACCEPT'}}" class="outline" bindtap="change" data-id="{{item.id}}" disabled="{{busy}}">撤回授权</button>
+      <block wx:elif="{{item.canAuthorize}}">
+        <view class="muted" wx:if="{{!readTitle}}">如需授权，请先阅读上方核验说明。</view>
+        <button class="outline" bindtap="change" data-id="{{item.id}}" disabled="{{busy || !readTitle}}">单独授权本单</button>
+      </block>
+    </view>
+    <view class="pager" wx:if="{{page>1 || more}}">
+      <button bindtap="previous" disabled="{{busy || loading || page===1}}">上一页</button>
+      <text>第 {{page}} 页</text>
+      <button bindtap="next" disabled="{{busy || loading || !more}}">下一页</button>
+    </view>
+  </block>
+</view>

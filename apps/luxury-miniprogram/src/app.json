@@ -40,7 +40,7 @@
     {
       "root": "pages/direct",
       "name": "mainOrders",
-      "pages": ["confirm/index", "order/index"]
+      "pages": ["confirm/index", "order/index", "privacy/index"]
     },
     {
       "root": "pages/record",
