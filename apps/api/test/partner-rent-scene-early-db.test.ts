@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runScenarioJourney} from './luxury-scenario-fulfillment-fixture';
 
-test('R4 early collection holds until signed reduction is executed, then only shares the repriced component',{skip:process.env.NODE_ENV!=='test'},async t=>{
+for(const customerFirst of [true,false])test(customerFirst?'R4 early collection holds until signed reduction is executed, then only shares the repriced component':
+ 'R4 finance can review first but cannot execute before customer confirmation',{skip:process.env.NODE_ENV!=='test'},async t=>{
  await runScenarioJourney(t,'RESTORE_MAINCAR',async({h,db,order,customer,booking,scene,startAt,physical,refreshTestIdentity})=>{
   const row=await db.partnerAgreementVehicle.findUniqueOrThrow({where:{vehicleId:scene.vehicleId}});
   const ref={agreementVersionId:row.agreementVersionId,vehicleId:scene.vehicleId,assignmentId:scene.id};
@@ -15,21 +16,58 @@ test('R4 early collection holds until signed reduction is executed, then only sh
   const proof=await h.proof(customer,'evidence',true);
   const maker=await h.staff('FINANCE','结算经办'),finance=await h.staff('FINANCE','独立复核');
   const body=(s:any)=>({revision:s.revision,sourceHash:s.sourceHash,idempotencyKey:crypto.randomUUID()});
+  // Keep the clock rollback within the identity verification interval.
+  t.mock.timers.setTime(Date.now()+1000);
+  const proposedAt=Date.now();
   const proposed=await h.post(admin+'/propose',{...body(await h.get(admin)),performedTransportFen:0,evidenceFileIds:[proof.id]},maker);
-  const confirmed=await h.post('/customer'+root+'/confirm',body(proposed.settlement),customer);
+  const record=()=>db.luxurySceneEarlyReturnSettlement.findUniqueOrThrow({where:{bookingId:booking.id}});
+  assert.equal(+(await record()).createdAt,proposedAt,'proposal must use the same service clock as subsequent confirmations');
+  t.mock.timers.setTime(proposedAt-1);
+  await h.reject('/customer'+root+'/confirm',body(proposed.settlement),customer,'SCENE_EARLY_RETURN_TIME');
+  await h.reject(admin+'/review',body(proposed.settlement),finance,'SCENE_EARLY_RETURN_TIME');
+  assert.equal((await record()).customerConfirmedAt,null);
+  assert.equal((await record()).reviewedAt,null);
+  t.mock.timers.setTime(proposedAt);
+  const confirm=(record:any)=>h.post('/customer'+root+'/confirm',body(record.settlement),customer);
+  const review=(record:any)=>h.post(admin+'/review',body(record.settlement),finance);
+  const first=await (customerFirst?confirm:review)(proposed);
+  await h.reject(admin+'/execute',body(first.settlement),maker,'SCENE_EARLY_RETURN_CONFIRMATION_REQUIRED');
   t.mock.timers.setTime(+startAt+2*86400000+120000);
-  const reviewed=await h.post(admin+'/review',body(confirmed.settlement),finance);
+  const second=await (customerFirst?review:confirm)(first);
   assert.deepEqual(await read(),{state:'REVIEW'});
-  const cmd=body(reviewed.settlement);
+  const cmd=body(second.settlement);
+  const obligations=():Promise<{id:string;sourceId:string;amount:number}[]>=>db.refundObligation.findMany({where:{orderId:order.id,sourceKind:'SEGMENT_REDUCTION'},
+   select:{id:true,sourceId:true,amount:true},orderBy:{id:'asc'}});
+  const previous=await obligations();
+  const billId=(await record()).billId;
+  const reductions=()=>db.luxurySegmentBillReduction.findMany({where:{orderId:order.id,billId},select:{id:true,amount:true,reason:true}});
+  assert.deepEqual(await reductions(),[]);
+  const lastDecisionAt=Date.now();
+  t.mock.timers.setTime(lastDecisionAt-1);
+  await h.reject(admin+'/execute',cmd,maker,'SCENE_EARLY_RETURN_TIME');
+  assert.equal((await record()).executedAt,null);
+  assert.deepEqual(await obligations(),previous);
+  assert.deepEqual(await reductions(),[]);
+  t.mock.timers.setTime(lastDecisionAt);
   const done=await h.post(admin+'/execute',cmd,maker);
   assert.deepEqual(await h.post(admin+'/execute',cmd,maker),done);
   assert.equal(done.settlement.status,'EXECUTED');
+  const settled=await record();
+  assert.equal(+settled.customerConfirmedAt!,customerFirst?proposedAt:lastDecisionAt);
+  assert.equal(+settled.reviewedAt!,customerFirst?lastDecisionAt:proposedAt);
+  assert.equal(+settled.executedAt!,lastDecisionAt);
   const result=await read();assert.equal(result.state,'READY');
   const [line]=result.lines;
   assert.equal(line.days,7);assert.equal(line.chargedDays,3);
   assert.equal(line.reductionFen,320012);assert.equal(line.totalReductionFen,320012);
   assert.equal(line.basisFen,240009);assert.equal(line.partnerFen,182407);assert.equal(line.platformFen,57602);
-  assert.equal(await db.refundObligation.count({where:{orderId:order.id,sourceKind:'SEGMENT_REDUCTION',amount:320012}}),1);
+  const applied=await reductions();
+  assert.equal(applied.length,1);
+  assert.equal(applied[0].reason,'SCENE_EARLY_RETURN');
+  assert.equal(applied[0].amount,320012);
+  const current=await obligations();
+  assert.deepEqual(current.filter(x=>x.sourceId!==applied[0].id),previous);
+  assert.deepEqual(current.filter(x=>x.sourceId===applied[0].id).map(x=>x.amount),[320012]);
   const {exerciseSceneStatement}=await import('./partner-base-statement-fixture');
   t.mock.timers.setTime(+startAt+35*86400000);await refreshTestIdentity();
   await exerciseSceneStatement(db,()=>h.get('/admin/partners/'+row.ownerId+'/scene-rent?'+new URLSearchParams(ref)));
