@@ -35,6 +35,7 @@
       </block>
       <view wx:elif="{{order.usage && !error}}" class="muted">剩余时长待核对，请查看本单用车记录。</view>
       <button wx:if="{{order.subscription}}" class="solid" bindtap="accounts" disabled="{{busy || checkingOrder || error}}">本单用车与账单</button>
+      <button wx:if="{{order.sceneAction}}" class="outline" bindtap="openScenes" disabled="{{busy || checkingOrder || error}}">{{order.sceneAction==='BOOK'?'本单场景换用':'本单换用记录'}}</button>
       <block wx:if="{{order.deliveryTime || order.start}}">
         <view wx:if="{{order.delivery && order.delivery.revision}}" class="line"><text>{{order.delivery.resumed?'本次恢复交接':'电子交接单'}}</text><text>第 {{order.delivery.revision}} 版</text></view>
         <view wx:if="{{order.start}}" class="line"><text>首次交付</text><text>{{order.start}}</text></view>

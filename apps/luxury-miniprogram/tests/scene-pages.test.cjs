@@ -126,3 +126,139 @@ test('默认档期无库存时，可以按所选日期查询本人订单的同�
  assert.equal(p.data.checkedDates.ready,true);
  await p.submit();assert.equal(posted,1);
 });
+
+function directScenes(){
+ const opts={from:'maincar',orderId:'A'};
+ const state={phase:'ACTIVE',usage:{status:'ACTIVE'},orders:[{id:'B',revision:6},{id:'A',revision:8}],
+  rows:[{id:'one',orderId:'A',startText:'2030-01-01',endText:'2030-01-04',statusText:'待签署',quote:{private:'internal'}}],
+  offers:[{id:'GT',canRequest:true},{id:'Spider',canRequest:false,blockers:[{message:'场景预约尚未开放'}]}],
+  calls:[],writes:[],pending:null};
+ const api={getContext:()=>({authenticated:true}),scenePending:()=>state.pending,resetSceneConflict:()=>{state.pending=null;},
+  getMainCarOrder:async id=>({id,number:id,orderId:id,phase:state.phase,activeSince:'2026-12-20T02:07:10Z',usage:state.usage}),
+  sceneOrders:async()=>state.orders,scenes:async id=>{state.calls.push('records '+id);return state.rows;},
+  sceneOrderOffers:async id=>{state.calls.push('offers '+id);return state.offers;},
+  sceneCommand:async(k,spec)=>{state.writes.push(spec);return {id:'two',orderId:'A'};}};
+ return {...page('scene-booking',api,opts),api,state};
+}
+const choose=id=>({currentTarget:{dataset:{id}}});
+test('同号场景 · 限定本单查记录和预约，即使只剩别单也不能自动改选',async()=>{
+ const {state,p,navigated,switchUser}=directScenes();await p.onShow();
+ assert.deepEqual(state.calls,['records A','offers A']);assert.deepEqual(Array.from(p.data.orders,v=>v.id),['A']);
+ assert.equal(p.data.records[0].quote,undefined);
+ await p.selectOrder(event('order','B'));assert.equal(p.data.order.id,'A');
+ p.details(choose('wrong'));p.details(choose('one'));assert.deepEqual(navigated,['/pages/scene-order/index?id=one&orderId=A']);
+ state.orders=[state.orders[0]];await p.reload('B');
+ assert.equal(p.data.order,null);assert.equal(p.data.orders.length,0);assert.equal(p.data.offers.length,0);
+ assert.equal(p.data.records[0].id,'one');assert.equal(state.calls.filter(k=>k.startsWith('offers')).length,1);
+ switchUser('another');p.details(choose('one'));assert.equal(navigated.length,1);assert.equal(p.data.records.length,0);
+});
+test('同号场景 · 暂停待收车、已暂停和已结清仍可核对历史，不读取其他车型或发起预约',async()=>{
+ const {state,p}=directScenes();
+ for(const phase of ['ACTIVE','PAUSED','SETTLING','COMPLETED']){
+  state.phase=phase;state.usage.requestedReturnDate='2030-01-01';
+  await p.onShow();assert.equal(p.data.order,null);assert.equal(p.data.records.length,1);
+  p.selectOffer(choose('GT'));await p.submit();assert.equal(state.writes.length,0);
+ }
+ assert.deepEqual(state.calls,Array(4).fill('records A'));
+ const xml=source('pages/scene-booking/index.wxml');
+ for(const k of ['本单换用记录','本单暂不可新增换用','更换车型'])assert.ok(xml.includes(k),k);
+});
+test('同号场景 · 别单待核对请求须保留，拒绝重放、重置、替换或从当前订单提交',async()=>{
+ const {state,p,navigated}=directScenes();
+ for(const phase of ['unknown','refresh','readback']){
+  const pending={phase,orderId:'B',commandKey:'other'};state.pending=pending;await p.onShow();
+  assert.equal(p.data.otherPending,true);
+  assert.equal(p.data.pending,null);assert.equal(p.data.order,null);
+  await p.resume();await p.submit();assert.equal(state.pending,pending);assert.equal(state.writes.length,0);
+ }
+ state.pending={orderId:'A',phase:'readback',commandKey:'same'};await p.reload();
+ state.pending={orderId:'B',phase:'readback',commandKey:'later'};await p.resume();assert.equal(state.writes.length,0);
+ state.pending={orderId:'A',phase:'readback',commandKey:'newer'};await p.resume();assert.equal(state.writes.length,0);
+ await p.reload();await p.resume();assert.equal(state.writes.length,1);
+ assert.equal(navigated.at(-1),'/pages/scene-order/index?id=two&orderId=A');
+});
+test('同号场景 · 更换车型清除原库存结论，提交仅沿用本单当前修订和勾选车型',async()=>{
+ const {state,p}=directScenes();await p.onShow();p.selectOffer(choose('GT'));
+ for(const [k,v] of [['date','2030-01-01'],['time','09:30'],['address','合成交接地址']])p.field(event(k,v));
+ p.setData({checkedDates:{ready:true}});p.changeOffer();
+ assert.equal(p.data.entry,null);assert.equal(p.data.checkedDates,null);
+ p.selectOffer(choose('Spider'));await p.submit();assert.equal(state.writes.length,0);
+ p.changeOffer();p.selectOffer(choose('GT'));
+ state.pending={orderId:'B',phase:'unknown',commandKey:'original'};await p.submit();assert.equal(state.writes.length,0);
+ state.pending=null;await p.reload();p.selectOffer(choose('GT'));
+ for(const [k,v] of [['date','2030-01-01'],['time','09:30'],['address','合成交接地址']])p.field(event(k,v));
+ await p.submit();assert.equal(state.writes.length,1);
+ assert.equal(state.writes[0].body.orderId,'A');assert.equal(state.writes[0].body.revision,8);assert.equal(state.writes[0].body.sceneOfferVersionId,'GT');
+});
+test('同号场景 · 换号后或数据来源不一致时拒绝读取他单记录或继续办理',async()=>{
+ const {p,state,navigated,api}=directScenes();
+ state.rows[0].orderId='B';await p.onShow();assert.match(p.data.error,/本单|来源|记录/);assert.ok(!p.data.records.length);
+ state.rows[0].orderId='A';api.getMainCarOrder=async()=>({id:'B',orderId:'B',phase:'ACTIVE',activeSince:'2026-12-20T02:07:10Z'});
+ await p.reload();assert.ok(p.data.error);p.details(choose('one'));assert.equal(navigated.length,0);
+ assert.equal(state.writes.length,0);
+});
+
+test('从原订单开始预约后，另单出现待核对请求，当前页面不能代为发出旧操作',async()=>{
+ const {state,p}=directScenes();
+ await p.onShow();p.selectOffer(choose('GT'));
+ for(const [k,v] of [['date','2030-01-01'],['time','09:30'],['address','测试交接地址']])p.field(event(k,v));
+ const attempt=p.submit();
+ state.pending={orderId:'B',phase:'unknown',commandKey:'earlier'};
+ await attempt;
+ assert.equal(state.writes.length,0,'不能在甲单提交时重放乙单预约');
+ assert.equal(state.pending.commandKey,'earlier');
+});
+
+test('同单换用 · 车型读取故障不隐藏已核实的预约记录，权限或登录失败不能继续显示',async()=>{
+ const {p,navigated,api}=directScenes();
+ api.sceneOrderOffers=async()=>{throw Error('网络暂不可用');};
+ await p.onShow();
+ assert.equal(p.data.error,'');assert.equal(p.data.offerFailed,true);
+ assert.equal(p.data.order,null);assert.equal(p.data.offers.length,0);
+ p.details(choose('one'));assert.equal(navigated.length,1);
+ api.sceneOrderOffers=async()=>{throw Object.assign(Error('登录过期'),{statusCode:401});};
+ await p.reload();assert.match(p.data.error,/登录过期/);p.details(choose('one'));assert.equal(navigated.length,1);
+});
+test('同单换用 · 返回原订单保留本人的时间与交接地址，清除旧库存，换号清空',async()=>{
+ const {p,state,switchUser}=directScenes();await p.onShow();
+ p.selectOffer(choose('GT'));
+ for(const [k,v] of [['date','2030-01-01'],['time','09:30'],['days','4'],['address','本次交接点']])p.field(event(k,v));
+ p.setData({checkedDates:{ready:true}});p.onHide();await p.onShow();
+ assert.equal(p.data.address,'本次交接点');assert.equal(p.data.time,'09:30');assert.equal(p.data.days,7);
+ assert.equal(p.data.checkedDates,null);
+ switchUser('next');state.rows=[];await p.onShow();
+ assert.equal(p.data.address,'');assert.equal(p.data.entry,null);assert.equal(p.data.days,3);
+});
+test('同单换用 · 本单发起后离开页面，晚到的回执不能在别的页面打开',async()=>{
+ const {state,p,api,navigated}=directScenes();let finish,start;
+ const begun=new Promise(resolve=>{start=resolve;});
+ api.sceneCommand=async()=>new Promise(resolve=>{finish=resolve;start();});
+ await p.onShow();p.selectOffer(choose('GT'));
+ for(const [k,v] of [['date','2030-01-01'],['time','09:30'],['address','测试交接地址']])p.field(event(k,v));
+ const sending=p.submit();await begun;p.onHide();
+ finish({id:'late',orderId:'A'});await sending;
+ assert.equal(navigated.length,0);assert.equal(state.writes.length,0);
+});
+
+test('同单换用 · 确认期间离开又返回时，原确认不能越过新一轮核对',async()=>{
+ const {p,state}=directScenes();await p.onShow();p.selectOffer(choose('GT'));
+ for(const [k,v] of [['date','2030-01-01'],['time','09:30'],['address','本次交接点']])p.field(event(k,v));
+ const attempt=p.submit();
+ p.onHide();const next=p.onShow();await Promise.all([attempt,next]);
+ assert.equal(state.writes.length,0);assert.equal(p.data.address,'本次交接点');
+ await p.submit();assert.equal(state.writes.length,1);
+});
+test('同单换用 · 历史行明示可以查看换用详情',()=>{
+ const xml=source('pages/scene-booking/index.wxml');
+ assert.match(xml,/<button wx:for="\{\{records\}\}"[^>]*bindtap="details">[^]*?查看详情[^]*?<\/button>/);
+});
+
+test('同单换用 · 返回后重新核对车型，晚到的上次查档期结果不能恢复旧库存',async()=>{
+ const {p,api,state}=directScenes();await p.onShow();p.selectOffer(choose('GT'));
+ for(const [k,v] of [['date','2030-01-01'],['time','09:30'],['address','本次交接点']])p.field(event(k,v));
+ let finish;
+ api.sceneOrderOffers=async(id,dates)=>dates?new Promise(resolve=>{finish=resolve;}):state.offers;
+ const result=p.checkDates();p.onHide();await p.onShow();
+ assert.equal(p.data.checkedDates,null);finish(state.offers);await result;
+ assert.equal(p.data.checkedDates,null);assert.equal(p.data.busy,false);
+});

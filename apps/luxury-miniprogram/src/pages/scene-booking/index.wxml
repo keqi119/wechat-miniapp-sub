@@ -7,7 +7,21 @@
     <button wx:if="{{authRequired}}" class="luxury-secondary" bindtap="profile">登录</button>
   </view>
   <block wx:else>
-    <view wx:if="{{pending}}" class="luxury-card">
+    <block wx:if="{{scope}}">
+      <view class="luxury-kicker" user-select="true">{{scope}}</view>
+      <view class="luxury-section">本单换用记录</view>
+      <view wx:if="{{!records.length}}" class="luxury-note">本单暂无场景换用记录。</view>
+      <button wx:for="{{records}}" wx:key="id" class="order-scene" disabled="{{busy}}" data-id="{{item.id}}" bindtap="details">
+        <view class="order-scene-head"><view><text>{{item.statusText}}</text><text wx:if="{{item.returnStatusText}}"> · 换回{{item.returnStatusText}}</text></view><text class="order-scene-link">查看详情 ›</text></view>
+        <view class="order-scene-time">{{item.startText}} 至 {{item.endText}}</view>
+      </button>
+    </block>
+    <view wx:if="{{otherPending}}" class="luxury-card">
+      <view class="luxury-card-title">另一笔订单有预约待核对</view>
+      <view class="luxury-note">请到「场景」核对原预约，再回本单办理。</view>
+      <button class="luxury-secondary" bindtap="records" disabled="{{busy}}">查看场景预约</button>
+    </view>
+    <view wx:elif="{{pending}}" class="luxury-card">
       <view class="luxury-card-title">上次操作待核对</view>
       <view wx:if="{{pending.manualReview}}" class="luxury-note">现有记录未能唯一核对办理结果，请联系平台人工核实。</view>
       <button wx:if="{{pending.phase==='refresh'}}" class="luxury-secondary" bindtap="reload">来源已变化，重新读取</button>
@@ -16,16 +30,21 @@
     </view>
     <button wx:elif="{{submitted}}" class="luxury-primary" bindtap="progress">已提交，查看预约</button>
     <button wx:elif="{{!authenticated}}" class="luxury-primary" bindtap="profile">登录查看预约条件</button>
+    <view wx:elif="{{offerFailed}}" class="luxury-card">
+      <view class="luxury-note">本单换用车型暂未核实，已有记录仍可查看。</view>
+      <button class="luxury-secondary" disabled="{{busy}}" bindtap="reload">重新核对车型</button>
+    </view>
+    <view wx:elif="{{scope && !order}}" class="luxury-note">本单暂不可新增换用。</view>
     <view wx:elif="{{!orders.length}}" class="luxury-empty">预约需要已实际起租且可办理场景换用的主驾订阅。</view>
     <block wx:else>
       <view class="luxury-card">
-        <view class="luxury-card-title">主驾订阅</view>
+        <view class="luxury-card-title">{{scope?'本单主驾':'主驾订阅'}}</view>
         <radio-group wx:if="{{orders.length > 1 || !order}}" bindchange="selectOrder">
           <label wx:for="{{orders}}" wx:key="id" class="luxury-check">
             <radio value="{{item.id}}" checked="{{order.id===item.id}}" disabled="{{busy}}"/><text>{{item.label}}</text>
           </label>
         </radio-group>
-        <view wx:else class="luxury-note">{{order.label}}</view>
+        <view wx:else class="luxury-note">{{scope?order.title:order.label}}</view>
       </view>
       <block wx:if="{{order}}">
         <view wx:if="{{!offers.length}}" class="luxury-empty">本订阅暂无可申请的换用车型。</view>
@@ -35,6 +54,7 @@
         </view>
         <view wx:if="{{entry}}" class="luxury-card">
           <view class="luxury-card-title">{{entry.title}}</view>
+          <button wx:if="{{offers.length > 1}}" class="luxury-secondary" disabled="{{busy}}" bindtap="changeOffer">更换车型</button>
           <view class="luxury-note">{{entry.modelsText}}</view>
           <view class="product-model-image"><vehicle-stage models="{{entry.models}}" fallback="{{entry.coverImageUrl}}"/></view>
           <view class="luxury-note">{{entry.conditionStandard}} · {{entry.specialRestrictions}}</view>
@@ -70,6 +90,6 @@
         </view>
       </block>
     </block>
-    <view wx:if="{{formError}}" class="luxury-error">{{formError}}</view>
+    <view wx:if="{{formError}}" class="luxury-error">{{formError}}<button wx:if="{{pending}}" class="luxury-secondary" bindtap="reload" disabled="{{busy}}">重新读取</button></view>
   </block>
 </view>

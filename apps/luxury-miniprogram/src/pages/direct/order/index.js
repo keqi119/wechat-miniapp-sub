@@ -12,6 +12,10 @@ function balance(usage){
       prepaidRemainingMs>remainingMs||!at||!until||nextDueAt!=null&&!due)return null;
   return {remaining:duration(remainingMs),prepaid:duration(prepaidRemainingMs),until,due,at};
 }
+function sceneAccess(r){
+  if(!r?.id||r.id!==r.orderId||!stamp(r.activeSince)||!['ACTIVE','PAUSED','SETTLING','COMPLETED'].includes(r.phase))return '';
+  return r.phase==='ACTIVE'&&(!r.usage||r.usage.status==='ACTIVE'&&!r.usage.requestedReturnDate)?'BOOK':'HISTORY';
+}
 function view(r){
   const review=['PENDING_REVIEW','NEEDS_INFO'].includes(r.phase);
   const signing=r.phase==='PENDING_SIGNATURE',reserved=review||signing;
@@ -20,7 +24,7 @@ function view(r){
   const d=r.delivery;
   const canConfirmHandover=r.phase==='CONFIRM_HANDOVER'&&!!d?.handoverId&&
     (!d.status||d.status==='PUBLISHED'&&Number.isSafeInteger(d.revision)&&d.revision>0);
-  return {...r,balance:balance(r.usage),review,reserved,canSign,canCancel,canConfirmHandover,fee:fees(r.fees),vehicle:vehicle(r.vehicle),
+  return {...r,sceneAction:sceneAccess(r),balance:balance(r.usage),review,reserved,canSign,canCancel,canConfirmHandover,fee:fees(r.fees),vehicle:vehicle(r.vehicle),
     deadline:reserved?stamp(r.expiresAt):'',created:stamp(r.createdAt),deliveryTime:stamp(d?.actualAt,true),
     customerConfirmationTime:stamp(d?.customerConfirmedAt,true),activationTime:d?.resumed?'':stamp(r.confirmedAt,true),
     start:stamp(r.activeSince,true),subscription:['ACTIVE','PAUSED'].includes(r.phase),
@@ -79,6 +83,11 @@ Page({
   profile(){go('/pages/profile/index');},
   old(){go('/pages/maincar-progress/index');},
   browse(){go('/pages/home/index');},
+  openScenes(){
+    const r=this.data.order;
+    if(!this._visible||this.data.busy||this.data.loading||this.data.checkingOrder||this.data.error||!fresh(this,this._seq))return;
+    if(sceneAccess(r)&&r.id===this._id)go('/pages/scene-booking/index?from=maincar&orderId='+encodeURIComponent(this._id));
+  },
   accounts(){
     const r=this.data.order;
     if(!this._visible||this.data.busy||this.data.checkingOrder||this.data.error||!fresh(this,this._seq))return;
