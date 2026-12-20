@@ -3,7 +3,7 @@ import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
 import {api,date,money,type Page,type Session} from './core';
 import {ErrorNotice,Loading} from './ui';
 import {MainCarReview,type Execute} from './maincar-order-review';
-import {orderAccess,orderDesk,home,root,deskHref,canStartDelivery,deliveryTime,deliveryCommand,settingPayload,type Access,type DirectOrder,type OrderSettings} from './maincar-order-model.ts';
+import {verifiedOrderRefund,orderAccess,orderDesk,home,root,deskHref,canStartDelivery,deliveryTime,deliveryCommand,settingPayload,type Access,type DirectOrder,type OrderSettings} from './maincar-order-model.ts';
 import './maincar-order-desk.css';
 
 type Assignee={id:string;name:string;username:string};
@@ -117,6 +117,20 @@ function List({access,query,search}:{access:Access;query:{q:string;page:number};
  </section>;
 }
 
+function OrderRefund({result}:{result:ReturnType<typeof verifiedOrderRefund>}){
+ if(!result)return <div className="mc-alert mc-refund">退款信息待核对，请重新读取原单。</div>;
+ const {label,rent,deposit,remainingFen,depositAppliedFen}=result;
+ return <section className="mc-box mc-refund">
+  <h3>本次结算<small>{label}</small></h3>
+  <div className="mc-summary">
+   <div><small>订阅费 · 应退 / 已退</small>{money(rent.dueFen)} / {money(rent.refundedFen)}</div>
+   <div><small>保证金 · 应退 / 已退</small>{money(deposit.dueFen)} / {money(deposit.refundedFen)}</div>
+   <div><small>保证金冲抵</small>{money(depositAppliedFen)}</div>
+   <div><small>待退合计</small><strong>{money(remainingFen)}</strong></div>
+  </div>
+ </section>;
+}
+
 function Usage({usage:u,plate}:{usage:NonNullable<DirectOrder['usage']>;plate?:string}){
  if(![u.remainingMs,u.prepaidRemainingMs].every(ms=>Number.isSafeInteger(ms)&&ms>=0)||
     u.prepaidRemainingMs>u.remainingMs||!deliveryTime(u.asOf)||!deliveryTime(u.validUntil))
@@ -161,6 +175,8 @@ function Detail({id,access}:{id:string;access:Access}){
  if(!row)return live.error?<ErrorNotice error={live.error} retry={live.refresh}/>:<Loading label="正在读取订单与车辆预留"/>;
  const review=['PENDING_REVIEW','NEEDS_INFO'].includes(row.phase),v=row.vehicle,d=row.delivery;
  const locked=cmd.busy||!!live.error;
+ const showRefund=!!row.refundProgress&&['SETTLING','COMPLETED'].includes(row.phase);
+ const refund=showRefund&&!live.error?verifiedOrderRefund(row):null;
  return <section className="mc-board">
   <header><div className="mc-line"><a href={home}>← 订单列表</a><h2>{row.id}</h2><span className="mc-status">{row.label}</span></div>
    <button className="button" disabled={cmd.busy} onClick={live.refresh}>重新核对</button></header>
@@ -177,11 +193,12 @@ function Detail({id,access}:{id:string;access:Access}){
     <span>创建于 {date(row.createdAt)}</span>
     {reservation.includes(row.phase)&&<span>预留至 {date(row.expiresAt)}</span>}
    </div>
-   <p>{row.next}{row.phase==='PENDING_SIGNATURE'&&!row.signingStep&&row.signingReady===false?' · 正在准备合同，系统将自动更新':''}</p>
+   {!live.error&&(!showRefund||refund)&&<p>{row.next}{row.phase==='PENDING_SIGNATURE'&&!row.signingStep&&row.signingReady===false?' · 正在准备合同，系统将自动更新':''}</p>}
    {row.reason&&<div className="mc-text">处理说明　{row.reason}</div>}
    {row.supplement&&<div className="mc-text">客户补充　{row.supplement}</div>}
    {row.issue&&<div className="mc-alert">{row.issue}</div>}
   </div>
+  {!live.error&&showRefund&&<OrderRefund result={refund}/>}
   {row.usage&&!live.error&&<Usage usage={row.usage} plate={row.reservedPlate}/>}
   {!endStates.includes(row.phase)&&d&&<div className="mc-box">
     <h3>{d.resumed?'本次恢复交接':d.status==='COMPLETED'?'首次交付记录':'交车进度'}{d.revision?' · 交接单第 '+d.revision+' 版':''}</h3>

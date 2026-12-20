@@ -4,6 +4,9 @@ function once(source,anchor,replacement) {
   return source.replace(anchor,replacement);
 }
 function patchRecord(script,template) {
+  script=once(script,'this.setData({ type: options.type',`this.setData({
+      settlementFirst: options.type==='orders'&&options.section==='settlement'&&/^MC[0-9]{8}[A-F0-9]{16}$/.test(options.id||''),
+      type: options.type`);
   script=once(script,'Page({',"Page({\n ...require('../../utils/segmented-order-page').methods,");
   script=once(script,'const empty = { change: null, order: null, contract: null };',"const empty = { change: null, order: null, contract: null, ...await require('../../utils/segmented-order-page').readSegmentedOrder(record,this.data.id) };if(luxuryOwner!==services.luxurySubscriptionOwner?.())throw Error('登录账户已变化，请重新读取。');");
   const read=name=>require('node:fs').readFileSync(require('node:path').join(__dirname,name),'utf8');

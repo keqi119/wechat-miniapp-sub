@@ -196,6 +196,32 @@ test('运营后台 • 订单列表、预留、审核、指派交接及按实交
  await expect(p.locator('.mc-board')).toContainText('本次恢复交接');
  await expect(p.locator('.mc-board')).not.toContainText('15:01:20');
  await expect(btn('确认起租')).toHaveCount(0);
+ const refund={orderId:id,kind:'VOLUNTARY_TERMINATION',state:'PARTIAL',depositAppliedFen:3944900,
+  rent:{dueFen:2599933,refundedFen:2599933},deposit:{dueFen:3854900,refundedFen:0},remainingFen:3854900};
+ Object.assign(row,{phase:'SETTLING',label:'待结算',next:'部分款项已退，等待核对剩余退款',orderId:id,
+  usage:undefined,delivery:undefined,refundProgress:refund});
+ await btn('重新核对').click();await expect(state).toHaveText('待结算');
+ const summary=p.locator('.mc-refund');
+ for(const word of ['本次结算','部分已退','应退','已退','订阅费','25,999.33','保证金冲抵','39,449.00','待退合计','38,549.00'])
+  await expect(summary).toContainText(word);
+ await expect(summary).not.toContainText('116,997.00');
+ await expect(p.locator('.mc-board a[href="#orders?record='+id+'"]')).toBeVisible();
+ for(const width of [1280,950,390]){
+  await p.setViewportSize({width,height:844});await summary.scrollIntoViewIfNeeded();
+  await screen('refund-'+width);
+  assert.ok(await p.locator('.mc-board').evaluate(el=>el.scrollWidth<=el.clientWidth+2));
+ }
+ Object.assign(refund,{state:'REFUNDED',remainingFen:0,deposit:{dueFen:3854900,refundedFen:3854900}});
+ row.next='退款已核实，等待结清核对';await btn('重新核对').click();
+ await expect(summary).toContainText('退款已核实');await expect(state).toHaveText('待结算');
+ Object.assign(refund,{orderId:'another'});
+ await btn('重新核对').click();await expect(summary).not.toContainText('25,999.33');
+ await expect(summary).toContainText('退款信息待核对');
+ await expect(p.locator('.mc-board')).not.toContainText('退款已核实');
+ Object.assign(refund,{orderId:id,remainingFen:1});
+ await btn('重新核对').click();await expect(summary).not.toContainText('38,549.00');
+ Object.assign(row,{phase:'COMPLETED',label:'已完成',next:'查看结清记录',refundProgress:undefined});
+ await btn('重新核对').click();await expect(state).toHaveText('已完成');await expect(summary).toHaveCount(0);
  assert.equal(posted.length,4);assert.deepEqual(Object.keys(posted[3].body).sort(),['idempotencyKey','revision']);
  assert.equal(posted[3].body.revision,3);assert.deepEqual(errors,[]);
 });

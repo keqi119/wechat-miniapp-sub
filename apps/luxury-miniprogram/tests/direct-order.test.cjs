@@ -353,7 +353,7 @@ test('主驾履约 · 余额和恢复预约与原单对应，只跳到本人同�
  stamp.customerId='other';page.accounts();
  assert.equal(visited.length,1);assert.equal(page.data.order,null);
  const xml=fs.readFileSync(path.join(__dirname,'../src/pages/direct/order/index.wxml'),'utf8');
- for(const title of ['剩余用车时长','其中已付未用','预约收车','预约恢复','本次交付车辆','下单时车辆','本单用车与账单'])assert.ok(xml.includes(title),title);
+ for(const title of ['剩余用车时长','其中已付未用','预约收车','预约恢复','本次交付车辆','下单时车辆','{{order.accountLabel}}'])assert.ok(xml.includes(title),title);
 });
 
 test('同号场景入口只从已实际交付的本单进入，暂停和结清可以查历史，旧单与换号不能沿用',async()=>{
@@ -373,4 +373,55 @@ test('同号场景入口只从已实际交付的本单进入，暂停和结清�
  await p.onShow();stamp.customerId='another';p.openScenes();assert.equal(visited.length,4);assert.equal(p.data.order,null);
  const xml=fs.readFileSync(path.join(__dirname,'../src/pages/direct/order/index.wxml'),'utf8');
  assert.ok(xml.includes('bindtap="openScenes"')&&xml.includes('本单场景换用')&&xml.includes('本单换用记录'));
+});
+
+const closingOrder=(state='PARTIAL')=>({...order,id,orderId:id,phase:'SETTLING',activeSince:'2026-12-20T02:07:10Z',
+ refundProgress:{orderId:id,kind:'VOLUNTARY_TERMINATION',state,depositAppliedFen:3944900,
+  rent:{dueFen:2599933,refundedFen:2599933},deposit:{dueFen:3854900,refundedFen:0},remainingFen:3854900}});
+test('同单结算 • 区分两笔退款和已冲抵保证金，不能用首期总额替代已退金额',async()=>{
+ const current=closingOrder();
+ const {page:p,visited,stamp}=screen('order',{getMainCarOrder:async()=>current});
+ p.onLoad({id});await p.onShow();
+ assert.deepEqual({...p.data.order.refund},{label:'部分已退',rentDue:'¥25,999.33',rentReturned:'¥25,999.33',
+  depositDue:'¥38,549.00',depositReturned:'¥0.00',applied:'¥39,449.00',remaining:'¥38,549.00'});
+ assert.equal(p.data.order.fee.total,'¥116,997.00');
+ await p.pay();p.accounts();assert.deepEqual(visited,['/pages/record/index?type=orders&id='+id+'&section=settlement']);
+ Object.assign(current.refundProgress,{state:'REFUNDED',deposit:{dueFen:3854900,refundedFen:3854900},remainingFen:0});
+ await p.reload();assert.equal(p.data.order.refund.label,'退款已核实');assert.equal(p.data.order.terminal,false);
+ current.phase='COMPLETED';await p.reload();assert.equal(p.data.order.terminal,true);
+ stamp.customerId='other';p.accounts();assert.equal(p.data.order,null);
+ const xml=fs.readFileSync(path.join(__dirname,'../src/pages/direct/order/index.wxml'),'utf8');
+ for(const label of ['本次结算','保证金冲抵','应退','已退','待退合计','!error'])assert.ok(xml.includes(label),label);
+});
+test('同单结算 • 无退款和凭证未核实分开，旧单、其他订单、金额不平不显示错误数字',async()=>{
+ let current=closingOrder('NO_REFUND');
+ const {page:p}=screen('order',{getMainCarOrder:async()=>current});
+ Object.assign(current.refundProgress,{kind:'MATURITY',depositAppliedFen:7799800,remainingFen:0,
+  rent:{dueFen:0,refundedFen:0},deposit:{dueFen:0,refundedFen:0}});
+ p.onLoad({id});await p.onShow();assert.equal(p.data.order.refund?.label,'本次无退款');
+ for(const patch of [{orderId:'another'},{rent:{dueFen:1,refundedFen:2}},{remainingFen:-1},{depositAppliedFen:null},
+   {state:'REFUNDED'},{state:'UNKNOWN'},{remainingFen:0},{rent:{dueFen:2599933,refundedFen:1.5}}]){
+  current=closingOrder();Object.assign(current.refundProgress,patch);
+  current.next='退款已核实，等待结清核对';
+  await p.reload();assert.ok(!p.data.order.refund);assert.equal(p.data.order.refundIssue,true);
+  assert.doesNotMatch(p.data.order.next,/退款已核实/);
+ }
+ current=closingOrder();current.phase='COMPLETED';await p.reload();
+ assert.ok(!p.data.order.refund);assert.equal(p.data.order.refundIssue,true);
+ current.refundProgress=undefined;await p.reload();assert.ok(!p.data.order.refund&&!p.data.order.refundIssue);
+ current=closingOrder();current.phase='ACTIVE';await p.reload();assert.ok(!p.data.order.refund);
+});
+
+test('同单结算 • 仍在暂停的本单收到结算单后直接核对，不用恢复或提前付款',async()=>{
+ const current={...order,id,orderId:id,phase:'PAUSED',activeSince:'2026-12-20T02:07:10Z',
+  settlementStep:'CUSTOMER',label:'待核对结算',next:'请核对本单结算明细及保证金处理方式'};
+ const {page:p,visited}=screen('order',{getMainCarOrder:async()=>current});
+ p.onLoad({id});await p.onShow();assert.equal(p.data.order.accountLabel,'查看本单结算明细');
+ await p.pay();p.accounts();assert.deepEqual(visited,['/pages/record/index?type=orders&id='+id+'&section=settlement']);
+ current.phase='SETTLING';current.settlementStep='PLATFORM';
+ await p.reload();assert.equal(p.data.order.accountLabel,'查看本单结算明细');assert.ok(!p.data.order.refund);
+ current.settlementStep=undefined;current.phase='PAUSED';
+ await p.reload();assert.equal(p.data.order.accountLabel,'本单用车与账单');
+ const xml=fs.readFileSync(path.join(__dirname,'../src/pages/direct/order/index.wxml'),'utf8');
+ assert.equal(xml.match(/{{order.accountLabel}}/g)?.length,2);
 });

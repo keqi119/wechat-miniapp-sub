@@ -9,7 +9,7 @@
     <block wx:if="{{order}}">
       <view class="eyebrow selectable" user-select="true">{{order.number}}</view>
       <view class="heading">{{order.label}}</view>
-      <view class="next">{{order.next}}</view>
+      <view wx:if="{{!error || (!order.refundProgress && !order.settlementStep)}}" class="next">{{order.next}}</view>
       <view wx:if="{{order.deadline}}" class="muted">预留至 {{order.deadline}}（北京时间）</view>
       <view wx:if="{{order.reason}}" class="alert">{{order.reason}}</view>
       <view wx:if="{{order.issue}}" class="alert">{{order.issue}}</view>
@@ -23,6 +23,15 @@
         <button wx:if="{{order.canSign}}" class="solid" disabled="{{busy || checkingOrder || error}}" bindtap="sign">{{order.signingStep==='RESUME'?'继续签署原合同':'查看并签署合同'}}</button>
         <view wx:elif="{{!order.signingStep}}" class="muted">正在准备合同，完成后会自动更新。</view>
       </block>
+      <view wx:if="{{order.refundIssue && !error}}" class="alert">退款信息待核对，请稍后重试。</view>
+      <view wx:elif="{{order.refund && !error}}" class="refund">
+        <view class="refund-head"><text>本次结算</text><text class="eyebrow">{{order.refund.label}}</text></view>
+        <view class="refund-row muted"><text>款项</text><text>应退</text><text>已退</text></view>
+        <view class="refund-row"><text>订阅费</text><text>{{order.refund.rentDue}}</text><text>{{order.refund.rentReturned}}</text></view>
+        <view class="refund-row"><text>保证金</text><text>{{order.refund.depositDue}}</text><text>{{order.refund.depositReturned}}</text></view>
+        <view class="line muted"><text>保证金冲抵</text><text>{{order.refund.applied}}</text></view>
+        <view class="line emph"><text>待退合计</text><text>{{order.refund.remaining}}</text></view>
+      </view>
       <block wx:if="{{order.balance && !error}}">
         <view class="line emph"><text>剩余用车时长</text><text>{{order.balance.remaining}}</text></view>
         <view class="line"><text>其中已付未用</text><text>{{order.balance.prepaid}}</text></view>
@@ -34,7 +43,7 @@
         <view class="muted">截至 {{order.balance.at}}（北京时间）</view>
       </block>
       <view wx:elif="{{order.usage && !error}}" class="muted">剩余时长待核对，请查看本单用车记录。</view>
-      <button wx:if="{{order.subscription}}" class="solid" bindtap="accounts" disabled="{{busy || checkingOrder || error}}">本单用车与账单</button>
+      <button wx:if="{{order.subscription || order.focusSettlement}}" class="solid" bindtap="accounts" disabled="{{busy || checkingOrder || error}}">{{order.accountLabel}}</button>
       <button wx:if="{{order.sceneAction}}" class="outline" bindtap="openScenes" disabled="{{busy || checkingOrder || error}}">{{order.sceneAction==='BOOK'?'本单场景换用':'本单换用记录'}}</button>
       <block wx:if="{{order.deliveryTime || order.start}}">
         <view wx:if="{{order.delivery && order.delivery.revision}}" class="line"><text>{{order.delivery.resumed?'本次恢复交接':'电子交接单'}}</text><text>第 {{order.delivery.revision}} 版</text></view>
@@ -68,7 +77,7 @@
           <button class="outline" bindtap="changeCredit" disabled="{{busy || (order.creditDecision!=='ACCEPT' && !creditTitle)}}">{{order.creditDecision==='ACCEPT'?'撤回授权':'单独同意核验'}}</button>
         </view>
       </block>
-      <button wx:if="{{order.orderId && !order.reserved && !order.subscription && order.phase!=='PENDING_PAYMENT'}}" class="outline" disabled="{{busy || checkingOrder || error}}" bindtap="accounts">账单与履约记录</button>
+      <button wx:if="{{order.orderId && !order.reserved && !order.subscription && !order.focusSettlement && order.phase!=='PENDING_PAYMENT'}}" class="outline" disabled="{{busy || checkingOrder || error}}" bindtap="accounts">{{order.accountLabel}}</button>
       <button wx:if="{{order.canCancel}}" class="link" disabled="{{busy || checkingOrder || error}}" bindtap="cancel">取消订单</button>
     </block>
     <block wx:elif="{{!loading && !error || items.length}}">

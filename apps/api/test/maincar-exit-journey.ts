@@ -127,12 +127,15 @@ export async function exerciseCustomerExit(t:TestContext,cause:ExitCause,km:numb
    const route=admin+'/settlements/'+proposed.id;
    const reviewed=await h.post(route+'/review',command(proposed.revision),h.reviewer);
    assert.equal(reviewed.automaticMaturity,true);
+   if(directCheckout)await (await import('./direct-refund-cases')).checkSettlementStep(h,customer,order.id,'AUTO');
    await h.post(route+'/execute',{...command(reviewed.revision),sourceHash:reviewed.sourceHash},h.finance);
    if((await current()).status!=='COMPLETED'){
     const finance=await h.get(admin+'/finance',h.finance);
     await h.post(admin+'/finance/recheck',command(finance.revision),h.finance);
    }
    assert.equal(await db.refundObligation.count({where}),0);
+   if(directCheckout)await (await import('./direct-refund-cases')).checkRefundProgress(
+    h,customer,order.id,'MATURITY','NO_REFUND',0,0,0,0,deposit,true);
    return shortMonth();
   }
   const personal=cause==='PERSONAL',mileage=personal?Math.max(0,km-667)*1500:0;
@@ -169,7 +172,9 @@ export async function exerciseCustomerExit(t:TestContext,cause:ExitCause,km:numb
   const item=(name:string)=>reviewed.lineItems.filter((i:any)=>i.kind===name).map((i:any)=>i.amount);
   assert.deepEqual(item('TERMINATION_COMPENSATION'),personal?[fee]:[]);
   assert.deepEqual(item('EXIT_MILEAGE'),mileage?[mileage]:[]);
+  if(directCheckout)await (await import('./direct-refund-cases')).checkSettlementStep(h,customer,order.id,'CUSTOMER');
   const accepted=await h.post(path+'/settlements/'+candidate.id+'/confirm',{...command(reviewed.revision),sourceHash:p.sourceHash},customer);
+  if(directCheckout)await (await import('./direct-refund-cases')).checkSettlementStep(h,customer,order.id,'PLATFORM');
   const run={...command(accepted.revision),sourceHash:p.sourceHash};
   const executed=await h.post(endpoint+'/execute',run,h.finance);
   assert.equal(executed.status,'EXECUTED');
@@ -177,6 +182,13 @@ export async function exerciseCustomerExit(t:TestContext,cause:ExitCause,km:numb
   const obligations:import('@prisma/client').RefundObligation[]=await db.refundObligation.findMany({where,orderBy:{amount:'asc'}});
   assert.deepEqual(obligations.map(o=>[o.sourceKind,o.amount,o.workingDays]),[
    ['SEGMENT_REDUCTION',unused,7],['SUBSCRIPTION_DEPOSIT',deposit-charge,7]]);
+  const verifyRefund=async(state:'PENDING'|'PARTIAL'|'REFUNDED',closed=false)=>{
+   if(!directCheckout)return;
+   const {checkRefundProgress}=await import('./direct-refund-cases');
+   await checkRefundProgress(h,customer,order.id,kind,state,unused,state==='PENDING'?0:unused,
+    deposit-charge,state==='REFUNDED'?deposit-charge:0,charge,closed);
+  };
+  await verifyRefund('PENDING');
   for(const o of obligations){
    assert.notEqual((await current()).status,'COMPLETED');
    const payment=await db.payment.findUniqueOrThrow({where:{id:o.paymentId}});
@@ -188,6 +200,7 @@ export async function exerciseCustomerExit(t:TestContext,cause:ExitCause,km:numb
    await h.post('/admin/refunds/'+refund.id+'/approve',{},h.reviewer);
    const after=await db.bill.findUniqueOrThrow({where:{id:original.id}});
    assert.equal(after.status,'PAID');
+   await verifyRefund(original.type==='SUBSCRIPTION'?'PARTIAL':'REFUNDED');
    if(original.type==='SUBSCRIPTION'){
     assert.equal(after.paidAmount,earned);
     const interim=await h.get(admin+'/finance',h.finance);
@@ -199,6 +212,7 @@ export async function exerciseCustomerExit(t:TestContext,cause:ExitCause,km:numb
   const finance=await h.get(admin+'/finance',h.finance);
   await h.post(admin+'/finance/recheck',command(finance.revision),h.finance);
   assert.equal((await current()).status,'COMPLETED');
+  await verifyRefund('REFUNDED',true);
   assert.equal(await db.refundObligation.count({where}),2);
   assert.equal(await db.luxurySegmentBillReduction.count({where:{...where,reason:'MONTHLY_EXIT'}}),1);
   assert.equal(await db.bill.count({where:{...where,type:'LUXURY_SUBSCRIPTION_SETTLEMENT'}}),personal?1:0);
