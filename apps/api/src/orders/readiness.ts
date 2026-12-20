@@ -42,7 +42,7 @@ export async function advanceToHandover(tx: any, orderId: string) {
   const order=await tx.order.findUnique({where:{id:orderId}});
   if(!order||!['AWAITING_SIGNATURE','AWAITING_PAYMENT'].includes(order.status))return;
   const ready=await deliveryReady(tx,orderId);
-  if(order.businessKind==='LUXURY_MAINCAR'&&!order.serviceAnchor&&order.status==='AWAITING_PAYMENT'){
+  if(order.businessKind==='LUXURY_MAINCAR'&&order.status==='AWAITING_PAYMENT'){
     const assigned=await (await import('../maincar-orders/delivery')).requestAssignment(tx,order,ready);
     if(assigned===false)return;
   }

@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import {FilesController} from '../src/files/files';
+import {command} from './seven-module-journey-fixtures';
+import {advanceToHandover} from '../src/orders/readiness';
+
+// Exercise the same three clients as a first delivery. There is no direct
+// administrator-created receipt on a new, assigned resumption.
+export async function receiveResumedCar(h:any,id:string,customer:any,segmentId:string,readingKm:number){
+ const admin='/admin/luxury/maincar-orders/'+id,client='/customer/luxury/maincar-orders/'+id;
+ const before=await h.get(admin),d=before.delivery;
+ assert.equal(before.phase,'PENDING_ASSIGNMENT');
+ assert.ok(d?.resumed&&d.taskId);
+ const field=await h.staff('FIELD','恢复交接');
+ const path='/admin/field-tasks/'+d.taskId,assignUrl='/admin/handover-tasks/'+d.taskId+'/assign';
+ const where={orderId:id,type:'DELIVERY',luxurySegmentId:segmentId};
+ const task=await h.db.fieldHandoverTask.findFirstOrThrow({where});
+ assert.equal(task.id,d.taskId);
+ assert.equal(task.batchKey,'DELIVERY:SEGMENT:'+segmentId);
+ await h.db.serial((tx:any)=>advanceToHandover(tx,id));
+ assert.equal(await h.db.fieldHandoverTask.count({where}),1);
+ const assign={...command(d.taskVersion),assigneeId:field.id,note:'合成同单恢复指派'};
+ await h.reject(assignUrl,assign,h.finance);
+ await h.reject(assignUrl,{...assign,...command(d.taskVersion+1)},h.maker);
+ const assigned=await h.post(assignUrl,assign);
+ assert.equal(assigned.status,'ASSIGNED');
+ assert.deepEqual(await h.post(assignUrl,assign),assigned);
+ const underway=await h.get(client,customer);
+ assert.equal(underway.phase,'HANDOVER');
+ assert.ok(!underway.delivery?.taskId&&!underway.delivery?.handoverId);
+ const details=await h.get(path,field);
+ assert.equal(details.orderId,id);
+ assert.equal(details.canEdit,true);
+ const photo=await h.post(path+'/files',h.form({version:details.version},'handover',true),field);
+ const draft={actualAt:new Date().toISOString(),readingKm,batteryPercent:65,place:'上海',accessories:'合成钥匙',condition:'核对正常',openItems:'无',resolutionPlan:'无',fileIds:[photo.id]};
+ const saved=await h.post(path+'/draft',{version:photo.task.version,draft},field);
+ const publish={version:saved.version,checked:true,idempotencyKey:command().idempotencyKey};
+ const {CustomerESignOnboardingService}=await import('../src/esign/customer-esign-onboarding.service');
+ const service=h.app.get(CustomerESignOnboardingService);
+ const original=service.refresh;
+ let checks=0;
+ await h.db.eSignAccount.update({where:{customerId:customer.id},data:{checkedAt:new Date(Date.now()-86400000)}});
+ service.refresh=async(owner:string,identityOnly:boolean)=>{
+  assert.equal(owner,customer.id);assert.equal(identityOnly,true);
+  if(++checks===1)throw Error('synthetic identity lookup unavailable');
+  await h.db.eSignAccount.update({where:{customerId:customer.id},data:{checkedAt:new Date()}});
+ };
+ await h.reject(path+'/publish',publish,field,'MAINCAR_IDENTITY_REFRESH_PENDING');
+ assert.equal(await h.db.handover.count({where}),0);
+ const {handover:record}=await h.post(path+'/publish',publish,field);
+ assert.equal((await h.post(path+'/publish',publish,field)).handover.id,record.id);
+ service.refresh=original;
+ assert.equal(checks,2);
+ const shown=await h.get(client,customer);
+ assert.equal(shown.phase,'CONFIRM_HANDOVER');
+ assert.equal(shown.delivery.handoverId,record.id);
+ assert.equal(shown.delivery.resumed,true);
+ const accept='/customer/handovers/'+record.id;
+ const form=await h.get(accept,customer);
+ const consent={...command(record.revision),manifestHash:record.manifestHash,readFileIds:[photo.id],fileIds:[],
+  documentId:form.onlineRecord.documentId,termsVersion:form.onlineRecord.termsVersion,termsHash:form.onlineRecord.termsHash,termsAccepted:true};
+ await new FilesController(h.db).customerRead(photo.id,{customer:{id:customer.id}},{setHeader:()=>{},send:()=>{}});
+ const setCurrent=(currentHandoverId:string|null)=>h.db.fieldHandoverTask.update({where:{id:d.taskId},data:{currentHandoverId}});
+ await setCurrent(null);
+ await h.reject(accept+'/confirm',consent,customer,'MAINCAR_HANDOVER_CHANGED');
+ await setCurrent(record.id);
+ await h.post(accept+'/confirm',consent,customer);
+ const verified=await h.get(admin);
+ assert.equal(verified.phase,'CONFIRM_START');
+ assert.equal(verified.delivery.canStart,true);
+ assert.equal(verified.delivery.resumed,true);
+ const complete='/admin/handovers/'+record.id+'/complete',approve=command(record.revision);
+ await setCurrent(null);
+ await h.reject(complete,approve,h.maker,'MAINCAR_HANDOVER_CHANGED');
+ assert.equal((await h.get(admin)).phase,'EXCEPTION');
+ await setCurrent(record.id);
+ await h.post(complete,approve);
+ await h.post(complete,approve);
+ const reactivated=await h.get(client,customer);
+ assert.equal(reactivated.phase,'ACTIVE');
+ assert.equal(reactivated.activeSince,before.activeSince);
+ assert.equal(reactivated.confirmedAt,before.confirmedAt);
+ assert.equal((await h.db.fieldHandoverTask.findFirstOrThrow({where})).status,'COMPLETED');
+}

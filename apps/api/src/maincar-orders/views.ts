@@ -1,3 +1,4 @@
+import {usageProgress} from './usage-progress';
 import {deliveryProgress,firstDeliveryRecord} from './delivery-progress';
 import {signingProgress} from './signing-progress';
 import {initialStatus} from './initial-status';
@@ -48,16 +49,24 @@ async function committedStatus(tx:any,row:any,staff:boolean,compact:boolean){
   const resumed=!!(order.serviceAnchor&&row.handoverAt&&row.activatedAt);
   if(!resumed&&(order.serviceAnchor||row.handoverAt||row.activatedAt))
    return {phase:'EXCEPTION',label:'交付记录待核对',next:'请核对首次交付记录'};
-  if(phase==='PENDING_ASSIGNMENT')return deliveryProgress(tx,row,staff,compact,resumed);
-  if(resumed)return {phase:'PAUSED',label:'恢复用车待核对',next:'请通过账单与履约记录核对本次用车费用和交付安排'};
+  if(resumed){
+   const {step,data}=await usageProgress(tx,row,true,compact,staff);
+   if(step)return {...step,...data};
+   if(phase==='PENDING_ASSIGNMENT')return {...await deliveryProgress(tx,row,staff,compact,true),...data};
+   return {phase:'PAUSED',label:'恢复用车待核对',next:'请通过账单与履约记录核对本次用车费用和交付安排',...data};
+  }
+  if(phase==='PENDING_ASSIGNMENT')return deliveryProgress(tx,row,staff,compact,false);
   return initialStatus(tx,row,staff,compact);
  }
  if(phase==='ACTIVE'){
   const sub=await tx.luxurySubscription.findUnique({where:{orderId:row.id}});
-  if(sub?.status==='PAUSED')return {phase:'PAUSED'};
   if(sub?.status==='CLOSED')return {phase:'SETTLING'};
+  const paused=sub?.status==='PAUSED';
+  const {step,data}=await usageProgress(tx,row,paused,compact,staff);
+  if(step)return {...step,...data};
+  if(paused)return {phase:'PAUSED',...data};
   const current=await tx.vehicleAssignment.findFirst({where:{orderId:row.id,status:'ACTIVE'},select:{startReadingKm:true}});
-  return {phase,readingKm:current?.startReadingKm};
+  return {phase,readingKm:current?.startReadingKm,...data};
  }
  if(phase==='PENDING_SIGNATURE')return signingProgress(tx,row,staff,compact);
  return {phase};

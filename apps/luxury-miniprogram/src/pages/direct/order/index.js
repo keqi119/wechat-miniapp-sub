@@ -1,8 +1,17 @@
+const {duration}=require('../../../services/subscriptions');
 const service=require('../../../services/index');
 const {go,loadSession,sameLoadSession,confirm}=require('../../../utils/page');
 const disclosure=require('../../../services/luxury-notice');
 const {fees,stamp,vehicle,fresh,validError}=require('../common')({loadSession,sameLoadSession});
 const initial={order:null,items:[],note:'',login:false,error:'',feedback:'',busy:false,checkingOrder:false,loading:true,more:false,creditTitle:''};
+function balance(usage){
+  if(!usage)return null;
+  const {remainingMs,prepaidRemainingMs,validUntil,nextDueAt,asOf}=usage;
+  const until=stamp(validUntil,true),due=stamp(nextDueAt,true),at=stamp(asOf,true);
+  if(![remainingMs,prepaidRemainingMs].every(n=>Number.isSafeInteger(n)&&n>=0)||
+      prepaidRemainingMs>remainingMs||!at||!until||nextDueAt!=null&&!due)return null;
+  return {remaining:duration(remainingMs),prepaid:duration(prepaidRemainingMs),until,due,at};
+}
 function view(r){
   const review=['PENDING_REVIEW','NEEDS_INFO'].includes(r.phase);
   const signing=r.phase==='PENDING_SIGNATURE',reserved=review||signing;
@@ -11,7 +20,7 @@ function view(r){
   const d=r.delivery;
   const canConfirmHandover=r.phase==='CONFIRM_HANDOVER'&&!!d?.handoverId&&
     (!d.status||d.status==='PUBLISHED'&&Number.isSafeInteger(d.revision)&&d.revision>0);
-  return {...r,review,reserved,canSign,canCancel,canConfirmHandover,fee:fees(r.fees),vehicle:vehicle(r.vehicle),
+  return {...r,balance:balance(r.usage),review,reserved,canSign,canCancel,canConfirmHandover,fee:fees(r.fees),vehicle:vehicle(r.vehicle),
     deadline:reserved?stamp(r.expiresAt):'',created:stamp(r.createdAt),deliveryTime:stamp(d?.actualAt,true),
     customerConfirmationTime:stamp(d?.customerConfirmedAt,true),activationTime:d?.resumed?'':stamp(r.confirmedAt,true),
     start:stamp(r.activeSince,true),subscription:['ACTIVE','PAUSED'].includes(r.phase),
@@ -44,7 +53,7 @@ Page({
     if(!sameLoadSession(this._session,loadSession()))this.reset();
     if(!this._session.token)return;
     const seq=++this._seq;
-    this.setData({loading:!this.data.order,error:'',checkingOrder:['PENDING_SIGNATURE','CONFIRM_HANDOVER'].includes(this.data.order?.phase)});
+    this.setData({loading:!this.data.order,error:'',checkingOrder:!!this.data.order});
     try{
       if(!this._id){
         const list=await service.getMainCarOrders(n);
@@ -70,8 +79,12 @@ Page({
   profile(){go('/pages/profile/index');},
   old(){go('/pages/maincar-progress/index');},
   browse(){go('/pages/home/index');},
-  accounts(){if(this.data.order?.orderId)go('/pages/record/index?type=orders&id='+encodeURIComponent(this._id));},
-  drive(){go('/pages/use/index');},
+  accounts(){
+    const r=this.data.order;
+    if(!this._visible||this.data.busy||this.data.checkingOrder||this.data.error||!fresh(this,this._seq))return;
+    if(this._id&&r?.orderId===this._id&&r.id===this._id&&!r.reserved&&r.phase!=='PENDING_PAYMENT')
+      go('/pages/record/index?type=orders&id='+encodeURIComponent(this._id));
+  },
   sign(){
     const r=this.data.order;
     if(r?.canSign&&!this.data.busy&&!this.data.checkingOrder&&!this.data.error&&fresh(this,this._seq))go('/pages/electronic-contracts/index?orderId='+encodeURIComponent(this._id));

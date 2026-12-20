@@ -1,3 +1,4 @@
+import {receiveResumedCar} from './direct-resume-cases';
 import type {TestContext} from 'node:test';
 import type {FirstOrderExample} from './segmented-lifecycle-journey';
 import assert from 'node:assert/strict';
@@ -56,11 +57,52 @@ export async function exerciseFirstOrder(t:TestContext,overLimit:boolean,observe
     assert.equal(staff.next,buyer.next);
     assert.equal(+new Date(buyer.activeSince),started,'换用和暂停不应改变首次起租时点');
     assert.notEqual(buyer.phase,'EXCEPTION',phase);
-    if(phase==='PAUSED')assert.equal(buyer.phase,'PAUSED');
+    if(['PAUSE_APPROVED','PAUSED','RESERVED','RESUMED','SCENE_OUT','SCENE_BACK','DUE_2','MONTH_2','MONTH_3'].includes(phase)){
+     assert.ok(buyer.usage,'直订详情应直接显示同一订单已付余额与剩余总权益');
+     assert.deepEqual(staff.usage,buyer.usage);
+     assert.equal(buyer.reservedPlate,undefined);
+     if(phase==='RESERVED'){
+      const bookedCar=await db.vehicle.findUniqueOrThrow({where:{id:record.vehicleId},select:{plateNumber:true}});
+      assert.ok(bookedCar.plateNumber);
+      assert.equal(staff.reservedPlate,bookedCar.plateNumber);
+     }
+     assert.equal(buyer.usage.remainingMs,item.monthlyUse.remainingMs,phase);
+     assert.equal(buyer.usage.prepaidRemainingMs,item.monthlyPayment.prepaidRemainingMs,phase);
+     assert.equal(buyer.usage.validUntil,item.validUntil);
+     assert.equal(buyer.usage.nextDueAt,item.monthlyPayment.nextDueAt);
+     assert.equal(buyer.usage.status,item.monthlyUse.status);
+    }
+    if(phase==='PAUSE_APPROVED'){
+     assert.equal(buyer.phase,'ACTIVE');
+     assert.match(buyer.label,/待收车/);
+     assert.match(buyer.next,/继续计时/);
+     assert.equal(buyer.usage.remainingMs,82*day);
+     assert.equal(buyer.usage.prepaidRemainingMs,22*day);
+    }
+    if(phase==='PAUSED'){
+     assert.equal(buyer.phase,'PAUSED');
+     assert.equal(buyer.usage.nextDueAt,null);
+     assert.equal(buyer.usage.prepaidRemainingMs,20*day);
+    }
     if(phase==='RESERVED'){
      assert.equal(buyer.phase,'PENDING_ASSIGNMENT');
      assert.match(buyer.label,/恢复/);
-     assert.ok(!buyer.delivery&&!staff.delivery,'恢复待交车时不得操作首次交付的回执');
+     assert.ok(!buyer.delivery?.handoverId&&!staff.delivery?.handoverId&&!staff.delivery?.canStart,'恢复待交车时不得操作首次交付的回执');
+     assert.ok(staff.delivery?.taskId,'恢复已确认且预付余额充足时，后台同号订单必须可以指派新的现场交接任务');
+     assert.equal(staff.delivery.resumed,true);
+     assert.equal(buyer.usage.deliveryCar.model,'488 Spider');
+     assert.equal(buyer.usage.deliveryCar.year,2018);
+     assert.deepEqual(Object.keys(buyer.usage.deliveryCar).sort(),['brand','model','year']);
+     assert.equal(staff.usage.deliveryCar.model,buyer.usage.deliveryCar.model);
+     assert.equal(buyer.delivery?.taskId,undefined);
+     assert.equal(buyer.delivery?.assignee,undefined);
+     const tasks=await db.fieldHandoverTask.findMany({where:{orderId:order.id,type:'DELIVERY'}});
+     assert.equal(tasks.filter((t:any)=>t.status!=='CANCELLED').length,2);
+     assert.equal(tasks.filter((t:any)=>t.status==='COMPLETED').length,1);
+     const task=tasks.find((t:any)=>t.id===staff.delivery.taskId);
+     assert.equal(task?.status,'AWAITING_ASSIGNMENT');
+     assert.equal(task?.luxurySegmentId,item.currentSegment.id);
+     assert.equal(task?.vehicleId,record.vehicleId);
     }
     if(['PAUSED','RESUMED','SCENE_OUT','SCENE_BACK','CLOSED'].includes(phase)){
      assert.equal(buyer.delivery.status,'COMPLETED');
@@ -139,6 +181,13 @@ export async function exerciseFirstOrder(t:TestContext,overLimit:boolean,observe
   await fresh(started+8*day);
   const requestedReturnDate=new Date(started+10*day).toISOString().slice(0,10);
   await h.post(path+segment+'/request-return',{...command(first.currentSegment.revision),requestedReturnDate,reason:'合成客户短暂停用'},customer);
+  if(observe.directCheckout){
+   const requested=await h.get('/customer/luxury/maincar-orders/'+order.id,customer);
+   assert.equal(requested.phase,'ACTIVE');
+   assert.match(requested.label,/暂停待审核/);
+   assert.equal(requested.usage.requestedReturnDate,requestedReturnDate);
+   assert.match(requested.next,/继续计时/);
+  }
   await h.post(admin+segment+'/approve-pause',command((await read()).currentSegment.revision));
   await inspect('PAUSE_APPROVED');
   await fresh(started+10*day);
@@ -169,16 +218,65 @@ export async function exerciseFirstOrder(t:TestContext,overLimit:boolean,observe
   const soon=new Date(Date.now()+day).toISOString().slice(0,10);
   await h.reject(path+'/segments',{...command(paused.revision),requestedStartDate:soon},customer,'SEGMENT_NOTICE');
   const requestedStartDate=earliestSegmentDay(new Date(),true);
-  const next=await h.post(path+'/segments',{...command(paused.revision),requestedStartDate},customer);
+  if(customerOnly&&observe.directCheckout){
+   // An approved cancellation releases only the unused resumption, not the
+   // completed initial receipt. The subsequent reservation gets its own task.
+   const reserved=await h.post(path+'/segments',{...command(paused.revision),requestedStartDate},customer);
+   const firstTry=reserved.segments.find((s:any)=>s.status==='REQUESTED');
+   const readyCar=await db.vehicle.update({where:{id:main.id},data:{status:'PUBLISHED',catalogPublished:true}});
+   const reservedPath='/segments/'+firstTry.id;
+   const booked=await h.post(admin+reservedPath+'/confirm',{...command(firstTry.revision),vehicleId:main.id,vehicleRevision:readyCar.revision});
+   const task=await db.fieldHandoverTask.findFirstOrThrow({where:{orderId:order.id,luxurySegmentId:firstTry.id,type:'DELIVERY'}});
+   const taskState=async()=>(await db.fieldHandoverTask.findUniqueOrThrow({where:{id:task.id}})).status;
+   const reason='合成测试，调整恢复预约';
+   const cancelling=await h.post(path+reservedPath+'/cancel',{...command(booked.currentSegment.revision),reason},customer);
+   assert.equal(await taskState(),'AWAITING_ASSIGNMENT');
+   const hidden=await h.get('/admin/luxury/maincar-orders/'+order.id);
+   assert.match(hidden.label,/取消待核对/);
+   assert.ok(!hidden.delivery?.taskId&&!hidden.delivery?.canStart);
+   const target=cancelling.segments.find((s:any)=>s.id===firstTry.id);
+   const cancel={...command(target.revision),reason};
+   const cancelled=await h.post(admin+reservedPath+'/cancel',cancel);
+   await h.post(admin+reservedPath+'/cancel',cancel);
+   assert.equal(await taskState(),'CANCELLED','已取消的预约不应留下待指派的恢复任务');
+   assert.equal(cancelled.monthlyUse.remainingMs,80*day);
+   assert.equal(cancelled.monthlyPayment.prepaidRemainingMs,20*day);
+   assert.equal(cancelled.depositAvailableAmount,deposit);
+  }
+  const next=await h.post(path+'/segments',{...command((await read()).revision),requestedStartDate},customer);
   const pending=next.segments.find((s:any)=>s.status==='REQUESTED');
+  if(observe.directCheckout){
+   const queued=await h.get('/customer/luxury/maincar-orders/'+order.id,customer);
+   assert.equal(queued.phase,'PAUSED');
+   assert.match(queued.label,/恢复预约待确认/);
+   assert.equal(queued.usage.requestedStartDate,requestedStartDate);
+   assert.ok(!queued.usage.nextDueAt&&!queued.bills);
+  }
   const available=await db.vehicle.update({where:{id:main.id},data:{status:'PUBLISHED',catalogPublished:true}});
+  if(observe.directCheckout&&customerOnly)await db.eSignAccount.update({where:{customerId:customer.id},data:{checkedAt:new Date(Date.now()-day)}});
   const plan=await h.post(admin+'/segments/'+pending.id+'/confirm',{...command(pending.revision),vehicleId:main.id,vehicleRevision:available.revision});
   assert.deepEqual(plan.currentSegment.bills,[]);
   assert.equal(plan.currentSegment.fundingReady,true);
+  if(observe.directCheckout&&customerOnly){
+   const {retryAssignments}=await import('../src/maincar-orders/delivery');
+   const tasks=()=>db.fieldHandoverTask.count({where:{orderId:order.id,type:'DELIVERY',luxurySegmentId:pending.id}});
+   assert.equal(await tasks(),0,'实名凭据过期不可贸然派车');
+   const verify=async(id:string,only?:boolean)=>{
+    assert.equal(id,customer.id);assert.equal(only,true);
+    await db.eSignAccount.update({where:{customerId:customer.id},data:{checkedAt:new Date()}});
+   };
+   const accounts={refresh:verify} as any;
+   clock.setTime(Date.now()+16000);
+   await retryAssignments(db,order.id,accounts);
+   assert.equal(await tasks(),1,'恢复用车须复核过期实名后自动重试交接任务');
+   await retryAssignments(db,order.id,accounts);
+   assert.equal(await tasks(),1);
+  }
   await inspect('RESERVED');
   const resumedAt=Date.parse(requestedStartDate+'T10:00:00+08:00');
   await fresh(resumedAt);
-  await handover(h,order.id,customer,'DELIVERY',521);
+  if(observe.directCheckout)await receiveResumedCar(h,order.id,customer,pending.id,521);
+  else await handover(h,order.id,customer,'DELIVERY',521);
   const resumed=await read();
   assert.equal(resumed.monthlyPayment.prepaidRemainingMs,20*day);
   assert.equal(resumed.monthlyPayment.nextDueAt,new Date(resumedAt+20*day).toISOString());

@@ -164,6 +164,32 @@ test('运营后台 • 订单列表、预留、审核、指派交接及按实交
  await btn('重新核对').click();await expect(p.locator('.mc-board')).toContainText('15:01:20');
  await expect(btn('确认起租')).toHaveCount(0);
  await expect(p.locator('.mc-board')).not.toContainText('待指派');
+ const day=86400000;
+ Object.assign(row,{phase:'PAUSED',label:'恢复预约待确认',next:'等待平台确认交付安排',usage:{
+  status:'PAUSED',asOf:'2027-01-12T07:44:25Z',validUntil:'2027-12-20T06:35:08Z',requestedStartDate:'2027-01-16',
+  remainingMs:80*day,prepaidRemainingMs:20*day,nextDueAt:null}});
+ await btn('重新核对').click();await expect(state).toHaveText('恢复预约待确认');
+ const use=p.locator('.mc-usage');
+ for(const label of ['80 天','20 天','预约恢复','2027-01-16','2027-12-20'])await expect(use).toContainText(label);
+ await expect(use).not.toContainText('下期付款');
+ Object.assign(row.usage,{deliveryCar:{brand:'法拉利',model:'488 Spider',year:2019}});
+ Object.assign(row,{phase:'PENDING_ASSIGNMENT',label:'恢复交车待安排',next:'等待指派交接人员',reservedPlate:'合成号牌',
+  delivery:{resumed:true,taskId:'second',taskVersion:0,canStart:false}});
+ await btn('重新核对').click();await expect(state).toHaveText('恢复交车待安排');
+ await expect(use).toContainText('488 Spider 2019 款');
+ await expect(use).toContainText('合成号牌');
+ await expect(p.locator('.mc-board')).not.toContainText('首期账单');
+ await expect(btn('指派交接')).toBeDisabled();
+ await p.getByLabel('交接人员',{exact:true}).selectOption('staff');
+ await expect(btn('指派交接')).toBeEnabled();
+ for(const width of [1280,950,390]){
+  await p.setViewportSize({width,height:844});
+  await btn('指派交接').scrollIntoViewIfNeeded();
+  await screen('resume-'+width);
+  assert.ok(await p.locator('.mc-board').evaluate(el=>el.scrollWidth<=el.clientWidth+2));
+  await btn('指派交接').click({trial:true});
+ }
+ await p.setViewportSize({width:1470,height:1000});
  Object.assign(row,{phase:'CONFIRM_HANDOVER',label:'待客户确认',delivery:{...handover,resumed:true,canStart:false,
   handoverId:'next',status:'PUBLISHED',customerConfirmedAt:null,actualAt:'2027-01-16T07:44:25Z'}});
  await btn('重新核对').click();await expect(state).toHaveText('待客户确认');

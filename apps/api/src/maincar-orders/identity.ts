@@ -37,7 +37,11 @@ export async function refreshPaidCustomer(db:any,accounts:Accounts,job:any){
   if(!checkout)return;
   const order=await tx.order.findFirst({where:{id:checkout.id,customerId:checkout.customerId,businessKind:'LUXURY_MAINCAR',
    status:'AWAITING_PAYMENT',contractMode:'ELECTRONIC'}});
-  if(!order||order.serviceAnchor)return;
+  if(!order)return;
+  if(order.serviceAnchor&&(!checkout.handoverAt||!checkout.activatedAt||!await tx.luxuryServiceSegment.findFirst({
+   where:{orderId:order.id,customerId:order.customerId,vehicleId:order.vehicleId,status:'CONFIRMED',deliveryHandoverId:null},
+   select:{id:true}
+  })))return;
   const check=await staleEvidence(tx,checkout.customerId,false);
   if(!check)return;
   const {readDeliveryFunding}=await import('../orders/readiness');

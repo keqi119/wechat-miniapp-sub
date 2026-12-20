@@ -320,3 +320,38 @@ test('主驾交接 · 异议时不重复确认，重发后只打开当前交接�
  const xml=fs.readFileSync(path.join(__dirname,'../src/pages/direct/order/index.wxml'),'utf8');
  for(const title of ['本人确认','运营确认起租','首次交付','下单时里程','交车里程','按实际交付时间起算'])assert.ok(xml.includes(title),title);
 });
+
+test('主驾履约 · 余额和恢复预约与原单对应，只跳到本人同号记录，过期或异步重载不重复办理',async()=>{
+ const day=86400000,asOf='2027-01-18T02:07:10Z',validUntil='2027-12-21T02:07:10Z';
+ const usage={asOf,validUntil,remainingMs:80*day,prepaidRemainingMs:20*day,status:'PAUSED',nextDueAt:null};
+ let current={...order,orderId:id,phase:'PAUSED',activeSince:'2026-12-21T02:07:10Z',usage};
+ const service={getMainCarOrder:async()=>current};
+ const {page,visited,stamp}=screen('order',service);
+ page.onLoad({id});await page.onShow();
+ assert.equal(page.data.order.balance.remaining,'80 天');
+ assert.equal(page.data.order.balance.prepaid,'20 天');
+ assert.equal(page.data.order.balance.due,'');
+ assert.equal(page.data.order.balance.until,'2027-12-21 10:07:10');
+ page.accounts();assert.deepEqual(visited,['/pages/record/index?type=orders&id='+id]);
+ let deliver;
+ service.getMainCarOrder=()=>new Promise(ok=>{deliver=ok;});
+ const active=page.reload();page.accounts();
+ assert.equal(visited.length,1);
+ current={...current,phase:'ACTIVE',usage:{...usage,status:'ACTIVE',remainingMs:60*day+1,prepaidRemainingMs:1,nextDueAt:asOf}};
+ deliver(current);await active;
+ assert.equal(page.data.order.balance.prepaid,'不足 1 分钟');
+ assert.equal(page.data.order.balance.due,'2027-01-18 10:07:10');
+ current={...current,usage:{...usage,remainingMs:0,prepaidRemainingMs:1}};
+ service.getMainCarOrder=async()=>current;await page.reload();
+ assert.equal(page.data.order.balance,null,'余额倒置不显示估算时长');
+ current={...current,usage:{...usage,status:'EXHAUSTED',remainingMs:0,prepaidRemainingMs:0}};
+ await page.reload();assert.match(page.data.order.balance.remaining,/^0 /);
+ page.onHide();page.accounts();assert.equal(visited.length,1);
+ service.getMainCarOrder=async()=>{throw Error('合成状态变化');};
+ await page.onShow();page.accounts();assert.equal(visited.length,1);
+ service.getMainCarOrder=async()=>current;await page.reload();
+ stamp.customerId='other';page.accounts();
+ assert.equal(visited.length,1);assert.equal(page.data.order,null);
+ const xml=fs.readFileSync(path.join(__dirname,'../src/pages/direct/order/index.wxml'),'utf8');
+ for(const title of ['剩余用车时长','其中已付未用','预约收车','预约恢复','本次交付车辆','下单时车辆','本单用车与账单'])assert.ok(xml.includes(title),title);
+});
