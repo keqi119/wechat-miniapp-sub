@@ -38,6 +38,14 @@ function fixture(){
  let currentApproval:any=approval,currentTask:any=null,changes=0;const calls:any[]=[];
  const scoped=(name:string,args:any)=>{calls.push([name,args]);assert.equal(args.where.kind,'HANDOVER');assert.equal(args.where.resourceId,'handover');assert.equal(args.where.customerId,'customer');assert.equal(args.where.documentHash,manifest);};
  const db:any={vehicleDocumentFile:{count:async()=>0},assetPrivateFile:{count:async()=>0},serial:async()=>{throw Error('GET must never open write transaction');},order:{findFirst:async(args:any)=>args.where.id===order.id&&args.where.customerId===order.customerId?order:null},handover:{findFirst:async(args:any)=>{calls.push(['handover',args]);return args.where.id===h.id&&args.where.customerId===h.customerId&&h.status!=='DRAFT'?h:null;},findUnique:async()=>resource()},vehicle:{findUnique:async()=>order.vehicle},storedFile:{findMany:async(args:any)=>files.filter(f=>args.where.id.in.includes(f.id)).map(({id,name,mimeType,size})=>({id,name,mimeType,size})),findFirst:async(args:any)=>files.find(f=>f.id===args.where.id&&f.customerId===args.where.customerId&&f.sha256===args.where.sha256)||null,findUnique:async(args:any)=>files.find(f=>f.id===args.where.id)||null},fadadaTask:{findFirst:async(args:any)=>{scoped('task',args);return currentTask;},findUnique:async()=>currentTask},eSignApproval:{findFirst:async(args:any)=>{scoped('approval',args);return currentApproval;},findUnique:async(args:any)=>args.where.id===currentApproval?.id?currentApproval:null},signaturePolicy:{findUnique:async()=>policy},enterpriseSeal:{findUnique:async()=>seal},adminUser:{findUnique:async(args:any)=>actors.find(a=>a.id===args.where.id)||null},sealAuthority:{findMany:async()=>authorities},eSignAccount:{findUnique:async()=>account},orderChange:{count:async()=>changes}};
+ // The synthetic evidence is neither an inspection attachment nor a quarantined signature.
+ db.vehicleInspectionFile={count:async()=>0};
+ db.electronicFileQuarantine={count:async()=>0};
+ db.storedFile.count=async({where}:any)=>{
+  assert.equal(where.purpose,'vehicle-inspection');
+  return files.filter((f:any)=>where.id.in.includes(f.id)&&f.purpose===where.purpose).length;
+ };
+ db.order.findUniqueOrThrow=async({where}:any)=>{assert.equal(where.id,order.id);return order;};
  const trap:any=new Proxy({},{get:()=>()=>{throw Error('Provider access forbidden during customer GET');}}),writer=new ContractPdfArtifactWriterService(db);writer.readVerified=async(id:string,hash:string)=>{const f=files.find(file=>file.id===id);assert.equal(f?.sha256,hash);return Buffer.from('%PDF-synthetic read boundary');};writer.prepare=async()=>{throw Error('GET must not prepare PDFs');};
  const accounts=new CustomerESignOnboardingService(db,settings,trap),policies=new SignaturePolicyService(db,writer,accounts,settings);
  const controller=new (WorkflowsController as any)(db,trap,trap,policies,settings);
@@ -92,7 +100,9 @@ for(const [name,side,mutate] of [
 test('a signature state changing during approved reads cannot reopen the sign action',async()=>{const f=fixture();f.writer.resource=async()=>({...f.h,signatureStatus:'PENDING',order:f.order});const {s}=await view(f);assert.equal(s.stage,'BLOCKED');assert.equal(s.canSign,false);});
 
 test('swap delivery can use a verified active paid credit when its free cycle was already consumed',async()=>{
- const f=swapFixture('DELIVERY'),t=termSwapFixture(0,80000,true);f.free.consumedChangeId='other-change';const {p,bill,payment}=t.purchase();const currentAccount=await f.db.usageAccount.findUniqueOrThrow();p.expiresAt=new Date(currentAccount.startedOn);p.expiresAt.setUTCFullYear(p.expiresAt.getUTCFullYear()+1);p.expiresAt=new Date(p.expiresAt.getTime()-8*3600000);await grantSwapCredit(t.tx,bill,payment.id,t.now);
+ const f=swapFixture('DELIVERY'),t=termSwapFixture(0,80000,true);
+ t.account.packStatus='ACTIVE';t.tx.vehicleReceiptEvent={findFirst:async()=>null};
+ f.free.consumedChangeId='other-change';const {p,bill,payment}=t.purchase();const currentAccount=await f.db.usageAccount.findUniqueOrThrow();p.expiresAt=new Date(currentAccount.startedOn);p.expiresAt.setUTCFullYear(p.expiresAt.getUTCFullYear()+1);p.expiresAt=new Date(p.expiresAt.getTime()-8*3600000);await grantSwapCredit(t.tx,bill,payment.id,t.now);assert.equal(t.credits[0].status,'ACTIVE');
  f.db.swapCredit.findMany=t.tx.swapCredit.findMany;f.db.payment=t.tx.payment;f.db.swapCreditPurchase=t.tx.swapCreditPurchase;
  assert.equal((await view(f)).s.stage,'READY_TO_SIGN');
  payment.refunds=[{id:'pending',status:'PENDING_APPROVAL'}];assert.equal((await view(f)).s.stage,'BLOCKED');payment.refunds=[];
@@ -111,9 +121,10 @@ test('OFFLINE total mode blocks a legacy approved handover sign action but prese
 
 test('v2 handover preview rejects exhausted term gifts and accepts verified configured-price credit without writes',async()=>{
  const f=swapFixture('DELIVERY'),t=termSwapFixture(0,50000);f.order.finalPlanSnapshot=t.order.finalPlanSnapshot;
+ t.account.packStatus='ACTIVE';t.tx.vehicleReceiptEvent={findFirst:async()=>null};
  f.db.swapCredit=t.tx.swapCredit;f.db.swapReservation=t.tx.swapReservation;f.db.swapCreditPurchase=t.tx.swapCreditPurchase;f.db.payment=t.tx.payment;
  let result=await view(f);assert.equal(result.s.stage,'BLOCKED');assert.equal(t.writes(),0);
- const {bill,payment}=t.purchase();await grantSwapCredit(t.tx,bill,payment.id,t.now);const writes=t.writes();result=await view(f);assert.equal(result.s.stage,'READY_TO_SIGN');assert.equal(t.writes(),writes);
+ const {bill,payment}=t.purchase();await grantSwapCredit(t.tx,bill,payment.id,t.now);assert.equal(t.credits[0].status,'ACTIVE');const writes=t.writes();result=await view(f);assert.equal(result.s.stage,'READY_TO_SIGN');assert.equal(t.writes(),writes);
  t.credits[0].policySnapshot.sourceHash='0'.repeat(64);assert.equal((await view(f)).s.stage,'BLOCKED');assert.equal(t.writes(),writes);
 });
 

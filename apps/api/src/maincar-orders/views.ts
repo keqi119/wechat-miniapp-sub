@@ -1,3 +1,4 @@
+import {deliveryProgress,firstDeliveryRecord} from './delivery-progress';
 import {signingProgress} from './signing-progress';
 import {initialStatus} from './initial-status';
 import {gallery} from './vehicles';
@@ -23,6 +24,7 @@ export async function orderView(tx:any,row:any,staff=false,compact=false){
  const vehicle={...v,photos:compact?v.photos.slice(0,1):await gallery(tx,v.photos.map((url:string)=>url.split('/').pop()))};
  const progress=await committedStatus(tx,row,staff,compact);
  const view={...orderIdentity(row,progress.phase),...progress,...(row.phase==='APPROVED'&&progress.phase!=='PENDING_SIGNATURE'?{reason:''}:{}),
+  ...(!compact&&row.handoverAt&&row.activatedAt&&['ACTIVE','PAUSED','SETTLING','COMPLETED'].includes(progress.phase)?await firstDeliveryRecord(tx,row):{}),
   activeSince:row.handoverAt??undefined,confirmedAt:row.activatedAt??undefined,
   createdAt:row.createdAt,requestedStartDate:row.requestedStartDate,subscriptionMonths:row.subscriptionMonths,
   fees:{monthlyFen,depositFen,totalFen:monthlyFen+depositFen},vehicle,supplement:row.supplement,
@@ -36,22 +38,19 @@ async function committedStatus(tx:any,row:any,staff:boolean,compact:boolean){
   next:staff?'请核对本单预留和实车占用':'请等待平台核对原订单',
   issue:staff?'审核预留已到期，'+row.releaseReview:'车辆预留已到期，平台正在核对，请勿重复下单'};
  if(row.phase!=='APPROVED')return {phase:row.phase};
- const order=await tx.order.findFirstOrThrow({where:{id:row.id,customerId:row.customerId,applicationId:row.applicationId},select:{status:true}});
+ const order=await tx.order.findFirstOrThrow({where:{id:row.id,customerId:row.customerId,applicationId:row.applicationId},select:{status:true,serviceAnchor:true}});
  const phases:Record<string,string>={AWAITING_SIGNATURE:'PENDING_SIGNATURE',AWAITING_PAYMENT:'PENDING_PAYMENT',AWAITING_HANDOVER:'PENDING_ASSIGNMENT',
   CANCELLED:'CANCELLED',ACTIVE:'ACTIVE',SETTLING:'SETTLING',COMPLETED:'COMPLETED'};
  const phase=phases[order.status]??'EXCEPTION';
- if(phase==='PENDING_ASSIGNMENT'){
-  const task=await tx.fieldHandoverTask.findFirst({where:{orderId:row.id,type:'DELIVERY',status:{notIn:['COMPLETED','CANCELLED']}},
-    orderBy:{createdAt:'desc'},include:{assignee:{select:{name:true}}}});
-  if(!task)return {phase,issue:'交接任务待核对'};
-  const handover=task.currentHandoverId?await tx.handover.findFirst({where:{id:task.currentHandoverId,orderId:row.id,customerId:row.customerId,
-    fieldTaskId:task.id,vehicleId:task.vehicleId,type:'DELIVERY'}}):null;
-  const delivery={...(staff?{taskId:task.id,taskVersion:task.version,assignee:task.assignee?.name}:{}),
-   handoverId:handover?.id,revision:handover?.revision,actualAt:handover?.actualAt,readingKm:handover?.readingKm,status:handover?.status};
-  if(task.status==='AWAITING_ASSIGNMENT')return {phase,delivery};
-  if(handover?.status==='CUSTOMER_CONFIRMED')return {phase:'CONFIRM_START',delivery};
-  if(handover?.status==='PUBLISHED')return {phase:'CONFIRM_HANDOVER',delivery};
-  return {phase:'HANDOVER',delivery,...(handover?.status==='OBJECTION_SUBMITTED'?{issue:'交接异议待现场核对'}:{})};
+ // A confirmed resumption goes through the order's payment and handover
+ // states again. Neither the first pair of bills nor the first receipt applies.
+ if(phase==='PENDING_ASSIGNMENT'||phase==='PENDING_PAYMENT'){
+  const resumed=!!(order.serviceAnchor&&row.handoverAt&&row.activatedAt);
+  if(!resumed&&(order.serviceAnchor||row.handoverAt||row.activatedAt))
+   return {phase:'EXCEPTION',label:'交付记录待核对',next:'请核对首次交付记录'};
+  if(phase==='PENDING_ASSIGNMENT')return deliveryProgress(tx,row,staff,compact,resumed);
+  if(resumed)return {phase:'PAUSED',label:'恢复用车待核对',next:'请通过账单与履约记录核对本次用车费用和交付安排'};
+  return initialStatus(tx,row,staff,compact);
  }
  if(phase==='ACTIVE'){
   const sub=await tx.luxurySubscription.findUnique({where:{orderId:row.id}});
@@ -60,7 +59,6 @@ async function committedStatus(tx:any,row:any,staff:boolean,compact:boolean){
   const current=await tx.vehicleAssignment.findFirst({where:{orderId:row.id,status:'ACTIVE'},select:{startReadingKm:true}});
   return {phase,readingKm:current?.startReadingKm};
  }
- if(phase==='PENDING_PAYMENT')return initialStatus(tx,row,staff,compact);
  if(phase==='PENDING_SIGNATURE')return signingProgress(tx,row,staff,compact);
  return {phase};
 }

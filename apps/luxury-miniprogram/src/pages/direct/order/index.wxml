@@ -20,22 +20,26 @@
         <button class="solid" bindtap="supplement" loading="{{busy}}" disabled="{{busy || !note}}">提交补充说明</button>
       </block>
       <block wx:if="{{order.phase==='PENDING_SIGNATURE'}}">
-        <button wx:if="{{order.canSign}}" class="solid" disabled="{{busy || checkingSignature || error}}" bindtap="sign">{{order.signingStep==='RESUME'?'继续签署原合同':'查看并签署合同'}}</button>
+        <button wx:if="{{order.canSign}}" class="solid" disabled="{{busy || checkingOrder || error}}" bindtap="sign">{{order.signingStep==='RESUME'?'继续签署原合同':'查看并签署合同'}}</button>
         <view wx:elif="{{!order.signingStep}}" class="muted">正在准备合同，完成后会自动更新。</view>
       </block>
-      <block wx:if="{{order.phase==='CONFIRM_HANDOVER' || order.phase==='CONFIRM_START'}}">
-        <view class="line"><text>实际交付</text><text>{{order.deliveryTime}}</text></view>
-        <view class="line"><text>交车里程</text><text>{{order.delivery.readingKm}} 公里</text></view>
-        <button wx:if="{{order.phase==='CONFIRM_HANDOVER'}}" class="solid" bindtap="checkHandover">核对电子交接单</button>
+      <block wx:if="{{order.deliveryTime || order.start}}">
+        <view wx:if="{{order.delivery && order.delivery.revision}}" class="line"><text>{{order.delivery.resumed?'本次恢复交接':'电子交接单'}}</text><text>第 {{order.delivery.revision}} 版</text></view>
+        <view wx:if="{{order.start}}" class="line"><text>首次交付</text><text>{{order.start}}</text></view>
+        <view wx:if="{{order.deliveryTime && (!order.start || order.delivery.resumed)}}" class="line"><text>{{order.delivery.resumed?'本次实交':'实交时间'}}</text><text>{{order.deliveryTime}}</text></view>
+        <view wx:if="{{order.deliveryTime}}" class="line"><text>交车里程</text><text>{{order.delivery.readingKm}} 公里</text></view>
+        <view wx:if="{{order.customerConfirmationTime}}" class="line"><text>本人确认</text><text>{{order.customerConfirmationTime}}</text></view>
+        <view wx:if="{{order.activationTime}}" class="line"><text>运营确认起租</text><text>{{order.activationTime}}</text></view>
       </block>
+      <view wx:if="{{order.phase==='CONFIRM_START'}}" class="muted">运营核对后，用车时长按实际交付时间起算。</view>
+      <button wx:if="{{order.canConfirmHandover}}" class="solid" disabled="{{busy || checkingOrder || error}}" bindtap="checkHandover">核对电子交接单</button>
       <block wx:if="{{order.subscription}}">
-        <view class="muted" wx:if="{{order.start}}">本段自 {{order.start}} 开始</view>
         <button class="solid" bindtap="drive">查看用车权益</button>
       </block>
       <view class="summary">
         <image wx:if="{{order.vehicle.photos.length}}" mode="aspectFill" src="{{order.vehicle.photos[0]}}" class="shot" />
         <view class="title">{{order.vehicle.title}}</view>
-        <view class="muted">{{order.vehicle.year}} 款　/　{{order.vehicle.city}}　/　{{order.vehicle.odometer}}</view>
+        <view class="muted">{{order.vehicle.year}} 款　/　{{order.vehicle.city}}　/　下单时里程 {{order.vehicle.odometer}}</view>
         <view class="muted">车身 {{order.vehicle.bodyColor || '待核实'}}　·　内饰 {{order.vehicle.interiorColor || '待核实'}}</view>
         <view class="muted" wx:if="{{order.vehicle.conditionDisclosure}}">{{order.vehicle.conditionDisclosure}}</view>
       </view>
@@ -54,7 +58,7 @@
         </view>
       </block>
       <button wx:if="{{order.orderId && !order.reserved && order.phase!=='PENDING_PAYMENT'}}" class="outline" bindtap="accounts">账单与履约记录</button>
-      <button wx:if="{{order.canCancel}}" class="link" disabled="{{busy || checkingSignature || error}}" bindtap="cancel">取消订单</button>
+      <button wx:if="{{order.canCancel}}" class="link" disabled="{{busy || checkingOrder || error}}" bindtap="cancel">取消订单</button>
     </block>
     <block wx:elif="{{!loading && !error || items.length}}">
       <view wx:if="{{!items.length}}" class="empty">

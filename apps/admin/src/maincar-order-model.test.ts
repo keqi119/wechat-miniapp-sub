@@ -49,6 +49,10 @@ test('交接任务版本、交车记录版本和订单版本独立，确认起�
  const a=deliveryCommand(order,'field-user','核对车况',key);
  assert.equal(a.path,'/admin/handover-tasks/t/assign');assert.equal(a.body.revision,6);
  assert.throws(()=>deliveryCommand({...order,phase:'CONFIRM_HANDOVER'},'','',key));
+ const delivery={handoverId:'h',revision:10,actualAt:'2026-12-21T09:00:00Z',readingKm:0};
+ for(const extra of [{canStart:false},{status:'OBJECTION_SUBMITTED'},{status:'SUPERSEDED'},{status:'PUBLISHED'},{status:'CUSTOMER_CONFIRMED',canStart:true}]){
+  assert.throws(()=>deliveryCommand({...row,phase:'CONFIRM_START',delivery:{...delivery,...extra}},'','',key));
+ }
  const b=deliveryCommand({...row,phase:'CONFIRM_START',delivery:{handoverId:'h',revision:10,actualAt:'2026-12-21T09:00:00Z',readingKm:0}},'','',key);
  assert.deepEqual(b,{path:'/admin/handovers/h/complete',body:{revision:10,idempotencyKey:key}});
 });

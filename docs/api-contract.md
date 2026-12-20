@@ -1588,3 +1588,15 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 仅 CUSTOMER 和 RESUME 返回 `signingReady=true`。客户在签约详情中按 `canCancel` 显示取消操作，列表和运营视图不授予此操作。签署开始、结果未知、涉及收款或撤回条件未满足时不引导取消。签约状态读取不签署、开账或推进合同。归档后按原有首期两项应收与核销状态显示下一步。实际签署、撤回、车辆释放和支付仍由原命令重新校验。响应不携带渠道签署流水、认证凭据、原文摘要或内部错误详情。
 
 旧接口未提供 `signingStep` 时，保留兼容的准备提示及操作。小程序回到本单重新核对时及读取失败后禁止沿用旧的签署和取消权限，核对成功后再按原单最新进度办理。
+
+## 1.7.8 主驾直订交接与起租核对
+
+沿用 `GET /admin/luxury/maincar-orders/:id`、`GET /customer/luxury/maincar-orders/:id` 及各自列表。订单号、角色权限及状态枚举不变。以下字段为增量，时间值用 ISO 8601 表示，用户界面按北京时间显示至秒。
+
+- `delivery` 仅返回本单对应的交接摘要。当前交接记录包括 `handoverId`、`revision`、`status`、`actualAt`、`readingKm`。确认后可见 `customerConfirmedAt`。运营办理时另有 `taskId`、`taskVersion` 及已指派人员的姓名。客户侧不返回任务、交接人员、异议原文和内部核查材料。
+- 客户已提出异议时，`phase=HANDOVER`，展示“交接异议处理中”。现场修订并重新发布后，`phase=CONFIRM_HANDOVER`，客户需重新阅读当前版并作出确认。旧版确认不可用于新版。
+- `delivery.canStart` 仅在运营订单详情通过起租前核查时为真。列表不执行完整交付复核，不能据此起租。详情若发现归属、任务、交接版本、客户确认凭据、合同、费用或交付保障等异常则显示 `EXCEPTION`，运营可见核对提示，客户只见必要进度。显式禁止时客户端不得回退为仅判断状态。服务端仍须逐笔鉴权并复核证据原件和实时条件。
+- `POST /customer/handovers/:id/confirm`、`POST /customer/handovers/:id/object`、现场修订及 `POST /admin/handovers/:id/complete` 校验首次直订的现场任务、用车段、实车和交接单。交接单已与当前任务脱离时返回 409 `MAINCAR_HANDOVER_CHANGED`，客户确认时间早于实交或晚于当前时间时返回 409 `MAINCAR_CONFIRMATION_TIME`。失败不启动用车。完成命令只传交接单版本和幂等键，不接受改写交车时间，重试不重复开账或计时。
+- 首次交付完成后，详情可回读该次已核实的 `delivery.status=COMPLETED` 记录。`activeSince` 为首次实际交付时刻，`delivery.customerConfirmedAt` 为该版客户确认，顶层 `confirmedAt` 为首次运营确认时刻。三者含义独立，计时从实际交付开始。
+- 暂停后再次预约时，待核对的恢复费用引导至当次账单，沿用 `PAUSED`，不再提供首期支付。已确认恢复预约且尚未指派时使用 `PENDING_ASSIGNMENT`。办理本次交接时使用当前任务，交接摘要的 `resumed=true` 区分再次交付，不复用首车回执。原首次起租时间不变。
+- 现场任务交车草稿的 `actualAt` 仍传带时区的 ISO 8601 时间。录入值按北京时间解释，精确到秒，兼容原分钟值。主驾分段交车任务“填入当前北京时间”保留当时的秒数，原已发布回执不重写。

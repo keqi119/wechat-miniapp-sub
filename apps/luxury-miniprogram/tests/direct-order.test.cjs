@@ -277,3 +277,46 @@ test('主驾订单 · 320 像素窄屏仍保留至少 44 像素高的签署和�
   assert.ok(rule&&rule.includes('min-height:max(44px,94rpx)'),kind);
  }
 });
+
+test('主驾交接 · 异议时不重复确认，重发后只打开当前交接单，实交和两次确认分开显示到秒',async()=>{
+ const d={handoverId:'h1',revision:1,status:'PUBLISHED',actualAt:'2026-12-21T02:07:10Z',readingKm:507};
+ let current={...order,orderId:id,phase:'CONFIRM_HANDOVER',delivery:d};
+ const service={getMainCarOrder:async()=>current};
+ const {page,visited,stamp}=screen('order',service);
+ page.onLoad({id});await page.onShow();
+ assert.equal(page.data.order.deliveryTime,'2026-12-21 10:07:10');
+ page.checkHandover();assert.deepEqual(visited,['/pages/handover/index?id=h1']);
+ page.onHide();let deliver;
+ service.getMainCarOrder=()=>new Promise(ok=>{deliver=ok;});
+ const update=page.onShow();page.checkHandover();assert.equal(visited.length,1);
+ current={...current,phase:'HANDOVER',delivery:{...d,status:'OBJECTION_SUBMITTED'}};
+ deliver(current);await update;page.checkHandover();
+ assert.equal(visited.length,1);
+ current={...current,phase:'CONFIRM_HANDOVER',delivery:{...d,handoverId:'h2',revision:2}};
+ service.getMainCarOrder=async()=>current;
+ await page.reload();page.checkHandover();
+ assert.deepEqual(visited.slice(1),['/pages/handover/index?id=h2']);
+ current={...current,phase:'CONFIRM_START',delivery:{...current.delivery,status:'CUSTOMER_CONFIRMED',customerConfirmedAt:'2026-12-21T02:09:12Z'}};
+ await page.reload();page.checkHandover();
+ assert.equal(page.data.order.customerConfirmationTime,'2026-12-21 10:09:12');
+ assert.equal(page.data.order.start,'');assert.equal(visited.length,2);
+ current={...current,phase:'ACTIVE',activeSince:d.actualAt,confirmedAt:'2026-12-21T02:21:40Z',delivery:{...current.delivery,status:'COMPLETED'}};
+ await page.reload();assert.equal(page.data.order.start,'2026-12-21 10:07:10');
+ assert.equal(page.data.order.activationTime,'2026-12-21 10:21:40');
+ current={...current,phase:'CONFIRM_HANDOVER',delivery:{...d,handoverId:'resume',actualAt:'2027-01-15T06:30:00Z',resumed:true}};
+ await page.reload();
+ assert.equal(page.data.order.deliveryTime,'2027-01-15 14:30:00');
+ assert.equal(page.data.order.activationTime,'','首次运营确认时间不能用于本次恢复');
+ assert.equal(page.data.order.start,'2026-12-21 10:07:10');
+ assert.ok(page.data.order.canConfirmHandover);
+ page.onHide();page.checkHandover();assert.equal(visited.length,2);
+ service.getMainCarOrder=async()=>{throw Error('读取失败');};
+ await page.onShow();page.checkHandover();assert.equal(visited.length,2);
+ service.getMainCarOrder=async()=>current;
+ current={...current,phase:'CONFIRM_HANDOVER',delivery:{...d,status:'SUPERSEDED'}};
+ await page.reload();page.checkHandover();assert.equal(visited.length,2);
+ current={...current,delivery:d};await page.reload();
+ stamp.customerId='another';page.checkHandover();assert.equal(visited.length,2);assert.equal(page.data.order,null);
+ const xml=fs.readFileSync(path.join(__dirname,'../src/pages/direct/order/index.wxml'),'utf8');
+ for(const title of ['本人确认','运营确认起租','首次交付','下单时里程','交车里程','按实际交付时间起算'])assert.ok(xml.includes(title),title);
+});

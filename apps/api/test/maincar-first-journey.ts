@@ -57,6 +57,16 @@ export async function exerciseFirstOrder(t:TestContext,overLimit:boolean,observe
     assert.equal(+new Date(buyer.activeSince),started,'换用和暂停不应改变首次起租时点');
     assert.notEqual(buyer.phase,'EXCEPTION',phase);
     if(phase==='PAUSED')assert.equal(buyer.phase,'PAUSED');
+    if(phase==='RESERVED'){
+     assert.equal(buyer.phase,'PENDING_ASSIGNMENT');
+     assert.match(buyer.label,/恢复/);
+     assert.ok(!buyer.delivery&&!staff.delivery,'恢复待交车时不得操作首次交付的回执');
+    }
+    if(['PAUSED','RESUMED','SCENE_OUT','SCENE_BACK','CLOSED'].includes(phase)){
+     assert.equal(buyer.delivery.status,'COMPLETED');
+     assert.equal(+new Date(buyer.delivery.actualAt),started);
+     assert.equal(buyer.delivery.canStart,false);
+    }
     if(phase==='SCENE_BACK'||phase==='MONTH_3')assert.equal(buyer.phase,'ACTIVE');
     if(phase==='REFUND_READY')assert.equal(buyer.phase,'SETTLING');
     if(phase==='CLOSED')assert.equal(buyer.phase,'COMPLETED');

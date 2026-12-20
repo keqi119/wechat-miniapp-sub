@@ -1,3 +1,4 @@
+import {shanghaiDay} from '../usage/rules';
 import {MainCarJobBatch} from './job-batch';
 import {refreshPaidCustomer,type Accounts} from './identity';
 import {HttpException} from '@nestjs/common';
@@ -68,13 +69,49 @@ export async function requireCurrentAssignment(tx:any,task:any){
  ensure(!source.contextChanged&&source.batch?.vehicleId===task.vehicleId&&(facts.order as any).status==='AWAITING_HANDOVER'
   &&await deliveryReady(tx,task.orderId,undefined,'STAFF'),409,'MAINCAR_DELIVERY_CHANGED','交付资料、车辆或款项状态已变化，请重新核对');
 }
-export async function directFieldEvidence(tx:any,order:any,taskId:string|undefined,actualAt:Date){
- if(order.businessKind!=='LUXURY_MAINCAR'||order.serviceAnchor||!await tx.mainCarCheckout.count({where:{id:order.id,orderId:order.id}}))return;
- const task=taskId&&await tx.fieldHandoverTask.findFirst({where:{id:taskId,orderId:order.id,type:'DELIVERY',status:'ASSIGNED',vehicleId:order.vehicleId}});
- ensure(task?.assigneeId,409,'MAINCAR_FIELD_REQUIRED','请由本单指派的现场人员在交接任务内提交交接单');
- const segment=await tx.luxuryServiceSegment.findFirst({where:{id:task.luxurySegmentId,orderId:order.id,status:'CONFIRMED',vehicleId:order.vehicleId}});
- const {shanghaiDay}=await import('../usage/rules');
- ensure(segment&&actualAt>=task.createdAt&&actualAt<=new Date()&&shanghaiDay(actualAt)===segment.startDate.toISOString().slice(0,10),409,
-  'MAINCAR_DELIVERY_TIME','请按约定交付日和实际交车时间填报，交车不得早于款项核清');
+// Match the current delivery segment, including a later resumption on a different car.
+export function deliveryTaskMatches(order:any,task:any){
+ return order.status==='AWAITING_HANDOVER'&&order.contractMode==='ELECTRONIC'&&!order.currentAssignmentId&&
+  task?.orderId===order.id&&task.type==='DELIVERY'&&task.vehicleId===order.vehicleId&&!!task.luxurySegmentId&&
+  task.batchKey==='DELIVERY:SEGMENT:'+task.luxurySegmentId&&!task.changeId;
+}
+export function currentDeliveryMatches(order:any,task:any,item:any){
+ return deliveryTaskMatches(order,task)&&task.status==='ASSIGNED'&&!!task.assigneeId&&!!item?.id&&
+  task.currentHandoverId===item.id&&item.fieldTaskId===task.id&&item.luxurySegmentId===task.luxurySegmentId&&
+  item.orderId===order.id&&item.customerId===order.customerId&&item.vehicleId===order.vehicleId&&
+  item.type==='DELIVERY'&&!item.changeId&&item.executionMode===order.contractMode&&item.confirmationMode==='ONLINE_RECORD';
+}
+export async function currentDeliverySegment(tx:any,order:any,task:any){
+ const rows=await tx.luxuryServiceSegment.findMany({where:{orderId:order.id,customerId:order.customerId,status:{in:['CONFIRMED','ACTIVE']}},
+  select:{id:true,vehicleId:true,status:true,startDate:true,deliveryHandoverId:true},take:2});
+ const segment=rows[0];
+ return rows.length===1&&segment.id===task.luxurySegmentId&&segment.vehicleId===order.vehicleId&&
+  segment.status==='CONFIRMED'&&!segment.deliveryHandoverId?segment:null;
+}
+export function realDeliveryTime(segment:any,task:any,actualAt:Date,now:Date){
+ return segment&&actualAt instanceof Date&&actualAt>=task.createdAt&&actualAt<=now&&
+  shanghaiDay(actualAt)===segment.startDate.toISOString().slice(0,10);
+}
+// Only the first delivery requires the task created by initial payment.
+export async function directFieldEvidence(tx:any,order:any,taskId:string|undefined,actualAt:Date,current?:any){
+ if(order.businessKind!=='LUXURY_MAINCAR')return;
+ const checkout=await tx.mainCarCheckout.findFirst({where:{id:order.id,orderId:order.id},
+  select:{vehicleId:true,customerId:true,phase:true,activatedAt:true,handoverAt:true}});
+ if(!checkout||order.serviceAnchor&&checkout.activatedAt&&checkout.handoverAt)return;
+ ensure(!order.serviceAnchor&&!checkout.activatedAt&&!checkout.handoverAt,409,'MAINCAR_HANDOVER_CHANGED','首次交付记录不一致，请核对本单交付状态');
+ const tasks=await tx.fieldHandoverTask.findMany({where:{orderId:order.id,type:'DELIVERY',status:{notIn:['COMPLETED','CANCELLED']}},take:2});
+ const task=tasks[0];
+ ensure(taskId&&task?.id===taskId&&task.status==='ASSIGNED'&&task.assigneeId,409,'MAINCAR_FIELD_REQUIRED','请由本单指派的现场人员在交接任务内提交交接单');
+ ensure(tasks.length===1&&checkout.phase==='APPROVED'&&checkout.vehicleId===order.vehicleId&&checkout.customerId===order.customerId&&
+  deliveryTaskMatches(order,task)&&
+  (current?currentDeliveryMatches(order,task,current):!task.currentHandoverId),
+  409,'MAINCAR_HANDOVER_CHANGED','交接单与当前现场任务或首车不一致，请重新核对');
+ if(current)ensure(!await tx.handover.count({where:{orderId:order.id,type:'DELIVERY',luxurySegmentId:task.luxurySegmentId,
+  id:{not:current.id},status:{not:'SUPERSEDED'}}}),409,'MAINCAR_HANDOVER_CHANGED','同一交付任务存在其他有效交接单，请重新核对');
+ const segment=await currentDeliverySegment(tx,order,task);
+ const now=new Date();
+ ensure(realDeliveryTime(segment,task,actualAt,now),409,'MAINCAR_DELIVERY_TIME','请按约定交付日和实际交车时间填报，交车不得早于款项核清');
+ if(current?.status==='CUSTOMER_CONFIRMED')ensure(current.confirmedAt&&current.confirmedAt>=actualAt&&current.confirmedAt<=now,
+  409,'MAINCAR_CONFIRMATION_TIME','客户确认时间与实际交付时间不一致，请核对本版确认记录');
  return true;
 }

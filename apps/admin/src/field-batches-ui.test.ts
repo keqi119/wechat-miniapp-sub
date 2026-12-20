@@ -19,6 +19,34 @@ const failure=(status:number,code='READ_FAILED')=>({status,json:{error:{code,mes
 async function mock(page:Page,handler:(path:string,method:string,body:any)=>any){page.setDefaultTimeout(4000);page.on('pageerror',e=>console.error('FIELD_PAGE_ERROR',e.message));await page.route('**/*',async route=>{const req=route.request(),url=new URL(req.url());assert.equal(url.origin,origin,'synthetic routes only');if(!url.pathname.startsWith('/api/'))return route.continue();const path=url.pathname.slice(4);if(path==='/admin/auth/me'||path==='/admin/auth/login')return route.fulfill({json:{user:{id:'field',role:'FIELD',username:'field',permissions:['field-tasks.read','field-tasks.write']},csrfToken:'test-csrf'}});const result=await handler(path,req.method(),req.headers()['content-type']?.includes('application/json')?req.postDataJSON():req.postData());if(result==='abort')return route.abort('failed');await route.fulfill(typeof result?.status==='number'?result:{json:result});});}
 async function open(page:Page){page.setDefaultTimeout(4000);await page.goto(origin+'/field.html');await page.locator('.task-card').first().click();await expect(page.getByRole('heading',{name:'现场记录',exact:true})).toBeVisible();}
 
+test('主驾现场交车 · 已存秒、填入当前北京时间及异议修订保存均保留至秒',async()=>{
+ const page=await browser.newPage({viewport:{width:390,height:844},timezoneId:'America/New_York'});
+ const initial=task('DELIVERY'),segmentId='current';
+ const row={...initial,batchKey:`DELIVERY:SEGMENT:${segmentId}`,contractMode:'ELECTRONIC',vehicleAssignmentId:null,
+  draft:{...initial.draft,actualAt:'2026-12-21T02:07:10.000Z',resolutionNote:'已核对现场时间'},
+  handover:{id:'old',status:'OBJECTION_SUBMITTED',confirmationMode:'ONLINE_RECORD',revision:1,responseReason:'请核对时间'}};
+ const saved:string[]=[];
+ await page.clock.setFixedTime(new Date('2026-12-21T02:08:59.428Z'));
+ await mock(page,(path,method,body)=>{
+  if(method==='GET')return path==='/admin/field-tasks'?{items:[row],total:1}:row;
+  assert.equal(path,'/admin/field-tasks/task/draft');assert.equal(method,'POST');
+  saved.push(body.draft.actualAt);row.draft=body.draft;row.version++;return row;
+ });
+ try{
+  await open(page);
+  const input=page.getByLabel('实际交接时间（北京时间）',{exact:true});
+  await expect(input).toHaveValue('2026-12-21T10:07:10',{timeout:1500});
+  await expect(input).toHaveAttribute('step','1');
+  await page.getByRole('button',{name:'填入当前北京时间'}).click();
+  await expect(input).toHaveValue('2026-12-21T10:08:59');
+  await input.fill('2026-12-21T10:07:11');
+  await page.getByRole('button',{name:'保存草稿',exact:true}).click();
+  await expect(page.getByText(/草稿已保存并回读/)).toBeVisible();
+  assert.deepEqual(saved,['2026-12-21T02:07:11.000Z']);
+  await expect(input).toHaveValue('2026-12-21T10:07:11');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ }finally{await page.close();}
+});
 test('actual FIELD page distinguishes all four sides, uses server quote and never turns swap-return into final receipt',async()=>{
  const page=await browser.newPage({viewport:{width:390,height:844}}),rows=['DELIVERY','RETURN','SWAP_RETURN','SWAP_DELIVERY'].map((type,i)=>task(type,String(i)));
  await mock(page,(p,m)=>{assert.equal(m,'GET');return p==='/admin/field-tasks'?{items:rows,total:4}:rows.find(t=>p==='/admin/field-tasks/'+t.id);});
