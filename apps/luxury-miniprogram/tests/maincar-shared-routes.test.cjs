@@ -43,3 +43,18 @@ test('undelivered own annual order reaches 06 confirmation and contracts but rej
  for(const id of ['six','contract','foreign'])page.openOrderRelated({currentTarget:{dataset:{group:'contracts',id}}});
  assert.deepEqual(links,['/pages/contract-plan/index?orderId=o&kind=termination','/pages/electronic-contracts/index?orderId=o&taskId=task-one']);assert.equal(notices,1);
 });
+
+test('从主驾原单核对结算时优先展示原有明细，普通入口与其他记录不改顺序',async()=>{
+ const id='MC20261218AABBCC0011223344';
+ const {page,xml}=renderPage('record',patchRecord,{getRecord:async()=>({...order,id,orderDetail:{orderId:id}})});
+ for(const [type,key,section,focus] of [
+  ['orders',id,'settlement',true],['orders',id,undefined,false],
+  ['orders','o','settlement',false],['payments',id,'settlement',false]
+ ]){
+  page.onLoad({type,id:key,section});await page.reload();
+  assert.equal(page.data.settlementFirst,focus);
+ }
+ assert.match(xml,/settlementFirst && luxurySubscription.monthly/);
+ assert.match(xml,/order:-1[^>]*><view class="section-title">年度结算与保证金/);
+ assert.equal(xml.split('年度结算与保证金').length,2);
+});

@@ -1,5 +1,5 @@
 @import "../layout.wxss";
-.progress {padding-bottom:calc(96rpx + env(safe-area-inset-bottom))}
+.folio.progress {color:#f6f6f4;padding-bottom:calc(96rpx + env(safe-area-inset-bottom))}
 .folio.progress .solid, .folio.progress .outline {min-height:max(44px,94rpx)}
 .next {margin-bottom:10rpx}
 .summary {margin:38rpx 0 24rpx;padding-bottom:26rpx;border-bottom:1rpx solid #34383c}
@@ -10,3 +10,10 @@
 .brief image {width:196rpx;height:140rpx;flex-shrink:0;border-radius:6rpx;background:#151719}
 .folio textarea {box-sizing:border-box;display:block;width:100%;background:#151719;padding:22rpx;margin-top:32rpx;height:190rpx;border:1rpx solid #41444a;border-radius:12rpx;color:#fff;font-size:max(15px,29rpx)}
 .folio .document {text-align:left;justify-content:flex-start;width:100%;font-size:max(14px,27rpx);color:#d9c8af;margin-top:16rpx}
+.refund {margin:24rpx 0 28rpx;border-top:1rpx solid #34383c;border-bottom:1rpx solid #34383c;font-variant-numeric:tabular-nums}
+.refund-head,.refund-row {display:flex;align-items:baseline;justify-content:space-between;gap:12rpx}
+.refund-head {padding:24rpx 0 12rpx}
+.refund-row {padding:9rpx 0;font-size:max(13px,26rpx)}
+.refund-row text:first-child {width:4em;flex:none}
+.refund-row text+text {flex:1;min-width:0;text-align:right}
+.refund .emph {border-top:1rpx solid #34383c;margin-top:8rpx}

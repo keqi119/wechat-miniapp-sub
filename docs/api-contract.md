@@ -1610,3 +1610,12 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - 申请暂停和已批准待实际收车均维持 `ACTIVE`，实际收车并获批准后才暂停。恢复申请待确认、取消待核对均可从原单查看。本次已确认但未交车时，按本次交付条件及应收状态进入指派或核对，不重复使用首次任务、首次交接单或首期合计收款入口。
 - 复用本单交付作业及指派、现场、客户确认、运营确认接口。每个确认的用车段使用独立的 `DELIVERY:SEGMENT:<segmentId>` 任务。恢复交付的 `delivery.resumed` 为真。任务须与当前订单、实车和用车段一致。重复命令不重复指派或起算。身份复核暂不可用时返回 `MAINCAR_IDENTITY_REFRESH_PENDING`，保留草稿，可在核实后重试。
 - 确认取消预约时只撤销本次未派发且无交接与材料的系统待派任务。任务版本、指派或证据发生变化时返回 409 `MAINCAR_RESUME_TASK_ACTIVE`，保留原记录。恢复交车按本次实交时间接续，不能覆盖首次交付、已付月份、有效期或原单签约条款。
+
+## 1.7.11 主驾直订结算核对与退款进度
+
+沿用 `GET /customer/luxury/maincar-orders`、`GET /admin/luxury/maincar-orders` 及对应的 `/:id` 详情。沿用原订单、客户与小程序归属以及后台权限。以下均为可选的只读字段。读取这些字段不会执行结算、发起退款或改变单据状态。
+
+- 已收车且有待处理的终止或到期结算单时，列表和详情同样显示 `SETTLING` 及下一步。可选的 `settlementStep` 分为 `CUSTOMER` 待核对明细、`PLATFORM` 等待平台办理、`DISPUTED` 异议待处理、`REVIEW` 依据需复核。待处理期间仍从本单原有履约与账务入口核对。既有客户确认、异议处理和财务执行流程不变。
+- 结算执行后，已实交起租的详情可返回 `refundProgress`。其中 `orderId` 须与本单一致，`kind` 沿用结算原因。金额均为整数分。订阅费 `rent` 和保证金 `deposit` 各含应退 `dueFen` 与核实已退 `refundedFen`。保证金冲抵 `depositAppliedFen` 单列。待退合计 `remainingFen` 等于两项应退之和减去两项已退之和。原订单 `fees.totalFen` 始终是首期费用合计。
+- `state` 为 `PENDING` 待核实、`PARTIAL` 部分已退、`REFUNDED` 均已退或 `NO_REFUND` 本次无退款。仅本次结算对应的有效原收款及核实成功、未重复的退款回执计入已退。全部退款核实后仍等独立的财务结清核对，订单状态以原单为准。
+- 凭据冲突时只给 `{orderId, state: "REVIEW"}`，不返回金额。缺少该字段时不推算退款。列表不展示退款分项，接口不新增收款、退款渠道或内部凭据标识。历史签约及其他产品线保持原约定。

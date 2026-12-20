@@ -151,10 +151,38 @@ function financeLabels(s,labels){
  return {performedRentAmount:'已用订阅费',rentRefundAmount:'应退订阅费',existingDebtAmount:'既有未清债务',
   ...(mileage?{exitMileageAmount:'末月新增超里程费'}:{}),compensationAmount:'提前解除补偿',depositAppliedAmount:'保证金冲抵',additionalPaymentAmount:'另需补收',refundAmount:'应退保证金余额'};
 }
+function automaticOrderMaturity(s,orderId){
+ return /^MC[0-9]{8}[A-F0-9]{16}$/.test(orderId)&&s.automaticMaturity===true&&s.kind==='MATURITY'&&
+  ['PROPOSED','REVIEWED'].includes(s.status)&&s.amounts.refundAmount===0;
+}
+function reviewedOrderStatus(s,orderId,automatic){
+ if(s.confirmedAt)return '已确认，待财务执行';
+ if(/^MC[0-9]{8}[A-F0-9]{16}$/.test(orderId)&&s.kind==='CUSTOMER_BREACH'){
+  if(s.resolution?.reviewedAt)return '处理结果已复核，等待平台办理结算';
+  if(s.customerDecision==='OBJECTED')return '结算异议处理中';
+ }
+ return automatic?'等待平台办理到期结算':'待客户确认';
+}
 function subscriptionFinanceView(v,orderId){
  const labels={minimumShortfallAmount:'最低承诺尚未付足',existingDebtAmount:'既有未清债务',compensationAmount:'提前解除补偿',chargeAmount:'本次应收',depositAppliedAmount:'保证金冲抵',additionalPaymentAmount:'另需补收',refundAmount:'应退保证金余额'};
  check(v?.orderId===orderId&&v.financials&&['paidRentAmount','paidMonths','minimumUnpaidMonths','minimumShortfallAmount','depositAvailableAmount'].every(k=>count(v.financials[k]))&&Array.isArray(v.settlements)&&Array.isArray(v.previewBlockers));
- return {...v,hasExitRent:v.settlements.some(s=>s?.amounts?.rentRefundAmount!==undefined),closureText:v.closure?.terminal?(v.closure.orderStatus==='COMPLETED'?'本单已完成':'本单结清进度'):null,closureBlockers:(v.closure?.blockers||[]).map(b=>({SUBSCRIPTION_REFUND_PENDING:'退款尚未全部到账',COMPENSATION_PENDING:'补偿尚未全部到账或核验',SCENE_PENDING:'场景用车尚有待办事项',CHANGE_PENDING:'车辆变更尚有待办事项',SERVICE_PENDING:'车辆或服务尚未完成交接'})[b.code||b]||b.message||'仍有事项待核验'),paidRentText:money(v.financials.paidRentAmount),depositAvailableText:money(v.financials.depositAvailableAmount),shortfallText:money(v.financials.minimumShortfallAmount),settlements:v.settlements.map(s=>{check(s.orderId===orderId&&text(s.id)&&count(s.revision)&&/^[a-f0-9]{64}$/.test(s.sourceHash)&&s.amounts&&Object.keys(labels).every(k=>k==='existingDebtAmount'?s.amounts[k]===undefined||count(s.amounts[k]):count(s.amounts[k])));check(s.lineItems===undefined||Array.isArray(s.lineItems)&&s.lineItems.every(l=>text(l.description)&&Number.isSafeInteger(l.amount)&&Math.abs(l.amount)<=2147483647&&(!l.billId||text(l.billId))));return {...s,exitMileageText:exitMileageText(s.amounts),hasExitRent:s.amounts.rentRefundAmount!==undefined,canConfirm:s.kind!=='CUSTOMER_BREACH'&&s.canConfirm===true,canRespond:s.kind==='CUSTOMER_BREACH'&&s.canRespond===true,lineItems:(s.lineItems||[]).map((l,index)=>({...l,key:String(index),amountText:(l.amount<0?'-':'')+money(Math.abs(l.amount))})),responseText:s.customerDecision==='OBJECTED'?'已提出异议':s.customerDecision==='ACCEPTED'?'已确认本版结算':'',kindText:({CUSTOMER_BREACH:'严重违约整体结算',MATURITY:'年度届满结算',VOLUNTARY_TERMINATION:'整体自愿提前解除',PROVIDER_TERMINATION:'出租方原因或依法解除',MINIMUM_FULFILLED:'最低时长履行完毕结算'})[s.kind]||s.kind,statusText:({PROPOSED:'待独立复核',DRAFT:'待独立复核',REVIEWED:s.confirmedAt?'已确认，待财务执行':'待客户确认',CONFIRMED:'已确认，待执行',EXECUTED:'已执行，退补以实际到账为准',COMPLETED:'已结清'})[s.status]||s.status,deadlineText:s.deadline?.dueAt?day(s.deadline.dueAt):'结算确认后7个工作日，具体日期待核定',amountRows:Object.entries(financeLabels(s,labels)).filter(([key])=>s.amounts[key]!==undefined).map(([key,label])=>({label:s.kind==='CUSTOMER_BREACH'&&key==='compensationAmount'?'严重违约核定金额':s.kind==='CUSTOMER_BREACH'&&key==='minimumShortfallAmount'?'最低承诺参考差额（本次不另收）':label,value:money(s.amounts[key])}))};})};
+ return {...v,hasExitRent:v.settlements.some(s=>s?.amounts?.rentRefundAmount!==undefined),
+  closureText:v.closure?.terminal?(v.closure.orderStatus==='COMPLETED'?'本单已完成':'本单结清进度'):null,
+  closureBlockers:(v.closure?.blockers||[]).map(b=>({SUBSCRIPTION_REFUND_PENDING:'退款尚未全部到账',COMPENSATION_PENDING:'补偿尚未全部到账或核验',SCENE_PENDING:'场景用车尚有待办事项',CHANGE_PENDING:'车辆变更尚有待办事项',SERVICE_PENDING:'车辆或服务尚未完成交接'})[b.code||b]||b.message||'仍有事项待核验'),
+  paidRentText:money(v.financials.paidRentAmount),depositAvailableText:money(v.financials.depositAvailableAmount),shortfallText:money(v.financials.minimumShortfallAmount),
+  settlements:v.settlements.map(s=>{
+  check(s.orderId===orderId&&text(s.id)&&count(s.revision)&&/^[a-f0-9]{64}$/.test(s.sourceHash)&&s.amounts&&Object.keys(labels).every(k=>k==='existingDebtAmount'?s.amounts[k]===undefined||count(s.amounts[k]):count(s.amounts[k])));
+  check(s.lineItems===undefined||Array.isArray(s.lineItems)&&s.lineItems.every(l=>text(l.description)&&Number.isSafeInteger(l.amount)&&Math.abs(l.amount)<=2147483647&&(!l.billId||text(l.billId))));
+  const automatic=automaticOrderMaturity(s,orderId);
+  return {...s,exitMileageText:exitMileageText(s.amounts),
+  hasExitRent:s.amounts.rentRefundAmount!==undefined,
+  canConfirm:!automatic&&s.kind!=='CUSTOMER_BREACH'&&s.canConfirm===true,canRespond:s.kind==='CUSTOMER_BREACH'&&s.canRespond===true,
+  lineItems:(s.lineItems||[]).map((l,index)=>({...l,key:String(index),amountText:(l.amount<0?'-':'')+money(Math.abs(l.amount))})),
+  responseText:s.customerDecision==='OBJECTED'?'已提出异议':s.customerDecision==='ACCEPTED'?'已确认本版结算':'',
+  kindText:({CUSTOMER_BREACH:'严重违约整体结算',MATURITY:'年度届满结算',VOLUNTARY_TERMINATION:'整体自愿提前解除',PROVIDER_TERMINATION:'出租方原因或依法解除',MINIMUM_FULFILLED:'最低时长履行完毕结算'})[s.kind]||s.kind,
+  statusText:({PROPOSED:'待独立复核',DRAFT:'待独立复核',REVIEWED:reviewedOrderStatus(s,orderId,automatic),CONFIRMED:'已确认，待执行',EXECUTED:'已执行，退补以实际到账为准',COMPLETED:'已结清'})[s.status]||s.status,
+  deadlineText:s.deadline?.dueAt?day(s.deadline.dueAt):'结算确认后7个工作日，具体日期待核定',
+  amountRows:Object.entries(financeLabels(s,labels)).filter(([key])=>s.amounts[key]!==undefined).map(([key,label])=>({label:s.kind==='CUSTOMER_BREACH'&&key==='compensationAmount'?'严重违约核定金额':s.kind==='CUSTOMER_BREACH'&&key==='minimumShortfallAmount'?'最低承诺参考差额（本次不另收）':label,value:money(s.amounts[key])}))};})};
 }
 function earlyFinanceView(v,orderId,bookingId){
  check(v?.orderId===orderId&&v.bookingId===bookingId&&count(v.revision)&&/^[a-f0-9]{64}$/.test(v.sourceHash)&&v.confirmed&&['confirmedDays','dailyUpgradeFen','confirmedTransportFen','confirmedTotalFen','actualStartAt','actualReturnAt'].every(k=>count(v.confirmed[k])));

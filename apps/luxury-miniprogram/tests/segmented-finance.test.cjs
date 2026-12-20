@@ -57,3 +57,33 @@ test('transport evidence uses the owned finance endpoint and cannot open after a
  const platform={getStorageSync:k=>db.get(k),setStorageSync:(k,v)=>db.set(k,v),removeStorageSync:k=>db.delete(k),downloadFile:o=>{download=o;db.set('s',{token:'new',customer:{id:'new'},expiresAt:'2099-01-01'});o.success({statusCode:200,tempFilePath:'/temp.pdf'});},openDocument:()=>opened++};
  const api=createSubscriptionApi({appId:'wxc7275031f0e23983',storageKey:'s',apiBase:'https://local.invalid'},o=>o.success({statusCode:200,data:v}),platform);await assert.rejects(api.openLuxuryEarlyEvidence('o','scene','file'),/变化/);assert.equal(download.url,'https://local.invalid/api/customer/luxury/subscriptions/o/scenes/scene/early-return-finance/evidence/file');assert.equal(download.header.Authorization,'Bearer t');assert.equal(download.header['X-Miniapp-Appid'],'wxc7275031f0e23983');assert.equal(opened,0);
 });
+
+test('直订到期无需退款时只用服务端明确的自动结算状态，不催重复确认',()=>{
+ const orderId='MC20261218AABBCC0011223344';
+ const amounts={minimumShortfallAmount:7799800,existingDebtAmount:0,compensationAmount:0,chargeAmount:7799800,
+  depositAppliedAmount:7799800,additionalPaymentAmount:0,refundAmount:0};
+ const row={orderId,id:'s',kind:'MATURITY',revision:1,status:'REVIEWED',sourceHash:'b'.repeat(64),amounts,
+  canConfirm:true,automaticMaturity:true};
+ const read=(patch={},id=orderId)=>subscriptionFinanceView({orderId:id,financials:{paidRentAmount:3899900,paidMonths:1,
+  minimumUnpaidMonths:2,minimumShortfallAmount:7799800,depositAvailableAmount:7799800},
+  settlements:[{...row,...patch,orderId:id}],previewBlockers:[]},id).settlements[0];
+ assert.equal(read().canConfirm,false);
+ assert.match(read().statusText,/平台办理到期结算/);
+ assert.ok(read({automaticMaturity:false}).canConfirm);
+ assert.ok(read({},'legacy').canConfirm);
+ assert.ok(read({kind:'PROVIDER_TERMINATION'}).canConfirm);
+ assert.ok(read({amounts:{...amounts,refundAmount:1}}).canConfirm);
+ assert.equal(read({status:'EXECUTED',canConfirm:false}).statusText,'已执行，退补以实际到账为准');
+});
+
+test('直订结算异议与复核状态按原单回读，不误报为待客户确认',()=>{
+ const orderId='MC20261218AABBCC0011223344';
+ const row={orderId,id:'s',kind:'CUSTOMER_BREACH',customerDecision:'OBJECTED',revision:3,status:'REVIEWED',
+  sourceHash:'b'.repeat(64),amounts:{minimumShortfallAmount:0,existingDebtAmount:0,compensationAmount:100,
+   chargeAmount:100,depositAppliedAmount:100,additionalPaymentAmount:0,refundAmount:0}};
+ const read=resolution=>subscriptionFinanceView({orderId,settlements:[{...row,resolution}],previewBlockers:[],
+  financials:{paidRentAmount:100,paidMonths:1,minimumUnpaidMonths:0,minimumShortfallAmount:0,
+  depositAvailableAmount:100}},orderId).settlements[0];
+ assert.equal(read(null).statusText,'结算异议处理中');
+ assert.equal(read({reviewedAt:'2026-12-20T02:07:10Z'}).statusText,'处理结果已复核，等待平台办理结算');
+});

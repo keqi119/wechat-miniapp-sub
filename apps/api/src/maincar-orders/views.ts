@@ -2,6 +2,8 @@ import {usageProgress} from './usage-progress';
 import {deliveryProgress,firstDeliveryRecord} from './delivery-progress';
 import {signingProgress} from './signing-progress';
 import {initialStatus} from './initial-status';
+import {orderRefundProgress,settlementStep} from './refund-progress';
+import {isMonthlySubscription} from '../luxury-subscription/monthly-source';
 import {gallery} from './vehicles';
 import {reviewChecks} from './checks';
 import {expireOne,lockCheckout,pending} from './reservations';
@@ -63,11 +65,20 @@ async function committedStatus(tx:any,row:any,staff:boolean,compact:boolean){
   if(sub?.status==='CLOSED')return {phase:'SETTLING'};
   const paused=sub?.status==='PAUSED';
   const {step,data}=await usageProgress(tx,row,paused,compact,staff);
+  if(paused&&(!step||step.phase==='SETTLING')&&!sub.closedAt&&isMonthlySubscription(sub)&&
+    sub.orderId===row.id&&sub.customerId===row.customerId){
+   const settlement=await settlementStep(tx,sub);
+   if(settlement)return {phase:'SETTLING',...settlement,...data};
+  }
   if(step)return {...step,...data};
   if(paused)return {phase:'PAUSED',...data};
   const current=await tx.vehicleAssignment.findFirst({where:{orderId:row.id,status:'ACTIVE'},select:{startReadingKm:true}});
   return {phase,readingKm:current?.startReadingKm,...data};
  }
+ // The post-activation settlement ledger does not apply to a checkout
+ // closed before the first delivery or to orders without a start record.
+ if(!compact&&row.handoverAt&&row.activatedAt&&(phase==='SETTLING'||phase==='COMPLETED'))
+  return orderRefundProgress(tx,row,phase);
  if(phase==='PENDING_SIGNATURE')return signingProgress(tx,row,staff,compact);
  return {phase};
 }

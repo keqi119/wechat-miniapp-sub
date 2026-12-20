@@ -24,7 +24,28 @@ type Checks={
  insurance:{covered:boolean;policies:Policy[];checked?:boolean;currentValid?:boolean|null;startsAt?:string;endsAt?:string;issues?:{message:string}[]};credit:{authorized:boolean;version:number;at:string};
  stock:{available:boolean;issues:string[];ownerName?:string;plateNumber?:string;mileageKm:number;city:string;year:number};
 };
+type RefundLine={dueFen:number;refundedFen:number};
+type RefundProgress={orderId:string;state:'REVIEW'}|{
+ orderId:string;kind:string;state:'NO_REFUND'|'REFUNDED'|'PARTIAL'|'PENDING';
+ rent:RefundLine;deposit:RefundLine;depositAppliedFen:number;remainingFen:number
+};
+export function verifiedOrderRefund(row:DirectOrder){
+ const p=row.refundProgress;
+ if(!p||p.state==='REVIEW'||!['SETTLING','COMPLETED'].includes(row.phase))return null;
+ const {rent,deposit,remainingFen,depositAppliedFen}=p;
+ if(!row.id||row.id!==row.orderId||p.orderId!==row.id||
+   !['MATURITY','VOLUNTARY_TERMINATION','PROVIDER_TERMINATION','CUSTOMER_BREACH'].includes(p.kind)||
+   ![rent?.dueFen,rent?.refundedFen,deposit?.dueFen,deposit?.refundedFen,depositAppliedFen,remainingFen]
+    .every(n=>Number.isSafeInteger(n)&&n>=0)||rent.refundedFen>rent.dueFen||deposit.refundedFen>deposit.dueFen)return null;
+ const total=rent.dueFen+deposit.dueFen,returned=rent.refundedFen+deposit.refundedFen;
+ if(!Number.isSafeInteger(total)||total-returned!==remainingFen||row.phase==='COMPLETED'&&remainingFen>0)return null;
+ const state=!total?'NO_REFUND':!remainingFen?'REFUNDED':returned?'PARTIAL':'PENDING';
+ if(state!==p.state)return null;
+ const label={NO_REFUND:'本次无退款',PENDING:'退款待核实',PARTIAL:'部分已退',REFUNDED:'退款已核实'}[state];
+ return {label,rent,deposit,remainingFen,depositAppliedFen};
+}
 export type DirectOrder={
+ refundProgress?:RefundProgress;
  id:string;number:string;phase:string;label:string;revision:number;next:string;issue?:string;reason?:string;supplement?:string;orderId?:string;
  customer:{id:string;name?:string;mobile?:string};createdAt:string;expiresAt:string;requestedStartDate:string;subscriptionMonths:number;
  fees:{monthlyFen:number;depositFen:number;totalFen:number};

@@ -2,7 +2,7 @@ const {duration}=require('../../../services/subscriptions');
 const service=require('../../../services/index');
 const {go,loadSession,sameLoadSession,confirm}=require('../../../utils/page');
 const disclosure=require('../../../services/luxury-notice');
-const {fees,stamp,vehicle,fresh,validError}=require('../common')({loadSession,sameLoadSession});
+const {fees,yuan,stamp,vehicle,fresh,validError}=require('../common')({loadSession,sameLoadSession});
 const initial={order:null,items:[],note:'',login:false,error:'',feedback:'',busy:false,checkingOrder:false,loading:true,more:false,creditTitle:''};
 function balance(usage){
   if(!usage)return null;
@@ -16,7 +16,25 @@ function sceneAccess(r){
   if(!r?.id||r.id!==r.orderId||!stamp(r.activeSince)||!['ACTIVE','PAUSED','SETTLING','COMPLETED'].includes(r.phase))return '';
   return r.phase==='ACTIVE'&&(!r.usage||r.usage.status==='ACTIVE'&&!r.usage.requestedReturnDate)?'BOOK':'HISTORY';
 }
+function refundView(row){
+ const p=row.refundProgress;
+ if(!p||!['SETTLING','COMPLETED'].includes(row.phase))return null;
+ const {rent,deposit,remainingFen,depositAppliedFen}=p;
+ if(!row.id||row.id!==row.orderId||p.orderId!==row.id||
+   !['MATURITY','VOLUNTARY_TERMINATION','PROVIDER_TERMINATION','CUSTOMER_BREACH'].includes(p.kind)||
+   ![rent?.dueFen,rent?.refundedFen,deposit?.dueFen,deposit?.refundedFen,depositAppliedFen,remainingFen]
+    .every(n=>Number.isSafeInteger(n)&&n>=0)||rent.refundedFen>rent.dueFen||deposit.refundedFen>deposit.dueFen)return null;
+ const total=rent.dueFen+deposit.dueFen,returned=rent.refundedFen+deposit.refundedFen;
+ if(!Number.isSafeInteger(total)||total-returned!==remainingFen||row.phase==='COMPLETED'&&remainingFen>0)return null;
+ const state=!total?'NO_REFUND':!remainingFen?'REFUNDED':returned?'PARTIAL':'PENDING';
+ if(state!==p.state)return null;
+ const label={NO_REFUND:'本次无退款',PENDING:'退款待核实',PARTIAL:'部分已退',REFUNDED:'退款已核实'}[state];
+ return {label,rentDue:yuan(rent.dueFen),rentReturned:yuan(rent.refundedFen),
+  depositDue:yuan(deposit.dueFen),depositReturned:yuan(deposit.refundedFen),
+  applied:yuan(depositAppliedFen),remaining:yuan(remainingFen)};
+}
 function view(r){
+  const refund=refundView(r),refundIssue=!!r.refundProgress&&!refund&&['SETTLING','COMPLETED'].includes(r.phase);
   const review=['PENDING_REVIEW','NEEDS_INFO'].includes(r.phase);
   const signing=r.phase==='PENDING_SIGNATURE',reserved=review||signing;
   const canSign=signing&&r.signingReady===true&&(!r.signingStep||['CUSTOMER','RESUME'].includes(r.signingStep));
@@ -24,11 +42,15 @@ function view(r){
   const d=r.delivery;
   const canConfirmHandover=r.phase==='CONFIRM_HANDOVER'&&!!d?.handoverId&&
     (!d.status||d.status==='PUBLISHED'&&Number.isSafeInteger(d.revision)&&d.revision>0);
-  return {...r,sceneAction:sceneAccess(r),balance:balance(r.usage),review,reserved,canSign,canCancel,canConfirmHandover,fee:fees(r.fees),vehicle:vehicle(r.vehicle),
+  const subscription=['ACTIVE','PAUSED'].includes(r.phase);
+  const settlement=['PAUSED','SETTLING'].includes(r.phase)&&['CUSTOMER','PLATFORM','REVIEW','DISPUTED'].includes(r.settlementStep);
+  const focusSettlement=settlement||!!r.refundProgress&&['SETTLING','COMPLETED'].includes(r.phase);
+  const accountLabel=focusSettlement?'查看本单结算明细':subscription?'本单用车与账单':'账单与履约记录';
+  return {...r,refund,refundIssue,accountLabel,focusSettlement,next:refundIssue?'请重新核对本单结算记录':r.next,sceneAction:sceneAccess(r),balance:balance(r.usage),review,reserved,canSign,canCancel,canConfirmHandover,fee:fees(r.fees),vehicle:vehicle(r.vehicle),
     deadline:reserved?stamp(r.expiresAt):'',created:stamp(r.createdAt),deliveryTime:stamp(d?.actualAt,true),
     customerConfirmationTime:stamp(d?.customerConfirmedAt,true),activationTime:d?.resumed?'':stamp(r.confirmedAt,true),
-    start:stamp(r.activeSince,true),subscription:['ACTIVE','PAUSED'].includes(r.phase),
-    terminal:['CANCELLED','EXPIRED','REJECTED','COMPLETED'].includes(r.phase)};
+    start:stamp(r.activeSince,true),subscription,
+    terminal:!refundIssue&&['CANCELLED','EXPIRED','REJECTED','COMPLETED'].includes(r.phase)};
 }
 Page({
   data:{...initial},
@@ -92,7 +114,7 @@ Page({
     const r=this.data.order;
     if(!this._visible||this.data.busy||this.data.checkingOrder||this.data.error||!fresh(this,this._seq))return;
     if(this._id&&r?.orderId===this._id&&r.id===this._id&&!r.reserved&&r.phase!=='PENDING_PAYMENT')
-      go('/pages/record/index?type=orders&id='+encodeURIComponent(this._id));
+      go('/pages/record/index?type=orders&id='+encodeURIComponent(this._id)+(r.focusSettlement?'&section=settlement':''));
   },
   sign(){
     const r=this.data.order;
