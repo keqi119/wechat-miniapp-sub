@@ -29,8 +29,8 @@ export type DirectOrder={
  customer:{id:string;name?:string;mobile?:string};createdAt:string;expiresAt:string;requestedStartDate:string;subscriptionMonths:number;
  fees:{monthlyFen:number;depositFen:number;totalFen:number};
  vehicle:{id:string;model:string;brand:string;city:string;year:number;mileageKm:number;bodyColor?:string;interiorColor?:string;conditionDisclosure?:string;photos:string[]};
- delivery?:{handoverId?:string;taskId?:string;taskVersion?:number;assignee?:string;revision?:number;actualAt?:string;readingKm?:number;status?:string};
- creditDecision:string;checks?:Checks;activeSince?:string;readingKm?:number;signingReady?:boolean;signingStep?:string;
+ delivery?:{handoverId?:string;taskId?:string;taskVersion?:number;assignee?:string;revision?:number;actualAt?:string;readingKm?:number;status?:string;customerConfirmedAt?:string;canStart?:boolean;resumed?:boolean};
+ creditDecision:string;checks?:Checks;confirmedAt?:string;activeSince?:string;readingKm?:number;signingReady?:boolean;signingStep?:string;
  bills?:{type:string;amount:number;status:string}[];
 };
 export type Decision='APPROVED'|'NEEDS_INFO'|'REJECTED';
@@ -81,13 +81,26 @@ export function reviewPayload(row:DirectOrder,decision:Decision,f:Review,idempot
   customerAddress:required(f.customerAddress,'合同地址',1000),handoverArrangement:required(f.handoverArrangement,'交付安排',1000),
   disclosures:Object.fromEntries(fields.map(([k,title])=>[k,required(f[k],title)]))};
 }
+export function deliveryTime(value?:string){
+ if(!value||!Number.isFinite(Date.parse(value)))return '';
+ return new Date(Date.parse(value)+28800000).toISOString().slice(0,19).replace('T',' ');
+}
+export function canStartDelivery(row:DirectOrder){
+ const d=row.delivery;
+ if(row.phase!=='CONFIRM_START'||row.issue||!d?.handoverId||!Number.isSafeInteger(d.revision)||(d.revision??0)<1||
+  !deliveryTime(d.actualAt)||!Number.isSafeInteger(d.readingKm)||(d.readingKm??-1)<0)return false;
+ // Older API responses only carried the phase and receipt. An explicit block always wins.
+ if(d.canStart===undefined&&d.customerConfirmedAt===undefined)return !d.status||d.status==='CUSTOMER_CONFIRMED';
+ return d.canStart===true&&d.status==='CUSTOMER_CONFIRMED'&&!!d.customerConfirmedAt&&
+  Date.parse(d.customerConfirmedAt)>=Date.parse(d.actualAt!);
+}
 export function deliveryCommand(row:DirectOrder,assigneeId:string,note:string,idempotencyKey:string){
  const d=row.delivery;
  if(row.phase==='PENDING_ASSIGNMENT'&&d?.taskId&&Number.isInteger(d.taskVersion)){
   if(!assigneeId)throw Error('请选择交接人员');
   return {path:'/admin/handover-tasks/'+encodeURIComponent(d.taskId)+'/assign',body:{revision:d.taskVersion,assigneeId,note:note.trim(),idempotencyKey}};
  }
- if(row.phase==='CONFIRM_START'&&d?.handoverId&&Number.isInteger(d.revision)&&d.actualAt&&Number.isInteger(d.readingKm)){
+ if(d?.handoverId&&canStartDelivery(row)){
   return {path:'/admin/handovers/'+encodeURIComponent(d.handoverId)+'/complete',body:{revision:d.revision,idempotencyKey}};
  }
  throw Error('请先核实交接单、客户确认和实际交付时间');

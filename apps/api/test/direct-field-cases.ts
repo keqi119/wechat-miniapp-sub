@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import {paidOrder} from './direct-pay-cases';
 import {command} from './seven-module-journey-fixtures';
 import {FilesController} from '../src/files/files';
-export async function startDirect(clock:any,h:any,c:any,input:any,options:{testInsuranceAtActivation?:boolean}={}){
+export async function startDirect(clock:any,h:any,c:any,input:any,options:{
+  testInsuranceAtActivation?:boolean;
+  revise?:(ctx:any)=>Promise<any>;
+  beforeStart?:(ctx:any)=>Promise<void>;
+ }={}){
  const {id,root,customer}=await paidOrder(h,c,input);
  const where={orderId:id},tasks=await h.db.fieldHandoverTask.findMany({where});
  assert.equal(tasks.length,1,'automatic pending assignment');
@@ -56,9 +60,10 @@ export async function startDirect(clock:any,h:any,c:any,input:any,options:{testI
  assert.equal(await h.db.handover.count({where}),0);
  const htask=await h.post(publishedUrl,publish,field);
  assert.equal(queries,2);
- const facts=htask.handover;
- assert.equal(facts.status,'PUBLISHED');
- assert.equal((await h.post(publishedUrl,publish,field)).handover.id,facts.id);
+ const first=htask.handover;
+ assert.equal(first.status,'PUBLISHED');
+ assert.equal((await h.post(publishedUrl,publish,field)).handover.id,first.id);
+ const facts=options.revise?await options.revise({id,root,customer,task,field,fieldUrl,draft,publishedUrl,first}):first;
  const info=await h.get(customer,c);
  assert.equal(info.phase,'CONFIRM_HANDOVER');
  assert.equal(info.delivery.handoverId,facts.id);
@@ -70,10 +75,18 @@ export async function startDirect(clock:any,h:any,c:any,input:any,options:{testI
  const ok={...command(facts.revision),manifestHash:facts.manifestHash,readFileIds:[photo.id],fileIds:[],documentId:terms.id,termsVersion:form.onlineRecord.termsVersion,termsHash:form.onlineRecord.termsHash,termsAccepted:true};
  await h.reject(acceptUrl+'/confirm',ok,c);
  await new FilesController(h.db).customerRead(photo.id,{customer:{id:c.id}},{setHeader:()=>{},send:()=>{}});
- await h.post(acceptUrl+'/confirm',ok,c);
+ const confirmed=await h.post(acceptUrl+'/confirm',ok,c);
+ if(options.beforeStart){
+  assert.deepEqual(await h.post(acceptUrl+'/confirm',ok,c),confirmed);
+  await options.beforeStart({id,root,customer,task,field,fieldUrl,draft,completeUrl,facts,confirmed,actualAt});
+ }
  const ready=await h.get(root);
  assert.equal(ready.phase,'CONFIRM_START');
  assert.equal(ready.delivery.actualAt,draft.actualAt);
+ if(options.testInsuranceAtActivation){
+  assert.equal(ready.delivery.canStart,true);
+  assert.ok(ready.delivery.customerConfirmedAt);
+ }
  assert.equal(await h.db.usageAccount.count({where}),0);
  clock.setTime(+actualAt+20*60000);
  const go=command(facts.revision);
@@ -82,6 +95,12 @@ export async function startDirect(clock:any,h:any,c:any,input:any,options:{testI
   const policy=await h.db.insurancePolicyVersion.findFirstOrThrow({where:{vehicleIds:{has:task.vehicleId},status:'APPROVED'}});
   const fullEnd=new Date(+actualAt+720*3600000);
   await h.db.insurancePolicyVersion.update({where:{id:policy.id},data:{endAt:new Date(+fullEnd-1000)}});
+  const waiting=await h.get(root);
+  assert.equal(waiting.phase,'EXCEPTION','实交起保不足一秒时不能提示运营可起租');
+  assert.match(waiting.issue,/10:07:09.*10:07:10/);
+  const privateView=await h.get(customer,c);
+  assert.equal(privateView.phase,'EXCEPTION');
+  assert.doesNotMatch(privateView.issue,/10:07:09|保单|单号|退款|押金/);
   const blocked=await h.raw(completeUrl,go);
   assert.equal(blocked.status,409);
   assert.match(blocked.data.error.message,/保险|商业险|交强险/);
@@ -90,6 +109,10 @@ export async function startDirect(clock:any,h:any,c:any,input:any,options:{testI
   assert.equal(await h.db.usageAccount.count({where}),0);
   assert.equal(await h.db.vehicleAssignment.count({where}),0);
   await h.db.insurancePolicyVersion.update({where:{id:policy.id},data:{endAt:fullEnd}});
+ }
+ if(options.testInsuranceAtActivation){
+  const recovered=await h.get(root);
+  assert.equal(recovered.phase,'CONFIRM_START');assert.equal(recovered.delivery.canStart,true);
  }
  const complete=await h.post(completeUrl,go);
  assert.deepEqual(await h.post(completeUrl,go),complete);

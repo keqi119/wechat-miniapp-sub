@@ -70,7 +70,7 @@ export async function reviseHandoverRecord(tx:any,id:string,input:any,actorId:st
  const old=await tx.handover.findUnique({where:{id},include:{order:true}});ensure(old?.status==='OBJECTION_SUBMITTED',409,'STATE_CONFLICT','仅异议交接单可修订');
  await assertNotAssetFiles(tx,handoverFileIds(old));
  const sceneRevision=old.changeId&&old.executionMode==='ELECTRONIC'&&(await tx.orderChange.findUnique({where:{id:old.changeId},select:{kind:true}}))?.kind==='LUXURY_SCENE';
- if(old.type==='DELIVERY')await(await import('../maincar-orders/delivery')).directFieldEvidence(tx,old.order,requiredFieldTaskId,new Date(input.actualAt));
+ if(old.type==='DELIVERY')await(await import('../maincar-orders/delivery')).directFieldEvidence(tx,old.order,requiredFieldTaskId,new Date(input.actualAt),old);
  const swapRevision=old.changeId&&old.executionMode==='OFFLINE'?await offlineSwapRevisionFacts(tx,old,input,requiredFieldTaskId):sceneRevision?await electronicSceneRevisionFacts(tx,old,input,requiredFieldTaskId):null;
  if(!swapRevision){if(old.changeId)await guardSwapHandover(tx,{...old,...input,actualAt:new Date(input.actualAt)});else await guardHandoverOrder(tx,old.order,old.type,input.readingKm,true);}
  await checkFiles(tx,input.fileIds,old.customerId,requiredFieldTaskId);

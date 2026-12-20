@@ -51,6 +51,10 @@ test('运营后台 • 订单列表、预留、审核、指派交接及按实交
  });
  const btn=(name:string)=>p.getByRole('button',{name,exact:true});
  const screen=async(name:string)=>{
+  // Wait for the responsive menu to finish collapsing before recording the page.
+  if((p.viewportSize()?.width??0)<992){
+   await expect.poll(()=>p.locator('.inherited-admin-sider').evaluate(el=>el.getBoundingClientRect().width)).toBeLessThan(1);
+  }
   if(process.env.ND_QA_SCREENSHOTS==='1'){
    const dir=root+'/.runtime/maincar-screens';await mkdir(dir,{recursive:true});
    await p.screenshot({path:dir+'/'+name+'.png'});
@@ -123,8 +127,49 @@ test('运营后台 • 订单列表、预留、审核、指派交接及按实交
  Object.assign(row,{phase:'PENDING_ASSIGNMENT',label:'待安排交付',delivery:{taskId:'task',taskVersion:8}});
  await btn('重新核对').click();await expect(state).toHaveText('待安排交付');
  await p.getByLabel('交接人员',{exact:true}).selectOption('staff');await btn('指派交接').click();await expect(state).toHaveText('待交车');
- Object.assign(row,{phase:'CONFIRM_START',label:'待起租确认',delivery:{actualAt:'2026-12-20T06:35:00Z',readingKm:12506,handoverId:'handover',revision:3}});
- await btn('重新核对').click();await expect(state).toHaveText('待起租确认');await btn('确认起租').click();await expect(state).toHaveText('订阅中');
+ Object.assign(row,{phase:'HANDOVER',label:'交接异议处理中',next:'请现场人员核对异议、修订后重新发布',
+  delivery:{taskId:'task',assignee:'交接员',handoverId:'old',revision:1,status:'OBJECTION_SUBMITTED'}});
+ await btn('重新核对').click();await expect(state).toHaveText('交接异议处理中');
+ await expect(btn('确认起租')).toHaveCount(0);
+ const handover={taskId:'task',assignee:'交接员',handoverId:'handover',revision:3,status:'CUSTOMER_CONFIRMED',
+  actualAt:'2026-12-20T06:35:08Z',customerConfirmedAt:'2026-12-20T06:46:10Z',readingKm:12506};
+ Object.assign(row,{phase:'CONFIRM_START',label:'待起租确认',next:'请核对实际交付时间',delivery:{...handover,canStart:false}});
+ await btn('重新核对').click();await expect(state).toHaveText('待起租确认');
+ await expect(btn('确认起租')).toHaveCount(0,{timeout:1200});
+ Object.assign(row,{phase:'EXCEPTION',label:'起租条件待核对',issue:'商业险保障缺口，14:35:07 至 14:35:08'});
+ await btn('重新核对').click();await expect(state).toHaveText('起租条件待核对');
+ await expect(btn('确认起租')).toHaveCount(0);
+ assert.equal(posted.length,3);
+ delete row.issue;
+ Object.assign(row,{phase:'CONFIRM_START',label:'待起租确认',delivery:{...handover,canStart:true}});
+ await btn('重新核对').click();await expect(state).toHaveText('待起租确认');
+ await expect(p.locator('.mc-board')).toContainText('14:35:08');
+ await expect(p.locator('.mc-board')).toContainText('14:46:10');
+ await expect(p.locator('.mc-board')).toContainText('第 3 版');
+ for(const width of [1280,950,390]){
+  await p.setViewportSize({width,height:844});
+  assert.ok(await p.locator('.mc-board').evaluate(el=>el.scrollWidth<=el.clientWidth+2));
+  const start=btn('确认起租');
+  await start.scrollIntoViewIfNeeded();
+  await screen('delivery-'+width);
+  assert.ok(await start.evaluate(el=>{
+   const rect=el.getBoundingClientRect();
+   return el.contains(document.elementFromPoint(rect.left+5,rect.top+rect.height/2));
+  }),'导航不遮挡起租按钮');
+ }
+ await p.setViewportSize({width:1470,height:1000});
+ await btn('确认起租').click();await expect(state).toHaveText('订阅中');
+ Object.assign(row,{confirmedAt:'2026-12-20T07:01:20Z',activeSince:handover.actualAt,
+  delivery:{...handover,status:'COMPLETED',canStart:false,assignee:undefined}});
+ await btn('重新核对').click();await expect(p.locator('.mc-board')).toContainText('15:01:20');
+ await expect(btn('确认起租')).toHaveCount(0);
+ await expect(p.locator('.mc-board')).not.toContainText('待指派');
+ Object.assign(row,{phase:'CONFIRM_HANDOVER',label:'待客户确认',delivery:{...handover,resumed:true,canStart:false,
+  handoverId:'next',status:'PUBLISHED',customerConfirmedAt:null,actualAt:'2027-01-16T07:44:25Z'}});
+ await btn('重新核对').click();await expect(state).toHaveText('待客户确认');
+ await expect(p.locator('.mc-board')).toContainText('本次恢复交接');
+ await expect(p.locator('.mc-board')).not.toContainText('15:01:20');
+ await expect(btn('确认起租')).toHaveCount(0);
  assert.equal(posted.length,4);assert.deepEqual(Object.keys(posted[3].body).sort(),['idempotencyKey','revision']);
  assert.equal(posted[3].body.revision,3);assert.deepEqual(errors,[]);
 });

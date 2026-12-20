@@ -2,11 +2,11 @@ import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
 import {api,date,money,type Page,type Session} from './core';
 import {ErrorNotice,Loading} from './ui';
 import {MainCarReview,type Execute} from './maincar-order-review';
-import {orderAccess,orderDesk,home,root,deskHref,deliveryCommand,settingPayload,type Access,type DirectOrder,type OrderSettings} from './maincar-order-model.ts';
+import {orderAccess,orderDesk,home,root,deskHref,canStartDelivery,deliveryTime,deliveryCommand,settingPayload,type Access,type DirectOrder,type OrderSettings} from './maincar-order-model.ts';
 import './maincar-order-desk.css';
 
 type Assignee={id:string;name:string;username:string};
-const endStates=['REJECTED','EXPIRED','CANCELLED','COMPLETED'];
+const endStates=['REJECTED','EXPIRED','CANCELLED'];
 const reservation=['PENDING_REVIEW','NEEDS_INFO','PENDING_SIGNATURE'];
 function useLive<T>(path:string,interval=0){
  const [request,set]=useState<{path:string;value?:T;error?:unknown}>({path});
@@ -162,10 +162,13 @@ function Detail({id,access}:{id:string;access:Access}){
    {row.issue&&<div className="mc-alert">{row.issue}</div>}
   </div>
   {!endStates.includes(row.phase)&&d&&<div className="mc-box">
-    <h3>交车进度</h3>
-    <div className="mc-line">交接人员　{d.assignee||'待指派'}　{d.actualAt&&<>实际交付 {date(d.actualAt)} · {d.readingKm} 公里</>}</div>
-    {row.phase==='CONFIRM_START'&&access.start&&<button className="button primary" disabled={locked}
-      onClick={()=>void cmd.execute('确认起租','客户已确认电子交接单。按实际交付时间 '+date(d.actualAt)+'、里程 '+d.readingKm+' 公里启用权益，确认后开始计时计费。',key=>deliveryCommand(row,'','',key))}>确认起租</button>}
+    <h3>{d.resumed?'本次恢复交接':d.status==='COMPLETED'?'首次交付记录':'交车进度'}{d.revision?' · 交接单第 '+d.revision+' 版':''}</h3>
+    {(d.assignee||row.phase==='PENDING_ASSIGNMENT')&&<div className="mc-line">交接人员　{d.assignee||'待指派'}</div>}
+    {d.actualAt&&<div className="mc-line">实际交付　{deliveryTime(d.actualAt)} · {d.readingKm} 公里</div>}
+    {d.customerConfirmedAt&&<div className="mc-line">客户确认　{deliveryTime(d.customerConfirmedAt)}</div>}
+    {!d.resumed&&row.confirmedAt&&<div className="mc-line">运营确认起租　{deliveryTime(row.confirmedAt)}</div>}
+    {canStartDelivery(row)&&access.start&&<button className="button primary" disabled={locked}
+      onClick={()=>void cmd.execute(d.resumed?'确认恢复用车':'确认起租','客户已确认第 '+d.revision+' 版电子交接单。确认后自实际交付时间 '+deliveryTime(d.actualAt)+' 起计时计费，起始里程 '+d.readingKm+' 公里。',key=>deliveryCommand(row,'','',key))}>{d.resumed?'确认恢复用车':'确认起租'}</button>}
   </div>}
   {!!row.bills?.length&&<section className="mc-box"><h3>首期账单</h3>{row.bills.map(b=><div className="mc-line" key={b.type}>{b.type==='DEPOSIT'?'履约保证金':'首月订阅费'}　{money(b.amount)}　{b.status==='PAID'?'已核清':'待核销'}</div>)}</section>}
   {row.phase==='PENDING_ASSIGNMENT'&&d?.taskId&&access.assign&&<Assign row={row} busy={locked} execute={cmd.execute}/>}

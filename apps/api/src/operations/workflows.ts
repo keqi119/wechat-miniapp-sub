@@ -83,9 +83,11 @@ export class WorkflowsController {
       if(online)ensure(input.revision===item.revision,409,'MANIFEST_CONFLICT','交接版本已更新，请更新小程序并重新读取');
       if(item.responseKey){ensure(item.responseKey===input.idempotencyKey&&item.customerResponse===(object?'OBJECT':'CONFIRM')&&(item.responseReason||'')===input.reason&&hash(item.responseFileIds)===hash(input.fileIds)&&(!online||(item.onlineConfirmation as any)?.requestHash===hash(input)),409,'IDEMPOTENCY_CONFLICT','交接单已经响应');return customerHandoverDTO(item);}
       ensure(item.status==='PUBLISHED',409,'STATE_CONFLICT','交接单尚未发布');
+      const responseOrder=online&&(!object||item.type==='DELIVERY')?await tx.order.findUniqueOrThrow({where:{id:item.orderId}}):null;
+      if(responseOrder&&item.type==='DELIVERY')await(await import('../maincar-orders/delivery')).directFieldEvidence(tx,responseOrder,item.fieldTaskId??undefined,item.actualAt!,item);
       let confirmation:any;
       if(object){ensure(input.reason.trim(),400,'VALIDATION','请说明异议事实');if(online)confirmation={decision:'OBJECT',customerId:item.customerId,handoverId:id,revision:item.revision,manifestHash:item.manifestHash,requestHash:hash(input),respondedAt:new Date().toISOString()};}
-      else if(online){confirmation=onlineConfirmationData(item,input,request.customer.id);await requireOnlineEvidence(tx,item);await requireEvidenceOpened(tx,item,request.customer.id);await requireCurrentQualification(tx,item.customerId);const order=await tx.order.findUniqueOrThrow({where:{id:item.orderId}});if(order.contractMode==='ELECTRONIC')await requireElectronicCustomerIdentity(tx,item.customerId);}
+      else if(online){confirmation=onlineConfirmationData(item,input,request.customer.id);await requireOnlineEvidence(tx,item);await requireEvidenceOpened(tx,item,request.customer.id);await requireCurrentQualification(tx,item.customerId);if(responseOrder!.contractMode==='ELECTRONIC')await requireElectronicCustomerIdentity(tx,item.customerId);}
       else ensure(item.fileIds.every(f=>input.readFileIds.includes(f)),400,'EVIDENCE_UNREAD','请阅读全部交接证据');
       await ownedFiles(tx,input.fileIds,request.customer.id);
       const updated=await tx.handover.update({where:{id},data:{status:object?'OBJECTION_SUBMITTED':'CUSTOMER_CONFIRMED',customerResponse:object?'OBJECT':'CONFIRM',responseReason:input.reason,responseFileIds:input.fileIds,responseKey:input.idempotencyKey,confirmedAt:object?null:new Date(),...(online?{onlineConfirmation:confirmation}:{})}});
@@ -103,7 +105,7 @@ export class WorkflowsController {
        await tx.luxuryBlindBoxDesignationTransfer.findUnique({where:{handoverId:id}}))
        return (await import('../luxury-blindbox/designation-transfer-service')).completeDesignationDelivery(tx,item,request.admin.id);
       ensure(!hasR4CustodyTerms(item.order),409,'BLIND_BOX_HANDOVER_REQUIRED','请在随机抽卡订单的实际配车单下办理交接');
-      const firstCheckout=item.type==='DELIVERY'&&await(await import('../maincar-orders/delivery')).directFieldEvidence(tx,item.order,item.fieldTaskId??undefined,item.actualAt!);
+      const firstCheckout=item.type==='DELIVERY'&&await(await import('../maincar-orders/delivery')).directFieldEvidence(tx,item.order,item.fieldTaskId??undefined,item.actualAt!,item);
       if(item.changeId)return completeSwapHandover(tx,item,request.admin.id);
       if(item.executionMode==='ELECTRONIC'){ensure(isOnlineHandover(item)&&item.status==='CUSTOMER_CONFIRMED',409,'HANDOVER_NOT_READY','须完成本版线上交接确认');await requireOnlineConfirmation(tx,item);await requireElectronicCustomerIdentity(tx,item.customerId);}
       else if(item.executionMode==='OFFLINE')await requireOfflineHandoverReady(tx,item);
@@ -129,7 +131,9 @@ export class WorkflowsController {
       if(item.type==='DELIVERY')await new EntitlementService().grant(tx,item.orderId);else if(!segmented)await new EntitlementService().expire(tx,item.orderId);
       if(item.type==='RETURN'&&item.order.businessKind==='LUXURY_MAINCAR')await recordScenarioFinalReturn(tx,id);
       if(item.type==='RETURN'&&segmented)await prepareSegmentLateReturnBills(tx,item.order,await tx.luxuryServiceSegment.findUniqueOrThrow({where:{id:item.luxurySegmentId!}}),await tx.handover.findUniqueOrThrow({where:{id}}),request.admin.id);
-      await tx.fieldHandoverTask.updateMany({where:{currentHandoverId:id,status:'ASSIGNED'},data:{status:'COMPLETED',version:{increment:1}}});
+      const completedTasks=await tx.fieldHandoverTask.updateMany({where:{currentHandoverId:id,status:'ASSIGNED',
+        ...(firstCheckout?{id:item.fieldTaskId!,orderId:item.orderId,vehicleId:item.vehicleId!}:{})},data:{status:'COMPLETED',version:{increment:1}}});
+      if(firstCheckout)ensure(completedTasks.count===1,409,'MAINCAR_HANDOVER_CHANGED','本版交接任务已变更，请重新核对');
       await audit(tx,request.admin.id,'COMPLETE','handovers',id);return updated;
     }));
   }

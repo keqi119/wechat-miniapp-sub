@@ -1,8 +1,8 @@
 module.exports=({loadSession,sameLoadSession})=>{
 const today=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
-function stamp(value) {
+function stamp(value,seconds=false) {
   if(!value||!Number.isFinite(Date.parse(value)))return '';
-  return new Date(Date.parse(value)+28800000).toISOString().slice(0,16).replace('T',' ');
+  return new Date(Date.parse(value)+28800000).toISOString().slice(0,seconds?19:16).replace('T',' ');
 }
 function yuan(n) {
   return '¥'+Math.floor(n/100).toString().replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+String(n%100).padStart(2,'0');

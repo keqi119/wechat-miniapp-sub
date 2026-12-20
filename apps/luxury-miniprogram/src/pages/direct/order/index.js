@@ -2,15 +2,19 @@ const service=require('../../../services/index');
 const {go,loadSession,sameLoadSession,confirm}=require('../../../utils/page');
 const disclosure=require('../../../services/luxury-notice');
 const {fees,stamp,vehicle,fresh,validError}=require('../common')({loadSession,sameLoadSession});
-const initial={order:null,items:[],note:'',login:false,error:'',feedback:'',busy:false,checkingSignature:false,loading:true,more:false,creditTitle:''};
+const initial={order:null,items:[],note:'',login:false,error:'',feedback:'',busy:false,checkingOrder:false,loading:true,more:false,creditTitle:''};
 function view(r){
   const review=['PENDING_REVIEW','NEEDS_INFO'].includes(r.phase);
   const signing=r.phase==='PENDING_SIGNATURE',reserved=review||signing;
   const canSign=signing&&r.signingReady===true&&(!r.signingStep||['CUSTOMER','RESUME'].includes(r.signingStep));
   const canCancel=review||signing&&(r.canCancel===true||(!r.signingStep&&r.canCancel===undefined));
-  return {...r,review,reserved,canSign,canCancel,fee:fees(r.fees),vehicle:vehicle(r.vehicle),
-    deadline:reserved?stamp(r.expiresAt):'',created:stamp(r.createdAt),deliveryTime:stamp(r.delivery?.actualAt),
-    start:stamp(r.activeSince),subscription:['ACTIVE','PAUSED'].includes(r.phase),
+  const d=r.delivery;
+  const canConfirmHandover=r.phase==='CONFIRM_HANDOVER'&&!!d?.handoverId&&
+    (!d.status||d.status==='PUBLISHED'&&Number.isSafeInteger(d.revision)&&d.revision>0);
+  return {...r,review,reserved,canSign,canCancel,canConfirmHandover,fee:fees(r.fees),vehicle:vehicle(r.vehicle),
+    deadline:reserved?stamp(r.expiresAt):'',created:stamp(r.createdAt),deliveryTime:stamp(d?.actualAt,true),
+    customerConfirmationTime:stamp(d?.customerConfirmedAt,true),activationTime:d?.resumed?'':stamp(r.confirmedAt,true),
+    start:stamp(r.activeSince,true),subscription:['ACTIVE','PAUSED'].includes(r.phase),
     terminal:['CANCELLED','EXPIRED','REJECTED','COMPLETED'].includes(r.phase)};
 }
 Page({
@@ -40,7 +44,7 @@ Page({
     if(!sameLoadSession(this._session,loadSession()))this.reset();
     if(!this._session.token)return;
     const seq=++this._seq;
-    this.setData({loading:!this.data.order,error:'',checkingSignature:this.data.order?.phase==='PENDING_SIGNATURE'});
+    this.setData({loading:!this.data.order,error:'',checkingOrder:['PENDING_SIGNATURE','CONFIRM_HANDOVER'].includes(this.data.order?.phase)});
     try{
       if(!this._id){
         const list=await service.getMainCarOrders(n);
@@ -53,12 +57,13 @@ Page({
       if(!fresh(this,seq))return;
       const order=view(r);
       const changed=order.phase!==this.data.order?.phase||order.revision!==this.data.order?.revision||
-        order.signingStep!==this.data.order?.signingStep;
+        order.signingStep!==this.data.order?.signingStep||order.delivery?.handoverId!==this.data.order?.delivery?.handoverId||
+        order.delivery?.revision!==this.data.order?.delivery?.revision||order.delivery?.status!==this.data.order?.delivery?.status;
       if(changed)this._credit=null;
-      this.setData({order,loading:false,checkingSignature:false,...(order.phase!=='NEEDS_INFO'?{note:''}:{}),
+      this.setData({order,loading:false,checkingOrder:false,...(order.phase!=='NEEDS_INFO'?{note:''}:{}),
         ...(changed?{feedback:'',creditTitle:''}:{})});
     }catch(e){
-      if(fresh(this,seq)&&validError(this,e))this.setData({error:e.message||'暂时无法读取订单。',loading:false,checkingSignature:false});
+      if(fresh(this,seq)&&validError(this,e))this.setData({error:e.message||'暂时无法读取订单。',loading:false,checkingOrder:false});
     }finally{if(seq===this._seq)this.schedule();}
   },
   open(e){go('/pages/direct/order/index?id='+encodeURIComponent(e.currentTarget.dataset.id));},
@@ -69,11 +74,11 @@ Page({
   drive(){go('/pages/use/index');},
   sign(){
     const r=this.data.order;
-    if(r?.canSign&&!this.data.busy&&!this.data.checkingSignature&&!this.data.error&&fresh(this,this._seq))go('/pages/electronic-contracts/index?orderId='+encodeURIComponent(this._id));
+    if(r?.canSign&&!this.data.busy&&!this.data.checkingOrder&&!this.data.error&&fresh(this,this._seq))go('/pages/electronic-contracts/index?orderId='+encodeURIComponent(this._id));
   },
   checkHandover(){
     const r=this.data.order;
-    if(r?.phase==='CONFIRM_HANDOVER'&&r.delivery?.handoverId)go('/pages/handover/index?id='+encodeURIComponent(r.delivery.handoverId));
+    if(this._visible&&r?.canConfirmHandover&&!this.data.busy&&!this.data.checkingOrder&&!this.data.error&&fresh(this,this._seq))go('/pages/handover/index?id='+encodeURIComponent(r.delivery.handoverId));
   },
   noteInput(e){this.setData({note:e.detail.value});},
   async run(fn){
@@ -101,7 +106,7 @@ Page({
     });
   },
   cancel(){
-    if(this.data.order?.canCancel&&!this.data.checkingSignature&&!this.data.error)return this.run(async(r,valid)=>{
+    if(this.data.order?.canCancel&&!this.data.checkingOrder&&!this.data.error)return this.run(async(r,valid)=>{
       if(await confirm('取消本单','取消后会释放车辆预留。进入签约的订单须先核实合同撤回结果。')&&valid())
         await service.updateMainCarOrder(r,'cancel');
     });
