@@ -9,6 +9,7 @@ import {ReadState,useQueue,useRead,type Action} from './workspace';
 import './blind-box-package.css';
 import {drawAlbumPath,photoSrc,credits,type AlbumState} from './product-album-model';
 import {PackageVersions} from './package-versions';
+import {DrawReadiness} from './draw-readiness-view';
 import {PoolEditor} from './pool-editor';
 import type {PoolRow,PoolTarget} from './blind-box-model';
 const AlbumEditor=lazy(()=>import('./product-album').then(m=>({default:m.ProductAlbum})));
@@ -195,6 +196,10 @@ function PackageForm({center=false,ledger,albumWrite,albumBlocked,albumLocked,lo
  </div>;
  return <form className={center?'lc-editor':undefined} onSubmit={save}>
   {tabs}
+  {center&&flex&&detail.selectedVersion?.status==='DRAFT'&&<DrawReadiness
+   checks={detail.publishChecks} rows={activeRows} pool={pool} dirty={dirty} writable={drafting}
+   required={blindBoxDocumentRoles.length} selected={blindBoxDocumentRoles.filter(role=>configuration.documents[role]).length}
+   fillable={available.length} onOpen={choose}/>}
   {center&&tab==='preview'&&<DrawPreview detail={detail} config={current} supply={activeRows} flex={flex} dirty={dirty}/>}
   {!center&&pool&&<div className="luxury-workbench-row-actions" role="group" aria-label="套餐设置">
    <button type="button" className={'button'+(!showPool?' primary':'')} aria-pressed={!showPool} onClick={()=>onMode(false)}>套餐配置</button>

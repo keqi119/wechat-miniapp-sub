@@ -26,6 +26,12 @@ test('R5 operator registers nine drafts, activates matching sources and publishe
   const draft=await h.post(url+'/versions',input);
   assert.equal(draft.configuration.ruleVersionId,flexRule);
   assert.deepEqual(await h.post(url+'/versions',input),draft);
+  const listing=await h.get(root);
+  assert.deepEqual(listing.gates,{catalog:true,transactions:false});
+  const currentDraft=(data:any,key='BUSINESS')=>data.items.find((item:any)=>item.key===key).draft;
+  const draftCounts=currentDraft(listing).selection;
+  assert.deepEqual(draftCounts,{selectedYears:0,totalYears:14,selectedDocuments:0,requiredDocuments:8});
+  assert.equal('configuration' in currentDraft(listing),false);
   const needsNotice=(info:any)=>info.publishChecks.blockers.some((x:any)=>x.code==='DRAW_NOTICE_REQUIRED');
   assert.equal(needsNotice(await h.get(url)),true);
   const path=root+'/r5/document-drafts',registration={idempotencyKey:randomUUID()};
@@ -55,6 +61,8 @@ test('R5 operator registers nine drafts, activates matching sources and publishe
   assert.deepEqual(await h.post(fill,batch),prepared);
   await h.reject(fill,{...batch,...command(draft.revision)},h.maker,'REVISION_CONFLICT');
   const saved=await h.post(itemPath+'/edit',{...command(prepared.revision),configuration:{...prepared.configuration,documents}});
+  assert.deepEqual(currentDraft(await h.get(root)).selection,{...draftCounts,selectedYears:14,selectedDocuments:8});
+  assert.equal((await h.get(url)).publishChecks.canPublish,false);
   for(const id of [...Object.values(documents),registered.items.find((i:any)=>i.role==='notice').id]){
    const row=await h.db.legalDocument.findUniqueOrThrow({where:{id}});
    await h.post('/admin/legal-documents/'+id+'/activate',{confirmed:true,expectedVersion:row.version,expectedContentHash:legalContentHash(row),expectedActiveVersionId:null,idempotencyKey:randomUUID()},h.reviewer);
@@ -97,8 +105,12 @@ test('R5 operator registers nine drafts, activates matching sources and publishe
   const reduced=await h.post(superPath+'/edit',edit);
   assert.deepEqual(await h.post(superPath+'/edit',edit),reduced);
   assert.deepEqual((await h.get(superUrl)).pool.rows,eight);
+  const counts=currentDraft(await h.get(root),'PERFORMANCE').selection;
+  assert.deepEqual(counts,{...draftCounts,selectedYears:eight.filter(r=>r.modelId).length,totalYears:8});
   const roster=await h.get('/admin/luxury/blind-box/launch-review');
-  assert.equal(roster.items.find((x:any)=>x.key==='PERFORMANCE').models.length,8);
+  const edition=roster.items.find((x:any)=>x.key==='PERFORMANCE');
+  assert.equal(edition.models.length,8);
+  assert.equal(edition.editionRevision,reduced.revision);
   const move=superPath+'/pool-transfer';
   const action={...command(reduced.revision),targetVersionId:next.id,targetRevision:next.revision,modelId:car.id,keepDesignated:false};
   await h.reject(move,action,h.finance,'FORBIDDEN');

@@ -14,6 +14,7 @@ import {releaseByType} from './draw-release';
 import {flexRule} from './flex-policy';
 import {latestDrawPublication} from './sales-version';
 import {currentDrawNotice} from './draw-notice';
+import {drawDraftSelection,drawEntryGates} from './package-readiness';
 import {blindBoxTemplateTypes} from './package-documents';
 import {
  approvedBlindBoxDocument,assertBlindBoxDraftReferences,blindBoxDesignatedOptions,blindBoxDocumentRoles,
@@ -51,11 +52,12 @@ function recordedConfiguration(row:LuxuryBlindBoxPackageVersion){
  });
 }
 
-function summary(row:LuxuryBlindBoxPackageVersion|null){
+function summary(row:LuxuryBlindBoxPackageVersion|null,template?:readonly {reference:number}[]){
  if(!row)return null;
  const config=recordedConfiguration(row);
  return {
   id:row.id,packageKey:row.packageKey,version:row.version,revision:row.revision,status:row.status,name:config.name,
+  ...(template&&row.status==='DRAFT'?{selection:drawDraftSelection(config,template)}:{}),
   ...packageFees(config.monthlyFen),kilometersPerMonth:config.kilometersPerMonth,
   createdAt:row.createdAt.toISOString(),updatedAt:row.updatedAt.toISOString(),
   publishedAt:row.publishedAt?.toISOString()??null,retiredAt:row.retiredAt?.toISOString()??null,snapshotHash:row.snapshotHash,
@@ -69,9 +71,9 @@ export async function listBlindBoxPackages(tx:Tx){
  const active=await tx.luxuryBlindBoxPackageVersion.findMany({
   where:{packageKey:{in:blindBoxLaunchPackages().map(row=>row.key)},status:{in:['DRAFT','PUBLISHED','SUSPENDED']}},orderBy:{version:'desc'},
  });
- return {items:blindBoxLaunchPackages().map(launch=>{
+ return {gates:drawEntryGates(),items:blindBoxLaunchPackages().map(launch=>{
   const items=active.filter(row=>row.packageKey===launch.key);
-  const draft=summary(items.find(row=>row.status==='DRAFT')??null);
+  const draft=summary(items.find(row=>row.status==='DRAFT')??null,launch.models);
   const head=items.find(row=>row.status!=='DRAFT');
   const published=head?.status==='PUBLISHED'?summary(head):null;
   const suspended=head?.status==='SUSPENDED'?summary(head):null;
