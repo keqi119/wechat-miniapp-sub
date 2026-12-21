@@ -33,6 +33,16 @@ export async function earlyReturnEvidenceFile(tx:any,orderId:string,bookingId:st
  await physical(tx,orderId,bookingId,actor);const row=await tx.luxurySceneEarlyReturnSettlement.findUnique({where:{bookingId}});ensure(row&&row.orderId===orderId&&row.sourceHash===canonicalHash(row.source),404,'NOT_FOUND');
  const proof=row.source.evidence.find((e:any)=>e.id===fileId);ensure(proof,404,'NOT_FOUND');await verifyEvidence04(tx,[proof]);const file=await tx.storedFile.findUniqueOrThrow({where:{id:fileId}});await readEvidenceBytes(file);return file;
 }
+// All four settlement events use the service clock. Independent review and
+// customer confirmation can arrive in either order but must precede execution.
+function settlementTime(row:{createdAt:Date;customerConfirmedAt:Date|null;reviewedAt:Date|null},execute=false){
+ const now=new Date();
+ const within=(v:Date|null)=>v instanceof Date&&v>=row.createdAt&&v<=now;
+ ensure(within(row.createdAt)&&(!execute||within(row.customerConfirmedAt)&&within(row.reviewedAt)),
+  409,'SCENE_EARLY_RETURN_TIME','提前还车核减时间顺序异常，请核对创建、客户确认、复核及执行时间。');
+ return now;
+}
+
 export async function proposeEarlyReturnFinance(tx:any,orderId:string,bookingId:string,actor:any,raw:unknown){
  const i=proposal.parse(raw);ensure(['ADMIN','FINANCE'].includes(actor.role),403,'FORBIDDEN');await lockOrder(tx,orderId);
  return archiveCommand(tx,actor,'scene-early-return:'+bookingId,'PROPOSE',i,async()=>{
@@ -46,7 +56,7 @@ export async function proposeEarlyReturnFinance(tx:any,orderId:string,bookingId:
   for(const e of evidence)await readEvidenceBytes(await tx.storedFile.findUniqueOrThrow({where:{id:e.id}}));
   const source={physical:src.source,physicalHash:src.sourceHash,billId:bill.id,billAmount:bill.amount,performedTransportFen:i.performedTransportFen,evidence,amounts:{...price,reductionAmount:bill.amount-price.totalFen}};
   ensure(source.amounts.reductionAmount>=0,409,'SCENE_EARLY_RETURN_AMOUNT');
-  await tx.luxurySceneEarlyReturnSettlement.create({data:{bookingId,orderId,customerId:src.order.customerId,billId:bill.id,source,sourceHash:canonicalHash(source),createdBy:actor.id}});
+  await tx.luxurySceneEarlyReturnSettlement.create({data:{bookingId,orderId,customerId:src.order.customerId,billId:bill.id,source,sourceHash:canonicalHash(source),createdBy:actor.id,createdAt:new Date()}});
   return readEarlyReturnFinance(tx,orderId,bookingId,actor);
  });
 }
@@ -61,14 +71,14 @@ export async function commandEarlyReturnFinance(tx:any,orderId:string,bookingId:
   ensure(canonicalHash({...expected,reductionAmount:row.source.billAmount-expected.totalFen})===canonicalHash(row.source.amounts),409,'SCENE_EARLY_RETURN_SOURCE');
   if(action==='REVIEW'){
    ensure(row.status==='PROPOSED',409,'REVISION_CONFLICT');await assertIndependentStaffReview(tx,actor.id,[row.createdBy,...row.source.evidence.map((e:any)=>e.adminId).filter(Boolean)],'INDEPENDENT_FINANCE_REQUIRED');
-   await tx.luxurySceneEarlyReturnSettlement.update({where:{id:row.id},data:{status:'REVIEWED',reviewedBy:actor.id,reviewedAt:new Date(),revision:{increment:1}}});
+   await tx.luxurySceneEarlyReturnSettlement.update({where:{id:row.id},data:{status:'REVIEWED',reviewedBy:actor.id,reviewedAt:settlementTime(row),revision:{increment:1}}});
   }else if(action==='CONFIRM'){
    ensure(row.customerId===actor.id&&!row.customerConfirmedAt&&['PROPOSED','REVIEWED'].includes(row.status),409,'REVISION_CONFLICT');await requireElectronicCustomerIdentity(tx,actor.id);
-   await tx.luxurySceneEarlyReturnSettlement.update({where:{id:row.id},data:{customerConfirmedAt:new Date(),revision:{increment:1}}});
+   await tx.luxurySceneEarlyReturnSettlement.update({where:{id:row.id},data:{customerConfirmedAt:settlementTime(row),revision:{increment:1}}});
   }else{
    ensure(row.status==='REVIEWED'&&row.reviewedBy&&row.customerConfirmedAt,409,'SCENE_EARLY_RETURN_CONFIRMATION_REQUIRED');await assertIndependentStaffReview(tx,row.reviewedBy,[row.createdBy,...row.source.evidence.map((e:any)=>e.adminId).filter(Boolean)],'INDEPENDENT_FINANCE_REQUIRED');
    const bill=await tx.bill.findUniqueOrThrow({where:{id:row.billId},include:billBalanceInclude});ensure(bill.amount===row.source.billAmount&&bill.scenarioId===bookingId,409,'SCENE_CHARGE_SOURCE_CHANGED');
-   await tx.luxurySceneEarlyReturnSettlement.update({where:{id:row.id},data:{status:'EXECUTED',executedAt:new Date(),revision:{increment:1}}});
+   await tx.luxurySceneEarlyReturnSettlement.update({where:{id:row.id},data:{status:'EXECUTED',executedAt:settlementTime(row,true),revision:{increment:1}}});
    if(row.source.amounts.reductionAmount)await applySegmentBillReduction(tx,src.order,src.segment,bill,row.source.amounts.reductionAmount,actor.id,'SCENE_EARLY_RETURN',row.customerConfirmedAt,{settlementId:row.id,settlementHash:row.sourceHash,physicalHash:src.sourceHash});
    await audit(tx,actor.id,'SCENE_EARLY_RETURN_SETTLED','luxury-scenarios',bookingId,{settlementId:row.id,sourceHash:row.sourceHash,amounts:row.source.amounts});
    await (await import('./finance-exit')).recheckSegmentResponsibilities(tx,orderId,actor.id);
