@@ -12,12 +12,12 @@ type Intent={path:string;body:Record<string,unknown>;label:string};
 type LuxuryReadiness={canCreateOrders:false;contractTemplate:{templateReady:boolean};quarterlyPolicy:{published:boolean;validation:'PER_APPLICATION'};blockers:Array<{code:string;message:string}>};
 const status=(s:string)=>({DRAFT:'草稿',PUBLISHED:'已发布',SUBMITTED:'待受理',IN_REVIEW:'审核中',REJECTED:'已拒绝',CANCELLED:'已取消',FIRST_VEHICLE_CONFIRMED:'首车已确认'} as Record<string,string>)[s]||s;
 async function all<T>(path:string,permission:string){const rows:T[]=[];for(let page=1;page<=100;page++){const result=await api.request<Page<T>>(`${path}${path.includes('?')?'&':'?'}page=${page}&pageSize=100`,{permission});if(!Array.isArray(result.items))throw Error('目录响应无效');rows.push(...result.items);if(rows.length>=result.total)return rows;if(!result.items.length)throw Error('目录分页不完整，请重试');}throw Error('目录过大，请联系管理员缩小范围');}
-export function LuxuryOperationsPage({view}:{view:'packages'|'applications'}){
+export function LuxuryOperationsPage({view,record}:{view:'packages'|'applications';record?:string}){
  const [,rerender]=useState(0);useEffect(()=>{const listener=()=>rerender(v=>v+1);window.addEventListener('admin-session-change',listener);return()=>window.removeEventListener('admin-session-change',listener);},[]);
  const user=api.session?.user;if(!user||!['ADMIN','OPERATIONS'].includes(user.role||'')||!can(user.permissions,'luxury.read'))return <section className="panel"><h1>豪车订阅</h1><p>当前账号无权读取此模块。</p></section>;
- return <LuxuryWorkspace key={JSON.stringify([view,user.id,user.role,user.permissions])} view={view}/>;
+ return <LuxuryWorkspace key={JSON.stringify([view,record,user.id,user.role,user.permissions])} view={view} record={record}/>;
 }
-function LuxuryWorkspace({view}:{view:'packages'|'applications'}){
+function LuxuryWorkspace({view,record}:{view:'packages'|'applications';record?:string}){
  const [intent]=useState(()=>sessionPendingIntent<LuxuryCommand,Intent>('luxury:'+view,()=>new LuxuryCommand()));
  const [,render]=useState(0),[rows,setRows]=useState<Array<LuxuryPackage|Application>>([]),[page,setPage]=useState(1),[total,setTotal]=useState(0),[loading,setLoading]=useState(true),[error,setError]=useState<unknown>(),[creating,setCreating]=useState(false),[selected,setSelected]=useState<Application>();
  const [readiness,setReadiness]=useState<LuxuryReadiness>(),[readinessLoading,setReadinessLoading]=useState(true),[readinessFailed,setReadinessFailed]=useState(false),readinessSequence=useRef(0);
@@ -33,14 +33,23 @@ function LuxuryWorkspace({view}:{view:'packages'|'applications'}){
   }catch{if(lease()){setReadiness(undefined);setReadinessFailed(true);}}
   finally{if(lease())setReadinessLoading(false);}
  },[intent]);
- const read=useCallback(async()=>{const seq=++sequence.current,lease=intentUiLease(intent,()=>mounted.current&&seq===sequence.current);setLoading(true);void readReadiness();try{const r=await api.request<Page<LuxuryPackage|Application>>(`/admin/luxury/${view}?page=${page}&pageSize=20`,{permission:'luxury.read'});if(lease()){setRows(r.items);setTotal(r.total);setError(undefined);}}catch(e){if(lease()){setError(e);if(e instanceof ApiError&&[401,403,404].includes(e.status)){setRows([]);setSelected(undefined);setCreating(false);}}throw e;}finally{if(lease())setLoading(false);}},[view,page,intent,readReadiness]);
+ const read=useCallback(async()=>{const seq=++sequence.current,lease=intentUiLease(intent,()=>mounted.current&&seq===sequence.current);setLoading(true);void readReadiness();try{if(record&&view==='applications'){
+  const item=await api.request<Application>('/admin/luxury/applications/'+encodeURIComponent(record),{permission:'luxury.read'});
+  if(item.id!==record)throw Error('历史申请编号不一致，请重新核对');
+  if(lease()){setSelected(item);setError(undefined);}return;
+ }const r=await api.request<Page<LuxuryPackage|Application>>(`/admin/luxury/${view}?page=${page}&pageSize=20`,{permission:'luxury.read'});if(lease()){setRows(r.items);setTotal(r.total);setError(undefined);}}catch(e){if(lease()){setError(e);if(e instanceof ApiError&&[401,403,404].includes(e.status)){setRows([]);setSelected(undefined);setCreating(false);}}throw e;}finally{if(lease())setLoading(false);}},[view,page,record,intent,readReadiness]);
  useEffect(()=>{mounted.current=true;const off=subscribePendingIntent(intent,()=>{if(mounted.current){if(!pendingIntentCurrent(intent)){setRows([]);setSelected(undefined);setCreating(false);setReadiness(undefined);setReadinessLoading(true);setReadinessFailed(false);readinessSequence.current++;}render(v=>v+1);}});return()=>{mounted.current=false;sequence.current++;readinessSequence.current++;off();releasePendingIntent(intent);};},[intent]);
  useEffect(()=>{void read().catch(()=>{});},[read]);
- async function execute(command:Intent){if(!writable||intent.busy||!pendingIntentCurrent(intent))return;const lease=intentUiLease(intent,()=>mounted.current);setError(undefined);try{await runPendingIntent(intent,command,()=>intent.command.execute(command.path,command.body,(path,options)=>api.request(path,options),async()=>{await read();}));if(lease()){setCreating(false);setSelected(undefined);}}catch(e){if(lease())setError(e);}}
- async function recover(){try{await read();if(!mounted.current)return;setSelected(undefined);setCreating(false);resetPendingIntent(intent,()=>new LuxuryCommand());setError(undefined);}catch{}}
+ async function execute(command:Intent){if(!writable||intent.busy||!pendingIntentCurrent(intent))return;const lease=intentUiLease(intent,()=>mounted.current);setError(undefined);try{await runPendingIntent(intent,command,()=>intent.command.execute(command.path,command.body,(path,options)=>api.request(path,options),async()=>{await read();}));if(lease()){setCreating(false);if(!record)setSelected(undefined);}}catch(e){if(lease())setError(e);}}
+ async function recover(){try{await read();if(!mounted.current)return;if(!record)setSelected(undefined);setCreating(false);resetPendingIntent(intent,()=>new LuxuryCommand());setError(undefined);}catch{}}
  async function openApplication(row:Application){if(locked)return;resetPendingIntent(intent,()=>new LuxuryCommand());const lease=intentUiLease(intent,()=>mounted.current);try{const detail=await api.request<Application>('/admin/luxury/applications/'+encodeURIComponent(row.id),{permission:'luxury.read'});if(lease())setSelected(detail);}catch(e){if(lease())setError(e);}}
  const begin=()=>{if(locked)return;resetPendingIntent(intent,()=>new LuxuryCommand());setCreating(true);};
  if(!pendingIntentCurrent(intent))return <p>登录或权限已变化，请重新进入。</p>;
+ if(record)return <section className="luxury-admin">
+  {error?<ErrorNotice error={error} retry={()=>void recover()}/>:null}
+  {intent.command.hasPending&&<button className="button" disabled={loading||intent.busy} onClick={()=>void recover()}>重新核对</button>}
+  {selected?<ApplicationEditor key={selected.id+':'+selected.revision} application={selected} disabled={locked||!writable||!!error||loading} execute={execute} close={()=>{window.location.hash='orders?line=legacy';}}/>:loading?<Loading/>:null}
+ </section>;
  return <section className="luxury-admin"><header><div><h1>{view==='packages'?'豪车订阅套餐':'豪车订阅申请'}</h1><p>固定套餐申请 → 核对资料与车型意向 → 运营确认首台车辆</p></div><div className="luxury-admin-actions"><button className="button" disabled={loading} onClick={()=>void read().catch(()=>{})}>刷新</button>{view==='packages'&&writable?<button className="button primary" disabled={locked} onClick={begin}>新建套餐草稿</button>:null}</div></header>
  <div className="luxury-admin-notice">一期支持申请与首车确认。车型意向不锁库存；季度里程结算、正式建单与签约收款尚未开放。首车确认后进入现有申请工作区核对最终方案。</div>
  <div className="luxury-admin-notice" role="status" aria-live="polite"><strong>接入检查 · 正式建单关闭</strong>{readinessLoading?<p>正在读取接入检查，正式建单仍关闭。</p>:readinessFailed||!readiness?<p>接入检查读取失败，请点击刷新重试。当前无法确认模板与规则状态，正式建单仍关闭。</p>:<><p>合同模板：{readiness.contractTemplate.templateReady?'已审核发布，签署链路仍须核验':'尚未通过检查，请核对下方原因'}。</p><p>季度里程规则：{readiness.quarterlyPolicy.published?'已发布，仍须逐申请核验':'尚未发布'}。</p><p>模板与规则状态仅供核对，当前仍不能建立正式订单、签约或收款。</p>{readiness.blockers.length?<ul>{readiness.blockers.map((blocker,index)=><li key={blocker.code+':'+index}>{blocker.message}</li>)}</ul>:null}</>}</div>

@@ -25,8 +25,8 @@ function RequestPrice({row}:{row:MainRequest}){
  return <>{terms.months} 个月 · 首月 {money(terms.firstMonthRentFen)}</>;
 }
 
-export function MainCarApplicationsPage(){return <Gate><Applications/></Gate>;}
-function Applications(){
+export function MainCarApplicationsPage({embedded=false}:{embedded?:boolean}){return <Gate><Applications embedded={embedded}/></Gate>;}
+function Applications({embedded}:{embedded:boolean}){
  const [hash,setHash]=useState(()=>window.location.hash);
  useEffect(()=>{
   const sync=()=>setHash(window.location.hash);
@@ -39,7 +39,7 @@ function Applications(){
  const status=statuses.includes(query.status)?query.status:'';
  const user=api.session?.user,userId=user?.id||'';
  const canOpenApplications=can(user?.permissions??[],'applications.read');
- const q=useQueue<MainRequest>(requestsPath,status,page);
+ const q=useQueue<MainRequest>(requestsPath,status,page,{detailOnly:embedded});
  useEffect(()=>{if(!id)return restoreListPosition(userId,hash);},[id,userId,hash]);
  const returnTarget=processReturnTarget(hash);
  const open=(record:string)=>{
@@ -54,7 +54,7 @@ function Applications(){
  };
  const list=q.list.value;
  return <>
-  <div className="resource-list-host" hidden={!!id}>
+  {!embedded&&<div className="resource-list-host" hidden={!!id}>
    <ResourceListLayout title="豪车主驾申请" count={list?.total}
     actions={<button type="button" className="button" disabled={q.locked} onClick={q.refresh}><RefreshCw size={16}/>刷新列表</button>}
     toolbar={<div className="table-toolbar"><StatusFilter status={status} values={statuses} disabled={q.locked} onChange={value=>syncListLocation({...query,status:value,page:1})}/></div>}
@@ -73,7 +73,7 @@ function Applications(){
       </tr>)}</tbody>
      </table></div>:<p className="workspace-read-notice">当前状态下暂无主驾申请。</p>}
    </ResourceListLayout>
-  </div>
+  </div>}
   {id&&<Detail key={id+':'+q.refreshVersion} id={id} hash={hash} locked={q.locked} execute={q.execute} completedAction={q.completedAction}
    notice={q.notice} back={back} backLabel={returnTarget?'返回上一步':'返回列表'} refresh={q.refresh}/>}
  </>;

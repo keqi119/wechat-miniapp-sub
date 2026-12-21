@@ -1619,3 +1619,35 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - 结算执行后，已实交起租的详情可返回 `refundProgress`。其中 `orderId` 须与本单一致，`kind` 沿用结算原因。金额均为整数分。订阅费 `rent` 和保证金 `deposit` 各含应退 `dueFen` 与核实已退 `refundedFen`。保证金冲抵 `depositAppliedFen` 单列。待退合计 `remainingFen` 等于两项应退之和减去两项已退之和。原订单 `fees.totalFen` 始终是首期费用合计。
 - `state` 为 `PENDING` 待核实、`PARTIAL` 部分已退、`REFUNDED` 均已退或 `NO_REFUND` 本次无退款。仅本次结算对应的有效原收款及核实成功、未重复的退款回执计入已退。全部退款核实后仍等独立的财务结清核对，订单状态以原单为准。
 - 凭据冲突时只给 `{orderId, state: "REVIEW"}`，不返回金额。缺少该字段时不推算退款。列表不展示退款分项，接口不新增收款、退款渠道或内部凭据标识。历史签约及其他产品线保持原约定。
+
+## 1.7.12 订单分线、主驾信用授权与保单交接
+
+### 运营端列表与历史记录
+
+- `GET /admin/applications` 与 `GET /admin/orders` 可传 `line=ev|maincar|draw|legacy|unclassified`，分别对应电车、主驾、抽卡、历史豪车、归属待核实。按各记录的 `businessKind` 在搜索、计数、分页前筛选。未传时兼容既有查询。车辆动力、名称、当前产品及客户端来源均不能推断存量归属。旧申请详情返回 `businessKind`。
+- 电车申请默认 `line=ev&queue=open`，限未建单且为 `SUBMITTED/IN_REVIEW/NEEDS_INFO/AWAITING_CONFIRMATION` 的申请。抽卡申请用 `GET /admin/luxury/blind-box/requests?queue=open`，范围为 `SUBMITTED/IN_REVIEW/NEEDS_INFO/QUOTED`。两者查询全部时省略队列条件，查询特定状态时单传 `status`，不可与 `queue` 同传。
+- 主驾直订 `GET /admin/luxury/maincar-orders` 支持 `queue=open|closed`，分别查询尚未建单的待审核及待补件、尚未建单的已结束申请。保留原有不传队列的查询和按单号查询。审核成功后以同一编号进入正式订单，正式订单以实际建单记录为准。旧版申请与报价仍按原流程查询，客户接口不新增运营队列参数。各入口沿用原角色和授权。
+
+### 主驾直订
+
+- 下单的人工信用核验选择独立提交。选中为 `ACCEPT`，未选中为 `DECLINE`，不改变锁定价格与保证金。独立授权页 `GET /customer/luxury/maincar-orders/credit-authorizations?page=1` 每页 15 条，仅返回本客户、本小程序的订单标识、车型和授权摘要。原 `POST /customer/luxury/maincar-orders/:id/credit` 接受对应原授权的 `WITHDRAW`，须匹配单号、客户、小程序、修订号、原文书和版本。到期或审核通过后仍可撤回，撤回不重开预留，不追溯修改签约、账务及历史核验。新增授权仍须在有效的待办期内按当前文书确认。
+- 审核通过 `POST /admin/luxury/maincar-orders/:id/review` 须回传本次只读保单核对的 `insuranceHash`。由服务端生成合同中的真实保单引用及签前说明，复核实车、首月连续保障和单车披露附件。保单变化返回冲突并要求刷新。审核不接受运营人员代替客户确认收件。仅当服务端已限定单笔真实签约核验时另须 `confirmSigningReview=true`，匹配审核人、指定订单、锁定方案及原时限，仍须通过权限和签约条件。该能力默认关闭，不开放支付。
+- 新版直订交付单在电子交接记录中冻结所交实车和实际交付时点对应的 `insurance`。客户通过 `GET /customer/luxury/maincar-orders/:orderId/handovers/:handoverId/insurance/:key?manifestHash=...` 逐份读取本单车辆电子件。校验归属、交接版本、保单版本、文件摘要，响应不缓存，不公开内部文件路径。
+- `POST /customer/handovers/:id/confirm` 对含新保单清单的交付要求全部电子件读取记录、`insuranceHash` 和显式 `insuranceReceived=true`。异议不记录接收。客户确认和实际起租均复核版本。保单变化时由指派人员按任务通过 `POST /admin/field-tasks/:id/refresh-insurance` 重新核对出单，保留旧凭据，客户须重新查看并确认。交付事实和时间不变。旧签约快照、其他产品线及无此清单的既有交接沿用原流程。
+
+## 1.7.12 三线统一订单列表
+
+`GET /admin/orders/desk/records` 是订单管理中心的只读查询。订阅线以 `#orders?line=ev|maincar|draw` 打开各自的一张表。原申请、报价、直订、正式订单地址继续解析为对应记录。申请处于订单流程的早期阶段，是否已建正式订单只看 `orderId`。前文独立申请队列和正式订单接口保留给原调用方。
+
+### 参数
+
+- `line` 与 `lookup` 二选一。前者取 `ev`、`maincar`、`draw`、`legacy` 或 `unclassified`，后者为业务编号、关联申请号或正式订单号，精确查询只返回当前角色有权读取的记录。无法唯一识别时返回 409 和 `ORDER_REFERENCE_CONFLICT`。
+- `stage` 默认 `all`。其余枚举为 `review` 待审核、`sign` 待签约、`pay` 待支付、`delivery` 待交付、`active` 履约中、`settle` 待结算、`closed` 已结束。`status` 保留可显示的具体进度。
+- `keyword` 最多 100 字符，按字面搜索单号、客户、车型、套餐、车牌、车架号及获授权的手机号。`from`、`to` 是包含首尾日的上海日历日期，按可见业务的创建时间筛选。`months` 接受 1 至 120 的整数。`source` 接受 `application`、`direct`、`maincar`、`draw`、`legacy`、`order`。`sort` 默认 `newest`，可取 `oldest`，时间相同按业务编号稳定排序。`page` 从 1 起，最大 10000，`pageSize` 默认 20，最大 100。日期倒置、非法日期、越界及多余字段返回 400。
+
+### 响应和约束
+
+- 返回 `items`、`page`、`pageSize`、`total`、`counts`。先按客户、记录外键、产品类型及适用的来源应用核对归属，再按范围搜索。阶段计数共用同一份去重结果，`counts.all` 等于七阶段合计，`total` 为选中阶段的总数，最后分页。无法归属的记录单列。车型、车牌、价格和姓名都不能作为转单依据。
+- 一行保留稳定的 `number`、`line`、`source`、`applicationId`、`orderId`、`createdAt`、`customer`、`phoneHint`、`vehicle`、`vehicleId`、`plate`、`packageName`、`months`、`monthlyFeeAmount`、`stage`、`status` 和 `directActivated`。月费为整数分。原始申请、合同、交接和账单数据仍走各自授权接口。变更订单依据已生效且通过来源核对的方案及交接记录读取。材料不足时相关字段留空。
+- 只读订单的角色限其原先可读的正式订单，使用正式订单号，不回传或检索申请别名与手机号。有申请及客户读取权限时才可按手机号查询，结果只含脱敏尾号。无订单权限拒绝访问，详情中的各业务操作继续核验具体资源权限、版本和幂等。
+- 直订只有在首款与保证金按已签金额核清后，交付条件复核才纳入待交付。待签、待支付、待核销和核对异常各自保留真实状态。查询不会产生合同、收付款或交接任务，不修改订单、预留、历史快照、营收及履约统计。

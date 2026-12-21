@@ -19,11 +19,13 @@ test('运营后台 • 订单列表、预留、审核、指派交接及按实交
   vehicle:{id:'car',brand:'法拉利',model:'488 Spider',year:2018,city:'上海',mileageKm:12500},fees:{monthlyFen:3899900,depositFen:7799800,totalFen:11699700},
   subscriptionMonths:3,createdAt:'2026-12-18T02:00:00Z',expiresAt:'2026-12-19T02:00:00Z',requestedStartDate:'2026-12-20',
   checks:{profileHash:'b'.repeat(64),realName:true,transactions:false,noticeValid:true,qualified:true,documents:{},contactAddress:'合成测试地址',
-   drivingYears:6,credit:{authorized:true,version:2},insurance:{covered:true,policies:[{id:'test',policyType:'COMMERCIAL',insurerSnapshot:'测试承保机构',policyNumberSnapshot:'测试商业险',startAt:'2026-09-01',endAt:'2027-09-01'}]},
+   drivingYears:6,credit:{authorized:true,version:2},insurance:{covered:true,disclosureHash:'6'.repeat(64),policies:[{id:'test',version:3,fileCount:1,policyType:'COMPULSORY_TRAFFIC',insurerSnapshot:'测试承保机构',policyNumberSnapshot:'测试交强险',startAt:'2026-09-01T00:00:00+08:00',endAt:'2027-09-01T00:00:00+08:00'},
+    {id:'test-commercial',version:1,fileCount:1,policyType:'COMMERCIAL',insurerSnapshot:'测试承保机构',policyNumberSnapshot:'测试商业险',startAt:'2026-09-01T00:00:00+08:00',endAt:'2027-09-01T00:00:00+08:00'}]},
    stock:{ownerName:'合成出租人',plateNumber:'测试车牌',available:true,issues:[],city:'上海',year:2018,mileageKm:12500}}};
- const posted:{path:string;body:any}[]=[],errors:string[]=[];
+ const posted:{path:string;body:any}[]=[],errors:string[]=[],queries:string[]=[];
  p.on('pageerror',e=>errors.push(e.message));
- p.on('dialog',d=>void d.accept());
+ const dialogs:string[]=[];
+  p.on('dialog',d=>{dialogs.push(d.message());void d.accept();});
  await p.route('**/*',route=>{
   const request=route.request(),url=new URL(request.url()),path=url.pathname;
   const json=(data:unknown)=>route.fulfill({json:data});
@@ -43,7 +45,17 @@ test('运营后台 • 订单列表、预留、审核、指派交接及按实交
   }
   if(path==='/api/admin/auth/me')return json({user:{id:'operator',role:'ADMIN',permissions:['*'],username:'演练账号'},csrfToken:'local-only'});
   if(path===base+'/settings')return json({revision:0,reviewHours:24,signingHours:24,ready:false,compatible:false});
-  if(path===base)return json({items:[row],total:1,page:1,pageSize:20});
+  queries.push(path+url.search);
+  if(path==='/api/admin/orders/desk/records'){
+   const q=url.searchParams,match=q.get('lookup')||q.get('line')==='maincar';
+   const stage=row.orderId?'sign':'review';
+   const counts={all:0,review:0,sign:0,pay:0,delivery:0,active:0,settle:0,closed:0};
+   if(match){counts.all=1;counts[stage]=1;}
+   const selected=match&&(!q.get('stage')||['all',stage].includes(q.get('stage')!));
+   const single={number:id,customer:row.customer.name,line:'maincar',source:'direct',stage,status:row.phase,orderId:row.orderId??null,
+     applicationId:row.orderId?'qa-origin':null,createdAt:row.createdAt,months:3,monthlyFeeAmount:row.fees.monthlyFen,vehicle:'法拉利 488 Spider',plate:'合成车牌'};
+   return json({items:selected?[single]:[],counts,total:selected?1:0,page:1,pageSize:20});
+  }
   if(path===base+'/'+id)return json(row);
   if(path==='/api/admin/handover-tasks/assignees')return json({items:[{id:'staff',name:'交接甲',username:'test'}],total:1});
   if(path.endsWith('customer-profile'))return route.fulfill({status:409,json:{error:{code:'QA',message:'测试资料暂不可读'}}});
@@ -60,12 +72,34 @@ test('运营后台 • 订单列表、预留、审核、指派交接及按实交
    await p.screenshot({path:dir+'/'+name+'.png'});
   }
  };
- await p.goto('https://desk.invalid/#orders');
- await p.getByRole('link',{name:'豪车主驾订阅',exact:true}).click();
- await expect(p.getByRole('link',{name:id})).toBeVisible();
+ await p.goto('https://desk.invalid/#applications');
+ const nav=p.locator('.page-function-tabs');
+ const line=(name:string)=>p.locator('.ant-menu-submenu').filter({has:p.locator('.ant-menu-submenu-title',{hasText:'订单管理中心'})}).getByRole('menuitem',{name,exact:true});
+ const filter=(name:string)=>p.getByRole('group',{name:'订单阶段'}).getByRole('button',{name:new RegExp('^'+name)});
+ const opened=async(key:string)=>expect.poll(()=>queries.some(q=>q.startsWith('/api/admin/orders/desk/records?')&&q.includes('line='+key))).toBe(true);
+ await opened('ev');
+ await expect(nav).toHaveCount(0);
+ await expect(p.getByRole('heading',{name:'电车订阅订单',exact:true})).toBeVisible();
+ await expect(p.getByLabel('订单搜索')).toBeVisible();
+ await expect(p.getByRole('group',{name:'订单阶段'}).getByRole('button')).toHaveCount(8);
+ await screen('ev-orders');
+ await p.getByLabel('历史与待分类').selectOption('orders?line=unclassified');
+ await opened('unclassified');
+ await line('豪车抽卡订阅').click();await opened('draw');
+ await expect(p.getByRole('heading',{name:'豪车抽卡订阅订单',exact:true})).toBeVisible();
+ await screen('draw-orders');
+ await line('豪车主驾订阅').click();await opened('maincar');
+ await expect(nav).toHaveCount(0);
+ await expect(p.getByRole('link',{name:id,exact:true})).toBeVisible();
+ await expect(filter('待审核')).toContainText('1');
+ await filter('已结束').click();
+ await expect.poll(()=>queries.some(q=>q.includes('line=maincar')&&q.includes('stage=closed'))).toBe(true);
+ await expect(p.getByText('没有符合条件的订单')).toBeVisible();
+ await filter('全部订单').click();
+ await expect(p.getByRole('link',{name:id,exact:true})).toBeVisible();
  await btn('预留设置').click();await expect(btn('保存设置并关联当前须知')).toBeDisabled();
  await btn('收起预留设置').click();await screen('list');
- await p.getByRole('link',{name:'审核',exact:true}).click();
+ await p.getByRole('link',{name:'审核订单',exact:true}).click();
  const state=p.locator('.mc-status');
  await expect(state).toHaveText('待审核');
  await expect(btn('审核通过并发起签约')).toBeDisabled();
@@ -75,8 +109,14 @@ test('运营后台 • 订单列表、预留、审核、指派交接及按实交
  await expect(state).toHaveText('待补充资料');
  assert.equal(posted[0].body.decision,'NEEDS_INFO');
  Object.assign(row,{phase:'PENDING_REVIEW',revision:6,label:'待审核',reason:'',supplement:'已补交副页'});
- row.checks.transactions=true;
+ row.checks.signingReview=true;
  await btn('重新核对').click();await expect(state).toHaveText('待审核');
+ await expect(p.getByText(/仅本单可发起真实签约/)).toBeVisible();
+ await expect(p.getByText(/交强险 · 测试承保机构/)).toBeVisible();
+ await expect(p.getByText(/商业险 · 测试承保机构/)).toBeVisible();
+ await expect(p.locator('.mc-policy').first()).toContainText('00:00:00');
+ await expect(p.getByText(/保险责任与披露内容|保单凭证编号|说明与告知记录编号|已核对被保车辆/)).toHaveCount(0);
+ await expect(p.getByText(/电子交接单/)).toBeVisible();
  await screen('review');
  for(const [width,height] of [[1280,800],[950,760],[390,844]]){
   await p.setViewportSize({width,height});
@@ -88,7 +128,28 @@ test('运营后台 • 订单列表、预留、审核、指派交接及按实交
  for(const [,label] of fields)await p.getByLabel(label,{exact:true}).fill('合成'+label);
  await p.getByLabel('约定交付安排').fill('上海合成交付中心');
  await btn('审核通过并发起签约').click();await expect(state).toHaveText('待签约');
+ assert.ok(dialogs.some(d=>d.includes('真实签约')&&d.includes(id)));
+ assert.equal(posted[1].body.confirmSigningReview,true);
+ assert.equal(posted[1].body.insuranceHash,'6'.repeat(64));
+ assert.ok(!('insuranceChecked' in posted[1].body));
  assert.equal(posted[1].body.revision,6);assert.equal(posted[1].body.decision,'APPROVED');
+ await expect(nav).toHaveCount(0);
+ await p.getByRole('link',{name:'返回订单列表',exact:true}).click();
+ const number=p.getByRole('link',{name:id,exact:true});
+ await expect(number).toHaveCount(1);
+ await expect(filter('待签约')).toContainText('1');
+ await expect(filter('待审核')).toContainText('0');
+ const action=p.locator('.od-table tbody .od-action').first();
+ for(const width of [1470,1280,950,390]){
+  await p.setViewportSize({width,height:900});
+  assert.ok(await action.evaluate(cell=>cell.scrollWidth<=cell.clientWidth+1&&Array.from(cell.children).every(link=>
+   link.getBoundingClientRect().right<=cell.getBoundingClientRect().right+1)),'订单操作列被截断 '+width);
+  await screen('unified-'+width);
+ }
+ await p.setViewportSize({width:1470,height:1000});
+ await expect(action.getByRole('link',{name:'查看签署进度'})).toBeVisible();
+ await number.click();
+ await expect(state).toHaveText('待签约');
  Object.assign(row,{phase:'PENDING_SIGNATURE',label:'待出租方签署',next:'客户已签署，等待出租方签署',signingReady:false,signingStep:'OWNER',canCancel:false});
  await btn('重新核对').click();await expect(state).toHaveText('待出租方签署');
  await expect(p.getByText('客户已签署，等待出租方签署',{exact:true})).toBeVisible();
@@ -205,7 +266,7 @@ test('运营后台 • 订单列表、预留、审核、指派交接及按实交
  for(const word of ['本次结算','部分已退','应退','已退','订阅费','25,999.33','保证金冲抵','39,449.00','待退合计','38,549.00'])
   await expect(summary).toContainText(word);
  await expect(summary).not.toContainText('116,997.00');
- await expect(p.locator('.mc-board a[href="#orders?record='+id+'"]')).toBeVisible();
+ await expect(p.locator('.od-related a[href="#orders?line=maincar&record='+id+'&view=overview"]')).toBeVisible();
  for(const width of [1280,950,390]){
   await p.setViewportSize({width,height:844});await summary.scrollIntoViewIfNeeded();
   await screen('refund-'+width);

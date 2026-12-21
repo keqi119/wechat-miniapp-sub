@@ -14,12 +14,19 @@ import {buildMainCarContractSource,mainCarTemplateFor,mainCarBody,readMainCarRul
 import {assertMainCarSnapshot,mainCarMileageDocumentType,mainCarSceneDocumentType} from './policy';
 import {isSegmentedMainCar,segmentedMainCarSchema} from './segmented-policy';
 
-export function requireMainCarTransactions(){
- ensure(process.env.LUXURY_MAINCAR_TRANSACTIONS_ENABLED==='true',409,'MAINCAR_TRANSACTIONS_DISABLED','目标环境尚未开放主驾正式交易');
-}
-export async function readMainCarReadiness(tx:any,source:{application?:any;plan?:any;mainCarSnapshot:any}){
+import {requireMainCarTransactions,requireOrderSigning} from '../maincar-orders/signing-review';
+export {requireMainCarTransactions};
+
+export async function readMainCarReadiness(tx:any,source:{application?:any;plan?:any;mainCarSnapshot:any},direct?:{id:string;reviewer:string}){
  try{
-  requireMainCarTransactions();
+  if(direct&&process.env.LUXURY_MAINCAR_TRANSACTIONS_ENABLED!=='true'){
+   const row=await tx.mainCarCheckout.findUnique({where:{id:direct.id}});
+   ensure(row&&row.phase==='PENDING_REVIEW'&&source.plan?.contractMode==='ELECTRONIC'&&source.application?.id&&
+    row.vehicleId===source.application.vehicleId&&row.customerId===source.application.customerId&&
+    !!await tx.mainCarRequest.findFirst({where:{id:row.id,applicationId:source.application.id}}),
+    409,'MAINCAR_ORDER_CHANGED','签约范围与当前主驾订单不一致');
+   requireOrderSigning(row,direct.reviewer);
+  }else requireMainCarTransactions();
   const snapshot=assertMainCarSnapshot(source.mainCarSnapshot);
   await readMainCarRule(tx,snapshot.mileagePolicy.document,mainCarMileageDocumentType(snapshot));
   await readMainCarRule(tx,snapshot.scenePolicy.document,mainCarSceneDocumentType(snapshot));

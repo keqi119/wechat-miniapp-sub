@@ -13,9 +13,9 @@
 .tick text {width:19px;height:19px;line-height:19px;border:1px solid #999;border-radius:50%;font-size:13px}
 .tick .marked {color:#111;background:#eee;border-color:#eee}
 .folio .document {flex:1;text-align:left;display:block;padding:10px 0;font-size:max(14px,27rpx)}
-.document text,.credit {color:#dcc8af}
+.document text {color:#dcc8af}
 .full {white-space:pre-wrap;margin:14rpx 0;padding:22rpx;background:#151719}
-.folio .credit {border-top:1rpx solid #36383a;margin-top:20rpx;padding-top:26rpx;width:100%}
+.folio .credit-note {margin:10rpx 0 0 44px;font-size:max(13px,25rpx);line-height:1.65}
 .dock {position:fixed;left:0;right:0;bottom:0;background:#0b0d0f;border-top:1rpx solid #2c3033;z-index:2;display:flex;align-items:center;justify-content:space-between;padding:22rpx 40rpx calc(env(safe-area-inset-bottom) + 22rpx);gap:16rpx}
 .sum {display:flex;flex-direction:column;min-width:0}
 .dock .solid {width:42%;margin:0}

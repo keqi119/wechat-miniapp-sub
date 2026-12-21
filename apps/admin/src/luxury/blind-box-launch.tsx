@@ -111,6 +111,6 @@ export function BlindBoxLaunchReview({center=false,refreshVersion,write,locked,o
     <GuidanceLink href={documentGroupHref('history')}>在合同中心核对历史抽卡 R4</GuidanceLink>
    </details>
   </section>
-  {!selected&&<BlindBoxInitialQueue refreshVersion={refreshVersion} write={write} onLockedChange={onLockedChange}/>}
+  {!selected&&new URLSearchParams(window.location.hash.split('?')[1]).has('boxRequest')&&<BlindBoxInitialQueue refreshVersion={refreshVersion} write={write} onLockedChange={onLockedChange}/>}
  </section>;
 }

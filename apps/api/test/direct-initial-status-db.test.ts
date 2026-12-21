@@ -31,6 +31,8 @@ test('直订首期 · 同号订单的列表、详情与实际支付拦截一致�
  assert.equal(await h.db.payment.count({where:{bill:{orderId:id}}}),0);
  assert.equal(await h.db.fieldHandoverTask.count({where:{orderId:id}}),0);
  assert.equal((await h.db.order.findUniqueOrThrow({where:{id}})).status,'AWAITING_PAYMENT');
+ const blocked=await h.get('/admin/orders/desk/records?lookup='+id);
+ assert.equal(blocked.items[0].stage,'pay');assert.equal(blocked.items[0].status,'PAY_CHECK');
  assert.equal(h.externalCalls,0);
 }));
 test('直订首期 · 已收齐后保险出现缺口时仅后台展示核验区间，恢复后原任务推进一次',opts,async t=>sample(t,async(h,c,input)=>{
@@ -44,6 +46,11 @@ test('直订首期 · 已收齐后保险出现缺口时仅后台展示核验区�
  const member=await h.get(customer,c),staff=await h.get(root);
  assert.equal(staff.phase,'EXCEPTION');assert.equal(member.phase,staff.phase);
  assert.match(staff.issue,/首期已核清/);
+ const desk=await h.get('/admin/orders/desk/records?lookup='+id);
+ assert.equal(desk.items[0].status,'DELIVERY_CHECK');
+ assert.equal(desk.items[0].stage,'delivery','cleared funds awaiting a coverage recheck are not another payment');
+ assert.equal(desk.counts.delivery,1);assert.equal(desk.counts.pay,0);
+ assert.equal((await h.get('/admin/orders/desk/records?line=maincar&keyword='+id+'&stage=pay')).total,0);
  assert.match(staff.issue,/(交强险|商业险)保障缺口.*2026-12-20 00:00:01/);
  assert.match(member.issue,/首期已核清/);
  assert.doesNotMatch(member.issue,/商业险|交强险|2026-|INSURANCE|DELIVERY/);
@@ -60,6 +67,7 @@ test('直订首期 · 已收齐后保险出现缺口时仅后台展示核验区�
  await retryAssignments(h.db,id);
  assert.equal((await h.get(customer,c)).phase,'PENDING_ASSIGNMENT');
  assert.equal((await h.get(root)).phase,'PENDING_ASSIGNMENT');
+ assert.equal((await h.get('/admin/orders/desk/records?lookup='+id)).items[0].status,'PENDING_ASSIGNMENT');
  assert.equal(await h.db.fieldHandoverTask.count({where:{orderId:id}}),1);
  assert.equal(await h.db.payment.count({where:{bill:{orderId:id}}}),2);
  assert.equal(h.externalCalls,0);

@@ -22,7 +22,7 @@ export function orderIdentity(row:any,phase=row.phase){
  const [label,next]=stages[phase]??stages.EXCEPTION;
  return {id:row.id,number:row.id,revision:row.revision,phase,label,next,reason:row.reason,expiresAt:row.expiresAt};
 }
-export async function orderView(tx:any,row:any,staff=false,compact=false){
+export async function orderView(tx:any,row:any,staff=false,compact=false,reviewerId?:string){
  const {monthlyFen,depositFen,vehicleSnapshot:v}=row;
  const vehicle={...v,photos:compact?v.photos.slice(0,1):await gallery(tx,v.photos.map((url:string)=>url.split('/').pop()))};
  const progress=await committedStatus(tx,row,staff,compact);
@@ -34,7 +34,7 @@ export async function orderView(tx:any,row:any,staff=false,compact=false){
   credit:{documentId:row.credit.documentId,version:row.credit.version},creditDecision:row.credit.decision,offerVersionId:row.offerVersionId,orderId:row.orderId,applicationId:row.applicationId};
  if(!staff)return view;
  const customer=await tx.customer.findUniqueOrThrow({where:{id:row.customerId},select:{id:true,name:true,mobile:true}});
- return {...view,customer,...(!compact&&['PENDING_REVIEW','NEEDS_INFO'].includes(progress.phase)?{checks:await reviewChecks(tx,row)}:{})};
+ return {...view,customer,...(!compact&&['PENDING_REVIEW','NEEDS_INFO'].includes(progress.phase)?{checks:await reviewChecks(tx,row,new Date(),reviewerId)}:{})};
 }
 async function committedStatus(tx:any,row:any,staff:boolean,compact:boolean){
  if(row.releaseReview)return {phase:'EXCEPTION',label:'预留待核对',reason:'',
@@ -82,17 +82,19 @@ async function committedStatus(tx:any,row:any,staff:boolean,compact:boolean){
  if(phase==='PENDING_SIGNATURE')return signingProgress(tx,row,staff,compact);
  return {phase};
 }
-export async function readOrder(tx:any,id:string,scope?:{customerId:string;appId:string}){
+export async function readOrder(tx:any,id:string,scope?:{customerId:string;appId:string},reviewerId?:string){
  const row=await lockCheckout(tx,id,scope?.customerId,scope?.appId);
- return orderView(tx,await expireOne(tx,row,new Date(),'DISPLAY'),!scope);
+ return orderView(tx,await expireOne(tx,row,new Date(),'DISPLAY'),!scope,false,reviewerId);
 }
 const query=z.object({q:z.string().trim().max(80).optional(),page:z.coerce.number().int().positive().max(50000).default(1),
  pageSize:z.coerce.number().int().positive().max(100).default(20)}).strict();
 export async function listOrders(tx:any,raw:unknown,scope?:{customerId:string;appId:string}){
- const {page,pageSize,q}=query.parse(raw);
+ const {page,pageSize,q,queue}=scope?{...query.parse(raw),queue:undefined}:
+  query.extend({queue:z.enum(['open','closed']).optional()}).parse(raw);
  const owner=scope?{customerId:scope.customerId,originAppId:scope.appId}:{};
  const now=new Date();
- const where={...owner,...(q?{id:{contains:q}}:{})};
+ const grouped=queue?{orderId:null,phase:queue==='open'?{in:pending}:{notIn:pending}}:{};
+ const where={...owner,...grouped,...(q?{id:{contains:q,mode:'insensitive'}}:{})};
  const rows=await tx.mainCarCheckout.findMany({where,orderBy:[{createdAt:'desc'},{id:'desc'}],skip:(page-1)*pageSize,take:pageSize});
  // Only touch the requested page. Keep the same lock order as checkout expiry.
  const due=rows.filter((r:any)=>pending.includes(r.phase)&&r.expiresAt<=now)
@@ -102,6 +104,9 @@ export async function listOrders(tx:any,raw:unknown,scope?:{customerId:string;ap
   const current=await lockCheckout(tx,item.id,scope?.customerId,scope?.appId);
   refreshed.set(item.id,await expireOne(tx,current,now,'DISPLAY'));
  }
- const items=await Promise.all(rows.map((row:any)=>orderView(tx,refreshed.get(row.id)??row,!scope,true)));
+ // A row can move to closed when its hold expires during this read. Refill
+ // the page after that transition so items, totals and the next page agree.
+ const pageRows=queue&&due.length?await tx.mainCarCheckout.findMany({where,orderBy:[{createdAt:'desc'},{id:'desc'}],skip:(page-1)*pageSize,take:pageSize}):rows;
+ const items=await Promise.all(pageRows.map((row:any)=>orderView(tx,refreshed.get(row.id)??row,!scope,true)));
  return {page,pageSize,items,total:await tx.mainCarCheckout.count({where})};
 }

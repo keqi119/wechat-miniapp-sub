@@ -1,9 +1,11 @@
+import {BlindBoxInitialQueue} from './luxury/blind-box-initial';
+import {mainCarRights} from './luxury/models';
 import {useDuration} from './luxury/segmented-model.ts';
-import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import {api,date,money,type Page,type Session} from './core';
 import {ErrorNotice,Loading} from './ui';
 import {MainCarReview,type Execute} from './maincar-order-review';
-import {verifiedOrderRefund,orderAccess,orderDesk,home,root,deskHref,canStartDelivery,deliveryTime,deliveryCommand,settingPayload,type Access,type DirectOrder,type OrderSettings} from './maincar-order-model.ts';
+import {verifiedOrderRefund,root,canStartDelivery,deliveryTime,deliveryCommand,settingPayload,type Access,type DirectOrder,type OrderSettings} from './maincar-order-model.ts';
 import './maincar-order-desk.css';
 
 type Assignee={id:string;name:string;username:string};
@@ -56,7 +58,7 @@ function useCommand(refresh:()=>void,order?:DirectOrder){
  };
  return {busy,execute,info:error?<ErrorNotice error={error} retry={refresh}/>:message?<div className="mc-message" role="status">{message}</div>:null};
 }
-function Settings({access}:{access:Access}){
+export function ReservationSettings({access}:{access:Access}){
  const s=useLive<OrderSettings>(root+'/settings');
  const {busy,execute,info}=useCommand(s.refresh);
  const c=s.value;
@@ -78,45 +80,6 @@ function Settings({access}:{access:Access}){
   {access.configure&&<button className="button primary" disabled={!c.compatible||busy} onClick={()=>void execute('确认保存预留设置','请确认已核对第 '+c.notice?.version+' 版的预留、取消和授权规则。新订单将使用 '+v.review+' 小时审核和 '+v.signing+' 小时签约预留。此操作不会打开全局交易。',key=>({path:root+'/settings',body:settingPayload(c,Number(v.review),Number(v.signing),key)}))}>保存设置并关联当前须知</button>}
  </section>;
 }
-function List({access,query,search}:{access:Access;query:{q:string;page:number};search:(q:{q:string;page:number})=>void}){
- const {q,page}=query;
- const [input,setInput]=useState(q),[settings,toggle]=useState(false);
- const data=useLive<Page<DirectOrder>>(root+'?page='+page+'&pageSize=20&q='+encodeURIComponent(q),20000);
- const items=data.value?.items;
- return <section className="mc-board">
-  <header><h2>主驾订单</h2><div className="mc-actions">
-   <a className="button" href="#luxury-maincar-requests">历史申请</a>
-   <button className="button" onClick={()=>toggle(v=>!v)}>{settings?'收起预留设置':'预留设置'}</button>
-   <button className="button" onClick={data.refresh}>刷新</button>
-  </div></header>
-  {settings&&<Settings access={access}/>}
-  <form className="mc-search" onSubmit={e=>{e.preventDefault();search({q:input.trim(),page:1});}}>
-   <input aria-label="搜索订单号" placeholder="输入订单号或末几位" maxLength={80} value={input} onChange={e=>setInput(e.target.value)}/>
-   <button className="button primary">查询</button><button className="button" type="button" onClick={()=>{setInput('');search({q:'',page:1});}}>重置</button>
-   <span>共 {data.value?.total??'—'} 单</span>
-  </form>
-  {!!data.error&&<ErrorNotice error={data.error} retry={data.refresh}/>}
-  {!items&&!data.error&&<Loading label="正在核对主驾订单"/>}
-  {items&&<div className="mc-grid">
-   <table><thead><tr><th>订单 / 创建时间</th><th>客户</th><th>实车 / 期望起租</th><th>周期</th><th>月费 / 保证金</th><th>首期合计</th><th>进度 / 下一步</th><th>操作</th></tr></thead>
-    <tbody>{items.map(row=><tr key={row.id}>
-     <td><a href={deskHref(row.id)}>{row.number||row.id}</a><small>{date(row.createdAt)}</small></td>
-     <td>{row.customer.name||'待核对'}<small>{row.customer.mobile||'—'}</small></td>
-     <td>{row.vehicle.brand} {row.vehicle.model}<small>{row.vehicle.year} 款 · {row.requestedStartDate}</small></td>
-     <td>{row.subscriptionMonths} 个月</td>
-     <td>{money(row.fees.monthlyFen)}<small>{money(row.fees.depositFen)}</small></td>
-     <td>{money(row.fees.totalFen)}</td>
-     <td><strong>{row.label}</strong><small>{row.issue||row.next}</small></td>
-     <td><a href={deskHref(row.id)}>{access.write&&row.phase==='PENDING_REVIEW'?'审核':'查看'}</a></td>
-    </tr>)}</tbody>
-   </table>
-   {!items.length&&<div className="mc-blank">{q?'未找到对应订单':'暂无主驾直订订单。此前提交的申请可从「历史申请」续办。'}</div>}
-  </div>}
-  <div className="mc-pages"><button className="button" disabled={page===1} onClick={()=>search({q,page:page-1})}>上一页</button>
-   第 {page} 页 <button className="button" disabled={!data.value||page*20>=data.value.total} onClick={()=>search({q,page:page+1})}>下一页</button></div>
- </section>;
-}
-
 function OrderRefund({result}:{result:ReturnType<typeof verifiedOrderRefund>}){
  if(!result)return <div className="mc-alert mc-refund">退款信息待核对，请重新读取原单。</div>;
  const {label,rent,deposit,remainingFen,depositAppliedFen}=result;
@@ -169,16 +132,20 @@ function Assign({row,busy,execute}:{row:DirectOrder;busy:boolean;execute:Execute
  </section>;
 }
 
-function Detail({id,access}:{id:string;access:Access}){
+export function MainCarOrderPanel({id,access,changed}:{id:string;access:Access;changed:(key:string)=>void}){
  const live=useLive<DirectOrder>(root+'/'+id,12000);
  const {value:row}=live,cmd=useCommand(live.refresh,row);
+ useEffect(()=>{
+  if(row&&row.id===id)changed([row.phase,row.orderId,row.revision].join(':'));
+ },[changed,id,row]);
+ if(row&&row.id!==id)return <p role="alert">订单编号不匹配，请重新打开本单。</p>;
  if(!row)return live.error?<ErrorNotice error={live.error} retry={live.refresh}/>:<Loading label="正在读取订单与车辆预留"/>;
  const review=['PENDING_REVIEW','NEEDS_INFO'].includes(row.phase),v=row.vehicle,d=row.delivery;
  const locked=cmd.busy||!!live.error;
  const showRefund=!!row.refundProgress&&['SETTLING','COMPLETED'].includes(row.phase);
  const refund=showRefund&&!live.error?verifiedOrderRefund(row):null;
  return <section className="mc-board">
-  <header><div className="mc-line"><a href={home}>← 订单列表</a><h2>{row.id}</h2><span className="mc-status">{row.label}</span></div>
+  <header><div className="mc-line"><h2>当前办理</h2><span className="mc-status">{row.label}</span></div>
    <button className="button" disabled={cmd.busy} onClick={live.refresh}>重新核对</button></header>
   {!!live.error&&<ErrorNotice error={live.error} retry={live.refresh}/>}
   <div className="mc-box">
@@ -212,21 +179,15 @@ function Detail({id,access}:{id:string;access:Access}){
   {!row.activeSince&&!!row.bills?.length&&<section className="mc-box"><h3>首期账单</h3>{row.bills.map(b=><div className="mc-line" key={b.type}>{b.type==='DEPOSIT'?'履约保证金':'首月订阅费'}　{money(b.amount)}　{b.status==='PAID'?'已核清':'待核销'}</div>)}</section>}
   {row.phase==='PENDING_ASSIGNMENT'&&d?.taskId&&access.assign&&<Assign key={d.taskId} row={row} busy={locked} execute={cmd.execute}/>}
   {review&&row.checks&&<MainCarReview key={[id,row.revision,row.checks.profileHash].join(':')} row={row} busy={locked} write={access.write} execute={cmd.execute}/>}
-  {row.orderId&&!review&&<div className="mc-actions"><a className="button" href={'#orders?record='+encodeURIComponent(row.orderId)}>履约与账务详情</a></div>}
   {cmd.info}
  </section>;
 }
 
-export function OrderHub({hash,user,children}:{hash:string;user:Session['user'];children:ReactNode}){
- const access=orderAccess(user.role,user.permissions),desk=orderDesk(hash);
- const [query,search]=useState({q:'',page:1});
- if(!access.read)return desk?<section className="panel">当前账号没有主驾订单权限。</section>:children;
- if(!desk&&hash.includes('record='))return children;
- return <>
-  <nav className="mc-tabs" aria-label="订单业务">
-   <a aria-current={!desk?'page':undefined} href="#orders">订单总览</a>
-   <a aria-current={desk?'page':undefined} href={home}>豪车主驾订阅</a>
-  </nav>
-  {!desk?children:desk.order?<Detail key={desk.order} id={desk.order} access={access}/>:<List access={access} query={query} search={search}/>}
- </>;
+export function DrawApplications({user,record}:{user:Session['user'];record?:string}){
+ const rights=mainCarRights(user);
+ const [,lock]=useState(false);
+ if(!rights.read)return <p role="alert">当前账号没有抽卡申请权限。</p>;
+ return <div className="luxury-maincar"><section className="luxury-workbench-overview">
+   <BlindBoxInitialQueue intake detailId={record} refreshVersion={0} write={rights.write} onLockedChange={lock}/>
+ </section></div>;
 }

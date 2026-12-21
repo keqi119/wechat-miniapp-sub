@@ -63,7 +63,7 @@ Page({
   onHide(){this._visible=false;clearTimeout(this._timer);},
   onUnload(){this._gone=true;this.onHide();},
   reset(){
-    this._seq++;clearTimeout(this._timer);this._session=loadSession();this._credit=null;
+    this._seq++;clearTimeout(this._timer);this._session=loadSession();
     this.setData({...initial,loading:false,login:!this._session.token});
   },
   schedule(){
@@ -94,7 +94,6 @@ Page({
       const changed=order.phase!==this.data.order?.phase||order.revision!==this.data.order?.revision||
         order.signingStep!==this.data.order?.signingStep||order.delivery?.handoverId!==this.data.order?.delivery?.handoverId||
         order.delivery?.revision!==this.data.order?.delivery?.revision||order.delivery?.status!==this.data.order?.delivery?.status;
-      if(changed)this._credit=null;
       this.setData({order,loading:false,checkingOrder:false,...(order.phase!=='NEEDS_INFO'?{note:''}:{}),
         ...(changed?{feedback:'',creditTitle:''}:{})});
     }catch(e){
@@ -161,19 +160,9 @@ Page({
       const doc=await disclosure.getNotice(service,disclosure.creditType);
       if(!fresh(this,seq)||!this.data.order?.review)return;
       if(!doc)throw Error('信用核验说明暂不可用。');
-      this._credit=doc;this.setData({creditTitle:doc.title});
+      this.setData({creditTitle:doc.title});
       go(disclosure.reader(service,doc,disclosure.creditType));
     }catch(e){if(fresh(this,seq)&&validError(this,e))this.setData({feedback:e.message});}
-  },
-  changeCredit(){
-    if(!this.data.order?.review)return;
-    return this.run(async(r,valid)=>{
-      const withdraw=r.creditDecision==='ACCEPT',doc=this._credit;
-      if(!withdraw&&!doc)return '请先阅读信用核验说明。';
-      if(!await confirm(withdraw?'撤回授权':'单独同意信用核验',withdraw?'撤回本单的信用核验授权，保证金不变。':'我已阅读《'+doc.title+'》，同意按说明单独进行信用核验。保证金不变。')||!valid())return;
-      const credit=withdraw?{...r.credit,decision:'WITHDRAW'}:{documentId:doc.id,version:doc.version,decision:'ACCEPT'};
-      await service.updateMainCarOrder(r,'credit',{credit});
-    });
   },
   pay(){
     if(this.data.order?.phase!=='PENDING_PAYMENT')return;

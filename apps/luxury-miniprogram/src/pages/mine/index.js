@@ -18,5 +18,6 @@ Page({
   openContracts(){go('/pages/records/index?type=contracts');},
   openBills(){go('/pages/records/index?type=bills');},
   openPoints(){go('/pages/points/index');},
+  openPrivacy(){go('/pages/direct/privacy/index');},
   openSettings(){go('/pages/settings/index');},
 });

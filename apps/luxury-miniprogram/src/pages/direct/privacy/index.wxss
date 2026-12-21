@@ -1,0 +1,9 @@
+@import "../layout.wxss";
+.privacy {padding-bottom:calc(70rpx + env(safe-area-inset-bottom))}
+.heading,.pager {display:flex;align-items:center;justify-content:space-between;gap:20rpx}
+.heading {font-size:max(17px,32rpx);margin-bottom:18rpx}
+.state {color:#ddccb2;font-size:max(14px,27rpx);white-space:nowrap}
+.privacy .outline {min-height:44px;width:auto;display:inline-flex;padding:12rpx 36rpx}
+.privacy .document,.message {color:#ddccb2;justify-content:flex-start}
+.message,.empty {margin:30rpx 0}
+.pager {margin-top:40rpx}

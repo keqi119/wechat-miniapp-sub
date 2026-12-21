@@ -83,7 +83,17 @@ test('business navigation resolves real policy and product versions; retired req
  await db.insurancePolicyVersion.update({where:{id:policyVersion.id},data:{vehicleIds:[f.vehicle.id]}});
  const current=await db.order.findUniqueOrThrow({where:{id:f.order.id}});await db.order.update({where:{id:f.order.id},data:{finalPlanSnapshot:{...current.finalPlanSnapshot as any,productSnapshot:{productVersionId:productVersion.id,benefits:[]}}}});
  const workspace:any=await service.order(f.order.id,admin),checks=workspace.process.steps.find((s:any)=>s.key==='DELIVERY').checks;
- assert.equal(checks.find((c:any)=>c.code==='INSURANCE_POLICY_EXPIRED').action.target.id,policy.id);
+ // Historical policy diagnostics link to the policy itself. The delivery
+ // checklist must open the actual car's insurance tab for each missing type.
+ const {coverageAt}=await import('../src/insurance/coverage');
+ const history=await coverageAt(db,f.vehicle.id,productVersion.id,new Date('2026-01-01T00:00:00Z'));
+ const expired=history.blockers.find(b=>b.code==='INSURANCE_POLICY_EXPIRED');
+ assert.ok(expired);assert.equal((await businessBlockerNavigation(db,expired)).resourceId,policy.id);
+ for(const type of ['COMPULSORY_TRAFFIC','COMMERCIAL']){
+  const action=checks.find((c:any)=>c.code==='DELIVERY_INSURANCE_'+type+'_REQUIRED')?.action;
+  assert.ok(action);assert.equal(action.target.resource,'vehicles');
+  assert.equal(action.target.id,f.vehicle.id);assert.equal(action.target.section,'insurance');
+ }
  assert.ok(checks.every((c:any)=>!c.code.startsWith('INSURANCE_REQUIREMENT')&&c.action?.target?.resource!=='coverage-requirements'));
  const retired=await businessBlockerNavigation({coverageRequirement:{findUnique:()=>{throw new Error('RETIRED_READ');}}},{code:'RETIRED',resourceType:'coverage-requirements',resourceId:requirementVersion.id});assert.equal(retired.resourceId,undefined);
 });

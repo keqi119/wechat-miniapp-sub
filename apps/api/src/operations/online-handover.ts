@@ -1,3 +1,4 @@
+import {freezeDeliveryInsurance,insuranceReceipt,publicInsurance,requirePoliciesOpened,validateReceipt,verifyDeliveryInsurance} from '../maincar-orders/handover-insurance';
 import {canonicalHash} from '../customers/types';
 import {createHash} from 'node:crypto';
 import {promises as fs} from 'node:fs';
@@ -16,9 +17,9 @@ const checklist=(value:any)=>Array.isArray(value)?value.map(v=>scalars(v,['label
 function lessorIdentity(value:any){return scalars({id:value?.ownerId??value?.partyId??value?.id,type:value?.ownerType??value?.type,name:value?.name},['id','type','name']);}
 export function publicOnlineRecord(s:any){
  if(!s||typeof s!=='object')return null;
- return{...scalars(s,['documentId','termsVersion','termsTitle','termsContent','termsHash','publishedAt']),facts:{...scalars(s.facts,['handoverId','orderId','customerId','type','vehicleId','assignmentId','changeId','revision','actualAt','readingKm']),fileIds:ids(s.facts?.fileIds),checklist:checklist(s.facts?.checklist)},evidence:Array.isArray(s.evidence)?s.evidence.map((e:any)=>scalars(e,['fileId','sha256','size'])):[],parties:{...scalars(s.parties,['customerId','customerName','vehicleId','vehicleTitle','plateNumber']),lessor:lessorIdentity(s.parties?.lessor??s.parties?.lessorSnapshot)}};
+ return{...(s.insurance?{insurance:publicInsurance(s.insurance)}:{}),...scalars(s,['documentId','termsVersion','termsTitle','termsContent','termsHash','publishedAt']),facts:{...scalars(s.facts,['handoverId','orderId','customerId','type','vehicleId','assignmentId','changeId','revision','actualAt','readingKm']),fileIds:ids(s.facts?.fileIds),checklist:checklist(s.facts?.checklist)},evidence:Array.isArray(s.evidence)?s.evidence.map((e:any)=>scalars(e,['fileId','sha256','size'])):[],parties:{...scalars(s.parties,['customerId','customerName','vehicleId','vehicleTitle','plateNumber']),lessor:lessorIdentity(s.parties?.lessor??s.parties?.lessorSnapshot)}};
 }
-export function publicOnlineConfirmation(c:any){return c&&typeof c==='object'?{...scalars(c,['customerId','handoverId','revision','manifestHash','documentId','termsVersion','termsHash','termsAccepted','confirmedAt','respondedAt','decision']),readFileIds:ids(c.readFileIds)}:null;}
+export function publicOnlineConfirmation(c:any){return c&&typeof c==='object'?{...scalars(c,['customerId','handoverId','revision','manifestHash','documentId','termsVersion','termsHash','termsAccepted','insuranceReceived','insuranceHash','confirmedAt','respondedAt','decision']),readFileIds:ids(c.readFileIds)}:null;}
 /** Used by GET, responses and idempotent replay; never spread a database row into a customer DTO. */
 export function customerHandoverDTO(h:any){return{...scalars(h,['id','orderId','customerId','vehicleId','assignmentId','changeId','type','executionMode','confirmationMode','status','readingKm','actualAt','manifestHash','revision','previousHandoverId','resolutionNote','customerResponse','responseReason','confirmedAt','signatureStatus','signedFileId','offlineArchiveId','completedAt','createdAt']),executionMode:typeof h.executionMode==='string'?h.executionMode:undefined,fileIds:ids(h.fileIds),responseFileIds:ids(h.responseFileIds),checklist:checklist(h.checklist),onlineRecord:publicOnlineRecord(h.onlineRecordSnapshot),onlineConfirmation:publicOnlineConfirmation(h.onlineConfirmation)};}
 export function onlineRecordFacts(h:any){return{handoverId:h.id,orderId:h.orderId,customerId:h.customerId,type:h.type,vehicleId:h.vehicleId,assignmentId:['DELIVERY','SWAP_DELIVERY'].includes(h.type)?null:h.assignmentId??null,changeId:h.changeId??null,revision:h.revision??1,actualAt:h.actualAt?new Date(h.actualAt).toISOString():null,readingKm:h.readingKm,fileIds:h.fileIds,checklist:h.checklist,...(h.luxurySegmentId?{luxurySegmentId:h.luxurySegmentId,...(!h.changeId?{segmentReturnReason:h.segmentReturnReason??null}:{})}:{})};}
@@ -40,7 +41,7 @@ export async function readEvidenceBytes(file:any){
  ensure(bytes!.length===file.size&&createHash('sha256').update(bytes!).digest('hex')===file.sha256,409,'HANDOVER_EVIDENCE_CHANGED','交接证据内容已变化，请重新核对版本');return bytes!;
 }
 export async function requireOnlineEvidence(tx:any,h:any){
- const s=assertOnlineRecord(h);await assertNotAssetFiles(tx,h.fileIds);
+ const s=assertOnlineRecord(h);await verifyDeliveryInsurance(tx,h);await assertNotAssetFiles(tx,h.fileIds);
  const files=await tx.storedFile.findMany({where:{id:{in:h.fileIds}}});
  ensure(files.length===s.evidence.length,409,'HANDOVER_EVIDENCE_UNAVAILABLE','交接证据不完整');
  for(const e of s.evidence){const f=files.find((f:any)=>f.id===e.fileId);ensure(f&&f.sha256===e.sha256&&f.size===e.size&&(f.customerId===h.customerId||!f.customerId&&f.adminId),409,'HANDOVER_EVIDENCE_CHANGED','证据归属或摘要已变化');await readEvidenceBytes(f);}
@@ -55,7 +56,8 @@ export async function freezeOnlineRecord(tx:any,h:any,actorId:string){
  const files=await tx.storedFile.findMany({where:{id:{in:h.fileIds}}}),evidence=[];
  ensure(files.length===h.fileIds.length,409,'ONLINE_EVIDENCE_REQUIRED','现场证据不完整');
  for(const id of h.fileIds){const f=files.find((f:any)=>f.id===id);ensure(f&&(f.customerId===h.customerId||!f.customerId&&f.adminId)&&['image/jpeg','image/png','application/pdf'].includes(f.mimeType),403,'FILE_OWNERSHIP','交接证据归属无效');await readEvidenceBytes(f);evidence.push({fileId:f.id,sha256:f.sha256,size:f.size});}
- const snapshot={...terms,facts:onlineRecordFacts(h),evidence,parties:{customerId:customer.id,customerName:customer.name,vehicleId:vehicle.id,vehicleTitle:vehicle.title,plateNumber:vehicle.plateNumber,lessor:lessorIdentity(h.type==='SWAP_DELIVERY'?quote?.snapshot?.targetLessorSnapshot:orderSnapshot?.lessorSnapshot)},source:{orderSnapshotHash:canonicalHash(orderSnapshot),termsVersionId:currentTerms?.id||null,termsVersion:currentTerms?.version||null,quoteId:quote?.id||null,quoteRevision:quote?.revision||null,quoteSnapshotHash:quote?canonicalHash(quote.snapshot):null,qualificationId:qualification.id,qualificationRevision:qualification.revision,commercialHash:quote?.commercialHash||null,agreementArchiveVersionId:quote?.approvedArchiveVersionId||null},sourceHash:h.manifestHash,publishedBy:actorId,publishedAt:new Date().toISOString()};
+ const insurance=await freezeDeliveryInsurance(tx,h,order);
+ const snapshot={...terms,...(insurance?{insurance}:{}),facts:onlineRecordFacts(h),evidence,parties:{customerId:customer.id,customerName:customer.name,vehicleId:vehicle.id,vehicleTitle:vehicle.title,plateNumber:vehicle.plateNumber,lessor:lessorIdentity(h.type==='SWAP_DELIVERY'?quote?.snapshot?.targetLessorSnapshot:orderSnapshot?.lessorSnapshot)},source:{orderSnapshotHash:canonicalHash(orderSnapshot),termsVersionId:currentTerms?.id||null,termsVersion:currentTerms?.version||null,quoteId:quote?.id||null,quoteRevision:quote?.revision||null,quoteSnapshotHash:quote?canonicalHash(quote.snapshot):null,qualificationId:qualification.id,qualificationRevision:qualification.revision,commercialHash:quote?.commercialHash||null,agreementArchiveVersionId:quote?.approvedArchiveVersionId||null},sourceHash:h.manifestHash,publishedBy:actorId,publishedAt:new Date().toISOString()};
  return{onlineRecordSnapshot:snapshot,manifestHash:canonicalHash(snapshot)};
 }
 export function onlineConfirmationData(h:any,input:any,customerId:string){
@@ -63,9 +65,10 @@ export function onlineConfirmationData(h:any,input:any,customerId:string){
  ensure(input.revision===h.revision&&input.manifestHash===h.manifestHash,409,'MANIFEST_CONFLICT','交接版本已变化，请重新读取');
  ensure(input.termsAccepted===true&&input.documentId===s.documentId&&input.termsVersion===s.termsVersion&&input.termsHash===s.termsHash,409,'ONLINE_TERMS_CONFIRMATION_REQUIRED','请更新小程序并阅读确认当前版本线上交接约定');
  ensure(Array.isArray(input.readFileIds)&&input.readFileIds.length===h.fileIds.length&&new Set(input.readFileIds).size===h.fileIds.length&&h.fileIds.every((id:string)=>input.readFileIds.includes(id)),400,'EVIDENCE_UNREAD','请打开本版本全部交接证据');
- return{customerId,handoverId:h.id,revision:h.revision,manifestHash:h.manifestHash,documentId:s.documentId,termsVersion:s.termsVersion,termsHash:s.termsHash,termsAccepted:true,readFileIds:input.readFileIds,requestHash:hash(input),confirmedAt:new Date().toISOString()};
+ return{...insuranceReceipt(h,input),customerId,handoverId:h.id,revision:h.revision,manifestHash:h.manifestHash,documentId:s.documentId,termsVersion:s.termsVersion,termsHash:s.termsHash,termsAccepted:true,readFileIds:input.readFileIds,requestHash:hash(input),confirmedAt:new Date().toISOString()};
 }
 export async function requireEvidenceOpened(tx:any,h:any,customerId:string){
+ await requirePoliciesOpened(tx,h);
  const rows=await tx.auditLog.findMany({where:{actorId:customerId,actorType:'CUSTOMER',action:'OPEN_HANDOVER_EVIDENCE',resourceType:'handovers',resourceId:h.id},select:{data:true}});
  ensure(h.fileIds.every((id:string)=>rows.some((r:any)=>r.data?.fileId===id&&r.data.manifestHash===h.manifestHash&&r.data.revision===h.revision)),400,'EVIDENCE_UNREAD','请先打开当前版本的全部交接附件');
 }
@@ -77,6 +80,7 @@ export async function recordOnlineEvidenceOpened(tx:any,file:any,customerId:stri
 export async function requireOnlineConfirmation(tx:any,h:any){
  const s=await requireOnlineEvidence(tx,h),c=h.onlineConfirmation;
  ensure(c?.customerId===h.customerId&&c.handoverId===h.id&&c.revision===h.revision&&c.manifestHash===h.manifestHash&&c.documentId===s.documentId&&c.termsVersion===s.termsVersion&&c.termsHash===s.termsHash&&c.termsAccepted===true&&h.customerResponse==='CONFIRM'&&h.confirmedAt,409,'ONLINE_CONFIRMATION_REQUIRED','须由本人确认当前版本证据与线上交接约定');
+ validateReceipt(h);
  if(h.status!=='COMPLETED')await requireCurrentQualification(tx,h.customerId);return{ready:true,blockers:[]};
 }
 export async function archiveOnlineCompletion(tx:any,h:any,actorId:string,completedAt:Date){if(isOnlineHandover(h))await audit(tx,actorId,'ONLINE_HANDOVER_RECORDED','handovers',h.id,{manifestHash:h.manifestHash,revision:h.revision,onlineRecord:h.onlineRecordSnapshot,onlineConfirmation:h.onlineConfirmation,completedAt:completedAt.toISOString()});}
@@ -88,6 +92,7 @@ export function onlineHandoverReadiness(h:any,customerId:string){
   if(h.status==='OBJECTION_SUBMITTED')return{...base,...terms,stage:'OBJECTION_SUBMITTED',message:'本版已提交异议，请等待核实并发布新版本。'};
   if(h.status==='PUBLISHED')return{...base,...terms,stage:'FACTS_PENDING',message:'请打开本版全部证据，阅读线上交接约定后确认或提出异议。'};
   const c=h.onlineConfirmation;ensure(['CUSTOMER_CONFIRMED','COMPLETED'].includes(h.status)&&h.customerResponse==='CONFIRM'&&h.confirmedAt&&c?.customerId===customerId&&c.handoverId===h.id&&c.revision===h.revision&&c.manifestHash===h.manifestHash&&c.documentId===s.documentId&&c.termsVersion===s.termsVersion&&c.termsHash===s.termsHash&&c.termsAccepted===true,409);
+  validateReceipt(h);
   if(h.status==='COMPLETED'){ensure(h.completedAt,409);return{...base,...terms,stage:'RECORDED',message:'本版线上交接已完成并留存，确认及证据只读可查。'};}
   return{...base,...terms,stage:'WAITING_COMPLETION',message:'您已确认当前版本，等待后台核对并完成实际交接。'};
  }catch{return{...base,stage:'BLOCKED',message:'当前线上交接版本或确认资料不完整，请联系运营。'};}

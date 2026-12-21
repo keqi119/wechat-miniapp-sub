@@ -7,6 +7,7 @@ import {mainCarSigningKind} from '../luxury-maincar/segmented-policy';
 import {isSegmentedMainCar,segmentedMainCarSchema} from '../luxury-maincar/segmented-policy';
 import {customerOfferSnapshot} from '../luxury-maincar/views';
 import {buildMainCarContractSource,mainCarApplication,assertMainCarProduct,assertMainCarRequestedMonths} from '../luxury-maincar/contracts';
+import {requireOrderSigning} from '../maincar-orders/signing-review';
 import {requireMainCarTransactions,readMainCarReadiness} from '../luxury-maincar/readiness';
 import {consumeMainCarHold} from '../luxury-maincar/lifecycle-hold';
 import {releaseLuxuryFirstVehicle} from '../luxury/holds';
@@ -210,14 +211,16 @@ export class ApplicationsController {
       if (app.order && app.status === 'FINAL_PLAN_CONFIRMED') return safeOrderIdentity(app.order);
       ensure(app.status === 'AWAITING_CONFIRMATION', 409, 'STATE_CONFLICT', '当前申请不能确认');
       const main=mainCarApplication(app);
-      if(main){requireMainCarTransactions();const source=await buildMainCarContractSource(tx,app,final);
+      if(main){
+        if(!checkout)requireMainCarTransactions();
+        const source=await buildMainCarContractSource(tx,app,final);
         ensure(canonicalHash(source)===canonicalHash((final.lessorSnapshot as any).mainCarContractSource),409,'MAINCAR_SOURCE_CHANGED','主驾合同来源已变化，请重新出具方案');
       }else assertLuxuryOrderReady(app);
       ensure(newOrderContractMode()!=='ELECTRONIC'||final.contractMode==='ELECTRONIC',409,'CONTRACT_MODE_CHANGED','已切换电子合同，请联系运营重新出具电子签约方案后确认');
       const virtual=await requireCurrentVirtualScope(tx,{vehicleId:app.vehicleId,customerId:app.customerId,applicationId:id,action:'CONFIRM'});
       if(virtual)ensure(final.contractMode==='ELECTRONIC'&&!virtual.orderId,409,'VIRTUAL_ORDER_MISMATCH','测试范围已绑定订单或方案模式不符');
       await requireCurrentConsents(tx,app.customerId,['terms','privacy']);
-      const business=['OFFLINE','ELECTRONIC'].includes(final.contractMode)?await quoteReady(tx,id,final.revision):null;
+      const business=['OFFLINE','ELECTRONIC'].includes(final.contractMode)?await quoteReady(tx,id,final.revision,checkout):null;
       if(business)ensure(business.ready&&business.snapshots,409,business.blockers[0]?.code||'ORDER_BUSINESS_NOT_READY',business.blockers[0]?.label||'订单资料未就绪');
       if(!virtual){const credit=await requireCredit(tx,app,final.creditVerificationId||'');
       ensure(final.creditRevision===app.creditRevision&&final.creditRuleVersion===CREDIT_RULE&&final.creditBand===credit.verification.band,409,'CREDIT_REVIEW_REQUIRED','核验或押金规则已更新，请重新确认最终方案');
@@ -235,6 +238,7 @@ export class ApplicationsController {
       const businessKind=await requireApplicationScope(tx,scope,id);
       if(checkout){
         const row=await tx.mainCarCheckout.findUniqueOrThrow({where:{id:checkout.id}});
+        requireOrderSigning(row,checkout.reviewer);
         ensure(main&&businessKind==='LUXURY_MAINCAR'&&row.phase==='PENDING_REVIEW'&&row.expiresAt>new Date()
           &&row.customerId===scope.customerId&&row.originAppId===scope.appId&&row.vehicleId===app.vehicleId
           &&row.monthlyFen===final.monthlyFeeAmount&&row.depositFen===final.depositAmount&&row.subscriptionMonths===final.months

@@ -41,6 +41,7 @@ test('直订交接 · 现场任务不再指向已确认单时，不能按旧单�
    await h.db.handover.update({where:{id:facts.id},data:{onlineConfirmation:online}});
    const ready=await h.get(root);
    assert.equal(ready.phase,'CONFIRM_START');
+   assert.equal((await h.get('/admin/orders/desk/records?lookup='+id)).items[0].status,'CONFIRM_START');
    assert.equal(ready.delivery.canStart,true);
    assert.equal(ready.delivery.actualAt,actualAt.toISOString());
    const check=await h.db.handover.findUniqueOrThrow({where:{id:facts.id}});
@@ -85,6 +86,7 @@ test('直订交接 · 原单异议、现场修订、客户重新查阅并确认�
    await h.reject(path+'/confirm',{...object,...command(first.revision)},c);
    const current=await h.get(customer,c);
    assert.equal(current.phase,'CONFIRM_HANDOVER');assert.equal(current.delivery.handoverId,fresh.id);
+   assert.equal((await h.get('/admin/orders/desk/records?lookup='+id)).items[0].status,'CONFIRM_HANDOVER');
    assert.equal(current.delivery.revision,fresh.revision);
    assert.match(current.next,/重新|修订/);
    assert.equal((await h.get(root)).delivery.taskId,task.id);

@@ -1,3 +1,4 @@
+import {verifyDeliveryInsurance} from './handover-insurance';
 import {HttpException} from '@nestjs/common';
 import {readContractReady} from '../offline-documents/readiness';
 import {onlineHandoverReadiness} from '../operations/online-handover';
@@ -28,6 +29,7 @@ async function deliveryIssues(tx:any,order:any,h:any,now:Date){
   if(!(await readContractReady(tx,id,'DELIVERY')).ready)issues.push('签约归档或合同履约授权待核对');
   if(!(await readDeliveryFunding(tx,order)).ready)issues.push(order.serviceAnchor?'本次用车的预付余额和履约保证金待核对':'首月订阅费或履约保证金到账状态待核对');
   const gate=await readDeliveryBusinessReady(tx,id,h?.actualAt,now);
+  if(gate.ready&&h)await verifyDeliveryInsurance(tx,h);
   if(!gate.ready)issues.push(gate.blockers.map(b=>b.label).join('。')||'交付条件未核实');
  }catch(error){
   if(!(error instanceof HttpException)||error.getStatus()>=500)throw error;
@@ -66,6 +68,8 @@ export async function deliveryProgress(tx:any,row:any,staff:boolean,compact:bool
   next:staff?'请由现场人员核对异议并提交修订版':'请等待现场人员核对，修订后重新确认交接单'};
  if(state.stage==='FACTS_PENDING')return {phase:'CONFIRM_HANDOVER',delivery,
   ...(h.revision>1?{next:staff?'已修订，等待客户重新确认本版交接单':'交接单已修订，请重新核对本版资料并确认'}:{})};
+ if(h.status==='CUSTOMER_CONFIRMED'&&(!h.confirmedAt||h.confirmedAt<h.actualAt||h.confirmedAt>now))
+  return review(staff,'客户确认时间与实际交付时间不一致，请核对本版确认记录',true);
  if(state.stage!=='WAITING_COMPLETION')return review(staff,'当前交接单或客户确认凭据与本版不一致');
  if(!realDeliveryTime(segment,task,h.actualAt,now)||!(h.confirmedAt>=h.actualAt&&h.confirmedAt<=now))
   return review(staff,'客户确认时间或实际交付时间与本次交接不一致',true);

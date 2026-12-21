@@ -1,0 +1,31 @@
+<view wx:if="{{insurance}}" class="card">
+ <view class="section-title">本次交车的电子保单</view>
+ <view wx:if="{{insurance.blocked}}" class="notice">保单清单不完整，请联系交接人员核对。你仍可提出异议。</view>
+ <block wx:else>
+  <view class="muted">车架号尾号 {{insurance.vin}} · 共 {{insurance.total}} 份电子件</view>
+  <view wx:if="{{insurance.changed}}" class="notice">本次交付的保单与签约时不同，请核对本车的保险期间和保障内容。</view>
+  <view class="muted small">请查阅本车交强险、商业险，核对责任限额、免赔和重要除外条款。以下时间均为北京时间。</view>
+  <view wx:for="{{insurance.policies}}" wx:key="key" wx:for-item="policy" class="evidence-item">
+   <view class="section-title">{{policy.kinds}} · 第 {{policy.version}} 版</view>
+   <view>{{policy.insurer}}</view>
+   <view class="muted small" style="word-break:break-all">保单号 {{policy.number}}</view>
+   <view class="muted small">生效 {{policy.start}}</view>
+   <view class="muted small">到期 {{policy.end}}（不含）</view>
+   <view wx:for="{{policy.items}}" wx:key="index" class="muted small">
+    <view>{{item.label}} {{item.limit}}</view>
+    <view wx:if="{{item.deductible}}">免赔约定 {{item.deductible}}</view>
+    <view>{{item.terms}}</view>
+   </view>
+   <view wx:if="{{policy.terms}}" class="muted small">{{policy.terms}}</view>
+   <button wx:if="{{!insurance.archived}}" wx:for="{{policy.files}}" wx:key="key" class="secondary" data-key="{{item.key}}" bindtap="openPolicy" disabled="{{busy}}">{{item.opened ? '已打开 · ' : '查看'}}{{item.label}}</button>
+  </view>
+  <view wx:if="{{insurance.confirmed}}" class="muted">本人已确认接收 · {{insurance.confirmed}}</view>
+  <block wx:elif="{{canRespond && decision === 'confirm'}}">
+   <view class="muted small">已打开 {{insurance.count}} / {{insurance.total}} 份。请逐份查看后勾选，内容有误可直接提出异议。</view>
+   <checkbox-group bindchange="receivePolicies"><label class="evidence-consent {{insurance.received ? 'is-checked' : ''}}">
+    <checkbox class="evidence-checkbox" value="received" checked="{{insurance.received}}" disabled="{{busy || insurance.count !== insurance.total}}" color="#231815"/>
+    <view class="evidence-consent-title">我已查阅并确认接收本次交付车辆的全部电子保单</view>
+   </label></checkbox-group>
+  </block>
+ </block>
+</view>

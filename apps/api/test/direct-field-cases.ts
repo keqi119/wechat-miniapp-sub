@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {receivePolicies} from './direct-insurance-cases';
 import {paidOrder} from './direct-pay-cases';
 import {command} from './seven-module-journey-fixtures';
 import {FilesController} from '../src/files/files';
@@ -70,12 +71,16 @@ export async function startDirect(clock:any,h:any,c:any,input:any,options:{
  const acceptUrl='/customer/handovers/'+facts.id;
  const form=await h.get(acceptUrl,c);
  assert.equal(form.actualAt,draft.actualAt);
- const completeUrl='/admin/handovers/'+facts.id+'/complete';
+ let completeUrl='/admin/handovers/'+facts.id+'/complete';
  await h.reject(completeUrl,command(facts.revision),h.maker);
- const ok={...command(facts.revision),manifestHash:facts.manifestHash,readFileIds:[photo.id],fileIds:[],documentId:terms.id,termsVersion:form.onlineRecord.termsVersion,termsHash:form.onlineRecord.termsHash,termsAccepted:true};
- await h.reject(acceptUrl+'/confirm',ok,c);
+ const original={...command(facts.revision),manifestHash:facts.manifestHash,readFileIds:[photo.id],fileIds:[],documentId:terms.id,termsVersion:form.onlineRecord.termsVersion,termsHash:form.onlineRecord.termsHash,termsAccepted:true};
+ await h.reject(acceptUrl+'/confirm',original,c);
  await new FilesController(h.db).customerRead(photo.id,{customer:{id:c.id}},{setHeader:()=>{},send:()=>{}});
+ const ok=await receivePolicies(h,c,form,original,!!options.testInsuranceAtActivation);
  const confirmed=await h.post(acceptUrl+'/confirm',ok,c);
+ assert.equal(confirmed.onlineConfirmation.insuranceReceived,true);
+ assert.equal(confirmed.onlineConfirmation.insuranceHash,form.onlineRecord.insurance.hash);
+ assert.equal(confirmed.onlineConfirmation.confirmedAt,confirmed.confirmedAt);
  if(options.beforeStart){
   assert.deepEqual(await h.post(acceptUrl+'/confirm',ok,c),confirmed);
   await options.beforeStart({id,root,customer,task,field,fieldUrl,draft,completeUrl,facts,confirmed,actualAt});
@@ -89,7 +94,7 @@ export async function startDirect(clock:any,h:any,c:any,input:any,options:{
  }
  assert.equal(await h.db.usageAccount.count({where}),0);
  clock.setTime(+actualAt+20*60000);
- const go=command(facts.revision);
+ let go=command(facts.revision);
  await h.reject(completeUrl,go,field);
  if(options.testInsuranceAtActivation){
   const policy=await h.db.insurancePolicyVersion.findFirstOrThrow({where:{vehicleIds:{has:task.vehicleId},status:'APPROVED'}});
@@ -109,6 +114,44 @@ export async function startDirect(clock:any,h:any,c:any,input:any,options:{
   assert.equal(await h.db.usageAccount.count({where}),0);
   assert.equal(await h.db.vehicleAssignment.count({where}),0);
   await h.db.insurancePolicyVersion.update({where:{id:policy.id},data:{endAt:fullEnd}});
+  assert.equal((await h.get(root)).phase,'EXCEPTION','保单期限有变化，旧接收确认不得沿用');
+  await h.reject(completeUrl,go,h.maker,'MAINCAR_DISCLOSURE_CHANGED');
+  const current=await h.get(fieldUrl,field);
+  const reissue=fieldUrl+'/refresh-insurance';
+  assert.equal(current.canEdit,false);
+  assert.equal(current.insuranceUpdate?.required,true,'有效保单变化须由本任务人员重新出具交接单');
+  const body={version:current.version,manifestHash:form.manifestHash,insuranceHash:current.insuranceUpdate.insuranceHash,
+   checked:true,idempotencyKey:command().idempotencyKey};
+  await h.reject(reissue,body,other);
+  await h.reject(reissue,{...body,readingKm:502},field);
+  await h.reject(reissue,{...body,version:current.version-1},field,'VERSION_CONFLICT');
+  await h.reject(reissue,{...body,insuranceHash:'e'.repeat(64)},field,'MAINCAR_DISCLOSURE_CHANGED');
+  const updated=await h.post(reissue,body,field);
+  const nextId=updated.handover.id;
+  assert.equal((await h.post(reissue,body,field)).handover.id,nextId);
+  assert.equal(updated.handover.revision,facts.revision+1);
+  assert.equal((await h.get(root)).phase,'CONFIRM_HANDOVER');
+  const old=await h.db.handover.findUniqueOrThrow({where:{id:facts.id}});
+  assert.equal(old.status,'SUPERSEDED');assert.equal(+old.confirmedAt,+new Date(confirmed.confirmedAt));
+  assert.equal(old.onlineConfirmation.insuranceHash,form.onlineRecord.insurance.hash);
+  const nextPath='/customer/handovers/'+nextId;
+  const replacement=await h.get(nextPath,c);
+  assert.equal(replacement.actualAt,draft.actualAt);assert.equal(replacement.readingKm,501);
+  assert.deepEqual(replacement.fileIds,form.fileIds);assert.deepEqual(replacement.checklist,form.checklist);
+  assert.equal(replacement.onlineRecord.insurance.changed,true);
+  assert.equal(replacement.onlineRecord.insurance.hash,body.insuranceHash);
+  assert.equal(replacement.confirmedAt,null);
+  await h.reject(reissue,{...body,version:updated.version,manifestHash:replacement.manifestHash,idempotencyKey:command().idempotencyKey},field,'INSURANCE_UPDATE_NOT_REQUIRED');
+  await h.reject(completeUrl,go,h.maker);
+  completeUrl='/admin/handovers/'+nextId+'/complete';
+  go=command(replacement.revision);
+  await h.reject(completeUrl,go,h.maker);
+  const acceptAgain={...original,...command(replacement.revision),manifestHash:replacement.manifestHash};
+  await h.reject(nextPath+'/confirm',{...acceptAgain,insuranceHash:form.onlineRecord.insurance.hash,insuranceReceived:true},c,'MAINCAR_INSURANCE_RECEIPT');
+  await new FilesController(h.db).customerRead(photo.id,{customer:{id:c.id}},{setHeader:()=>{},send:()=>{}});
+  const renewed=await receivePolicies(h,c,replacement,acceptAgain);
+  await h.post(nextPath+'/confirm',renewed,c);
+  clock.setTime(+actualAt+21*60000);
  }
  if(options.testInsuranceAtActivation){
   const recovered=await h.get(root);

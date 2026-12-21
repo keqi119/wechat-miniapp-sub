@@ -1,3 +1,6 @@
+import {useContext} from 'react';
+import {DeskRecord} from './order-desk-context';
+import {VehicleSchedule} from './vehicle-schedule';
 import {BreachTermination} from './luxury/breach-termination';
 import {CustomerCharges} from './luxury/customer-charges';
 import {RecoveryCompletion} from './luxury/recovery-completion';
@@ -6,7 +9,7 @@ import {ConfirmationForms} from './luxury/confirmation-forms';
 import {useCallback,useEffect,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {Badge,Button,Card,Tag} from 'antd';
 import {RightOutlined} from '@ant-design/icons';
-import {api,can} from './core';
+import {api,can,money} from './core';
 import {ErrorNotice} from './ui';
 import {orderSections,orderSectionData,resourceHref} from './modules/navigation';
 import {OrderQualificationPanel} from './order-qualification';
@@ -91,9 +94,23 @@ function OrderWorkspaceBody({entity,status,actions,emptyActionMessage,onRefresh,
  };
  const openCompensation=(id:string)=>{if(canReadCompensation)openBusiness('compensation',id);};
  const canReadCancellation=managed&&['ADMIN','OPERATIONS','FINANCE'].includes(user?.role||'')&&permitted('orders.read');
- const labels:Record<string,string>={overview:'订单基本信息',plan:'订阅方案',contracts:'合同与协议',handover:'车辆交接',services:'用车事务与权益',funds:'财务/收款核销',records:'变更/历史快照'};
- const sectionList=['overview','plan','contracts','handover','services','funds','records'].flatMap(key=>orderSections.filter(s=>s.key===key).map(s=>({...s,label:labels[key]}))).concat(managed?[{key:'settlement',label:'归还结算'},...(canReadCancellation?[{key:'cancellation',label:'取消订单'}]:[])]:[]);
- const sections=canReadCustomerProfile(user?.role)?[sectionList[0],{key:'customer-profile',label:'客户资料'},...sectionList.slice(1)]:sectionList;
+ const desk=useContext(DeskRecord);
+ const identityRow=desk?.orderId===orderId?desk:null;
+ const labels:Record<string,string>={overview:'订单概览',plan:'订阅方案',contracts:'合同与签署',handover:'车辆交接',services:'用车与换车',funds:'账单与支付',records:'操作记录'};
+ const regular=(key:string)=>orderSections.filter(s=>s.key===key).map(s=>({...s,label:labels[key]}));
+ const sections=[
+  ...regular('overview'),
+  ...(canReadCustomerProfile(user?.role)&&permitted('customers.read')?[{key:'customer-profile',label:'客户与资质'}]:[]),
+  ...(identityRow&&permitted('vehicles.read')?[{key:'vehicle',label:'车辆与档期'}]:[]),
+  ...regular('plan'),
+  ...(permitted('contracts.read')?regular('contracts'):[]),
+  ...(permitted('bills.read')||canReadCompensation||canReadMaturity?regular('funds'):[]),
+  ...(permitted('handovers.read')?regular('handover'):[]),
+  ...regular('services'),
+  ...(managed&&(permitted('return-settlements.read')||canReadCompensation||canReadMaturity||canReadCustomerProfile(user?.role))?[{key:'settlement',label:'结算与退款'}]:[]),
+  ...regular('records'),
+  ...(canReadCancellation&&(!identityRow||entity.status!=='COMPLETED')?[{key:'cancellation',label:'关闭订单'}]:[])
+ ];
  const tab=sections.some(s=>s.key===selected)?selected:'overview';
  const combined={...entity,...(workspace?{contracts:workspace.contracts,bills:workspace.billing,handovers:workspace.handovers,events:workspace.timeline}:{})};
  const doAction=(raw:ProcessAction)=>{
@@ -117,6 +134,13 @@ function OrderWorkspaceBody({entity,status,actions,emptyActionMessage,onRefresh,
  const nodeAction=(a:ProcessAction)=><button key={`${a.key}-${a.target?.id||''}`} className="button" disabled={!a.enabled} title={a.disabledReason} onClick={()=>doAction(a)}>{a.label}</button>;
  const checks=(items:ProcessCheck[])=><ul className="order-node-checks">{items.map((c,i)=><li key={`${c.code}-${i}`} className={`state-${c.state}`}><div><strong>{c.label}</strong>{c.ownerLabel?<span>办理方：{c.ownerLabel}</span>:null}</div>{c.description?<p>{c.description}</p>:null}{c.action&&c.action.kind!=='WAIT'?nodeAction(c.action):c.action?<p className="muted">{c.action.label}</p>:null}</li>)}</ul>;
  const content=(key:string)=>{
+  if(key==='vehicle'&&identityRow){
+   const id=identityRow.vehicleId;
+   return id?<><div className="od-vehicle"><strong>{identityRow.vehicle||'本单车辆'}　{identityRow.plate}</strong>
+    <a href={processHref(resourceHref('vehicles',id,'schedule'),window.location.hash)}>查看车辆档案</a></div>
+    <VehicleSchedule key={id} vehicleId={id} refreshKey={revision} active={tab==='vehicle'}/></>
+    :<p className="muted">本单尚无可核实的交付车辆。请查看配车或交接进度。</p>;
+  }
   if(key==='customer-profile')return <CommandBoundary disabled={disabled}><OrderQualificationPanel orderId={orderId} refreshKey={entity} disabled={disabled} after={after}/></CommandBoundary>;
   const luxuryOrder=['LUXURY_MAINCAR','LUXURY_BLIND_BOX','LUXURY_LEGACY'].includes(String(entity.businessKind));
   if(luxuryOrder&&managed&&key==='contracts')return <>{entity.businessKind==='LUXURY_MAINCAR'&&isCurrentCommercialOrder(entity)?<ConfirmationForms orderId={orderId} disabled={disabled} refreshKey={revision}/>:null}{electronic?<ElectronicContractHub orderId={orderId} disabled={disabled} refreshKey={revision} after={after}/>:<OrderContractPanel orderId={orderId} process={process} disabled={disabled} focus={focus} refreshKey={revision} after={after}/>}</>;
@@ -164,10 +188,11 @@ function OrderWorkspaceBody({entity,status,actions,emptyActionMessage,onRefresh,
  },[tab,guide?.currentStep]);
  const text=(value:unknown)=>typeof value==='string'&&value.trim()?value:undefined;
  const field=(value:unknown,key:string)=>value&&typeof value==='object'&&!Array.isArray(value)?text((value as Record<string,unknown>)[key]):undefined;
- const vehicleId=text(entity.vehicleId)||field(entity.vehicle,'id'),vehicleName=field(entity.vehicle,'title');
+ const vehicleId=identityRow?identityRow.vehicleId:text(entity.vehicleId)||field(entity.vehicle,'id');
+ const vehicleName=identityRow?[identityRow.vehicle,identityRow.plate].filter(Boolean).join(' '):field(entity.vehicle,'title');
  const originalOwners=Array.isArray(workspace?.parties)?workspace.parties.filter((party:unknown)=>field(party,'role')==='OWNER').map((party:unknown)=>field(party,'name')).filter(Boolean):[];
  const identity=[
-  {label:text(entity.orderNo)?'订单编号':'订单 ID',value:text(entity.orderNo)||orderId},
+  ...(identityRow?[{label:'周期 / 月费',value:[identityRow.months?identityRow.months+' 个月':'待确认',identityRow.monthlyFeeAmount==null?'待核对':money(identityRow.monthlyFeeAmount)].join(' · ')}]:[{label:text(entity.orderNo)?'订单编号':'订单 ID',value:text(entity.orderNo)||orderId}]),
   {label:'客户',value:field(entity.customer,'name')||'待核对'},
   {label:vehicleName?'车辆':'车辆编号',value:vehicleName||vehicleId||'待核对',vehicle:true},
   {label:'原合同出租方',value:originalOwners.length===1?originalOwners[0]:'以合同归档为准'},
@@ -181,14 +206,14 @@ function OrderWorkspaceBody({entity,status,actions,emptyActionMessage,onRefresh,
  return <div className={`detail-workspace order-workspace order-workspace-${layout}`} data-process-scope={orderId}>
   <section className="order-identity-summary" aria-label="订单身份摘要">
    <dl>{identity.map(item=><div key={item.label}><dt>{item.label}</dt><dd title={item.value}>{item.vehicle&&vehicleId&&permitted('vehicles.read')?<a aria-label={`查看当前车辆 ${vehicleId}`} href={processHref(resourceHref('vehicles',vehicleId,'overview'),window.location.hash)} onClick={()=>rememberProcessPosition(user?.id||'')}>{!vehicleName&&vehicleId.length>20?`${vehicleId.slice(0,12)}…${vehicleId.slice(-6)}`:item.value}</a>:item.vehicle&&!vehicleName&&vehicleId&&vehicleId.length>20?`${vehicleId.slice(0,12)}…${vehicleId.slice(-6)}`:item.value}</dd></div>)}</dl>
-   <div className="order-identity-actions">{status}<button className="text-button" data-order-refresh onClick={refresh}>刷新详情</button></div>
+   <div className="order-identity-actions">{!identityRow&&status}<button className="text-button" data-order-refresh onClick={refresh}>刷新详情</button></div>
   </section>
   {managed?<section className="order-fulfilment" aria-label="订单履约进度">
    <div className="order-fulfilment-heading"><h2>履约进度</h2><span>{loading?'正在核对最新进度':error||detailError?'读取未完成，办理已暂停':'按本单实际履约记录展示'}</span></div>
    <div className="order-stage-scroll" ref={stageStrip}><div className="order-stage-list">{stages.map(stage=><article key={stage.key} className="order-stage" data-order-stage={stage.key} data-state={stage.state} aria-current={stage.current?'step':undefined}>
     <div className="order-stage-heading"><strong className={stage.current?'is-current':undefined}>{stage.label}</strong>{stage.state==='BLOCKED'?<Tag color="red" variant="filled">阻塞</Tag>:null}</div>
     <Badge color={({DONE:'#52c41a',CURRENT:'#1677ff',BLOCKED:'#faad14'} as Record<string,string>)[stage.state]||'#bfbfbf'} text={stateLabel(stage.state)}/>
-    <span className="order-stage-time">时间未提供</span>
+
     <div className="order-stage-actions"><Button type="text" size="small" aria-label={`进入${stage.label}`} title={`进入${stage.label}`} icon={<RightOutlined/>} disabled={!guide} onClick={()=>{setSelectedStep(stage.target);select(sectionForStep(stage.target));}}/></div>
    </article>)}</div></div>
   </section>:null}

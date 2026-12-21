@@ -61,6 +61,10 @@ test('真实主驾商品、同键重放、车型约束与并发首车预留',{sk
   assert.equal(await h.db.mainCarRequest.count({where:{customerId:a.id}}),0);
   const [first,replay]=await Promise.all([h.post(requests,input,a),h.post(requests,input,a)]);
   assert.deepEqual(first,replay);assert.equal(first.applicationId,null);
+  const review=await h.get('/admin/orders/desk/records?lookup='+first.id);
+  assert.equal(review.items[0].number,first.id);
+  assert.equal(review.items[0].source,'maincar');
+  assert.equal(review.items[0].stage,'review');
   await h.reject(requests,{...input,requestedStartDate:'2099-12-01'},a,'IDEMPOTENCY_CONFLICT');
   await h.reject(requests+'/'+first.id,undefined,b,'NOT_FOUND');
   const second=await h.post(requests,{...input,...command()},b);
@@ -94,6 +98,13 @@ test('真实主驾商品、同键重放、车型约束与并发首车预留',{sk
   assert.deepEqual(race.map(r=>r.status).sort(),[201,409]);
   const winner=race.find(r=>r.status===201)!.data;
   const actual=await h.db.application.findUniqueOrThrow({where:{id:winner.applicationId}});
+  for(const alias of [actual.id,winner.id]){
+   const assigned=await h.get('/admin/orders/desk/records?line=maincar&keyword='+alias);
+   assert.equal(assigned.total,1);
+   assert.equal(assigned.items[0].number,winner.id);
+   assert.equal(assigned.items[0].applicationId,actual.id);
+   assert.equal(assigned.items[0].orderId,null);
+  }
   assert.equal(actual.businessKind,'LUXURY_MAINCAR');assert.equal(actual.originAppId,appId);
   assert.deepEqual(actual.consents,input.consents);
   assert.equal((actual.mainCarSnapshot as any).snapshotHash,live.snapshotHash);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {receivePolicies} from './direct-insurance-cases';
 import {FilesController} from '../src/files/files';
 import {command} from './seven-module-journey-fixtures';
 import {advanceToHandover} from '../src/orders/readiness';
@@ -63,7 +64,7 @@ export async function receiveResumedCar(h:any,id:string,customer:any,segmentId:s
  await setCurrent(null);
  await h.reject(accept+'/confirm',consent,customer,'MAINCAR_HANDOVER_CHANGED');
  await setCurrent(record.id);
- await h.post(accept+'/confirm',consent,customer);
+ await h.post(accept+'/confirm',await receivePolicies(h,customer,form,consent),customer);
  const verified=await h.get(admin);
  assert.equal(verified.phase,'CONFIRM_START');
  assert.equal(verified.delivery.canStart,true);

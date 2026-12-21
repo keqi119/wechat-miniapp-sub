@@ -1,3 +1,4 @@
+import {receivePolicies} from './direct-insurance-cases';
 import type {TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -117,7 +118,11 @@ export async function runScenarioJourney(tctx:TestContext,disposition:'RESTORE_M
     if(type!=='SWAP_RETURN'){
      await new FilesController(db).customerRead(photo.id,{customer:{id:customer.id}},{setHeader:()=>{},send:()=>{}});
      const s=row.onlineRecordSnapshot;
-     await workflows.confirmHandover(row.id,{...command(row.revision),manifestHash:row.manifestHash,readFileIds:[photo.id],fileIds:[],documentId:s.documentId,termsVersion:s.termsVersion,termsHash:s.termsHash,termsAccepted:true},{customer:{id:customer.id}});
+     const confirmation={...command(row.revision),manifestHash:row.manifestHash,readFileIds:[photo.id],fileIds:[],documentId:s.documentId,termsVersion:s.termsVersion,termsHash:s.termsHash,termsAccepted:true};
+     if(s.insurance){
+      const path='/customer/handovers/'+row.id,form=await h.get(path,customer);
+      await h.post(path+'/confirm',await receivePolicies(h,customer,form,confirmation),customer);
+     }else await workflows.confirmHandover(row.id,confirmation,{customer:{id:customer.id}});
      const input=command(row.revision);await workflows.complete(row.id,{admin:actor},input);await workflows.complete(row.id,{admin:actor},input);
     }
     phases.push(type);return row;

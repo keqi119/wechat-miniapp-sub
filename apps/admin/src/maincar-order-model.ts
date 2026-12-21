@@ -7,7 +7,7 @@ export const deskHref=(id:string)=>home+'&order='+encodeURIComponent(id);
 export function orderDesk(hash:string){
  const [path,query='']=hash.split('?');
  const args=new URLSearchParams(query),order=args.get('order')||'';
- if(path!=='#orders'||args.get('line')!=='maincar')return null;
+ if(path!=='#orders'||args.get('line')!=='maincar'||args.has('record')||(!order&&args.get('tab')==='orders'))return null;
  return {order:/^MC\d{8}[A-F0-9]{16}$/.test(order)?order:''};
 }
 export function orderAccess(role:string|undefined,permissions:string[]){
@@ -16,12 +16,12 @@ export function orderAccess(role:string|undefined,permissions:string[]){
  return {read,write,configure:write&&role==='ADMIN',assign:write&&can(permissions,'handover-tasks.write'),start:write&&can(permissions,'handovers.write')};
 }
 export type Access=ReturnType<typeof orderAccess>;
-type Policy={id:string;version:number;insurerSnapshot:string;policyType:string;policyNumberSnapshot:string;startAt:string;endAt:string};
+type Policy={id:string;kinds?:string[];fileCount?:number;version:number;insurerSnapshot:string;policyType:string;policyNumberSnapshot:string;startAt:string;endAt:string};
 type Checks={
- realName:boolean;transactions:boolean;noticeValid:boolean;qualified:boolean;contactAddress:string;profileHash:string;drivingYears?:number;
+ realName:boolean;transactions:boolean;signingReview?:boolean;noticeValid:boolean;qualified:boolean;contactAddress:string;profileHash:string;drivingYears?:number;
  documents:{identityFront:string|null;identityBack:string|null;drivingLicense:string|null};
  qualification:{id:string;revision:number;status:string;licenseExpires?:string;licenseLongTerm?:boolean}|null;
- insurance:{covered:boolean;policies:Policy[];checked?:boolean;currentValid?:boolean|null;startsAt?:string;endsAt?:string;issues?:{message:string}[]};credit:{authorized:boolean;version:number;at:string};
+ insurance:{covered:boolean;disclosureHash?:string;policies:Policy[];checked?:boolean;currentValid?:boolean|null;startsAt?:string;endsAt?:string;issues?:{message:string}[]};credit:{authorized:boolean;version:number;at:string};
  stock:{available:boolean;issues:string[];ownerName?:string;plateNumber?:string;mileageKm:number;city:string;year:number};
 };
 type RefundLine={dueFen:number;refundedFen:number};
@@ -60,14 +60,12 @@ export type DirectOrder={
 export type Decision='APPROVED'|'NEEDS_INFO'|'REJECTED';
 export const bands=[['GE750','750 及以上'],['B700_749','700 至 749'],['B650_699','650 至 699'],['LT650','650 以下，需复核'],['UNVERIFIABLE','无法核验，需复核']];
 export const fields=[
- ['platformContact','平台联系方式'],['collectionChannel','费用收取渠道'],['refundPayer','退款支付方'],
- ['insuranceDetails','保险责任与披露内容'],['insuranceReference','保单凭证编号'],['explanationReference','说明与告知记录编号']
+ ['platformContact','平台联系方式'],['collectionChannel','费用收取渠道'],['refundPayer','退款支付方']
 ] as const;
 export function initialReview(row:DirectOrder){
- return {customerPresented:false,identityChecked:false,drivingQualificationChecked:false,insuranceChecked:false,
+ return {customerPresented:false,identityChecked:false,drivingQualificationChecked:false,
   reason:'',customerAddress:row.checks?.contactAddress||'',handoverArrangement:'',band:'',identityValidity:'fixed',identityExpiresAt:'',
-  drivingLicenseValidity:'fixed',drivingLicenseExpiresAt:'',platformContact:'',collectionChannel:'',refundPayer:'',
-  insuranceDetails:'',insuranceReference:'',explanationReference:''};
+  drivingLicenseValidity:'fixed',drivingLicenseExpiresAt:'',platformContact:'',collectionChannel:'',refundPayer:''};
 }
 export type Review=ReturnType<typeof initialReview>;
 export function needsDocuments(c:Checks){
@@ -77,11 +75,12 @@ export function reviewProblems(row:DirectOrder){
  const c=row.checks;
  if(!c)return ['订单核验结果尚未读取'];
  const issues:string[]=[];
- if(!c.transactions)issues.push('主驾正式交易未开放，暂不能发起签约');
+ if(!c.transactions&&!c.signingReview)issues.push('主驾正式交易未开放，暂不能发起签约');
  if(!c.noticeValid)issues.push('客户确认的下单须知已变化');
  if(!c.realName)issues.push('客户尚未完成实名核验');
  if(!c.credit.authorized)issues.push('本单未取得有效信用核验授权');
  if(!c.insurance.covered)issues.push(...(c.insurance.issues?.length?c.insurance.issues.map(issue=>issue.message):['首月保险与披露材料未核实']));
+ else if(!/^[a-f0-9]{64}$/.test(c.insurance.disclosureHash||''))issues.push('请重新核对本车电子保单清单');
  if(!c.stock.available)issues.push(...(c.stock.issues.length?c.stock.issues:['首月履约条件未核实']));
  if(needsDocuments(c)&&(!c.documents.identityFront||!c.documents.identityBack||!c.documents.drivingLicense))issues.push('身份证两面和驾驶证尚未齐全');
  return [...new Set(issues)];
@@ -96,11 +95,12 @@ export function reviewPayload(row:DirectOrder,decision:Decision,f:Review,idempot
  const c=row.checks,issues=reviewProblems(row);
  if(!c||issues.length)throw Error(issues.join('。'));
  if(!f.customerPresented||!['GE750','B700_749','B650_699'].includes(f.band))throw Error('请核对客户本人出示的信用信息，待复核结果无法直接签约');
- if(!f.identityChecked||!f.drivingQualificationChecked||!f.insuranceChecked)throw Error('请逐项核对实名、驾驶资质及保险披露');
+ if(!f.identityChecked||!f.drivingQualificationChecked)throw Error('请逐项核对实名及驾驶资质');
  const validity=needsDocuments(c)?qualificationValidityPayload(f):null;
  const qualification=validity?{...validity,identityLongTerm:validity.identityLongTerm===true,identityFileIds:[c.documents.identityFront,c.documents.identityBack],
   drivingLicenseFileIds:[c.documents.drivingLicense]}:null;
- return {...common,decision,band:f.band,customerPresented:true,identityChecked:true,drivingQualificationChecked:true,insuranceChecked:true,
+ return {...common,decision,band:f.band,customerPresented:true,identityChecked:true,drivingQualificationChecked:true,
+  insuranceHash:c.insurance.disclosureHash,...(c.signingReview&&!c.transactions?{confirmSigningReview:true}:{}),
   profileHash:c.profileHash,qualificationRevision:c.qualification?.revision??0,...(qualification?{qualification}:{}),
   customerAddress:required(f.customerAddress,'合同地址',1000),handoverArrangement:required(f.handoverArrangement,'交付安排',1000),
   disclosures:Object.fromEntries(fields.map(([k,title])=>[k,required(f[k],title)]))};

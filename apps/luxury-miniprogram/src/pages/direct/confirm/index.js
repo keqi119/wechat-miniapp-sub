@@ -3,7 +3,7 @@ const {loadSession,sameLoadSession,go,confirm}=require('../../../utils/page');
 const disclosure=require('../../../services/luxury-notice');
 const {today,fees,yuan,vehicle,fresh,validError}=require('../common')({loadSession,sameLoadSession});
 
-const clear={notice:false,sharing:false,credit:'',canPlace:false};
+const clear={notice:false,sharing:false,credit:'DECLINE',canPlace:false};
 const empty={...clear,items:[],selected:'',car:null,terms:null,fee:null,preview:null,ownerOpen:false};
 function pendingView(body,id){
   const period=/^\d{4}-\d{2}-\d{2}$/.test(body?.requestedStartDate)&&[3,6,12].includes(body?.subscriptionMonths);
@@ -98,15 +98,12 @@ Page({
   change(data){
     if(this.data.busy||!fresh(this,this._seq))return;
     const s={...this.data,...data};
-    this.setData({...data,canPlace:!!(this._docs&&s.selected&&s.terms?.canSubmit&&s.notice&&s.sharing&&s.credit)});
+    this.setData({...data,canPlace:!!(this._docs&&s.selected&&s.terms?.canSubmit&&s.notice&&s.sharing)});
   },
   toggle(e){
     const k=e.currentTarget.dataset.key;
     if(k==='notice'||k==='sharing')this.change({[k]:!this.data[k]});
-  },
-  creditChoice(e){
-    const v=e.currentTarget.dataset.decision;
-    if(['ACCEPT','DECLINE'].includes(v))this.change({credit:v});
+    if(k==='credit')this.change({credit:this.data.credit==='ACCEPT'?'DECLINE':'ACCEPT'});
   },
   async place(){
     const s=this.data,seq=this._seq;

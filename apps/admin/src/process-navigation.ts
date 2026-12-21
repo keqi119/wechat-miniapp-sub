@@ -12,11 +12,17 @@ function route(hash:string){
  if(!hash.startsWith('#')||hash.length>2400||/[\r\n]/.test(hash))return null;
  const [name,query='']=hash.slice(1).split('?');if(!routes.has(name))return null;
  const params=new URLSearchParams(query);
- if([...params.keys()].some(key=>!fields.has(key)&&key!=='ownerId'&&!['businessPanel','businessChild','productLine','offerVersionId','step','line'].includes(key))||[...params.keys()].some(key=>params.getAll(key).length!==1))return null;
+ if([...params.keys()].some(key=>!fields.has(key)&&key!=='ownerId'&&!['businessPanel','businessChild','productLine','offerVersionId','step','line','tab'].includes(key))||[...params.keys()].some(key=>params.getAll(key).length!==1))return null;
  if(params.has('ownerId')&&(name!=='partner-settlements'||!validRecordId(params.get('ownerId')!)))return null;
  if(params.has('package')&&(name!=='luxury-draw-workbench'||!['PERFORMANCE','BUSINESS'].includes(params.get('package')!)))return null;
  if(name==='luxury-draw-workbench'&&[...params.keys()].some(k=>k!=='package'))return null;
- if(params.has('line')&&(name!=='luxury-product-workbench'||params.get('line')!=='blind-box'||params.size!==1))return null;
+ if(params.has('line')){
+  const line=params.get('line')!;
+  if(name==='orders'||name==='applications'){
+   if(!['ev','maincar','draw','legacy','unclassified'].includes(line))return null;
+  }else if(name!=='luxury-product-workbench'||line!=='blind-box'||params.size!==1)return null;
+ }
+ if(params.has('tab')&&(name!=='orders'||params.get('line')!=='maincar'||params.get('tab')!=='orders'))return null;
  if(params.has('step')){
   const view=params.get('view'),step=params.get('step');
   if(name!=='partners'||!params.has('record')||!(view==='electronic-sources'&&['readiness','document'].includes(step!)||view==='agreements'&&step==='configure'&&!params.has('versionId')))return null;

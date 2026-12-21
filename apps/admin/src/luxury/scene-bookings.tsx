@@ -1,4 +1,5 @@
 import {requiresMainCarDisclosure} from './r4-disclosure.ts';
+import {formalMain} from '../order-line-navigation';
 import {GuidanceLink,resourceHref} from '../guidance-link';
 import {r4InsuranceFields,savedR4Text} from './r4-disclosure';
 import {SceneEarlyFinance} from './scene-early-finance';
@@ -31,7 +32,7 @@ function Bookings({orderId,selectedRecordId,onOpenRecord,disabled}:ScopedScenePr
 }
 const eligibleOrder=(o:Row)=>o.businessKind==='LUXURY_MAINCAR'&&o.originAppId==='wxc7275031f0e23983'&&o.status==='ACTIVE'&&Number.isInteger(o.revision);
 function Replacement({work}:{work:Work}){
- const orders=useDirectory<Row>('/admin/orders?status=ACTIVE','orders.read');
+ const orders=useDirectory<Row>('/admin/orders?status=ACTIVE&line=maincar','orders.read');
  if(!orders.value)return <ReadState {...orders}/>;
  const active=orders.value.filter(o=>eligibleOrder(o)&&o.vehicleContext==='CURRENT'&&o.vehicle?.id);
  return <ReplacementForm work={work} active={active}/>;
@@ -51,7 +52,7 @@ function ReplacementForm({work,active,orderId}:{work:Work;active:Row[];orderId?:
  const vehicleId=active[0]?.vehicle?.id;
  const works=useDirectory<Row>('/admin/asset-work-orders'+(orderId?'?'+new URLSearchParams({vehicleId}):''),'asset-work-orders.read'),offers=usePublishedOffers();
  if(!works.value)return <ReadState {...works}/>;if(!offers.value)return <ReadState {...offers}/>;
- if(!active.length)return <p>没有可核验的在租主驾订单。<a href="#orders">核对订单来源</a></p>;
+ if(!active.length)return <p>没有可核验的在租主驾订单。<GuidanceLink href={'#'+formalMain}>核对订单来源</GuidanceLink></p>;
  const applicable=(id:string)=>works.value!.filter(w=>w.vehicleId===active.find(o=>o.id===id)?.vehicle?.id&&['REPAIR','MAINTENANCE'].includes(w.kind)&&['PENDING','IN_PROGRESS','WAITING_EXTERNAL','PENDING_ACCEPTANCE'].includes(w.status));
  return <Form title="从有效工单建立替换预约" locked={work.locked} fields={v=>[
  ...(!orderId?[{key:'orderId',label:'在租主驾订单',options:active.map(o=>({value:o.id,label:o.id+' · '+[o.vehicle.brand,o.vehicle.model,o.vehicle.plateNumber,o.vehicle.vin].filter(Boolean).join(' ')}))}]:[]),

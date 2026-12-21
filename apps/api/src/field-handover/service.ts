@@ -9,7 +9,7 @@ import {z} from 'zod';
 import {Db} from '../common/db';
 import {ensure} from '../common/errors';
 import {audit,key,pagination} from '../common/data';
-import {createHandoverRecord,publishHandoverRecord,reviseHandoverRecord,guardHandoverOrder} from '../operations/handover-records';
+import {changedDeliveryInsurance,refreshDeliveryInsurance,createHandoverRecord,publishHandoverRecord,reviseHandoverRecord,guardHandoverOrder} from '../operations/handover-records';
 import {createSwapHandover,guardSwapHandoverReservation} from '../vehicle-changes/handovers';
 import {draftInput,publishFacts,versionInput} from './rules';
 import {saveFile,streamFile,validMime} from '../files/storage';
@@ -43,7 +43,7 @@ export class FieldHandoverService {
   const vehicle=await tx.vehicle.findUniqueOrThrow({where:{id:batch.vehicleId}}),readingKm=await taskMinimumReading(tx,batch,order,vehicle);
   return guardHandoverOrder(tx,order,batch.type,readingKm,true);
  }
- private async view(tx:any,id:string,admin=false){
+ private async view(tx:any,id:string,admin=false,inspectInsurance=false){
   const t=await tx.fieldHandoverTask.findUniqueOrThrow({where:{id},include}),vehicle=await tx.vehicle.findUniqueOrThrow({where:{id:t.vehicleId}}),facts=await loadFieldFacts(tx,t.orderId);
   const source=t.status==='COMPLETED'?{contextChanged:false,blockers:[]}:taskSource(t,facts),contextChanged=source.contextChanged;
   const h=taskHandover(t,facts);
@@ -54,7 +54,15 @@ export class FieldHandoverService {
   await assertNotAssetFiles(tx,[...ids,...(paper?.files||[]).map((f:any)=>f.fileId),...(paper?.sourceFileId?[paper.sourceFileId]:[])]);
   const terms:any=t.termsVersionId?facts.termsVersions.find(v=>v.id===t.termsVersionId):null,quote:any=t.quoteId?facts.quotes.find(v=>v.id===t.quoteId):null;
   const arrangement=quote?.snapshot.handoverArrangement||terms?.snapshot?.commercialTerms?.handoverArrangement||t.order.finalPlanSnapshot?.commercialTerms?.handoverArrangement||'';
-  return {id:t.id,orderId:t.orderId,mainCarSchema:t.order.finalPlanSnapshot?.mainCarSnapshot?.schema??null,type:t.type,batchKey:t.batchKey,changeId:t.changeId??null,quoteId:t.quoteId??null,termsVersionId:t.termsVersionId??null,vehicleId:t.vehicleId,vehicleAssignmentId:t.vehicleAssignmentId??null,status:t.status,version:t.version,note:t.note,draft:d,files:files.map((f:any)=>({id:f.id,name:f.name,size:f.size,mimeType:f.mimeType})),
+  let insuranceUpdate;
+  if(inspectInsurance&&!admin&&t.status==='ASSIGNED'&&!contextChanged&&h){
+   try{insuranceUpdate=await changedDeliveryInsurance(tx,t.order,h);}
+   catch(e:any){
+    if(e?.getStatus?.()!==409)throw e;
+    insuranceUpdate={required:false,message:'本车保险或交接材料未核实，请联系运营核对后刷新任务。'};
+   }
+  }
+  return {...(insuranceUpdate?{insuranceUpdate}:{}),id:t.id,orderId:t.orderId,mainCarSchema:t.order.finalPlanSnapshot?.mainCarSnapshot?.schema??null,type:t.type,batchKey:t.batchKey,changeId:t.changeId??null,quoteId:t.quoteId??null,termsVersionId:t.termsVersionId??null,vehicleId:t.vehicleId,vehicleAssignmentId:t.vehicleAssignmentId??null,status:t.status,version:t.version,note:t.note,draft:d,files:files.map((f:any)=>({id:f.id,name:f.name,size:f.size,mimeType:f.mimeType})),
    assigneeId:t.assigneeId,assignee:t.assignee?{id:t.assignee.id,name:t.assignee.name}:null,createdAt:t.createdAt,updatedAt:t.updatedAt,vehicleTitle:vehicle.title,plateNumber:vehicle.plateNumber,customerName:t.order.customer.name,contextChanged,sourceBlockers:source.blockers,
    orderStatus:t.order.status,handoverId:t.currentHandoverId,handoverArrangement:typeof arrangement==='string'?arrangement:'',minReadingKm:await taskMinimumReading(tx,t,t.order,vehicle),canEdit:t.status==='ASSIGNED'&&!contextChanged&&(!h||h.status==='OBJECTION_SUBMITTED'),
    contractMode:t.order.contractMode,physicalReceipt:receipt?{id:receipt.id,revision:receipt.revision,receivedAt:receipt.receivedAt,readingKm:receipt.readingKm,storageLocation:receipt.storageLocation}:null,
@@ -68,7 +76,7 @@ export class FieldHandoverService {
   if(!field&&query.status)where.status=String(query.status);if(query.keyword)where.OR=['id','orderId'].map(k=>({[k]:{contains:String(query.keyword)}}));
   const rows=await tx.fieldHandoverTask.findMany({where,take:p.take,skip:p.skip,orderBy:[{updatedAt:'desc'},{id:'asc'}]});return{items:await Promise.all(rows.map(t=>this.view(tx,t.id,!field))),total:await tx.fieldHandoverTask.count({where}),page:p.page,pageSize:p.pageSize};
  });}
- async detail(id:string,actor:FieldActor,field?:boolean){fieldId.parse(id);return this.db.serial(async tx=>{field=field??(typeof actor==='string'?(await tx.adminUser.findUnique({where:{id:actor}}))?.role==='FIELD':false);if(field)await this.assigned(tx,id,actor,false);else{await fieldActor(tx,actor,false,false);ensure(await tx.fieldHandoverTask.count({where:{id}}),404,'NOT_FOUND','任务不存在');}return this.view(tx,id,!field);});}
+ async detail(id:string,actor:FieldActor,field?:boolean){fieldId.parse(id);return this.db.serial(async tx=>{field=field??(typeof actor==='string'?(await tx.adminUser.findUnique({where:{id:actor}}))?.role==='FIELD':false);if(field)await this.assigned(tx,id,actor,false);else{await fieldActor(tx,actor,false,false);ensure(await tx.fieldHandoverTask.count({where:{id}}),404,'NOT_FOUND','任务不存在');}return this.view(tx,id,!field,true);});}
  async assignees(query:any,actor:FieldActor){return this.db.serial(async tx=>{await fieldActor(tx,actor,false,false);const p=pagination(query),where:any={active:true,role:'FIELD',...(query.keyword?{OR:['name','username'].map(k=>({[k]:{contains:String(query.keyword)}}))}:{})};return{items:await tx.adminUser.findMany({where,take:p.take,skip:p.skip,select:{id:true,name:true,username:true}}),total:await tx.adminUser.count({where}),page:p.page,pageSize:p.pageSize};});}
  create(body:unknown,actor:FieldActor){const input=assignmentInput.parse(body);return fieldTaskTransaction(this.db,async tx=>{
   const current=await fieldActor(tx,actor,false);await this.staff(tx,input.assigneeId);await lockFieldOrder(tx,input.orderId);const facts=await loadFieldFacts(tx,input.orderId),order=facts.order as any;
@@ -115,6 +123,25 @@ export class FieldHandoverService {
   ensure(await tx.storedFile.count({where:{fieldTaskId:id,fieldTaskGeneration:t.materialGeneration,id:{in:input.draft.fileIds}}})===new Set(input.draft.fileIds).size,403,'FILE_OWNERSHIP','只能选择本次任务的现场材料');await assertNotAssetFiles(tx,input.draft.fileIds);
   const nextVersion=t.version+1;await this.update(tx,t,{draft:input.draft,updatedBy:current.id});await audit(tx,current.id,'SAVE_DRAFT','handover-tasks',id,{version:nextVersion});return this.view(tx,id);
  });}
+ async refreshInsurance(id:string,body:unknown,actor:FieldActor){
+  fieldId.parse(id);
+  const digest=z.string().regex(/^[a-f0-9]{64}$/);
+  const input=z.object({version:versionInput,idempotencyKey:key.refine(v=>!v.includes('\0')),manifestHash:digest,insuranceHash:digest,checked:z.literal(true)}).strict().parse(body);
+  return this.db.serial(async tx=>{
+   const {task,current}=await this.owned(tx,id,actor);
+   await archiveCommand(tx,current,id,'REFRESH_DELIVERY_INSURANCE',input,async()=>{
+    this.version(task,input.version);
+    await lockFieldOrder(tx,task.orderId);
+    const facts=await loadFieldFacts(tx,task.orderId),source=taskSource(task,facts);
+    ensure(!source.contextChanged&&source.batch,409,'VEHICLE_CONTEXT_CHANGED','本次交接批次已变化，请核对原任务');
+    unoccupiedTaskBatch(source.batch,facts,task);
+    const next=await refreshDeliveryInsurance(tx,task,facts.order,taskHandover(task,facts),current.id,input.manifestHash,input.insuranceHash);
+    await this.update(tx,task,{currentHandoverId:next,updatedBy:current.id});
+    return {handoverId:next};
+   });
+   return this.view(tx,id,false,true);
+  });
+ }
  async publish(id:string,body:unknown,actor:FieldActor){fieldId.parse(id);const input=z.object({version:versionInput,idempotencyKey:key.refine(v=>!v.includes('\0')),checked:z.literal(true)}).strict().parse(body);
   if(this.accounts){
    const customerId=await this.db.serial(async tx=>{

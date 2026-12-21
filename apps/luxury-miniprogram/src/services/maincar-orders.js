@@ -100,6 +100,23 @@ function createMainCarOrdersApi(config,request,platform){
  async function retryMainCarOrder(){
   const body=pendingMainCarOrder();check(body?.idempotencyKey,'没有待确认的提交。');return send(body);
  }
+ async function getCreditAuthorizations(page=1){
+  check(Number.isSafeInteger(page)&&page>=1);
+  const r=await call('GET',root+'/credit-authorizations?page='+page);
+  check(Array.isArray(r?.items)&&r.items.length<=15&&amount(r.total)&&r.page===page);
+  const items=r.items.map(row=>{
+   check(orderId(row?.id)&&amount(row.revision)&&typeof row.canAuthorize==='boolean'&&
+    ['ACCEPT','DECLINE','WITHDRAW'].includes(row.creditDecision)&&
+    (row.creditDecision!=='ACCEPT'||!row.canAuthorize)&&typeof row.credit?.documentId==='string'&&row.credit.documentId&&
+    Number.isSafeInteger(row.credit.version)&&row.credit.version>0&&typeof row.model==='string'&&
+    Number.isFinite(Date.parse(row.createdAt)));
+   const {id,revision,model,createdAt,creditDecision,acceptedAt,withdrawnAt,canAuthorize}=row;
+   const {documentId,version}=row.credit;
+   return {id,revision,model,createdAt,creditDecision,acceptedAt,withdrawnAt,canAuthorize,credit:{documentId,version}};
+  });
+  check(new Set(items.map(v=>v.id)).size===items.length);
+  return {items,page,total:r.total};
+ }
  async function getMainCarOrders(page=1){
   check(Number.isSafeInteger(page)&&page>=1);
   const r=await call('GET',root+'?page='+page+'&pageSize=15');
@@ -130,6 +147,6 @@ function createMainCarOrdersApi(config,request,platform){
    return {status:event.status,outcome};
   });
  }
- return {mainCarVehicles,pendingMainCarOrder,placeMainCarOrder,retryMainCarOrder,getMainCarOrders,getMainCarOrder,updateMainCarOrder,payMainCarInitial};
+ return {mainCarVehicles,pendingMainCarOrder,placeMainCarOrder,retryMainCarOrder,getCreditAuthorizations,getMainCarOrders,getMainCarOrder,updateMainCarOrder,payMainCarInitial};
 }
 module.exports={createMainCarOrdersApi};
