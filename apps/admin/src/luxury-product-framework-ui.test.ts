@@ -15,7 +15,7 @@ before(async()=>{
  browser=await chromium.launch({headless:true}).catch((error:Error)=>{if(!error.message.includes("Executable doesn't exist"))throw error;return chromium.launch({channel:'chrome',headless:true});});
 });
 after(async()=>{await browser?.close();});
-async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record<string,unknown>[];published?:boolean;failAfterPost?:boolean},options:{r8?:unknown;reads?:string[];intakeRights?:string[];scope?:ReturnType<typeof scopeFixture>;draftStock?:boolean;yearChoice?:'append'|'mismatch';release?:{calls:any[];reads:number;mode:string};catalogState?:any;catalogCalls?:any[];versionChanges?:any[];wrongPricingRead?:boolean;pool?:any;album?:any;documents?:any[];failOnce?:string;offers?:typeof offer[];failDocuments?:boolean;failOffers?:boolean;versions?:typeof version[];pricingProducts?:{id:string;versions:typeof version[]}[];pricePosts?:unknown[];pricingDraftPosts?:Record<string,unknown>[];failPriceReadback?:boolean;offerPosts?:unknown[];scenes?:unknown[];packageWrites?:any[];packageHistory?:any[];r4Writes?:unknown[];docPosts?:{path:string;keys:string[]}[];readiness?:unknown}={}){
+async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record<string,unknown>[];published?:boolean;failAfterPost?:boolean},options:{r8?:unknown;reads?:string[];intakeRights?:string[];scope?:ReturnType<typeof scopeFixture>;draftStock?:boolean;yearChoice?:'append'|'mismatch';release?:{calls:any[];reads:number;mode:string};catalogState?:any;catalogCalls?:any[];versionChanges?:any[];wrongPricingRead?:boolean;pool?:any;album?:any;documents?:any[];failOnce?:string;offers?:typeof offer[];failDocuments?:boolean;failOffers?:boolean;versions?:typeof version[];pricingProducts?:{id:string;versions:typeof version[]}[];pricePosts?:unknown[];pricingDraftPosts?:Record<string,unknown>[];failPriceReadback?:boolean;offerPosts?:unknown[];scenes?:unknown[];packageWrites?:any[];packageHistory?:any[];drawChecks?:{gates:{catalog:boolean;transactions:boolean};documentOptions?:unknown;blockers?:unknown[];publicId?:string};r4Writes?:unknown[];docPosts?:{path:string;keys:string[]}[];readiness?:unknown}={}){
  const page=await browser.newPage();page.setDefaultTimeout(5000);
  const saved:unknown[]=[],failures=new Set(options.failOnce?[options.failOnce]:[]);
  const packageBase='/api/admin/luxury/blind-box/packages';
@@ -177,7 +177,7 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
    return list(options.catalogState?[options.catalogState]:[]);
   }
   if(url.pathname==='/api/public/luxury/blind-box/packages')return list(packageVersion?.status==='PUBLISHED'&&options.catalogState?.visible?
-   [{...packageVersion,key:packageVersion.packageKey,depositFen:1230000,models:[packageModel],randomYearCount:1,canApply:false}]:[]);
+   [{...packageVersion,id:options.drawChecks?.publicId??packageVersion.id,key:packageVersion.packageKey,depositFen:1230000,models:[packageModel],randomYearCount:1,canApply:false}]:[]);
   if(url.pathname==='/api/public/luxury/maincar-offers'){
    assert.equal(route.request().headers()['x-miniapp-appid'],'wxc7275031f0e23983');
    const live=(options.offers||[]).filter((v:any)=>v.status==='PUBLISHED'&&options.catalogState?.visible!==false);
@@ -185,8 +185,8 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
   }
   if(url.pathname===packageBase&&options.packageHistory){
    const head=options.packageHistory.find(v=>['PUBLISHED','SUSPENDED'].includes(v.status));
-   return list([{key:'PERFORMANCE',draft:options.packageHistory.find(v=>v.status==='DRAFT')??null,
-    published:head?.status==='PUBLISHED'?head:null,suspended:head?.status==='SUSPENDED'?head:null}]);
+   return route.fulfill({json:{gates:options.drawChecks?.gates,items:[{key:'PERFORMANCE',draft:options.packageHistory.find(v=>v.status==='DRAFT')??null,
+    published:head?.status==='PUBLISHED'?head:null,suspended:head?.status==='SUSPENDED'?head:null}]}});
   }
   if(url.pathname===packageBase)return list([{key:'PERFORMANCE',draft:packageVersion?.status==='PUBLISHED'?null:packageVersion,published:packageVersion?.status==='PUBLISHED'?packageVersion:null}]);
   if(url.pathname===packageBase+'/PERFORMANCE')return route.fulfill({json:{
@@ -196,13 +196,13 @@ async function fixture(hash='#luxury-product-workbench',calendar?:{posted:Record
     options.packageHistory?.find(v=>v.id===url.searchParams.get('versionId'))??packageVersion,
    versions:packageVersion?[packageVersion,...(options.packageHistory??[]).filter(item=>item.id!==packageVersion.id)]:[],
    pool:options.pool?{...options.pool,rows:packageVersion?.configuration.poolRows??options.pool.rows}:undefined,
-   modelOptions:[{reference:7,options:[{modelId:'m1',brand:'兰博基尼',name:'Urus',year:2018}]}],designatedOptions:[],stockCoverage:[],documentOptions:{},
-   publishChecks:{canPublish:false,blockers:[{code:'DOCUMENT_REQUIRED',message:'请核对盲盒订阅合同',documentRole:'subscription'}]},
+   modelOptions:[{reference:7,options:[{modelId:'m1',brand:'兰博基尼',name:'Urus',year:2018}]}],designatedOptions:[],stockCoverage:[],documentOptions:options.drawChecks?.documentOptions??{},
+   publishChecks:{canPublish:false,blockers:options.drawChecks?.blockers??[{code:'DOCUMENT_REQUIRED',message:'请核对盲盒订阅合同',documentRole:'subscription'}]},
   }});
   if(url.pathname==='/api/admin/luxury/blind-box/launch-review')return list([
-   ...(options.packageHistory&&options.packageHistory.length>1?[{edition:packageVersion.version,editionState:packageVersion.status,minimumMonths:3,
+   ...(options.packageHistory&&options.packageHistory.length>1?[{edition:packageVersion.version,editionRevision:packageVersion.revision,editionState:packageVersion.status,minimumMonths:3,
      key:'PERFORMANCE',name:'性能超跑',monthlyFen:packageVersion.monthlyFen,depositFen:packageVersion.depositFen,
-     minimumRentFen:packageVersion.minimumRentFen,kilometersPerMonth:packageVersion.kilometersPerMonth,excessMileageFen:1500,models:[]}]:[
+     minimumRentFen:packageVersion.minimumRentFen,kilometersPerMonth:packageVersion.kilometersPerMonth,excessMileageFen:1500,models:options.drawChecks?[packageModel]:[]}]:[
    {key:'PERFORMANCE',name:'性能超跑',status:'REVIEW_REQUIRED',monthlyFen:3523400,depositFen:7046800,minimumRentFen:10570200,minimumMonths:3,minimumSegmentMonths:1,validityMonths:12,kilometersPerMonth:1500,excessMileageFen:1500,models:[
     {reference:7,brand:'兰博基尼',label:'Urus',year:2018,scarce:false,candidateModelIds:['m1']},
     {reference:4,brand:'法拉利',label:'488 Spider',year:2019,scarce:false,candidateModelIds:[]},
@@ -2515,4 +2515,75 @@ test('future inventory allows checking a known local handover second without cha
   await expect(panel).toContainText(day+' 00:00:00');
   assert.deepEqual(calls,['00:00:00','13:05:26','00:00:00']);
  }finally{await page.close();}
+});
+
+test('抽卡发布核对按入口区分档案、库存、文书和须知，填入匹配项只修改当前表单',async()=>{
+ const rows=[{year:2018,modelId:'m1',random:true,designated:false}];
+ const pool={rows,choices:[{modelId:'m1',brand:'兰博基尼',name:'Urus',year:2018,groupKey:'URUS',registered:2,available:0,designatedEligible:true}],templates:[],randomAvailable:0,checkedAt:'2026-12-15T10:00:00Z',through:'2027-01-14T10:00:00Z',otherDraft:null};
+ const packageWrites:any[]=[];
+ const draft={id:'pkg4',packageKey:'PERFORMANCE',version:4,status:'DRAFT',name:'性能超跑',revision:2,
+  monthlyFen:250000,depositFen:500000,minimumRentFen:750000,kilometersPerMonth:1500,
+  selection:{selectedYears:1,totalYears:1,selectedDocuments:0,requiredDocuments:8},
+  configuration:{name:'性能超跑',monthlyFen:250000,kilometersPerMonth:1500,ruleVersionId:'BLIND_BOX_FLEX_30D_V1',poolRows:rows,poolMappings:[],designatedModelIds:[],documents:{}}};
+ const packageHistory=[draft,{...draft,version:3,id:'pkg3',status:'RETIRED'}];
+ const drawChecks={gates:{catalog:false,transactions:false},
+  documentOptions:{subscription:[{id:'s',type:'ELECTRONIC_LUXURY_BLIND_BOX_SUBSCRIPTION_R5',version:2,title:'合成 R5 合同'}]},
+  blockers:[{code:'DOCUMENT_APPROVAL_REQUIRED',documentRole:'subscription',message:'请选择主合同'},{code:'DRAW_NOTICE_REQUIRED',message:'请核对正式抽卡须知'}]};
+ const page=await fixture('#luxury-draw-workbench?center=1',undefined,{packageHistory,packageWrites,pool,drawChecks});
+ try{
+  const desk=page.getByRole('table',{name:'首发订阅包'});
+  await expect(desk).toContainText('年款 1/1 · 文书 0/8');
+  await page.getByRole('button',{name:'全局设置'}).click();
+  await expect(page.getByRole('region',{name:'套餐规则与文书'})).toContainText('抽卡目录未开放');
+  await desk.getByRole('button',{name:'管理'}).click();
+  const summary=page.getByRole('region',{name:'套餐发布核对'});
+  await expect(summary).toContainText('核对时无可抽车辆');
+  await expect(summary).toContainText('1 份可直接填入');
+  await expect(summary.getByRole('link',{name:'核对抽卡须知'})).toHaveAttribute('href',/luxury-draw-application/);
+  await page.screenshot({path:'.artifacts/center/draw-draft-checks.png'});
+  await summary.getByRole('button',{name:'去关联文书'}).click();
+  await page.getByRole('button',{name:'填入唯一匹配的 1 份文书'}).click();
+  await expect(summary).toContainText('已选 1/8');
+  await expect(summary).not.toContainText('1 份可直接填入');
+  await expect(summary).toContainText('保存后重新核对');
+  await expect(summary.getByRole('link',{name:'核对抽卡须知'})).toHaveCount(0);
+  await summary.getByRole('button',{name:'核对车池'}).click();
+  await expect(page.getByRole('table',{name:'车池车型及库存'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'发布新版',exact:true})).toBeDisabled();
+  assert.deepEqual(packageWrites,[]);
+ }finally{await page.close();}
+ const goods=await fixture('#luxury-draw-catalog',undefined,{packageHistory,drawChecks});
+ try{
+  const table=goods.getByRole('table',{name:'抽卡商品列表'});
+  await expect(table).toContainText('年款 1/1 · 文书 0/8');
+  await expect(table).toContainText('暂无发布版本');
+ }finally{await goods.close();}
+ const readonly=await fixture('#luxury-draw-workbench?center=1&package=PERFORMANCE',undefined,{packageHistory,packageWrites,pool,drawChecks,intakeRights:['luxury.read']});
+ try{
+  const summary=readonly.getByRole('region',{name:'套餐发布核对'});
+  await expect(summary).toContainText('已选 0/8');
+  await summary.getByRole('button',{name:'核对文书'}).click();
+  await expect(readonly.getByRole('button',{name:/填入唯一/})).toHaveCount(0);
+  assert.deepEqual(packageWrites,[]);
+ }finally{await readonly.close();}
+});
+
+test('抽卡商品在交易关闭时仍可展示，目录版本不符不计入下架',async()=>{
+ const published={id:'pkg3',version:3,status:'PUBLISHED',packageKey:'PERFORMANCE',name:'性能超跑',monthlyFen:3700000};
+ const options={packageHistory:[published],catalogState:{visible:true,versionId:'pkg3',line:'DRAW',subjectId:'PERFORMANCE',revision:1,recommended:false,sortOrder:3},drawChecks:{gates:{catalog:true,transactions:false}}};
+ const page=await fixture('#luxury-draw-catalog',undefined,options);
+ try{
+  const table=page.getByRole('table',{name:'抽卡商品列表'});
+  await expect(table).toContainText('已上架');
+  await expect(table).toContainText('抽卡交易未开放');
+  await page.getByLabel('商品状态').selectOption('review');
+  await expect(table).toContainText('性能超跑');
+ }finally{await page.close();}
+ const stale=await fixture('#luxury-draw-catalog',undefined,{...options,drawChecks:{...options.drawChecks,publicId:'wrong'}});
+ try{
+  const table=stale.getByRole('table',{name:'抽卡商品列表'});
+  await expect(table).toContainText('待核实');
+  await stale.getByLabel('商品状态').selectOption('offline');
+  await expect(table).not.toContainText('性能超跑');
+ }finally{await stale.close();}
 });

@@ -1651,3 +1651,17 @@ review payload 包含 vehicleId、observedAt（估值日期）、effectiveAt（I
 - 一行保留稳定的 `number`、`line`、`source`、`applicationId`、`orderId`、`createdAt`、`customer`、`phoneHint`、`vehicle`、`vehicleId`、`plate`、`packageName`、`months`、`monthlyFeeAmount`、`stage`、`status` 和 `directActivated`。月费为整数分。原始申请、合同、交接和账单数据仍走各自授权接口。变更订单依据已生效且通过来源核对的方案及交接记录读取。材料不足时相关字段留空。
 - 只读订单的角色限其原先可读的正式订单，使用正式订单号，不回传或检索申请别名与手机号。有申请及客户读取权限时才可按手机号查询，结果只含脱敏尾号。无订单权限拒绝访问，详情中的各业务操作继续核验具体资源权限、版本和幂等。
 - 直订只有在首款与保证金按已签金额核清后，交付条件复核才纳入待交付。待签、待支付、待核销和核对异常各自保留真实状态。查询不会产生合同、收付款或交接任务，不修改订单、预留、历史快照、营收及履约统计。
+
+## 1.7.13 抽卡套餐草稿与目录核对
+
+后台的 `GET /admin/luxury/blind-box/packages` 继续要求 `luxury.read`。返回值增加以下只读字段。
+
+| 字段 | 说明 |
+| --- | --- |
+| `gates.catalog`、`gates.transactions` | 两个布尔值，分别反映抽卡目录和抽卡交易开关。商品展示仍须独立查询客户端实际目录与版本。 |
+| `items[].draft.selection.selectedYears`、`totalYears` | 草稿中已选档案的车型年款行数和车池行数。新车池按已保存行统计，空数组保留零。旧模板计入模板外仅用于指定的档案，重合项只计一次。 |
+| `items[].draft.selection.selectedDocuments`、`requiredDocuments` | 本版已选择及所需的签署文书数量。按文书用途统计，申请须知另行核对。无草稿时 `draft` 为 `null`。 |
+
+`GET /admin/luxury/blind-box/launch-review` 的版本行增加 `editionRevision`。工作台只在套餐、版本号、草稿状态及修改序号一致时引用草稿数量。模板无版本信息。旧客户端可忽略新增字段，旧接口不返回时显示待核对。
+
+核验结果沿用套餐详情的 `publishChecks`。文书已选数量、车型候选数、可抽车辆数互相独立。草稿改动后须保存再读取，原始发布校验和权限仍以服务端为准。客户目录的 `canApply` 表示入口是否开放，抽取时还要根据指定时间、实车和履约资格重新查验。未修改客户接口、过往合同或数据库结构。

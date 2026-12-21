@@ -1,4 +1,5 @@
 import {useCallback,useState} from 'react';
+import {draftSummary,drawVisibility,type DraftSelection,type DrawGates} from './draw-readiness';
 import {api,can,money} from '../core';
 import {availability,inventoryLink,listing} from '../luxury-product-publishing';
 import {workbenchProductProgress} from '../luxury-product-workbench-model';
@@ -15,7 +16,7 @@ import {displayOnly} from './term-preview';
 import './term-workbench.css';
 
 type CustomerVersion={id:string;version:number;name:string;monthlyFen:number};
-type DrawPackage={key:PackageKey;name?:string;draft:CustomerVersion|null;published:CustomerVersion|null;suspended?:CustomerVersion|null};
+type DrawPackage={key:PackageKey;name?:string;draft:(CustomerVersion&{selection?:DraftSelection})|null;published:CustomerVersion|null;suspended?:CustomerVersion|null};
 type DrawItem=CustomerVersion&{key:PackageKey;depositFen:number;randomYearCount:number;canApply:boolean;models:{label:string;years:number[]}[]};
 const headers={'X-Miniapp-AppId':'wxc7275031f0e23983'};
 async function liveMain(signal?:AbortSignal){
@@ -118,19 +119,26 @@ function DrawCatalog({refresh}:{refresh:number}){
  const filters=useCatalogFilter();
  const data=useRead(useCallback(async(signal?:AbortSignal)=>{
   const [packages,visible,settings]=await Promise.all([
-   api.request<{items:DrawPackage[]}>(blindBoxPackagesPath,{permission:'luxury.read',signal}),
+   api.request<{items:DrawPackage[];gates?:DrawGates}>(blindBoxPackagesPath,{permission:'luxury.read',signal,cache:'no-store'}),
    api.request<{items:DrawItem[]}>('/public/luxury/blind-box/packages',{headers,signal,cache:'no-store'}).catch(()=>undefined),
    loadSettings('DRAW',signal).catch(()=>undefined)
   ]);
   const keys=new Map(packages.items.map(row=>[row.key,row]));
+  const directory=Array.isArray(visible?.items)?visible.items:undefined;
   const items=[...keys.values()].map(pkg=>{
-   const live=visible?.items.find(o=>o.key===pkg.key&&o.id===pkg.published?.id);
+   const matches=directory?.filter(o=>o.key===pkg.key);
+   const live=matches?.length===1&&matches[0].id===pkg.published?.id?matches[0]:undefined;
    const title=live?.name||pkg.published?.name||pkg.suspended?.name||pkg.draft?.name||pkg.name||(pkg.key==='BUSINESS'?'顶奢商务':'性能超跑');
-   const listed=visible?!!live:undefined;
    const state=settings?.get(pkg.key);
-   return {pkg,live,title,listed,setting:state&&state.versionId===pkg.published?.id?state:undefined};
+   const setting=state&&state.versionId===pkg.published?.id?state:undefined;
+   const status=drawVisibility({
+    gates:packages.gates,published:!!pkg.published,suspended:!!pkg.suspended,manualOff:setting?.visible===false,
+    listed:!matches||(matches.length>0&&!live)?undefined:!!live,canApply:live?.canApply,
+   });
+   return {pkg,live:status.listed?live:undefined,title,listed:status.listed,status,setting};
   }).sort((a,b)=>displayOrder(a.setting,b.setting));
-  return {items,known:!!settings&&!!visible&&items.filter(i=>i.live).length===visible.items.length};
+  const known=!!directory&&items.every(i=>i.listed!==undefined)&&items.filter(i=>i.live).length===directory.length;
+  return {items,known,settingsKnown:!!settings&&items.every(i=>!i.pkg.published||i.setting)};
  },[refresh]));
  if(!data.value)return <ReadState {...data}/>;
  const {items,known}=data.value;
@@ -138,20 +146,21 @@ function DrawCatalog({refresh}:{refresh:number}){
  return <>
   <CatalogFilter {...filters} count={items.filter(i=>i.live).length} unknown={!known} unit="个套餐"/>
   {!known&&<p className="luxury-workbench-warning">暂时无法核实小程序目录，请刷新。</p>}
+  {!data.value.settingsKnown&&<p className="luxury-workbench-warning">展示设置待核实，请刷新后再调整。</p>}
   <div className="luxury-publishing-table lt-packages"><table aria-label="抽卡商品列表">
    <thead><tr><th>套餐名称</th><th>线上月费 / 保证金</th><th>随机范围</th><th>客户可见性</th><th>操作</th></tr></thead>
-   <tbody>{results.map(({pkg,live,title,listed,setting})=>{
+   <tbody>{results.map(({pkg,live,title,status,setting})=>{
     const link='#luxury-draw-workbench?package='+pkg.key;
     return <tr key={pkg.key}><th scope="row">{title}<small>{live?'线上第 '+live.version+' 版':pkg.published?'第 '+pkg.published.version+' 版已发布':
-      pkg.suspended?'第 '+pkg.suspended.version+' 版已停用':pkg.draft?'第 '+pkg.draft.version+' 版草稿':'未配置'}</small></th>
+      pkg.suspended?'第 '+pkg.suspended.version+' 版已停用':pkg.draft?'第 '+pkg.draft.version+' 版草稿':'未配置'}</small>
+       {pkg.draft&&<small>{(pkg.published||pkg.suspended)?'第 '+pkg.draft.version+' 版草稿 · ':''}{draftSummary(pkg.draft.selection)}</small>}</th>
      <td>{live?<><strong>{money(live.monthlyFen)}</strong><small>{money(live.depositFen)}</small></>:'—'}</td>
      <td>{live?live.models.length+' 款 · '+live.randomYearCount+' 条年款':'—'}</td>
-     <td>{listed==null?'待核实':listed?'已上架':setting?.visible===false?'人工下架':'未上架'}
+     <td>{status.title}
       {setting&&<small>{setting.recommended?'推荐 · ':''}排序 {setting.sortOrder}</small>}
-      <small>{live?live.canApply?'可申请':'申请未开放':pkg.published?setting?.visible===false?'可手动上架':'核对展示设置':
-       pkg.suspended?'可在套餐版本中恢复':'暂无发布版本'}</small></td>
+      <small>{status.detail}</small></td>
      <td><div className="lt-shortcuts">
-      <DisplaySettings setting={setting} title={title} reload={data.retry}/>
+      {status.listed!==undefined&&<DisplaySettings setting={setting} title={title} reload={data.retry}/>}
       <a href={link}>管理套餐</a>
      </div></td>
     </tr>;})}</tbody>

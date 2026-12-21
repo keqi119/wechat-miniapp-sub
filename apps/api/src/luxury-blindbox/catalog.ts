@@ -6,6 +6,7 @@ import {ensure} from '../common/errors';
 import {luxuryAppId} from '../business-scope/policy';
 import {resolveMiniappAppId} from '../integrations/miniapp-config';
 import {blindBoxPackageKey,type BlindBoxPackageSnapshot} from './package-policy';
+import {drawEntryGates} from './package-readiness';
 import {drawSalesVersions} from './sales-version';
 import {publishedDrawAlbum} from './package-album';
 import {readPublishedBlindBoxPackage} from './package-service';
@@ -19,7 +20,7 @@ export function blindBoxCatalogView(id:string,source:BlindBoxPackageSnapshot){
  return {id,key,version,name,ruleVersionId:source.ruleVersionId,monthlyFen,depositFen,minimumRentFen,validityMonths,minimumMonths,minimumSegmentMonths,kilometersPerMonth,excessMileageFen,models,
   ...(source.ruleVersionId===flexRule?{tiers:[3,6,12].map(flexTerms),
    designatedModels:source.designatedScope.map(({year,label})=>({year,label})),randomYearCount:source.poolMappings.length}:{}),
-  ...(process.env.LUXURY_BLIND_BOX_TRANSACTIONS_ENABLED==='true'?{packageHash:source.snapshotHash,canApply:true}:{canApply:false})};
+  ...(drawEntryGates().transactions?{packageHash:source.snapshotHash,canApply:true}:{canApply:false})};
 }
 
 @Controller('public/luxury/blind-box/packages')
@@ -30,7 +31,7 @@ export class LuxuryBlindBoxCatalogController{
  @Header('Cache-Control','no-store')
  list(@Req() request:Parameters<typeof resolveMiniappAppId>[0]){
   ensure(resolveMiniappAppId(request)===luxuryAppId,404,'NOT_FOUND','商品不存在');
-  if(process.env.LUXURY_BLIND_BOX_CATALOG_ENABLED!=='true')return {items:[]};
+  if(!drawEntryGates().catalog)return {items:[]};
   return this.db.serial(async tx=>{
    const rows=await drawSalesVersions(tx);
    const items=[];

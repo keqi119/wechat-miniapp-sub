@@ -33,3 +33,20 @@
 .lc-editor .luxury-package-fields input:not([type=checkbox]) { box-sizing: border-box; font: inherit; color: var(--lc-ink); border: 1px solid var(--lc-border); border-radius: 5px; padding: 7px 10px; min-width: 0; width: 100%; }
 .lc-editor .luxury-package-fields input:focus-visible { outline: 2px solid #1677ff; outline-offset: -1px; }
 .lc-editor .luxury-package-fields input:disabled { background: #f6f8fb; }
+
+.lc-draw-checks {
+ display:flex;
+ flex-wrap:wrap;
+ gap:6px 26px;
+ padding:10px 12px;
+ background:#f6f9fd;
+ border:1px solid var(--lc-border,#dce5f0);
+ border-radius:6px;
+ color:#465c79;
+ font-size:13px;
+ line-height:1.65;
+}
+.lc-draw-checks>div { display:flex; flex-wrap:wrap; align-items:center; column-gap:10px; }
+.lc-draw-checks strong { color:var(--lc-ink,#192e4c); }
+.lc-draw-checks .lc-draw-attention { color:#985006; }
+.lc-draw-checks .text-button { font-size:inherit; }

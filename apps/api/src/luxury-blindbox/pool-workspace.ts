@@ -56,7 +56,7 @@ export async function packageOverview(tx:Tx){
  const [models,versions]=await Promise.all([
   tx.modelDefinition.findMany({where:{modelYear:{not:null}},select:{id:true,brand:true,name:true,modelYear:true}}),
   tx.luxuryBlindBoxPackageVersion.findMany({where:{status:{in:['DRAFT','PUBLISHED','SUSPENDED']}},orderBy:{version:'desc'},
-   select:{packageKey:true,configuration:true,version:true,status:true}}),
+   select:{packageKey:true,configuration:true,version:true,revision:true,status:true}}),
  ]);
  const templates=allTemplates(models),options=new Map(archiveChoices(models).map(m=>[m.modelId,m]));
  return buildBlindBoxLaunchReview(models).map(pkg=>{
@@ -64,7 +64,7 @@ export async function packageOverview(tx:Tx){
   if(!v)return pkg;
   const c=blindBoxPackageConfiguration.parse(v.configuration);
   const entries=managedPool(pkg.key,c,models);
-  return {...pkg,name:c.name,...packageFees(c.monthlyFen),kilometersPerMonth:c.kilometersPerMonth,edition:v.version,editionState:v.status,
+  return {...pkg,name:c.name,...packageFees(c.monthlyFen),kilometersPerMonth:c.kilometersPerMonth,edition:v.version,editionRevision:v.revision,editionState:v.status,
    models:entries.map((row,index)=>{
     const chosen=row.modelId?options.get(row.modelId):undefined;
     const preset=templates.find(t=>t.reference===row.reference);
